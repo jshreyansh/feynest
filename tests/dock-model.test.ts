@@ -244,6 +244,7 @@ test("dockAsks surfaces browser asks in the asking chat and workdesk manager Nee
   const browserAsk = {
     id: "ask-br-1",
     cardId: "browser-1",
+    workdeskId: "a",
     actor: "terminal:mgr",
     level: "ask_risky" as const,
     kind: "sign_in" as const,
@@ -259,7 +260,7 @@ test("dockAsks surfaces browser asks in the asking chat and workdesk manager Nee
     what: "Sign in to studioos.fit as owner",
   };
 
-  // Manager sees both its own browser ask and standalone asks when includeAllBrowserAsks is true.
+  // Manager sees both its own browser ask and standalone asks on the workdesk it manages.
   const managerAsks = dockAsks({
     chat: "mgr",
     tree: new Set(),
@@ -267,7 +268,7 @@ test("dockAsks surfaces browser asks in the asking chat and workdesk manager Nee
     asksOf: () => [],
     canvas: [],
     browser: [browserAsk as any, standaloneAsk as any],
-    includeAllBrowserAsks: true,
+    managesWorkdesk: "a",
   });
   assert.equal(managerAsks.length, 2);
   assert.equal(managerAsks[0].kind, "browser");
@@ -283,7 +284,7 @@ test("dockAsks surfaces browser asks in the asking chat and workdesk manager Nee
     asksOf: () => [],
     canvas: [],
     browser: [browserAsk as any, standaloneAsk as any],
-    includeAllBrowserAsks: false,
+    managesWorkdesk: null,
   });
   assert.equal(workerAsks.length, 0);
 });

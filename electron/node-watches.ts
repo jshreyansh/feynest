@@ -14,6 +14,7 @@ import { randomUUID } from "node:crypto";
 import {
   formatWatchOutputSnippet,
   isSettled,
+  TURN_START_GRACE_MS,
   type ActivityJob,
   type AgentActivity,
   type NodeWatchView,
@@ -51,6 +52,13 @@ export interface PersistedWatch {
   oneShot: boolean;
   confidence: WatchConfidence;
   sinceEpisode: number;
+  /**
+   * The turn it was on when this was asked for (`TurnStamp.seq`): only a newer
+   * one is the work being watched. Watches saved before turns had numbers lack it.
+   */
+  seqAtPrompt?: number;
+  /** A prompt was sent to it: a turn has to follow. */
+  awaitsStart?: boolean;
   createdAt: number;
   /** True if the target was running a turn or holding background jobs before restart. */
   hadActiveWork?: boolean;
@@ -64,12 +72,17 @@ interface ActiveWatch extends PersistedWatch {
   holdTimer?: ReturnType<typeof setTimeout>;
   silenceTimer?: ReturnType<typeof setTimeout>;
   waitingTimer?: ReturnType<typeof setTimeout>;
+  startTimer?: ReturnType<typeof setTimeout>;
 }
 
 interface EpisodeState {
   episode: number;
   lastPromptEpisode: number;
   lastPromptAt: number;
+  /** The turn it was on when that prompt was sent. */
+  seqAtPrompt?: number;
+  /** That prompt went to an agent that was open, so its turn should start soon. */
+  startExpected?: boolean;
   lastEndedEpisode: number;
   lastSettledEpisode: number;
   lastOutcome?: TurnOutcome;
@@ -112,7 +125,7 @@ export interface NodeWatchesDeps {
   afterRestart?: (watch: PersistedWatch) => "survived" | "reported" | "interrupted";
   /** Reads current activity for a terminal, or null if unknown. */
   activityOf: (terminalId: string) => AgentActivity | null;
-  /** Reads display name for a terminal. */
+  /** Its name on the workdesk, or empty when it has none of its own. */
   titleOf: (terminalId: string) => string;
   /** Optional reply snippet reader (for settled/turn_end wakes). */
   readReplySummary?: (terminalId: string) => string | null;
@@ -124,6 +137,7 @@ export interface NodeWatchesDeps {
   unknownJobHoldMs?: number;
   processSilenceMs?: number;
   waitingGraceMs?: number;
+  startGraceMs?: number;
   maxWatchesPerAgent?: number;
   now?: () => number;
   log?: (line: string) => void;
@@ -163,6 +177,21 @@ export class NodeWatches {
     return this.deps.waitingGraceMs ?? WAITING_HUMAN_GRACE_MS;
   }
 
+  private startGraceMs(): number {
+    return this.deps.startGraceMs ?? TURN_START_GRACE_MS;
+  }
+
+  /**
+   * Whether the turn that last ended is one this watch is about. By the turn's
+   * number where there is one: compacting, or an old turn read again, ends
+   * nothing new. Episodes are counted here only, so they start over with the app.
+   */
+  private reached(watch: ActiveWatch, episode: number, activity: AgentActivity | null): boolean {
+    const seq = activity?.turn.seq;
+    if (seq === undefined || watch.seqAtPrompt === undefined) return episode >= watch.sinceEpisode;
+    return (activity!.turn.state === "active" ? seq - 1 : seq) > watch.seqAtPrompt;
+  }
+
   private maxPerAgent(): number {
     return this.deps.maxWatchesPerAgent ?? DEFAULT_MAX_WATCHES_PER_AGENT;
   }
@@ -197,21 +226,28 @@ export class NodeWatches {
    * Called when an agent spawns a worker with an opening prompt or sends a prompt
    * (`spawn_terminal`, `send_prompt_to_node`, `send_to_connected`, `hand_over_task`).
    * Returns the episode number so a subsequent `watch_node` knows which work to await.
+   * `seqAtPrompt` is the turn it was on before the prompt went, and `launching`
+   * says the agent is only now opening, which can take longer than a turn's start.
    */
-  notePromptSent(terminalId: string, queuedWhileBusy?: boolean): number {
+  notePromptSent(terminalId: string, queuedWhileBusy?: boolean, sent: { seqAtPrompt?: number; launching?: boolean } = {}): number {
     const state = this.ensureEpisode(terminalId);
     const activity = this.deps.activityOf(terminalId);
     const busy = queuedWhileBusy ?? (activity?.turn.state === "active" || activity?.turn.state === "waiting_human");
     // A follow-up accepted during an active turn belongs to a later episode.
     // Reserve its floor without relabelling the turn that is still running.
+    const seqAtPrompt = sent.seqAtPrompt ?? activity?.turn.seq;
+    // The turn it asked for can have come and gone before this is called.
+    const alreadyRan = !busy && state.episode > 0 && seqAtPrompt !== undefined && (activity?.turn.seq ?? 0) > seqAtPrompt;
     const next = busy
       ? Math.max(state.episode, state.lastPromptEpisode) + 1
-      : state.episode === 0 || state.lastEndedEpisode >= state.episode
+      : alreadyRan ? state.episode : state.episode === 0 || state.lastEndedEpisode >= state.episode
         ? Math.max(state.episode + 1, state.lastPromptEpisode)
         : state.episode;
     if (!busy) state.episode = next;
     state.lastPromptEpisode = next;
     state.lastPromptAt = this.now();
+    state.seqAtPrompt = seqAtPrompt;
+    state.startExpected = !sent.launching;
     // Explicit human/manager prompt is not an echo-wake turn.
     state.wakeCausedBy = undefined;
     return next;
@@ -331,6 +367,18 @@ export class NodeWatches {
       sinceEpisode = ep.episode + 1;
     }
 
+    // The same choice in turn numbers.
+    const seq = activity?.turn.seq;
+    const forPrompt = recentPrompt > 0 && sinceEpisode === recentPrompt;
+    const seqAtPrompt = forPrompt && ep.seqAtPrompt !== undefined
+      ? ep.seqAtPrompt
+      : seq === undefined
+        ? undefined
+        : activity!.turn.state === "active" || activity!.turn.state === "waiting_human" || activity!.work.state === "holding"
+          ? seq - 1
+          : seq;
+    const awaitsStart = forPrompt && ep.startExpected === true && seqAtPrompt !== undefined;
+
     // Reuse existing identical active watch instead of duplicating, advancing its
     // episode floor when a follow-up prompt targets a newer episode.
     for (const existing of this.watches.values()) {
@@ -340,10 +388,16 @@ export class NodeWatches {
         existing.until === until &&
         existing.includeWaiting === includeWaiting
       ) {
-        if (sinceEpisode > existing.sinceEpisode) {
-          existing.sinceEpisode = sinceEpisode;
+        if (sinceEpisode > existing.sinceEpisode || (seqAtPrompt !== undefined && seqAtPrompt > (existing.seqAtPrompt ?? -1))) {
+          existing.sinceEpisode = Math.max(sinceEpisode, existing.sinceEpisode);
+          existing.seqAtPrompt = seqAtPrompt;
+          existing.awaitsStart = awaitsStart || undefined;
           this.clearTimers(existing);
           this.deps.changed?.();
+        }
+        if (awaitsStart) {
+          existing.awaitsStart = true;
+          this.armStartTimer(existing);
         }
         return {
           watch_id: existing.id,
@@ -359,7 +413,7 @@ export class NodeWatches {
 
     const activeForSubscriber = [...this.watches.values()].filter((w) => w.subscriberId === subscriberId).length;
     if (activeForSubscriber >= this.maxPerAgent()) {
-      const detail = `Agent ${this.deps.titleOf(subscriberId)} hit the limit of ${this.maxPerAgent()} active node watches.`;
+      const detail = `Agent ${this.deps.titleOf(subscriberId) || subscriberId} hit the limit of ${this.maxPerAgent()} active node watches.`;
       this.deps.onCapHit?.(subscriberId, detail);
       fail(429, "watch_limit", `${detail} Unwatch finished or unneeded nodes first.`);
     }
@@ -376,6 +430,8 @@ export class NodeWatches {
       oneShot,
       confidence,
       sinceEpisode,
+      ...(seqAtPrompt !== undefined ? { seqAtPrompt } : {}),
+      ...(awaitsStart ? { awaitsStart } : {}),
       createdAt: now,
       hadActiveWork: Boolean(
         activity && (activity.turn.state === "active" || activity.turn.state === "waiting_human" || activity.work.state === "holding"),
@@ -397,7 +453,7 @@ export class NodeWatches {
 
     // Immediate check: already finished the episode we are watching (finished-before-registration race)?
     if (confidence !== "process_only" && activity && activity.turn.state === "ended") {
-      if (until === "turn_end" && ep.lastEndedEpisode >= sinceEpisode) {
+      if (until === "turn_end" && this.reached(watch, ep.lastEndedEpisode, activity)) {
         const reason = activity.turn.outcome === "error" ? "errored" : "turn_end";
         this.fireWatch(watch, reason, ep.lastEndedEpisode, activity, activity.turn.error);
         return {
@@ -409,7 +465,7 @@ export class NodeWatches {
           confidence,
         };
       }
-      if (until === "settled" && ep.lastSettledEpisode >= sinceEpisode && isSettled(activity)) {
+      if (until === "settled" && this.reached(watch, ep.lastSettledEpisode, activity) && isSettled(activity)) {
         const reason = activity.turn.outcome === "error" ? "errored" : "settled";
         this.fireWatch(watch, reason, ep.lastSettledEpisode, activity, activity.turn.error);
         return {
@@ -428,7 +484,7 @@ export class NodeWatches {
     // If waiting_for_human is already active right now:
     // - includeWaiting: notify once immediately.
     // - default watch: arm the stall grace timer so prolonged permission waits surface without quick-approval spam.
-    if (activity?.turn.state === "waiting_human" && ep.episode >= sinceEpisode) {
+    if (activity?.turn.state === "waiting_human" && this.reached(watch, ep.episode, activity)) {
       if (includeWaiting) {
         watch.notifiedWaitingEpisode = ep.episode;
         this.enqueueWatchWake(watch, "waiting_for_human", ep.episode, activity);
@@ -443,7 +499,7 @@ export class NodeWatches {
       confidence !== "process_only" &&
       activity?.turn.state === "ended" &&
       activity.work.state === "holding" &&
-      ep.lastEndedEpisode >= sinceEpisode
+      this.reached(watch, ep.lastEndedEpisode, activity)
     ) {
       ep.wasHolding = true;
       this.maybeArmUnknownHoldTimer(watch, ep.lastEndedEpisode, activity);
@@ -452,6 +508,7 @@ export class NodeWatches {
     if (confidence === "process_only") {
       this.armSilenceTimer(watch);
     }
+    this.armStartTimer(watch);
 
     this.deps.changed?.();
     return {
@@ -513,6 +570,18 @@ export class NodeWatches {
       return;
     }
 
+    for (const w of this.watches.values()) if (w.targetId === terminalId) this.armStartTimer(w);
+
+    // A prompt was sent and no turn has begun: how the last one ended isn't news.
+    if (
+      activity.turn.state === "ended" &&
+      activity.turn.seq !== undefined &&
+      ep.seqAtPrompt !== undefined &&
+      activity.turn.seq <= ep.seqAtPrompt &&
+      ep.episode === ep.lastPromptEpisode &&
+      ep.lastEndedEpisode < ep.episode
+    ) return;
+
     const erroredEvent = events.find((e) => e.kind === "errored");
     const turnCompletedEvent = events.find((e) => e.kind === "turn_completed");
     const waitingEvent = events.find((e) => e.kind === "waiting_for_human");
@@ -530,7 +599,7 @@ export class NodeWatches {
       ep.wakeCausedBy = undefined;
 
       for (const w of [...this.watches.values()]) {
-        if (w.targetId !== terminalId || episode < w.sinceEpisode) continue;
+        if (w.targetId !== terminalId || !this.reached(w, episode, activity)) continue;
         if (causedBy?.has(w.subscriberId)) continue;
         this.fireWatch(w, "errored", episode, activity, ep.lastError);
       }
@@ -542,7 +611,7 @@ export class NodeWatches {
       const episode = Math.max(1, ep.episode);
       ep.episode = episode;
       for (const w of this.watches.values()) {
-        if (w.targetId !== terminalId || episode < w.sinceEpisode) continue;
+        if (w.targetId !== terminalId || !this.reached(w, episode, activity)) continue;
         if (w.notifiedWaitingEpisode === episode) continue;
         if (w.includeWaiting) {
           w.notifiedWaitingEpisode = episode;
@@ -577,7 +646,7 @@ export class NodeWatches {
 
       // Fire `turn_end` watches right away.
       for (const w of [...this.watches.values()]) {
-        if (w.targetId !== terminalId || w.confidence === "process_only" || w.until !== "turn_end" || episode < w.sinceEpisode) continue;
+        if (w.targetId !== terminalId || w.confidence === "process_only" || w.until !== "turn_end" || !this.reached(w, episode, activity)) continue;
         if (causedBy?.has(w.subscriberId)) continue;
         this.fireWatch(w, "turn_end", episode, activity);
       }
@@ -585,7 +654,7 @@ export class NodeWatches {
       if (activity.work.state === "holding") {
         ep.wasHolding = true;
         for (const w of this.watches.values()) {
-          if (w.targetId !== terminalId || w.confidence === "process_only" || w.until !== "settled" || episode < w.sinceEpisode) continue;
+          if (w.targetId !== terminalId || w.confidence === "process_only" || w.until !== "settled" || !this.reached(w, episode, activity)) continue;
           if (causedBy?.has(w.subscriberId)) continue;
           w.hadActiveWork = true;
           this.maybeArmUnknownHoldTimer(w, episode, activity);
@@ -594,7 +663,7 @@ export class NodeWatches {
         ep.lastSettledEpisode = episode;
         ep.wasHolding = false;
         for (const w of [...this.watches.values()]) {
-          if (w.targetId !== terminalId || w.confidence === "process_only" || w.until !== "settled" || episode < w.sinceEpisode) continue;
+          if (w.targetId !== terminalId || w.confidence === "process_only" || w.until !== "settled" || !this.reached(w, episode, activity)) continue;
           if (causedBy?.has(w.subscriberId)) continue;
           this.fireWatch(w, "settled", episode, activity);
         }
@@ -619,7 +688,7 @@ export class NodeWatches {
       const episode = ep.lastEndedEpisode;
       ep.lastSettledEpisode = episode;
       for (const w of this.watches.values()) {
-        if (w.targetId !== terminalId || w.confidence === "process_only" || w.until !== "settled" || episode < w.sinceEpisode) continue;
+        if (w.targetId !== terminalId || w.confidence === "process_only" || w.until !== "settled" || !this.reached(w, episode, activity)) continue;
         // Wait settleDelayMs in case the agent immediately starts a summary turn after its job exits.
         this.armSettleTimer(w, episode);
       }
@@ -650,7 +719,7 @@ export class NodeWatches {
     const delay = this.settleDelayMs();
     if (delay <= 0) {
       const latest = this.deps.activityOf(watch.targetId);
-      if (latest && latest.turn.state === "ended" && latest.work.state !== "holding") {
+      if (latest && latest.turn.state === "ended" && latest.work.state !== "holding" && this.reached(watch, episode, latest)) {
         this.fireWatch(watch, "settled", episode, latest);
         this.deps.changed?.();
       }
@@ -664,6 +733,7 @@ export class NodeWatches {
       if (!latest || latest.turn.state === "active" || latest.turn.state === "waiting_human" || latest.work.state === "holding") {
         return;
       }
+      if (!this.reached(watch, episode, latest)) return;
       this.fireWatch(watch, "settled", episode, latest);
       this.deps.changed?.();
     }, delay);
@@ -684,6 +754,39 @@ export class NodeWatches {
       this.enqueueWatchWake(watch, "still_running", episode, latest);
     }, this.unknownJobHoldMs());
     watch.holdTimer.unref?.();
+  }
+
+  /**
+   * A prompt was accepted: if no turn follows, that is the news. While an
+   * earlier turn is still on, its time hasn't begun; the next change after
+   * that turn ends starts it.
+   */
+  private armStartTimer(watch: ActiveWatch): void {
+    const waits = () => {
+      const activity = this.deps.activityOf(watch.targetId);
+      return watch.awaitsStart && watch.confidence !== "process_only" && activity?.life !== "closed" &&
+        activity?.turn.seq !== undefined && watch.seqAtPrompt !== undefined && activity.turn.seq <= watch.seqAtPrompt &&
+        activity.turn.state !== "active" && activity.turn.state !== "waiting_human";
+    };
+    if (!waits()) {
+      clearTimeout(watch.startTimer);
+      watch.startTimer = undefined;
+      return;
+    }
+    if (watch.startTimer) return;
+    watch.startTimer = setTimeout(() => {
+      watch.startTimer = undefined;
+      if (!this.watches.has(watch.id) || !waits()) return;
+      const activity = this.deps.activityOf(watch.targetId);
+      // Changing between its terminal and its chat: it can't start one yet.
+      if (activity?.life === "moving") {
+        this.armStartTimer(watch);
+        return;
+      }
+      this.fireWatch(watch, "didnt_start", this.ensureEpisode(watch.targetId).episode, activity);
+      this.deps.changed?.();
+    }, this.startGraceMs());
+    watch.startTimer.unref?.();
   }
 
   private armSilenceTimer(watch: ActiveWatch): void {
@@ -725,7 +828,7 @@ export class NodeWatches {
 
   private fireWatch(
     watch: ActiveWatch,
-    reason: "settled" | "turn_end" | "errored" | "closed" | "explicit_report",
+    reason: "settled" | "turn_end" | "errored" | "closed" | "explicit_report" | "didnt_start",
     episode: number,
     activity: AgentActivity | null,
     detail?: string,
@@ -735,13 +838,15 @@ export class NodeWatches {
     } else {
       this.clearTimers(watch);
       watch.sinceEpisode = episode + 1;
+      watch.awaitsStart = undefined;
+      if (activity?.turn.seq !== undefined) watch.seqAtPrompt = activity.turn.seq;
     }
     this.enqueueWatchWake(watch, reason, episode, activity, detail);
   }
 
   private enqueueWatchWake(
     watch: ActiveWatch,
-    reason: "settled" | "turn_end" | "errored" | "closed" | "waiting_for_human" | "still_running" | "explicit_report",
+    reason: "settled" | "turn_end" | "errored" | "closed" | "waiting_for_human" | "still_running" | "explicit_report" | "didnt_start",
     episode: number,
     activity: AgentActivity | null,
     detail?: string,
@@ -777,6 +882,9 @@ export class NodeWatches {
       case "still_running":
         line = `${ref} ended its turn, still running: ${activity?.work.state === "holding" ? jobNames(activity.work.jobs) : "background work"}. You'll be notified again when it exits.`;
         break;
+      case "didnt_start":
+        line = `${ref} didn't start a turn on your prompt within ${Math.round(this.startGraceMs() / 1000)} seconds. It did no work on it that Feynest can see. Check the agent before you send the prompt again.`;
+        break;
       case "explicit_report":
         line = `${ref} reported: ${detail ? detail.slice(0, 200) : "done"}.`;
         break;
@@ -809,6 +917,8 @@ export class NodeWatches {
   }
 
   private clearTimers(watch: ActiveWatch): void {
+    clearTimeout(watch.startTimer);
+    watch.startTimer = undefined;
     if (watch.settleTimer) {
       clearTimeout(watch.settleTimer);
       watch.settleTimer = undefined;
@@ -835,7 +945,7 @@ export class NodeWatches {
   /** Serializable snapshot for `wire-state.ts`. */
   snapshot(): PersistedWatch[] {
     return [...this.watches.values()].map(
-      ({ id, subscriberId, targetId, targetTitle, workdesk, launchId, until, includeWaiting, oneShot, confidence, sinceEpisode, createdAt, hadActiveWork }) => ({
+      ({ id, subscriberId, targetId, targetTitle, workdesk, launchId, until, includeWaiting, oneShot, confidence, sinceEpisode, seqAtPrompt, awaitsStart, createdAt, hadActiveWork }) => ({
         id,
         subscriberId,
         targetId,
@@ -847,6 +957,8 @@ export class NodeWatches {
         oneShot,
         confidence,
         sinceEpisode,
+        ...(seqAtPrompt !== undefined ? { seqAtPrompt } : {}),
+        ...(awaitsStart ? { awaitsStart } : {}),
         createdAt,
         ...(hadActiveWork ? { hadActiveWork: true } : {}),
       }),
@@ -870,7 +982,7 @@ export class NodeWatches {
       if (activeWorkdesk && w.workdesk !== activeWorkdesk) continue;
       const fate = w.launchId === this.deps.launchId ? "same_launch" : this.deps.afterRestart?.(w) ?? "interrupted";
       if (fate === "survived") {
-        this.watches.set(w.id, { ...w, launchId: this.deps.launchId });
+        this.rearm(w);
         continue;
       }
       if (fate !== "same_launch") {
@@ -888,10 +1000,26 @@ export class NodeWatches {
         });
         continue;
       }
-      this.watches.set(w.id, { ...w });
+      this.rearm(w);
     }
     this.deps.changed?.();
     return interrupted;
+  }
+
+  /**
+   * Takes a saved watch up again. One saved without a turn number waits for
+   * the next turn, or for the one that's on; a number from the future means
+   * the saved turns were lost, and waiting for it would never end.
+   */
+  private rearm(saved: PersistedWatch): void {
+    const watch: ActiveWatch = { ...saved, launchId: this.deps.launchId };
+    const turn = this.deps.activityOf(saved.targetId)?.turn;
+    if (turn?.seq !== undefined) {
+      const current = turn.state === "active" || turn.state === "waiting_human" ? turn.seq - 1 : turn.seq;
+      watch.seqAtPrompt = Math.min(saved.seqAtPrompt ?? current, turn.seq);
+    }
+    this.watches.set(watch.id, watch);
+    this.armStartTimer(watch);
   }
 
   dispose(): void {

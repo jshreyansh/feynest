@@ -2281,6 +2281,22 @@ contextBridge.exposeInMainWorld("feynest", {
       ipcRenderer.invoke("wakes:stats") as Promise<WakeLatencyStats>,
     onChanged: onWakesChanged,
   },
+  activity: {
+    /** What every agent is doing now, on every workdesk. */
+    snapshot: () =>
+      ipcRenderer.invoke("activity:snapshot") as Promise<import("../shared/agent-activity").ActivitySnapshot>,
+    onDelta: (callback: (delta: import("../shared/agent-activity").ActivityDelta) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, delta: import("../shared/agent-activity").ActivityDelta) => callback(delta);
+      ipcRenderer.on("activity:delta", listener);
+      return () => ipcRenderer.removeListener("activity:delta", listener);
+    },
+    /** The computer woke: what was sent while it slept may not have arrived. */
+    onResumed: (callback: () => void) => {
+      const listener = () => callback();
+      ipcRenderer.on("activity:resumed", listener);
+      return () => ipcRenderer.removeListener("activity:resumed", listener);
+    },
+  },
   delegations: {
     list: (filter?: { subscriberId?: string; workdeskId?: string; activeOnly?: boolean }) =>
       ipcRenderer.invoke("delegations:list", filter),

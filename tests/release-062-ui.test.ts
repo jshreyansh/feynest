@@ -47,8 +47,8 @@ const { createRoot } = await import("react-dom/client");
 const { useWorkdeskLinksStore } = await import("../src/stores/workdeskLinksStore.ts");
 const { useWakeVisibilityStore } = await import("../src/stores/wakeVisibilityStore.ts");
 const { useDelegationsStore } = await import("../src/stores/delegationsStore.ts");
-const { barSummary, delegationRows } = await import("../src/toolbar/chat/orchestrationModel.ts");
-const { OrchestrationBar } = await import("../src/toolbar/chat/OrchestrationBar.tsx");
+const { buildChatWork } = await import("../src/toolbar/chat/chatWorkModel.ts");
+const { Activity } = await import("../src/toolbar/chat/Activity.tsx");
 const { WorkdeskLinkCard } = await import("../src/toolbar/chat/WorkdeskLinkCard.tsx");
 const { WorkerServiceSettings } = await import("../src/components/WorkerServiceSettings.tsx");
 const { en } = await import("../src/i18n/en.ts");
@@ -92,28 +92,34 @@ const rec = (id: string, over: Partial<DelegationRecord> = {}): DelegationRecord
 test("delegation rows: each agent once, open ones first, ended ones only while they're news", () => {
   const now = 10_000_000;
   const at = { createdAt: now - 10, updatedAt: now - 10 };
-  const rows = delegationRows(
-    [
-      rec("listed", at), rec("queued", { ...at, state: "queued" }), rec("asks", { ...at, state: "waiting_human" }),
-      rec("gone", { ...at, state: "cancelled", completedAt: now - 5 }), rec("gone", { ...at, delegationId: "older", state: "failed", updatedAt: now - 20, completedAt: now - 20 }),
-      rec("told", { ...at, state: "completed", completedAt: now - 5 }), rec("old", { ...at, state: "failed", completedAt: 1 }),
-    ],
-    new Set(["listed"]), [{ targetId: "told" }] as never, now,
-  );
-  assert.deepEqual(rows.open.map((r) => r.targetId).sort(), ["asks", "queued"]);
-  assert.deepEqual([...rows.openByTarget.keys()].sort(), ["asks", "listed", "queued"]);
-  assert.deepEqual(rows.ended.map((r) => r.delegationId), ["d-gone"]);
-  assert.equal(barSummary([], 0, now, 0), null);
-  assert.equal(barSummary([], 0, now, 2)?.kind, "ended");
-  assert.equal(barSummary([], 1, now, 2)?.kind, "working");
+  const work = (records: DelegationRecord[]) =>
+    buildChatWork({
+      chat: "mgr", terminals: [{ id: "listed", type: "claude", name: "Agent listed" }], activity: () => undefined, openAsk: () => false, records,
+      wakes: { subscriberId: "mgr", pausedAfterStop: false, held: [], recent: [] }, hidden: {}, onTasks: new Set(["listed"]), dismissed: new Set(), now,
+    });
+  const listed = work([
+    rec("listed", at), rec("queued", { ...at, state: "queued" }),
+    rec("gone", { ...at, state: "cancelled", completedAt: now - 5 }), rec("gone", { ...at, delegationId: "older", state: "failed", updatedAt: now - 20, completedAt: now - 20 }),
+    rec("told", { ...at, state: "completed", completedAt: now - 5 }), rec("old", { ...at, state: "cancelled", updatedAt: 1, completedAt: 1 }),
+  ]);
+  assert.deepEqual(listed.all.map((r) => r.terminalId), ["queued", "told", "gone", "listed"]);
+  assert.deepEqual(listed.all.filter((r) => r.open).map((r) => r.terminalId).sort(), ["listed", "queued"]);
+  assert.equal(listed.all.find((r) => r.terminalId === "gone")!.record!.delegationId, "d-gone");
+  assert.deepEqual([...listed.onTasks.keys()], ["listed"], "one on a task is under the task only");
+  assert.equal(listed.counts.ended, 1);
+  assert.ok(Object.values(work([]).counts).every((n) => n === 0));
 });
 
-test("the orchestration bar lists a chat's delegations and cancels one, saying so when it can't", async () => {
+/** The one line above a chat's message box, with no tasks and nothing asked. */
+const activityOf = (terminalId: string) =>
+  createElement(Activity, { terminalId, agent: "Claude", tray: { rows: [], shown: new Set<string>() }, asks: [], askOpen: false, interruptsOnSendNow: false, onSendNow() {}, onJumpToAsk() {} });
+
+test("Activity lists a chat's delegations and cancels one, saying so when it can't", async () => {
   records = [rec("one"), rec("two", { state: "queued" }), rec("elsewhere", { subscriberId: "another" })];
-  const { host } = await draw(createElement(OrchestrationBar, { terminalId: "mgr" }));
-  await click(host.querySelector<HTMLButtonElement>(".tc-orch-summary")!);
+  const { host } = await draw(activityOf("mgr"));
+  await click(host.querySelector<HTMLButtonElement>(".tc-dock-act-line")!);
   assert.match(host.textContent!, /Agent one/);
-  assert.match(host.textContent!, new RegExp(en.orch.delegation.queued));
+  assert.match(host.textContent!, new RegExp(en.orch.state.queued));
   assert.doesNotMatch(host.textContent!, /elsewhere/);
 
   cancel = async () => ({ ok: false });
@@ -127,12 +133,12 @@ test("the orchestration bar lists a chat's delegations and cancels one, saying s
   await click(button(host, en.orch.cancelNamed("Agent one")));
   assert.deepEqual(cancelled, ["d-one", "d-one", "d-one"]);
   assert.equal(host.querySelector('[role="alert"]'), null);
-  assert.match(host.textContent!, new RegExp(en.orch.delegation.cancelled));
+  assert.match(host.textContent!, new RegExp(en.orch.state.cancelled));
   assert.equal(button(host, en.orch.cancelNamed("Agent one")), undefined, "one that's over has nothing to cancel");
   assert.ok(button(host, en.orch.cancelNamed("Agent two")));
 
   // Rows of agents that are gone keep full contrast, with buttons beside them or not.
-  const undimmed = /([^{}]*)\{ opacity: 1; \}/.exec(read("../src/toolbar/chat/orchestrationBar.css").replace(/\/\*[\s\S]*?\*\//g, ""))![1].trim();
+  const undimmed = /([^{}]*)\{ opacity: 1; \}/.exec(read("../src/toolbar/chat/composerDock.css").replace(/\/\*[\s\S]*?\*\//g, ""))![1].trim();
   const gone = [...host.querySelectorAll('.tc-row[aria-disabled="true"]')];
   assert.equal(gone.length, 2);
   for (const row of gone) assert.ok(row.matches(undimmed), row.textContent!);
@@ -140,22 +146,22 @@ test("the orchestration bar lists a chat's delegations and cancels one, saying s
   // The main process says when the ledger changes.
   records = [];
   await act(async () => changed!());
-  assert.equal(host.querySelector(".tc-orch"), null);
+  assert.equal(host.querySelector(".tc-dock-activity"), null);
   assert.deepEqual(useDelegationsStore.getState().cancelling, {});
 });
 
-test("the bar's wait is its own part, so a narrow bar cuts the words and not the time", async () => {
+test("the wait is its own part, so a narrow line cuts the words and not the time", async () => {
   const since = Date.now() - 12 * 60_000;
   useWakeVisibilityStore.setState({
     bySubscriber: { waits: { subscriberId: "waits", pausedAfterStop: false, recent: [], held: [{ key: "k", subscriberId: "waits", workdesk: "d", source: "watch", summary: "done", enqueuedAt: since, heldReason: "draft", heldSince: since, tries: 0 }] } },
   });
-  const { host } = await draw(createElement(OrchestrationBar, { terminalId: "waits" }));
-  const age = host.querySelector(".tc-orch-age");
+  const { host } = await draw(activityOf("waits"));
+  const age = host.querySelector(".tc-act-age");
   assert.match(age!.textContent!, /12m/);
-  assert.equal(age!.closest(".tc-orch-words"), null);
-  const css = read("../src/toolbar/chat/orchestrationBar.css");
-  assert.match(rule(css, ".tc-orch-words"), /text-overflow: ellipsis/);
-  assert.match(rule(css, ".tc-orch-age,\n.tc-orch-more"), /flex: none/);
+  assert.equal(age!.closest(".tc-act-words"), null);
+  const css = read("../src/toolbar/chat/composerDock.css");
+  assert.match(rule(css, ".tc-act-words"), /text-overflow: ellipsis/);
+  assert.match(rule(css, ".tc-act-age"), /flex: none/);
 });
 
 // ── The background service in Settings ──────────────────────────────

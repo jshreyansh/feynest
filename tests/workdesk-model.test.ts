@@ -5,6 +5,11 @@ import { askPerson, dropTask, handOver, type Ctx, type Task } from "../shared/ta
 import { buildWorkdeskSections, minutesSince, type WorkdeskInputs } from "../src/workdesk/workdeskModel";
 import { cleanTailLines } from "../src/workdesk/terminalTail";
 import type { TerminalTelemetrySnapshot } from "../shared/telemetry";
+import type { PublishedActivity } from "../shared/agent-activity";
+
+function published(terminalId: string, turn: PublishedActivity["turn"], life: PublishedActivity["life"] = "live"): PublishedActivity {
+  return { terminalId, workdeskId: "w", life, turn, work: { state: "none" }, confidence: "full" };
+}
 
 function terminal(id: string, type: string, extra: Record<string, unknown> = {}) {
   return { id, type, title: type, minimized: false, focused: false, ptyId: null, status: "idle", x: 0, y: 0, width: 600, height: 400, tags: [], ...extra };
@@ -73,9 +78,14 @@ test("agents, terminals, tasks and notes go to their groups; minimized and stash
 
 test("an agent that needs you comes first, then the working ones; the running turn's start is kept", () => {
   const snap = (over: Partial<TerminalTelemetrySnapshot>) => over as TerminalTelemetrySnapshot;
+  const startedMs = Date.parse("2026-10-17T10:00:00Z");
   const s = buildWorkdeskSections(
     inputs({
       managerTerminalId: null,
+      activity: {
+        "codex-1": published("codex-1", { state: "active", seq: 1, startedAt: startedMs, endedAt: null }),
+        mgr: published("mgr", { state: "waiting_human", seq: 1, startedAt: startedMs, endedAt: null }),
+      },
       telemetry: new Map([
         ["codex-1", snap({ derived_status: "progressing", turn_state: "in_turn", turn_started_at: "2026-10-17T10:00:00Z", first_user_prompt: "fix the\n auth test", pty_alive: true })],
         ["mgr", snap({ derived_status: "progressing", turn_state: "awaiting_input", pty_alive: true })],
@@ -86,7 +96,7 @@ test("an agent that needs you comes first, then the working ones; the running tu
   assert.equal(s.agents[0].state, "attention");
   assert.equal(s.agents[1].id, "codex-1");
   assert.equal(s.agents[1].state, "active");
-  assert.equal(s.agents[1].since, "2026-10-17T10:00:00Z");
+  assert.equal(s.agents[1].since, "2026-10-17T10:00:00.000Z");
   assert.equal(s.agents[1].subtitle, "fix the auth test");
   assert.equal(s.runningAgents, 1);
 });
@@ -133,6 +143,9 @@ test("the tabs keep their order while agents change state and switch to chat; a 
     inputs({
       managerTerminalId: null,
       notes,
+      activity: {
+        "codex-1": published("codex-1", { state: "waiting_human", seq: 1, startedAt: Date.now(), endedAt: null }),
+      },
       telemetry: new Map([["codex-1", snap({ derived_status: "progressing", turn_state: "awaiting_input", pty_alive: true })]]),
     }),
   );

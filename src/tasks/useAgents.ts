@@ -2,15 +2,15 @@ import { useMemo } from "react";
 import { findAgentAdapter } from "../../shared/agent-adapters";
 import { isActive } from "../../shared/task";
 import { folderIsThereNow } from "../actions/missingFolders";
-import { findTerminal, getLivePtyId } from "../actions/terminalLookup";
+import { findTerminal } from "../actions/terminalLookup";
 import { getTranslations } from "../i18n/useT";
-import { deriveTerminalState, isCanvasTerminal } from "../components/sessionPanelModel";
+import { derivePublishedTerminalState, isCanvasTerminal } from "../components/sessionPanelModel";
 import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
 import { useProjectStore, createTerminal } from "../stores/projectStore";
 import { agentNames, agentsIn } from "./agentNames";
 import { createTerminalInScene } from "../actions/terminalSceneActions";
 import { useNotificationStore } from "../stores/notificationStore";
-import { useTerminalRuntimeStore } from "../terminal/terminalRuntimeStore";
+import { useAgentActivityStore } from "../stores/agentActivityStore";
 import type { DockEntry, WorkerFolder } from "../toolbar/dockEntries";
 import type { Task } from "../types";
 import { useTaskStore } from "./taskStore";
@@ -40,7 +40,7 @@ export function useAgentName(id: string): string | null {
 /** The agents on this workdesk, the manager first: whom a task can go to. */
 export function useAgents(): AgentChoice[] {
   const projects = useProjectStore((s) => s.projects);
-  const runtimes = useTerminalRuntimeStore((s) => s.terminals);
+  const activity = useAgentActivityStore((s) => s.mirror?.byId);
   const canvases = useCanvasRegistryStore((s) => s.canvases);
   const active = useCanvasRegistryStore((s) => s.activeCanvasId);
   const tasks = useTasks();
@@ -62,7 +62,7 @@ export function useAgents(): AgentChoice[] {
       for (const worktree of project.worktrees)
         for (const terminal of worktree.terminals) {
           if (!isCanvasTerminal(terminal) || (!findAgentAdapter(terminal.type) && !(terminal.type === "custom" && terminal.customAgentId))) continue;
-          const state = deriveTerminalState(terminal, runtimes[terminal.id]?.telemetry ?? null, undefined).state;
+          const state = derivePublishedTerminalState(activity?.[terminal.id]).state;
           out.push({
             id: terminal.id,
             name: names.get(terminal.id) ?? terminal.title,
@@ -70,14 +70,14 @@ export function useAgents(): AgentChoice[] {
             folder: project.name,
             worktree: worktree.path,
             manager: terminal.id === manager,
-            running: !!terminal.chatMode || getLivePtyId(terminal.id) !== null,
-            busy: state === "active" || state === "attention" || on.has(terminal.id),
+            running: activity?.[terminal.id]?.life === "live",
+            busy: state === "active" || state === "attention",
             task: on.get(terminal.id) ?? null,
             queued: queued.get(terminal.id) ?? 0,
           });
         }
     return out.sort((a, b) => Number(b.running) - Number(a.running) || Number(b.manager) - Number(a.manager) || Number(a.busy) - Number(b.busy) || a.name.localeCompare(b.name));
-  }, [projects, runtimes, canvases, active, tasks]);
+  }, [projects, activity, canvases, active, tasks]);
 }
 
 /**

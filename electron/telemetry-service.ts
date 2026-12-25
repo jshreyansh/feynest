@@ -17,6 +17,7 @@ import {
   readOpenCodeSessionTelemetry,
 } from "./opencode-session.ts";
 import { readAntigravitySessionTelemetry } from "./antigravity-session.ts";
+import { TurnClock, type SavedTurn } from "./turn-clock.ts";
 import { parseSessionTelemetryLine, readCodexThreadTitle } from "./session-watcher.ts";
 import type {
   NormalizedSessionTelemetryEvent,
@@ -89,6 +90,8 @@ interface TerminalState {
   sessionWalWatcher: fs.FSWatcher | null;
   /** A watcher-triggered read waiting to run; see startSessionTracking. */
   sessionWatchTimer: ReturnType<typeof setTimeout> | null;
+  /** Numbers its turns. */
+  turns: TurnClock;
   /** Replaying a newly attached session's history; see primeSessionFromTail. */
   priming: boolean;
   /** When its process began (ms): what its session said before that, another process did. */
@@ -742,6 +745,7 @@ export class TelemetryService {
   private readonly onToolUse?: (terminalId: string, tool: string, at: string) => void;
   private readonly onSessionLinked?: (terminalId: string, session: SessionLink) => void;
   private readonly readProcesses: (shellPid: number) => Promise<ProcessSnapshot>;
+  private readonly turnStore?: { get(terminalId: string): SavedTurn | null; set(terminalId: string, turn: SavedTurn): void };
   private readonly readListening: (pids: readonly number[]) => Promise<Set<number>>;
 
   constructor(options?: {
@@ -769,6 +773,8 @@ export class TelemetryService {
     /** Reads what runs under a terminal's process; `ps` unless a test gives one. */
     readProcesses?: (shellPid: number) => Promise<ProcessSnapshot>;
     readListeningPids?: (pids: readonly number[]) => Promise<Set<number>>;
+    /** Keeps turn numbers across app restarts (electron/turn-store.ts). */
+    turnStore?: { get(terminalId: string): SavedTurn | null; set(terminalId: string, turn: SavedTurn): void };
   }) {
     this.eventLimit = options?.eventLimit ?? DEFAULT_EVENT_LIMIT;
     this.now = options?.now ?? Date.now;
@@ -781,6 +787,7 @@ export class TelemetryService {
     this.sessionHeartbeatMs =
       options?.sessionHeartbeatMs ?? DEFAULT_SESSION_HEARTBEAT_MS;
     this.onSnapshotChanged = options?.onSnapshotChanged;
+    this.turnStore = options?.turnStore;
     this.onSessionTitle = options?.onSessionTitle;
     this.onUserPrompt = options?.onUserPrompt;
     this.onToolUse = options?.onToolUse;
@@ -1043,6 +1050,7 @@ export class TelemetryService {
     const began = turn.state !== "ended" && (state.chatTurn === null || state.chatTurn.state === "ended");
     state.chatTurn = turn;
     if (began) {
+      state.turns.seen(this.now());
       state.snapshot.turn_started_at = at;
       state.snapshot.last_reply = undefined;
       state.snapshot.last_hook_error = undefined;
@@ -1244,6 +1252,7 @@ export class TelemetryService {
     state.snapshot.last_session_event_at = undefined;
     state.snapshot.last_session_event_kind = undefined;
     state.snapshot.turn_state = "unknown";
+    state.turns.forget();
     state.snapshot.turn_started_at = undefined;
     state.snapshot.foreground_tool = undefined;
     state.snapshot.active_tool_calls = 0;
@@ -1378,7 +1387,9 @@ export class TelemetryService {
           state.lastTerminalTurnAtMs !== null &&
           Number.isFinite(eventAtMs) &&
           eventAtMs <= state.lastTerminalTurnAtMs;
-        if (!preserveAwaitingInput && !preserveTerminalTurnState) {
+        // The end of an earlier turn, read after the next one's prompt hook.
+        const endOfEarlierTurn = isTerminalTurnState(event.turn_state) && Number.isFinite(eventAtMs) && state.turns.isStaleEnd(eventAtMs);
+        if (!preserveAwaitingInput && !preserveTerminalTurnState && !endOfEarlierTurn) {
           state.snapshot.turn_state = event.turn_state;
           // A turn that ended on an error (Codex: a rejected model, a usage
           // limit) is reported the way a StopFailure hook is, so the manager
@@ -1408,6 +1419,8 @@ export class TelemetryService {
           }
         }
       }
+
+      if (!state.snapshot.chat_alive && Number.isFinite(eventAtMs)) this.clockSessionEvent(state, event, eventAtMs);
 
       let meaningfulProgress = event.meaningful_progress === true;
       if (
@@ -1670,6 +1683,16 @@ export class TelemetryService {
     this.syncContractState(state);
     this.updateDerivedStatus(state);
     return cloneSnapshot(state.snapshot);
+  }
+
+  /** Terminals that run an agent, not a plain shell. */
+  agentTerminalIds(): string[] {
+    return [...this.terminals.keys()].filter((id) => this.isAgentTerminal(id));
+  }
+
+  isAgentTerminal(terminalId: string): boolean {
+    const state = this.terminals.get(terminalId);
+    return !!state && (state.agentTerminal || state.snapshot.provider !== "unknown");
   }
 
   /** All live terminal snapshots for cross-app status surfaces (e.g. Notch Island). */
@@ -2051,6 +2074,12 @@ export class TelemetryService {
         break;
 
       case "UserPromptSubmit":
+        // /compact is work on the session, not a turn: nothing would end it.
+        if (typeof event.prompt === "string" && /^\/compact(?:\s|$)/.test(event.prompt.trim())) {
+          this.appendEvent(state, at, "session", "hook_compact_command", {});
+          break;
+        }
+        if (!state.snapshot.chat_alive) state.turns.prompted(this.now());
         state.snapshot.turn_state = "in_turn";
         state.snapshot.turn_started_at = at;
         state.snapshot.last_meaningful_progress_at = at;
@@ -2191,6 +2220,7 @@ export class TelemetryService {
       sessionWatcher: null,
       sessionWalWatcher: null,
       sessionWatchTimer: null,
+      turns: new TurnClock(this.turnStore?.get(terminalId)),
       priming: false,
       ptySince: null,
       watchingSince: this.now(),
@@ -2213,6 +2243,7 @@ export class TelemetryService {
       ),
     };
     this.terminals.set(terminalId, state);
+    this.stampTurn(state, false);
     if (state.ptyId !== null) {
       this.ptyToTerminal.set(state.ptyId, terminalId);
     }
@@ -2353,6 +2384,9 @@ export class TelemetryService {
     options?: { force?: boolean },
   ): void {
     if (state.snapshot.chat_alive) this.applyChatTurn(state);
+    // While a history is replayed its ends are old ones: the events' own times decide.
+    if (!state.priming && turnHasEnded(state.snapshot.turn_state)) state.turns.end(this.now());
+    const turnChanged = this.stampTurn(state);
     const prev = state.snapshot.derived_status;
     const prevTurn = state.snapshot.turn_state;
     const prevTool = state.snapshot.foreground_tool;
@@ -2379,6 +2413,7 @@ export class TelemetryService {
       !state.priming &&
       (options?.force ||
         state.snapshot.derived_status !== prev ||
+        turnChanged ||
         state.snapshot.turn_state !== prevTurn ||
         state.snapshot.foreground_tool !== prevTool ||
         state.snapshot.task_status !== prevTaskStatus ||
@@ -2386,6 +2421,46 @@ export class TelemetryService {
     ) {
       this.onSnapshotChanged(state.id, { ...state.snapshot });
     }
+  }
+
+  /** Copies the turn's number to the snapshot, and saves it. True when it changed. */
+  private stampTurn(state: TerminalState, save = true): boolean {
+    const { seq, startedAt, endedAt } = state.turns.stamp();
+    const snapshot = state.snapshot;
+    if (snapshot.turn_seq === seq && snapshot.turn_began_at === (startedAt ?? undefined) && snapshot.turn_ended_at === (endedAt ?? undefined)) return false;
+    snapshot.turn_seq = seq;
+    snapshot.turn_began_at = startedAt ?? undefined;
+    snapshot.turn_ended_at = endedAt ?? undefined;
+    if (save) this.turnStore?.set(state.id, state.turns.saved());
+    return true;
+  }
+
+  /**
+   * What a session file's line says about which turn it is. A line replayed
+   * on attach counts only if it was written while Feynest was looking.
+   */
+  private clockSessionEvent(state: TerminalState, event: NormalizedSessionTelemetryEvent, at: number): void {
+    if (event.event_type === "compacted" || event.event_type === "context_compacted") {
+      state.turns.compaction();
+      return;
+    }
+    if (event.turn_state && isTerminalTurnState(event.turn_state)) {
+      state.turns.end(at);
+      return;
+    }
+    const mayStart = !state.priming || at >= Math.max(state.watchingSince, state.ptySince ?? 0);
+    if (!mayStart || event.event_type === "token_count") return;
+    if (event.event_type === "task_started" || event.event_type === "turn_started") {
+      state.turns.maybe(at);
+      return;
+    }
+    const fromPerson = event.role === "user" && (event.event_type === "user_message" || event.event_type === "message");
+    if (state.turns.undecided) {
+      // Compacting thinks and writes too; only a message to it or a tool shows work.
+      if (fromPerson || event.tool_name) state.turns.seen(at);
+      return;
+    }
+    if (event.turn_state && isActiveTurnState(event.turn_state)) state.turns.seen(at);
   }
 
   /**
@@ -2587,7 +2662,12 @@ export class TelemetryService {
     } finally {
       state.priming = false;
       const last = Date.parse(state.snapshot.last_session_event_at ?? "");
-      if (state.ptySince !== null && !(last >= state.ptySince)) this.endTurnOfAnotherProcess(state);
+      // Its file doesn't have the turn a prompt just began yet: it's still on.
+      if (state.turns.isOpen && turnHasEnded(state.snapshot.turn_state) && !(last >= (state.turns.stamp().startedAt ?? 0))) {
+        state.snapshot.turn_state = "in_turn";
+      }
+      const ownTurn = state.turns.isOpen && (state.turns.stamp().startedAt ?? 0) >= (state.ptySince ?? 0);
+      if (state.ptySince !== null && !(last >= state.ptySince) && !ownTurn) this.endTurnOfAnotherProcess(state);
       this.updateDerivedStatus(state, { force: true });
     }
   }
@@ -2599,7 +2679,12 @@ export class TelemetryService {
    */
   private endTurnOfAnotherProcess(state: TerminalState): void {
     const turn = state.snapshot.turn_state;
-    if (!isActiveTurnState(turn) && turn !== "awaiting_input") return;
+    if (!isActiveTurnState(turn) && turn !== "awaiting_input") {
+      // One still counted as open from before a restart is over too, or the next would be taken for it.
+      const before = state.snapshot.chat_alive || state.ptySince === null || (state.turns.stamp().startedAt ?? 0) < state.ptySince;
+      if (state.turns.isOpen && before) state.turns.forget();
+      return;
+    }
     this.clearTurnTools(state);
     state.lastTerminalTurnAtMs = this.now();
     state.snapshot.turn_state = "turn_aborted";

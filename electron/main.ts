@@ -52,6 +52,8 @@ import { AgentSleeper } from "./agent-sleep";
 import { DelegationStore } from "./delegation-store";
 import { WorkdeskRegistry } from "./workdesk-registry";
 import { DelegationLifecycle, restartWakes } from "./delegation-lifecycle";
+import { ActivityPublisher } from "./activity-publisher";
+import { TurnStore } from "./turn-store";
 import { WorkerDaemonClient } from "./worker-daemon/client";
 import { readWorkerDaemonStatus, workerDaemonEnabled } from "./worker-daemon/gate";
 import { normalizeToolPack, TOOL_PACK_ENV, type ToolPackId } from "../shared/mcp-tool-packs";
@@ -166,6 +168,7 @@ import {
   findAgentAdapter,
   isAgentTerminalType,
   makeBridgeDescriptor,
+  watchConfidenceFor,
 } from "../shared/agent-adapters";
 import {
   ACP_REGISTRY_ID_RE,
@@ -875,7 +878,9 @@ const turnCheckpoints = new TurnCheckpoints(checkpointStore, {
   onChanged: (terminalId) => sendToWindow(mainWindow, "turns:changed", { terminalId }),
 });
 
+const turnStore = new TurnStore(path.join(FEYNEST_DIR, "turns.json"), (line) => dbg(line));
 const telemetryService = new TelemetryService({
+  turnStore,
   // An agent's own web tools (WebFetch, web_search, a browser MCP server).
   onToolUse: (terminalId, tool, at) => {
     webReads.noteToolUse(terminalId, tool, at);
@@ -916,6 +921,7 @@ const telemetryService = new TelemetryService({
     pokeWireMailbox?.(terminalId, snapshot);
     pokeTasks?.(terminalId, snapshot);
     const changes = nodeEvents.observeSnapshot(terminalId, snapshot);
+    activityPublisher.touch(terminalId);
     pokeWatches?.(terminalId, changes);
     pokeWakeSubscriber?.(terminalId);
     attention.observeTerminal(terminalId, snapshot, changes);
@@ -1203,6 +1209,23 @@ const agentActivity = new AgentActivityTracker({
     running: (terminalId) => chatEngine.isRunning(terminalId),
     jobs: (terminalId) => chatEngine.jobs(terminalId),
   },
+  log: (line) => dbg(line),
+});
+
+/** What every agent is doing, for every reader in the app (shared/agent-activity.ts). */
+const activityPublisher: ActivityPublisher = new ActivityPublisher({
+  agents: () => telemetryService.agentTerminalIds(),
+  activityOf: (terminalId) => (telemetryService.isAgentTerminal(terminalId) ? agentActivity.activity(terminalId) : null),
+  factsOf: (terminalId) => {
+    const saved = statePersistence.savedAgent(terminalId);
+    const snapshot = telemetryService.getTerminalSnapshot(terminalId);
+    return {
+      workdeskId: saved?.workdeskId ?? null,
+      confidence: watchConfidenceFor(saved?.type ?? snapshot?.provider, chatEngine.isRunning(terminalId)),
+      ...(snapshot?.foreground_tool ? { tool: snapshot.foreground_tool } : {}),
+    };
+  },
+  send: (delta) => { sendToWindow(mainWindow, "activity:delta", delta); mobileService?.activityChanged(); },
   log: (line) => dbg(line),
 });
 
@@ -1713,6 +1736,7 @@ function notePromptForAttention(terminalId: string, source: CaptureTextSource | 
   if (source !== "user") return;
   if (text !== null && launchPromptText.claim(terminalId, text)) return;
   attention.promptTyped(terminalId);
+  delegationLifecycle.userPrompted(terminalId);
 }
 
 const hookReceiver = new HookReceiver((event) => {
@@ -2298,10 +2322,8 @@ const nodeWatches: NodeWatches = new NodeWatches({
   launchId: FEYNEST_LAUNCH_ID,
   outbox: wakeOutbox,
   activityOf: (terminalId) => agentActivity.activity(terminalId),
-  titleOf: (terminalId) => {
-    const meta = readNotchWorkspaceMeta().terminals.find((t) => t.id === terminalId);
-    return meta?.title || terminalId;
-  },
+  // Without one of its own, the name the watch was registered with is better than its kind's.
+  titleOf: (terminalId) => statePersistence.savedAgent(terminalId)?.name ?? "",
   readReplySummary: (terminalId) => apiServer.readReplySummary(terminalId),
   changed: () => apiServer.saveWireStateNow(),
   onCapHit: (_subscriberId, detail) => sendToWindow(mainWindow, "wire:notice", { message: detail }),
@@ -2588,6 +2610,8 @@ const apiServer: ApiServer = new ApiServer({
   },
   memoryEngine,
   delegations: delegationStore,
+  delegationPrompted: (subscriberId, targetId, seqBefore, wasBusy) => delegationLifecycle.prompted(subscriberId, targetId, seqBefore, wasBusy),
+  delegationDelivered: (items) => delegationLifecycle.delivered(items),
   cancelDelegation: (delegationId, reason) => delegationLifecycle.cancel(delegationId, reason),
   registerToolPack: (tid, pack) => {
     if (pack) terminalToolPacks.set(tid, pack);
@@ -2931,6 +2955,7 @@ async function fetchNotchExternalQuotas(): Promise<NotchUsageRow[]> {
 }
 
 const notchAggregator = new NotchAggregator({
+  activityOf: (id) => activityPublisher.snapshot().items.find(item => item.terminalId === id) ?? null,
   chatEngine,
   telemetryService,
   ptyManager,
@@ -4132,6 +4157,8 @@ async function findSurvivingWorkers(): Promise<void> {
     wakeOutbox.enqueue(wake);
     if (wake.targetId) restartReported.add(`${wake.subscriberId}|${wake.targetId}`);
   }
+  // One that finished its turn while the app was closed gives no news of it now.
+  delegationLifecycle.reconcile();
   // Only now are those exits recorded here.
   await forgetExits();
 }
@@ -5727,6 +5754,12 @@ function setupIpc() {
     return { ok: true, taskId: task.id };
   });
 
+  // What agents are doing. No arguments, and only states and names go back.
+  ipcMain.handle("activity:snapshot", (event) => {
+    if (!wakeSender(event)) throw new Error("Invalid activity sender");
+    return activityPublisher.snapshot();
+  });
+
   // Phase 2/3: Durable delegation ledger & local Worker Daemon controls (app window only).
   ipcMain.handle("delegations:list", (event, filter?: { subscriberId?: string; workdeskId?: string; activeOnly?: boolean }) => {
     if (!wakeSender(event)) throw new Error("Invalid delegations sender");
@@ -6355,7 +6388,10 @@ function setupIpc() {
   });
 
   ipcMain.handle("state:save", (_event, state: unknown) => {
-    return statePersistence.saveAsync(state);
+    const saved = statePersistence.saveAsync(state);
+    // An agent can have moved to another workdesk, or be on one for the first time.
+    activityPublisher.touchAll();
+    return saved;
   });
 
   ipcMain.handle("snapshots:list", () => {
@@ -6959,6 +6995,8 @@ function setupIpc() {
   });
   let wakeSync: ReturnType<typeof setTimeout> | null = null;
   powerMonitor.on("resume", () => {
+    activityPublisher.touchAll();
+    sendToWindow(mainWindow, "activity:resumed");
     if (wakeSync) clearTimeout(wakeSync);
     wakeSync = setTimeout(() => { wakeSync = null; chromeSyncDue({ reason: "wake" }); }, 90_000);
   });
@@ -9247,6 +9285,7 @@ app.whenReady().then(async () => {
   createWindow();
   try {
     mobileService = new MobileService({
+      activityOf: (id) => activityPublisher.snapshot().items.find(item => item.terminalId === id) ?? null,
       dir: FEYNEST_DIR,
       ...(!app.isPackaged ? { channel: "dev" as const } : {}),
       secrets: {
@@ -9667,6 +9706,7 @@ app.on("will-quit", (event) => {
   } catch (error) {
     console.error("[quit] couldn't save what agents were waiting on", error);
   }
+  activityPublisher.dispose();
   agentActivity.dispose();
   nodeWatches.dispose();
   delegationLifecycle.close();
@@ -9700,6 +9740,7 @@ app.on("will-quit", (event) => {
       hookReceiver.stop();
       stopAutoUpdater();
       apiServer.stop();
+      turnStore.flush();
       cleanupPortFile();
     } catch (error) {
       console.error("[Feynest] teardown failed; quitting anyway:", error);

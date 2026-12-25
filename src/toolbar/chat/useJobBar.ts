@@ -1,17 +1,13 @@
 import { useMemo } from "react";
 import { create } from "zustand";
 import { useManagerChatStore, useManagerTranscript } from "../../stores/managerChatStore";
-import { useProjectStore } from "../../stores/projectStore";
-import { useTerminalRuntimeStore } from "../../terminal/terminalRuntimeStore";
-import { useTaskStore } from "../../tasks/taskStore";
-import { deriveTerminalState } from "../../components/sessionPanelModel";
-import type { ProjectData } from "../../types";
-import { buildJobBar, tasksOf, workersOf, type BarView, type WorkerInput } from "./jobBarModel";
+import { useAgentActivityStore } from "../../stores/agentActivityStore";
+import { deriveAgentRowState, type AgentRowState, type PublishedActivity } from "../../../shared/agent-activity";
+import { buildJobBar, type BarView } from "./jobBarModel";
 
 /**
- * What the job bar of one chat shows: the agent's jobs from its transcript,
- * the workers it opened (terminals whose parent is this chat and that an
- * agent started) and the board tasks it's on, merged by jobBarModel.
+ * The background jobs of one chat, from its transcript, and what every agent
+ * is doing, from the one copy the main process keeps up to date.
  */
 
 interface JobBarUi {
@@ -35,55 +31,43 @@ export const useJobBarUi = create<JobBarUi>((set) => ({
 
 const NONE: readonly string[] = [];
 
-/** What each terminal is up to, as the job bar and the task tray read it. */
-export function useTerminalStates(): (terminalId: string) => WorkerInput["state"] {
-  const projects = useProjectStore((s) => s.projects);
-  const runtime = useTerminalRuntimeStore((s) => s.terminals);
-  const transcripts = useManagerChatStore((s) => s.transcripts);
+export interface AgentFacts {
+  /** What the main process last said this agent is doing. */
+  activity: (terminalId: string) => PublishedActivity | undefined;
+  /** A question or approval of its own is open in its chat. */
+  openAsk: (terminalId: string) => boolean;
+}
+
+/** What's known of every agent now. The same facts for terminal agents and chat agents. */
+export function useAgentFacts(): AgentFacts {
+  const byId = useAgentActivityStore((s) => s.mirror?.byId);
+  // One string, so a chat that only streams words changes nothing here.
+  const asking = useManagerChatStore((s) => {
+    const ids: string[] = [];
+    for (const from of [s.transcripts, s.earlyAsks]) for (const [id, chat] of Object.entries(from)) if (chat && (chat.approvals.length > 0 || chat.questions.length > 0)) ids.push(id);
+    return ids.join("\n");
+  });
+  return useMemo(() => {
+    const open = new Set(asking.split("\n"));
+    return { activity: (id) => byId?.[id], openAsk: (id) => open.has(id) };
+  }, [byId, asking]);
+}
+
+/** What each agent's turn says it's doing, as the task tray reads it. */
+export function useTerminalStates(): (terminalId: string) => AgentRowState {
+  const { activity, openAsk } = useAgentFacts();
   return useMemo(
-    () => (id: string) => {
-      const terminal = findTerminal(projects, id);
-      if (terminal?.chatMode) {
-        const chat = transcripts[id];
-        if (chat?.approvals.length || chat?.questions.length || chat?.failure || chat?.problem) return "attention";
-        return chat?.running ? "active" : "idle";
-      }
-      return terminal ? deriveTerminalState(terminal, runtime[id]?.telemetry, undefined).state : "idle";
-    },
-    [projects, runtime, transcripts],
+    () => (id: string) => deriveAgentRowState({ activity: activity(id) ?? null, openAsk: openAsk(id), outcome: null, prompt: null, handOff: null, now: Date.now() }),
+    [activity, openAsk],
   );
 }
 
-export interface JobBarOptions {
-  /** Leave the chat's board tasks out: the task tray shows them as rows. */
-  withoutTasks?: boolean;
-  /** Workers the task tray already shows on a task. */
-  skipWorkers?: ReadonlySet<string>;
-}
-
-const NO_SKIP: ReadonlySet<string> = new Set();
-
-export function useJobBar(terminalId: string, now: number, options: JobBarOptions = {}): BarView {
-  const transcript = useManagerTranscript(terminalId);
-  const projects = useProjectStore((s) => s.projects);
-  const tasks = useTaskStore((s) => s.tasks);
-  const stateOf = useTerminalStates();
+/** The chat's own background jobs. Its agents and tasks have their own rows (chatWorkModel, taskTrayModel). */
+export function useJobBar(terminalId: string, now: number): BarView {
+  const { jobs } = useManagerTranscript(terminalId);
   const dismissed = useJobBarUi((s) => s.dismissed[terminalId] ?? NONE);
   const showAll = useJobBarUi((s) => !!s.showAll[terminalId]);
-  const skip = options.skipWorkers ?? NO_SKIP;
-  const withoutTasks = !!options.withoutTasks;
-  const workers = useMemo(() => workersOf(projects, terminalId, stateOf).filter((w) => !skip.has(w.id)), [projects, terminalId, stateOf, skip]);
-  const onTasks = useMemo(() => (withoutTasks ? [] : tasksOf(tasks, terminalId)), [tasks, terminalId, withoutTasks]);
-  const dismissedSet = useMemo(() => new Set(dismissed), [dismissed]);
-  return useMemo(
-    () => buildJobBar({ jobs: transcript.jobs ?? [], workers, tasks: onTasks, dismissed: dismissedSet, showAll, now }),
-    [transcript.jobs, workers, onTasks, dismissedSet, showAll, now],
-  );
-}
-
-function findTerminal(projects: readonly ProjectData[], id: string) {
-  for (const p of projects) for (const w of p.worktrees) for (const t of w.terminals) if (t.id === id) return t;
-  return null;
+  return useMemo(() => buildJobBar({ jobs: jobs ?? [], dismissed: new Set(dismissed), showAll, now }), [jobs, dismissed, showAll, now]);
 }
 
 /** How many of a chat's own jobs are running: the count on its tab. */

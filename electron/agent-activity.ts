@@ -1,4 +1,4 @@
-import { applyDeclaredBackgroundJobs, hasRuntime, isLive, lifeOf, runningChatJobs, turnOfSnapshot, workOf, type ActivityJob, type AgentActivity, type ChatTurn, type DeclaredBackgroundJob } from "../shared/agent-activity";
+import { applyDeclaredBackgroundJobs, hasRuntime, isLive, lifeOf, runningChatJobs, stampOfSnapshot, turnOfSnapshot, workOf, type ActivityJob, type StampedActivity, type ChatTurn, type DeclaredBackgroundJob } from "../shared/agent-activity";
 import type { ChatJob } from "../shared/chat-jobs";
 import { busyStateOf, type BusyState } from "./node-close";
 import type { TelemetryService } from "./telemetry-service";
@@ -172,9 +172,9 @@ export class AgentActivityTracker {
   }
 
   /** Null for a terminal Feynest doesn't follow. */
-  activity(terminalId: string): AgentActivity | null {
+  activity(terminalId: string): StampedActivity | null {
     const snapshot = this.deps.telemetry.getTerminalSnapshot(terminalId);
-    return snapshot && { life: lifeOf(snapshot), turn: turnOfSnapshot(snapshot), work: workOf(this.runningJobs(terminalId)) };
+    return snapshot && { life: lifeOf(snapshot), turn: { ...turnOfSnapshot(snapshot), ...stampOfSnapshot(snapshot) }, work: workOf(this.runningJobs(terminalId)) };
   }
 
   /** The app is quitting: exits from here on mean nothing. */

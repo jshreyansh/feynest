@@ -33,9 +33,6 @@ import { LimitCard, PlanCard, UsageMeter, useQueue, useQueueSender } from "./cha
 import { ComposerDock, dockPlaceholder } from "./chat/ComposerDock";
 import { NeedsYou } from "./chat/NeedsYou";
 import { useDockAsks } from "./chat/useDockAsks";
-import { OrchestrationBar } from "./chat/OrchestrationBar";
-import { needsYouView } from "./chat/dockModel";
-import { useAskStore } from "../stores/askStore";
 import { ComposerBox, useAttachments } from "./chat/Composer";
 import { useAutoGrow } from "../hooks/useAutoGrow";
 import { PaperclipIcon } from "./chat/Attachments";
@@ -793,7 +790,6 @@ export function WorkspaceManagerPill() {
   // (questions/approvals) still surface so nothing is missed.
   const [scrolledUp, setScrolledUp] = useState(false);
   const managerDock = useDockAsks(managerTerminal?.id ?? "");
-  const managerAskView = useAskStore((s) => s.views[managerTerminal?.id ?? ""]);
   const hasUrgentAsk = Boolean(
     managerTerminal && chatMode && managerDock.asks.length > 0,
   );
@@ -1512,14 +1508,6 @@ export function WorkspaceManagerPill() {
                 {t.project_chat_stop}
               </button>
             </div>
-          )}
-          {chatMode && managerTerminal && (
-            <OrchestrationBar
-              terminalId={managerTerminal.id}
-              className="mb-2"
-              needsYouOpen={managerDock.asks.length > 0 && needsYouView(managerAskView, { typing: draft.trim().length > 0, scrolledUp }) === "open"}
-              onMakeRoom={() => useAskStore.getState().setView(managerTerminal.id, "folded")}
-            />
           )}
           <ComposerBox
             agent={managerTerminal?.type}

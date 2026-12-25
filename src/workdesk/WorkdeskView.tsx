@@ -14,6 +14,7 @@ import { JobCount } from "../toolbar/chat/JobBar";
 import { FolderBar } from "./FolderBar";
 import { Dropdown, StatusChip } from "../components/ui/parts";
 import { useTerminalRuntimeStore } from "../terminal/terminalRuntimeStore";
+import { useAgentActivityStore } from "../stores/agentActivityStore";
 import { useBrowserCardStore } from "../stores/browserCardStore";
 import { useBrowserTabState } from "../stores/browserTabStateStore";
 import { browserCanvasColor } from "../../shared/browser-canvas-theme";
@@ -297,6 +298,7 @@ export function WorkdeskView() {
   const usageTab = useWorkdeskViewStore((s) => s.usageTab);
   const projects = useProjectStore((s) => s.projects);
   const runtimeTerminals = useTerminalRuntimeStore((s) => s.terminals);
+  const activityMirror = useAgentActivityStore((s) => s.mirror);
   const browserCards = useBrowserCardStore((s) => s.cards);
   const identities = useIdentityStore((s) => s.identities);
   const tasks = useTasks();
@@ -326,6 +328,7 @@ export function WorkdeskView() {
     const identityNames: Record<string, string> = {};
     for (const [id, identity] of Object.entries(identities)) identityNames[id] = identity.name;
     return buildWorkdeskSections({
+      activity: activityMirror?.byId,
       projects,
       telemetry,
       browsers: Object.values(browserCards),
@@ -337,7 +340,7 @@ export function WorkdeskView() {
       waiting,
       failed,
     });
-  }, [projects, runtimeTerminals, browserCards, identities, tasks, drawingAsks, notes, managerTerminalId, waiting, failed]);
+  }, [activityMirror, projects, runtimeTerminals, browserCards, identities, tasks, drawingAsks, notes, managerTerminalId, waiting, failed]);
 
   // The cards' last lines, read from each terminal's screen while the grid shows.
   const terminalIds = useMemo(

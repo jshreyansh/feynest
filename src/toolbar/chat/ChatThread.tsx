@@ -38,7 +38,7 @@ import { CompactedDivider, PlanSteps } from "./LongRunning";
 import { formatElapsed, playfulWord, turnSeed, turnStartedAt, waitsOnYou } from "./workingModel";
 import { activeStep, currentPhase, isPlayful, phaseKey, toolPhase, PLAYFUL_AFTER_MS, PLAYFUL_EVERY_MS, type Phase } from "./workingPhase";
 import { stepFailed, summarizeWork, workRowLabel, workRuns, type WorkPart } from "./workRowModel";
-import { WorkerResultsInline } from "./OrchestrationBar";
+import { WorkerResultsInline } from "./WorkerResultsInline";
 import { AgentOrbit } from "../../components/AgentOrbit";
 import { SentAttachments } from "./Attachments";
 import { ChatIdContext, useChatId, ViewedImageCard } from "./ViewedImageCard";

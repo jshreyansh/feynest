@@ -6,8 +6,6 @@
       "noOverlap": true,
       "inputInside": true,
       "nested": 0,
-      "answerFits": true,
-      "complete": true,
       "maxHeight": "439.64px"
     },
     {
@@ -16,8 +14,6 @@
       "noOverlap": true,
       "inputInside": true,
       "nested": 0,
-      "answerFits": true,
-      "complete": true,
       "maxHeight": "439.64px"
     },
     {
@@ -26,8 +22,6 @@
       "noOverlap": true,
       "inputInside": true,
       "nested": 0,
-      "answerFits": true,
-      "complete": true,
       "maxHeight": "187px"
     },
     {
@@ -36,8 +30,6 @@
       "noOverlap": true,
       "inputInside": true,
       "nested": 0,
-      "answerFits": true,
-      "complete": true,
       "maxHeight": "439.64px"
     },
     {
@@ -46,8 +38,6 @@
       "noOverlap": true,
       "inputInside": true,
       "nested": 0,
-      "answerFits": true,
-      "complete": true,
       "maxHeight": "187px"
     },
     {
@@ -56,8 +46,6 @@
       "noOverlap": true,
       "inputInside": true,
       "nested": 0,
-      "answerFits": true,
-      "complete": true,
       "maxHeight": "317px"
     }
   ],

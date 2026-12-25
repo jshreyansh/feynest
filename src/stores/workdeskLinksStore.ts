@@ -23,6 +23,10 @@ interface WorkdeskLinksState {
   links: WorkdeskLinkView[];
   targets: WorkdeskLinkTarget[];
   messages: WorkdeskMessageCard[];
+  /** Messages by the workdesk that sent or got them, for each workdesk a chat is watching (`useWorkdeskMessages`). */
+  messagesByWorkdesk: Record<string, WorkdeskMessageCard[]>;
+  /** Cards put away until they change: by workdesk, then card, with when each had last changed. */
+  hiddenByWorkdesk: Record<string, Record<string, number>>;
   loading: boolean;
   error: string | null;
   load: (workdeskId: string) => Promise<void>;
@@ -37,6 +41,8 @@ interface WorkdeskLinksState {
     clauseId: string,
     action: "approve" | "dismiss",
   ) => Promise<{ action: string; taskId?: string } | null>;
+  /** Puts these cards away in one workdesk until they change. */
+  hideMessages: (workdeskId: string, cards: readonly WorkdeskMessageCard[]) => void;
   /** Follows changes while `workdeskId` is the active one. Returns the way to stop. */
   subscribe: (workdeskId: string) => () => void;
 }
@@ -76,6 +82,8 @@ export const useWorkdeskLinksStore = create<WorkdeskLinksState>((set, get) => ({
   links: [],
   targets: [],
   messages: [],
+  messagesByWorkdesk: {},
+  hiddenByWorkdesk: {},
   loading: false,
   error: null,
 
@@ -167,7 +175,13 @@ export const useWorkdeskLinksStore = create<WorkdeskLinksState>((set, get) => ({
       set({ error: result.error });
       return null;
     }
-    set((s) => (s.messages.some((m) => m.id === messageId) ? { error: null, messages: putCard(s.messages, result.value) } : { error: null }));
+    set((s) => ({
+      error: null,
+      ...(s.messages.some((m) => m.id === messageId) ? { messages: putCard(s.messages, result.value) } : {}),
+      messagesByWorkdesk: Object.fromEntries(
+        Object.entries(s.messagesByWorkdesk).map(([id, cards]) => [id, cards.some((m) => m.id === messageId) ? putCard(cards, result.value) : cards]),
+      ),
+    }));
     return result.value;
   },
 
@@ -180,6 +194,14 @@ export const useWorkdeskLinksStore = create<WorkdeskLinksState>((set, get) => ({
     set({ error: null });
     return result.value;
   },
+
+  hideMessages: (workdeskId, cards) =>
+    set((s) => ({
+      hiddenByWorkdesk: {
+        ...s.hiddenByWorkdesk,
+        [workdeskId]: { ...s.hiddenByWorkdesk[workdeskId], ...Object.fromEntries(cards.map((c) => [c.id, c.updatedAt])) },
+      },
+    })),
 
   subscribe: (workdeskId) => {
     const links = api();
@@ -232,4 +254,66 @@ export function useActiveWorkdeskLinks(): string {
     if (store.activeWorkdeskId !== workdeskId) void store.load(workdeskId);
   }, [workdeskId]);
   return workdeskId;
+}
+
+/* One chat's workdesk, whichever one is active. Two chats of the same
+   workdesk share a subscription; two workdesks never share cards. */
+const watched = new Map<string, { readers: number; stop: () => void }>();
+
+function watchMessages(workdeskId: string): () => void {
+  const already = watched.get(workdeskId);
+  if (already) {
+    already.readers += 1;
+  } else {
+    const links = api();
+    const here = { hostId: "self", workdeskId };
+    let live = true;
+    let turn = 0;
+    const put = (next: (had: readonly WorkdeskMessageCard[]) => WorkdeskMessageCard[]) =>
+      useWorkdeskLinksStore.setState((s) => ({ messagesByWorkdesk: { ...s.messagesByWorkdesk, [workdeskId]: next(s.messagesByWorkdesk[workdeskId] ?? []) } }));
+    const load = async () => {
+      if (!links) return;
+      const mine = ++turn;
+      const started = Date.now();
+      const result = await ask(links.messages(workdeskId));
+      if (!live || mine !== turn) return;
+      // What was read last stays when a read fails.
+      if (result.ok) put((had) => mergeCards(result.value, had, started));
+      else console.warn("[workdesk links] couldn't read this workdesk's messages", result.error);
+    };
+    const stops = links
+      ? [
+          links.onChanged(() => void load()),
+          links.onMessageChanged((card) => {
+            if (sameWorkdeskAddress(card.from, here) || sameWorkdeskAddress(card.to, here)) put((had) => putCard(had, card));
+          }),
+        ]
+      : [];
+    watched.set(workdeskId, {
+      readers: 1,
+      stop: () => {
+        live = false;
+        stops.forEach((stop) => stop());
+      },
+    });
+    void load();
+  }
+  let left = false;
+  return () => {
+    const entry = watched.get(workdeskId);
+    if (left || !entry) return;
+    left = true;
+    entry.readers -= 1;
+    if (entry.readers > 0) return;
+    entry.stop();
+    watched.delete(workdeskId);
+  };
+}
+
+const NO_CARDS: readonly WorkdeskMessageCard[] = [];
+
+/** The messages to and from one workdesk, kept current while mounted. Null reads nothing. */
+export function useWorkdeskMessages(workdeskId: string | null): readonly WorkdeskMessageCard[] {
+  useEffect(() => (workdeskId ? watchMessages(workdeskId) : undefined), [workdeskId]);
+  return useWorkdeskLinksStore((s) => (workdeskId ? s.messagesByWorkdesk[workdeskId] : undefined) ?? NO_CARDS);
 }

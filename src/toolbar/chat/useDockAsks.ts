@@ -22,6 +22,11 @@ export function useChatTree(chat: string): ReadonlySet<string> {
   }, [projects, chat]);
 }
 
+/** The workdesk this chat is the manager of, whichever workdesk is on screen; null when it isn't one. */
+export function useManagedWorkdesk(chat: string): string | null {
+  return useCanvasRegistryStore((s) => s.canvases.find((c) => c.workspaceManagerTerminalId === chat)?.id ?? null);
+}
+
 export interface DockAsksView {
   tree: ReadonlySet<string>;
   tray: TrayView;
@@ -42,7 +47,7 @@ export function useDockAsks(chat: string): DockAsksView {
   const earlyAsks = useManagerChatStore((s) => s.earlyAsks);
   const canvas = useCanvasRequestStore((s) => s.requests);
   const browser = useAllBrowserAsks();
-  const isManager = useCanvasRegistryStore((s) => s.canvases.some((c) => c.workspaceManagerTerminalId === chat));
+  const managesWorkdesk = useManagedWorkdesk(chat);
   const reading = useAskStore((s) => s.reading[chat]);
   const tree = useChatTree(chat);
   const tray = useTaskTray(chat);
@@ -68,9 +73,9 @@ export function useDockAsks(chat: string): DockAsksView {
         asksOf: (id) => openAsksOf(id, transcripts[id], earlyAsks[id]),
         canvas,
         browser,
-        includeAllBrowserAsks: isManager,
+        managesWorkdesk,
       }),
-    [chat, tree, tray.rows, transcripts, earlyAsks, canvas, browser, isManager],
+    [chat, tree, tray.rows, transcripts, earlyAsks, canvas, browser, managesWorkdesk],
   );
 
   const front = useMemo(() => frontAsk(asks, reading), [asks, reading]);

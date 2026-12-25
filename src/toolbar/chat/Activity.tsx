@@ -1,26 +1,299 @@
-import { useEffect, useState } from "react";
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
 import type { ChatAttachmentInfo } from "../../../shared/chat-events";
+import { Button, Dropdown, IconButton, ListRow, SectionHeader, StatusChip, type ChipTone } from "../../components/ui/parts";
 import { useT } from "../../i18n/useT";
 import { useAskStore } from "../../stores/askStore";
-import { useCanvasRegistryStore } from "../../stores/canvasRegistryStore";
+import { useDelegationsStore } from "../../stores/delegationsStore";
+import { loadWakes, useWakeVisibilityStore, wakeActionId } from "../../stores/wakeVisibilityStore";
+import { agentShortName } from "../../tasks/agentNames";
+import { openTask } from "../../tasks/taskActions";
+import { showTerminalOnCanvas } from "../../utils/panToTerminal";
+import { firstRows, hasWork, shortAge, type AgentWork, type ChatWork, type DelegationResult, type WorkState } from "./chatWorkModel";
 import { COMPOSER_DOWN_EVENT } from "./Composer";
 import { activitySummary, type DockAsk } from "./dockModel";
-import { JobCounts, JobGroups } from "./JobBar";
+import { JobGroups } from "./JobBar";
 import { useQueue } from "./LongRunning";
 import { QueuedRow } from "./QueuedStrip";
 import { TaskRows } from "./TaskTray";
 import type { TrayView } from "./taskTrayModel";
-import { useJobBar, useJobBarUi } from "./useJobBar";
-import { useLinkedWorkdeskActivity, WorkdeskLinkCard } from "./WorkdeskLinkCard";
+import { useChatWork } from "./useChatWork";
+import { useJobBarUi } from "./useJobBar";
+import { AgentGlyph, ResultError, resultWord } from "./WorkerResultsInline";
+import { WorkdeskLinkCard } from "./WorkdeskLinkCard";
 
 /**
- * Slot 3 of the ComposerDock: one quiet collapsible line right above the
- * message box summarizing tasks, parts, workers, subagents, shells, monitors,
- * and (when folded in) queued messages. Expands inside the single
- * `.tc-composer-sheets` scroll owner, and automatically folds NeedsYou so only
- * one tall section is open at a time.
+ * Slot 3 of the ComposerDock, and the only place a chat's surrounding work is
+ * shown: one quiet line right above the message box, opening to what needs
+ * attention, tasks, agents, background jobs, linked workdesks and finished
+ * work. Each agent is listed once. Expands inside the single
+ * `.tc-composer-sheets` scroll owner, and folds NeedsYou so only one tall
+ * section is open at a time.
  */
+
+type Dict = ReturnType<typeof useT>;
+
+const STATE_TONE: Record<WorkState, ChipTone> = {
+  needs_you: "ask",
+  restarting: "info",
+  working: "live",
+  queued: "neutral",
+  starting: "info",
+  didnt_start: "err",
+  background: "info",
+  finished: "ok",
+  failed: "err",
+  stopped: "neutral",
+  cancelled: "neutral",
+  closed: "neutral",
+  idle: "neutral",
+  unknown: "neutral",
+};
+
+/** Something it's on now: an earlier result says nothing about it. */
+const ON_NOW: ReadonlySet<WorkState> = new Set<WorkState>(["needs_you", "working", "restarting", "starting", "queued"]);
+
+interface RowAction {
+  id: string;
+  label: string;
+  /** Read by screen readers, when the label alone doesn't say whose it is. */
+  aria?: string;
+  hint?: string;
+  busy: boolean;
+  disabled: boolean;
+  run: () => void;
+}
+
+/** What can be done with one result: deliver it, make it a task or open that task, put it away. */
+function useResultActions(chat: string, result: DelegationResult | null): { deliver: RowAction[]; rest: RowAction[] } {
+  const t = useT();
+  const id = wakeActionId(chat, result?.key);
+  const pending = useWakeVisibilityStore((s) => s.pending[id] ?? s.pending[wakeActionId(chat)]);
+  if (!result) return { deliver: [], rest: [] };
+  const { deliverNow, dismiss, promoteToTask } = useWakeVisibilityStore.getState();
+  const busyHold = result.reason === "busy";
+  const taskId = result.promotedTaskId;
+  const action = (kind: "deliver" | "promote" | "dismiss", label: string, run: () => void, hint?: string): RowAction => ({ id: kind, label, ...(hint ? { hint } : {}), busy: pending === kind, disabled: !!pending, run });
+  return {
+    deliver:
+      result.state === "held"
+        ? [
+            {
+              ...action(
+                "deliver",
+                result.deliverQueued ? t.orch.queuedNext : busyHold ? t.orch.sendNext : t.orch.deliver,
+                () => void deliverNow(chat, result.key),
+                busyHold ? t.orch.sendNextHint : t.orch.deliverHint,
+              ),
+              disabled: !!pending || !!result.deliverQueued,
+            },
+          ]
+        : [],
+    rest: [
+      ...(taskId
+        ? [{ id: "open", label: t.orch.openTask, busy: false, disabled: false, run: () => openTask(taskId) }]
+        : result.canPromote
+          ? [action("promote", t.orch.promote, () => void promoteToTask(chat, result.key))]
+          : []),
+      action("dismiss", t.orch.dismiss, () => void dismiss(chat, result.key)),
+    ],
+  };
+}
+
+/** The buttons of one row. In a narrow pane all but the first go in a menu. */
+function RowActions({ actions, name }: { actions: readonly RowAction[]; name: string }) {
+  const t = useT();
+  const [first, ...rest] = actions;
+  if (!first) return null;
+  const button = (a: RowAction) =>
+    a.id === "dismiss" ? (
+      <IconButton key={a.id} label={a.label} size="sm" busy={a.busy} disabled={a.disabled} onClick={a.run}>
+        <X size={14} strokeWidth={1.75} aria-hidden="true" />
+      </IconButton>
+    ) : (
+      <Button key={a.id} size="sm" tone={a.id === "deliver" ? "neutral" : "quiet"} busy={a.busy} disabled={a.disabled} title={a.hint} aria-label={a.aria} onClick={a.run}>
+        {a.label}
+      </Button>
+    );
+  return (
+    <>
+      {button(first)}
+      {rest.length > 0 && (
+        <>
+          <span className="tc-agent-wide">{rest.map(button)}</span>
+          <span className="tc-agent-narrow">
+            <Dropdown
+              value=""
+              options={rest.map((a) => ({ value: a.id, label: a.label, disabled: a.disabled }))}
+              onChange={(id) => rest.find((a) => a.id === id)?.run()}
+              label={t.orch.moreActions(name)}
+              placeholder={t.orch.more}
+            />
+          </span>
+        </>
+      )}
+    </>
+  );
+}
+
+function CancelError({ delegationId }: { delegationId: string }) {
+  const t = useT();
+  const detail = useDelegationsStore((s) => s.cancelErrors[delegationId]);
+  if (detail === undefined) return null;
+  return (
+    <p role="alert" className="tc-agent-error">
+      {t.orch.cancelFailed}
+      {detail && ` ${detail}`}
+    </p>
+  );
+}
+
+function useWorkActions(chat: string, work: AgentWork, name: string): RowAction[] {
+  const t = useT();
+  const { open, failure, result } = work;
+  const cancelling = useDelegationsStore((s) => !!open && !!s.cancelling[open.delegationId]);
+  const { deliver, rest } = useResultActions(chat, result);
+  return [
+    ...deliver,
+    // Its agent and conversation stay; only this work stops.
+    ...(open
+      ? [{ id: "cancel", label: t.orch.cancel, aria: t.orch.cancelNamed(name), hint: t.orch.cancelHint, busy: cancelling, disabled: cancelling, run: () => void useDelegationsStore.getState().cancel(open.delegationId) }]
+      : []),
+    ...rest,
+    ...(failure && !result ? [{ id: "dismiss", label: t.orch.dismiss, busy: false, disabled: false, run: () => useJobBarUi.getState().dismiss(chat, [failure]) }] : []),
+  ];
+}
+
+function WorkErrors({ chat, work }: { chat: string; work: AgentWork }) {
+  const error = useWakeVisibilityStore((s) => (work.result ? s.errors[wakeActionId(chat, work.result.key)] : undefined));
+  return (
+    <>
+      {error && <ResultError error={error} />}
+      {work.record && <CancelError delegationId={work.record.delegationId} />}
+    </>
+  );
+}
+
+/** Another result of an agent already listed, waiting too. */
+function MoreResult({ chat, result, name, manager }: { chat: string; result: DelegationResult; name: string; manager: boolean }) {
+  const t = useT();
+  const { deliver, rest } = useResultActions(chat, result);
+  const error = useWakeVisibilityStore((s) => s.errors[wakeActionId(chat, result.key)]);
+  return (
+    <>
+      <div className="tc-agent-extra">
+        <span className="tc-agent-extra-text" title={result.summary}>{`${resultWord(result, manager, t).word} · ${result.summary}`}</span>
+        <span className="tc-row-actions">
+          <RowActions actions={[...deliver, ...rest]} name={name} />
+        </span>
+      </div>
+      {error && <ResultError error={error} />}
+    </>
+  );
+}
+
+interface RowProps {
+  chat: string;
+  work: AgentWork;
+  manager: boolean;
+  now: number;
+}
+
+/** One agent: who, what it's doing, and what it sent back. */
+function AgentRow({ chat, work, manager, now }: RowProps) {
+  const t = useT();
+  const { result, state, terminalId } = work;
+  const name = work.name ?? t.orch.someone;
+  const actions = useWorkActions(chat, work, name);
+  const said = result ? resultWord(result, manager, t) : null;
+  // How far the news has got is the word for finished work, until the chat has it.
+  const byNews = !!result && result.state !== "received" && (state === "finished" || state === "idle" || state === "unknown" || state === "closed");
+  const chip = byNews && said ? said : { word: t.orch.state[state], tone: STATE_TONE[state] };
+  const aboutResult = !!result && !(ON_NOW.has(state) && result.state === "received");
+  const meta = [
+    work.type ? agentShortName(work.type) : null,
+    work.since !== null ? t.orch.age(shortAge(now - work.since)) : null,
+    work.under > 0 ? t.orch.under(work.under) : null,
+    aboutResult && !byNews ? said?.word : null,
+    aboutResult ? result.summary : ON_NOW.has(state) ? null : work.detail,
+  ].filter(Boolean);
+  return (
+    <li data-agent={terminalId ?? undefined} data-state={state}>
+      <ListRow
+        className="tc-agent-row"
+        icon={<AgentGlyph type={work.type} />}
+        title={name}
+        meta={meta.length > 0 ? meta.join(" · ") : undefined}
+        aria-disabled={work.here ? undefined : true}
+        aria-label={[`${name}: ${chip.word}`, ...meta].join(", ")}
+        trailing={<StatusChip tone={chip.tone}>{chip.word}</StatusChip>}
+        trailingActions={actions.length > 0 ? <RowActions actions={actions} name={name} /> : undefined}
+        onClick={() => {
+          if (work.here && terminalId) showTerminalOnCanvas(terminalId);
+        }}
+      />
+      <WorkErrors chat={chat} work={work} />
+      {work.more.map((r) => (
+        <MoreResult key={r.key} chat={chat} result={r} name={name} manager={manager} />
+      ))}
+    </li>
+  );
+}
+
+/** Under an agent a task row already names: only what can be done about its work. */
+function TaskAgentWork({ chat, work, manager }: RowProps) {
+  const t = useT();
+  const name = work.name ?? t.orch.someone;
+  const actions = useWorkActions(chat, work, name);
+  const { result } = work;
+  if (actions.length === 0 && work.under === 0) return null;
+  const words = [work.failure ? t.orch.state[work.state] : null, work.under > 0 ? t.orch.under(work.under) : null, result ? resultWord(result, manager, t).word : null, result?.summary ?? (work.failure ? work.detail : null)].filter(Boolean).join(" · ");
+  return (
+    <div className="tc-agent-on-task">
+      <div className="tc-agent-extra">
+        <span className="tc-agent-extra-text" title={words || undefined}>
+          {words}
+        </span>
+        <span className="tc-row-actions">
+          <RowActions actions={actions} name={name} />
+        </span>
+      </div>
+      <WorkErrors chat={chat} work={work} />
+      {work.more.map((r) => (
+        <MoreResult key={r.key} chat={chat} result={r} name={name} manager={manager} />
+      ))}
+    </div>
+  );
+}
+
+/** Tells the agent about every result that waits, for one or more agents at once. */
+function DeliverAll({ chat, held }: { chat: string; held: NonNullable<ChatWork["held"]> }) {
+  const t = useT();
+  const busy = useWakeVisibilityStore((s) => s.pending[wakeActionId(chat)] === "deliver");
+  return (
+    <Button size="sm" tone="primary" busy={busy} disabled={busy || held.allQueued} title={held.allBusy ? t.orch.sendNextHint : t.orch.deliverAllHint} onClick={() => void useWakeVisibilityStore.getState().deliverNow(chat)}>
+      {held.allQueued ? t.orch.queuedNext : t.orch.deliverAll}
+    </Button>
+  );
+}
+
+function Section({ label, count, action, children }: { label: string; count: number; action?: ReactNode; children?: ReactNode }) {
+  return (
+    <section className="tc-act-section" aria-label={label}>
+      <SectionHeader label={label} count={count} action={action} />
+      {children}
+    </section>
+  );
+}
+
+interface Count {
+  key: string;
+  tone: "needs" | "failed" | "working" | "waiting" | "done" | "none";
+  body: ReactNode;
+  /** How long it has waited: kept whole when the words are cut. */
+  age?: string | null;
+}
+
 export function Activity({
   terminalId,
   agent,
@@ -44,111 +317,194 @@ export function Activity({
   onJumpToAsk: (askKey: string) => void;
 }) {
   const t = useT();
-  const open = useJobBarUi((s) => !!s.open[terminalId]);
-  const [now, setNow] = useState(() => Date.now());
-  const jobView = useJobBar(terminalId, now, { withoutTasks: true, skipWorkers: tray.shown });
+  const root = useRef<HTMLDivElement>(null);
+  const drawerId = useId();
+  const chosen = useJobBarUi((s) => !!s.open[terminalId]);
+  const [allAgents, setAllAgents] = useState(false);
+  const [showFinished, setShowFinished] = useState(false);
+  const { work, jobs, linked, managesWorkdesk, now } = useChatWork(terminalId, tray);
   const queue = useQueue(terminalId);
-  const isManager = useCanvasRegistryStore((s) => s.canvases.some((c) => c.workspaceManagerTerminalId === terminalId));
-  const linked = useLinkedWorkdeskActivity(isManager);
+  const loadError = useWakeVisibilityStore((s) => s.loadError);
+  const loading = useWakeVisibilityStore((s) => s.loading);
+  const allError = useWakeVisibilityStore((s) => s.errors[wakeActionId(terminalId)]);
+  const manager = managesWorkdesk !== null;
 
-  const hasRunningJobs =
-    jobView.counts.shells +
-      jobView.counts.monitors +
-      jobView.counts.agents +
-      jobView.counts.workers +
-      jobView.counts.other >
-    0;
-
-  // Tick elapsed durations only while expanded and at least one job is running.
-  useEffect(() => {
-    if (!open || !hasRunningJobs) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(timer);
-  }, [open, hasRunningJobs]);
-
-  const showQueuedInLine = queue.length > 0 && (askOpen || open);
+  const showQueuedInLine = queue.length > 0 && (askOpen || chosen);
   const hasTasks = tray.rows.length > 0;
-  const hasJobs = jobView.groups.length > 0;
   const hasLinked = linked.items.length > 0;
-  const hasAnything = hasTasks || hasJobs || hasLinked || showQueuedInLine;
+  const hasAnything = hasTasks || hasWork(work) || !jobs.hidden || hasLinked || showQueuedInLine;
+  const open = chosen && hasAnything;
 
-  // ↓ in an empty message box opens or closes Activity.
+  // Job durations tick each second, only while they can be seen.
+  const [second, setSecond] = useState(now);
+  const ticking = open && jobs.counts.running > 0;
   useEffect(() => {
-    if (!hasAnything) return;
-    const onDown = (e: Event) => {
-      e.preventDefault();
-      const next = !useJobBarUi.getState().open[terminalId];
-      useJobBarUi.getState().setOpen(terminalId, next);
-      if (next && asks.length > 0) useAskStore.getState().setView(terminalId, "folded");
-    };
-    window.addEventListener(COMPOSER_DOWN_EVENT, onDown);
-    return () => window.removeEventListener(COMPOSER_DOWN_EVENT, onDown);
-  }, [hasAnything, terminalId, asks.length]);
+    if (!ticking) return;
+    setSecond(Date.now());
+    const timer = window.setInterval(() => setSecond(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [ticking]);
 
-  if (!hasAnything) return null;
-
-  const summary = activitySummary(tray.rows, jobView.counts);
-  const Chev = open ? ChevronDown : ChevronUp;
-  const toggle = () => {
-    const next = !open;
+  const setOpen = (next: boolean) => {
     useJobBarUi.getState().setOpen(terminalId, next);
     // Only one tall layer at a time: opening Activity folds NeedsYou to its bar.
     if (next && asks.length > 0) useAskStore.getState().setView(terminalId, "folded");
   };
+  const toggle = useRef(() => {});
+  toggle.current = () => setOpen(!open);
 
-  const hasJobCounts =
-    summary.counts.waiting > 0 ||
-    summary.counts.shells > 0 ||
-    summary.counts.monitors > 0 ||
-    summary.counts.agents > 0 ||
-    summary.counts.workers > 0 ||
-    summary.counts.tasks > 0 ||
-    summary.counts.other > 0 ||
-    summary.counts.failed > 0 ||
-    summary.counts.done > 0;
+  // ↓ in this chat's own empty message box opens or closes Activity. Another chat beside it has its own.
+  useEffect(() => {
+    const composer = hasAnything ? root.current?.closest("[data-composer]") : null;
+    if (!composer) return;
+    const onDown = (e: Event) => {
+      e.preventDefault();
+      toggle.current();
+    };
+    composer.addEventListener(COMPOSER_DOWN_EVENT, onDown);
+    return () => composer.removeEventListener(COMPOSER_DOWN_EVENT, onDown);
+  }, [hasAnything]);
 
-  const totalJobItems = jobView.groups.reduce((sum, g) => sum + g.items.length, 0) + jobView.folded;
-  const fallbackOnly = summary.tasks === 0 && !hasJobCounts && !hasLinked && !showQueuedInLine;
+  if (!hasAnything && !loadError) return null;
+
+  const { counts, held } = work;
+  const asking = new Set(asks.map((a) => a.terminal));
+  const needsYou = asks.length + work.all.filter((w) => w.state === "needs_you" && !asking.has(w.terminalId)).length;
+  const failed = counts.failed + jobs.counts.failed;
+  const finished = counts.finished + (jobs.hidden ? 0 : jobs.counts.done);
+  const background = counts.background + jobs.counts.running;
+  const summary = activitySummary(tray.rows, jobs.counts);
+
+  const heldAge = held ? shortAge(held.waitedMs) : null;
+  const why = held && (
+    <>
+      {" · "}
+      {t.orch.waits[held.reason ?? "queued"]}
+    </>
+  );
+  const line: Count[] = [];
+  const add = (n: number, key: string, tone: Count["tone"], body: ReactNode, age?: string | null) => {
+    if (n > 0) line.push({ key, tone, body, age });
+  };
+  add(needsYou, "needs", "needs", t.orch.needsYou(needsYou));
+  add(failed, "failed", "failed", <>{t.orch.failing(failed)}{finished === 0 && why}</>, finished === 0 ? heldAge : null);
+  add(counts.working, "working", "working", t.orch.working(counts.working));
+  add(finished, "finished", held ? "waiting" : "done", <>{t.orch.finished(finished)}{why}</>, heldAge);
+  add(linked.items.length, "linked", linked.asleep > 0 ? "waiting" : "none", linked.asleep > 0 ? t.orch.linkedAsleep(linked.asleep) : t.orch.linked(linked.items.length));
+  add(counts.starting, "starting", "none", t.orch.starting(counts.starting));
+  add(background, "background", "none", t.orch.background(background));
+  if (counts.working === 0) add(counts.under, "under", "working", t.orch.working(counts.under));
+  add(counts.ended, "ended", "none", t.orch.ended(counts.ended));
+  if (summary.task)
+    line.push({
+      key: "task",
+      tone: "none",
+      body: (
+        <span className="tc-dock-act-task">
+          <span className="tc-dock-act-tid">{`T-${summary.task.task.n}`}</span>
+          <span className="tc-dock-act-ttitle">{summary.task.task.title || t.tb.untitled}</span>
+          {summary.task.partsTotal > 0 && <span className="tc-dock-act-parts tabular-nums">{`${summary.task.partsDone}/${summary.task.partsTotal}`}</span>}
+          {summary.toCheck > 0 && <span className="tc-dock-act-check">{t.dock.toCheck}</span>}
+        </span>
+      ),
+    });
+  else
+    add(summary.tasks, "tasks", "none", (
+      <>
+        {`${summary.tasks} ${t.dock.tasks(summary.tasks)}`}
+        {summary.toCheck > 0 && <span className="tc-dock-act-check">{` · ${summary.toCheck} ${t.dock.toCheck}`}</span>}
+      </>
+    ));
+  add(showQueuedInLine ? queue.length : 0, "queued", "none", `${queue.length} ${t.dock.queued}${askOpen ? ` (${t.dock.queuedWaiting})` : ""}`);
+
+  // The one thing read out as it changes.
+  const spoken = [needsYou > 0 && t.orch.needsYou(needsYou), failed > 0 && t.orch.failing(failed), finished > 0 && t.orch.finished(finished)].filter(Boolean).join(", ");
+
+  const agentRows = firstRows(work.agents, allAgents);
+  const foldable = work.agents.length - firstRows(work.agents, false).length;
+  const deliverAll = held && held.results > 1 ? <DeliverAll chat={terminalId} held={held} /> : undefined;
+  const rows = (list: readonly AgentWork[]) => (
+    <ul className="tc-agent-list">
+      {list.map((w) => (
+        <AgentRow key={w.key} chat={terminalId} work={w} manager={manager} now={now} />
+      ))}
+    </ul>
+  );
+  const Chev = open ? ChevronDown : ChevronUp;
 
   return (
-    <div className="tc-behind tc-dock-activity" data-open={open || undefined} role="region" aria-label={t.dock.activity}>
+    <div ref={root} className="tc-behind tc-dock-activity" data-open={open || undefined} role="region" aria-label={t.dock.activity}>
+      <span className="sr-only" aria-live="polite">
+        {spoken}
+      </span>
       {open && (
-        <div className="tc-dock-act-body">
-          {hasTasks && (
-            <TaskRows
-              terminalId={terminalId}
-              view={tray}
-              asks={asks}
-              holder={holder}
-              onJumpToAsk={(key) => {
-                useJobBarUi.getState().setOpen(terminalId, false);
-                onJumpToAsk(key);
-              }}
-            />
+        <div id={drawerId} className="tc-dock-act-body">
+          {allError && <ResultError error={allError} />}
+          {work.attention.length > 0 && (
+            <Section label={t.orch.sections.attention} count={work.attention.length} action={deliverAll}>
+              {rows(work.attention)}
+            </Section>
           )}
-          {hasJobs && <JobGroups view={jobView} terminalId={terminalId} agent={agent} now={now} />}
+          {hasTasks && (
+            <Section label={t.orch.sections.tasks} count={tray.rows.length} action={work.attention.length === 0 ? deliverAll : undefined}>
+              <TaskRows
+                terminalId={terminalId}
+                view={tray}
+                asks={asks}
+                holder={holder}
+                work={work.onTasks}
+                renderWork={(w) => <TaskAgentWork chat={terminalId} work={w} manager={manager} now={now} />}
+                onJumpToAsk={(key) => {
+                  useJobBarUi.getState().setOpen(terminalId, false);
+                  onJumpToAsk(key);
+                }}
+              />
+            </Section>
+          )}
+          {work.agents.length > 0 && (
+            <Section label={t.orch.sections.agents} count={work.agents.length}>
+              {rows(agentRows)}
+              {foldable > 0 && (
+                <Button size="sm" tone="quiet" className="tc-act-more" onClick={() => setAllAgents(!allAgents)}>
+                  {allAgents ? t.orch.showFewer : t.orch.showMore(foldable)}
+                </Button>
+              )}
+            </Section>
+          )}
+          {jobs.groups.length > 0 && (
+            <Section label={t.orch.sections.jobs} count={jobs.groups.reduce((sum, g) => sum + g.items.length, jobs.folded)}>
+              <JobGroups view={jobs} terminalId={terminalId} agent={agent} now={Math.max(now, second)} />
+            </Section>
+          )}
           {hasLinked && (
-            <section className="tc-jobs-group tc-dock-act-linked" aria-label="Linked workdesks">
-              <div className="tc-jobs-group-head">
-                <span>Linked workdesks</span>
-                <span className="tc-jobs-n">{linked.items.length}</span>
-                <button
-                  type="button"
-                  className="tc-dock-act-linked-hide"
-                  title="Hide until they change"
-                  aria-label="Hide linked workdesk messages until they change"
-                  onClick={linked.dismiss}
-                >
-                  <X size={12} strokeWidth={1.75} aria-hidden="true" />
-                </button>
-              </div>
+            <Section
+              label={t.orch.sections.linked}
+              count={linked.items.length}
+              action={
+                <IconButton label={t.linked.hideLabel} size="sm" onClick={linked.dismiss}>
+                  <X size={14} strokeWidth={1.75} aria-hidden="true" />
+                </IconButton>
+              }
+            >
               <div className="tc-dock-act-linked-list">
                 {linked.items.map((card) => (
-                  <WorkdeskLinkCard key={card.id} card={card} onResolveAsleep={linked.resolve} />
+                  <WorkdeskLinkCard key={card.id} card={card} workdeskId={managesWorkdesk ?? undefined} onResolveAsleep={linked.resolve} />
                 ))}
               </div>
-            </section>
+            </Section>
+          )}
+          {work.finished.length > 0 && (
+            <Section
+              label={t.orch.sections.finished}
+              count={work.finished.length}
+              action={
+                <Button size="sm" tone="quiet" aria-expanded={showFinished} onClick={() => setShowFinished(!showFinished)}>
+                  {showFinished ? t.orch.hideFinished : t.orch.showFinished}
+                </Button>
+              }
+            >
+              {showFinished && rows(work.finished)}
+            </Section>
           )}
           {queue.length > 0 && (
             <section className="tc-jobs-group tc-dock-act-queue" aria-label={t.dock.queuedTitle}>
@@ -172,81 +528,44 @@ export function Activity({
         </div>
       )}
 
-      <button
-        type="button"
-        className="tc-dock-act-line"
-        aria-expanded={open}
-        title={open ? t.dock.hideActivity : t.dock.showActivity}
-        onClick={toggle}
-      >
-        <span className="tc-dock-act-summary">
-          {summary.task ? (
-            <span className="tc-dock-act-task">
-              <span className="tc-tray-dot" data-tone={summary.task.tone} aria-hidden="true" />
-              <span className="tc-dock-act-tid">{`T-${summary.task.task.n}`}</span>
-              <span className="tc-dock-act-ttitle">{summary.task.task.title || t.tb.untitled}</span>
-              {summary.task.partsTotal > 0 && (
-                <span className="tc-dock-act-parts tabular-nums">{`${summary.task.partsDone}/${summary.task.partsTotal}`}</span>
-              )}
-              {summary.toCheck > 0 && <span className="tc-dock-act-check">{t.dock.toCheck}</span>}
-            </span>
-          ) : summary.tasks > 1 ? (
-            <span className="tc-dock-act-tasks">
-              <span className="tc-tray-dot" data-tone={summary.toCheck > 0 ? "check" : "working"} aria-hidden="true" />
-              <b>{summary.tasks}</b>
-              <span className="tc-dock-act-word">{t.dock.tasks(summary.tasks)}</span>
-              {summary.toCheck > 0 && <span className="tc-dock-act-check">{`· ${summary.toCheck} ${t.dock.toCheck}`}</span>}
-            </span>
-          ) : null}
-
-          {summary.tasks > 0 && hasJobCounts && <span className="tc-jobs-sep" aria-hidden="true">·</span>}
-
-          {hasJobCounts && <JobCounts counts={summary.counts} t={t} />}
-
-          {hasLinked && (
-            <>
-              {(summary.tasks > 0 || hasJobCounts) && <span className="tc-jobs-sep" aria-hidden="true">·</span>}
-              <span className="tc-dock-act-qsum">
-                {linked.asleep > 0 ? (
-                  <span className="tc-tray-dot" data-tone="waiting" aria-hidden="true" />
-                ) : linked.underWay > 0 ? (
-                  <span className="tc-tray-dot" data-tone="working" aria-hidden="true" />
-                ) : null}
-                <b>{linked.asleep > 0 ? linked.asleep : linked.underWay > 0 ? linked.underWay : linked.items.length}</b>
-                <span>
-                  {linked.asleep > 0
-                    ? "linked asleep"
-                    : linked.underWay > 0
-                      ? "linked active"
-                      : "linked"}
-                </span>
+      {loadError && (
+        <div className="tc-act-unread">
+          <span role="alert" title={loadError}>
+            {t.orch.loadFailed}
+          </span>
+          <Button size="sm" tone="quiet" busy={loading} onClick={() => void loadWakes()}>
+            {t.orch.retry}
+          </Button>
+        </div>
+      )}
+      {hasAnything && (
+        <button
+          type="button"
+          className="tc-dock-act-line"
+          aria-expanded={open}
+          aria-controls={open ? drawerId : undefined}
+          title={open ? t.dock.hideActivity : t.dock.showActivity}
+          onClick={() => toggle.current()}
+        >
+          <span className="tc-dock-act-summary">
+            {line.map((c, i) => (
+              <span key={c.key} className="tc-act-count" data-count={c.key} data-tone={c.tone}>
+                {i > 0 && (
+                  <span className="tc-jobs-sep" aria-hidden="true">
+                    ·
+                  </span>
+                )}
+                {c.tone !== "none" && <span className="tc-act-dot" aria-hidden="true" />}
+                <span className="tc-act-words">{c.body}</span>
+                {c.age && <span className="tc-act-age">{` (${c.age})`}</span>}
               </span>
-            </>
-          )}
-
-          {fallbackOnly && totalJobItems > 0 && (
-            <span className="tc-dock-act-qsum">
-              <span>{t.dock.activity}</span>
-              <span className="tc-jobs-sep" aria-hidden="true">·</span>
-              <b>{totalJobItems}</b>
-            </span>
-          )}
-
-          {showQueuedInLine && (
-            <>
-              {(summary.tasks > 0 || hasJobCounts || hasLinked) && <span className="tc-jobs-sep" aria-hidden="true">·</span>}
-              <span className="tc-dock-act-qsum">
-                <b>{queue.length}</b>
-                <span>{t.dock.queued}</span>
-                {askOpen && <span className="tc-dock-act-qwait">{`(${t.dock.queuedWaiting})`}</span>}
-              </span>
-            </>
-          )}
-        </span>
-        <span className="tc-jobs-chev" aria-hidden="true">
-          <Chev size={13} />
-        </span>
-      </button>
+            ))}
+          </span>
+          <span className="tc-jobs-chev" aria-hidden="true">
+            <Chev size={13} />
+          </span>
+        </button>
+      )}
     </div>
   );
 }

@@ -952,7 +952,7 @@ export class BrowserService {
    * answer: on the tile and in Needs you, and only this agent waits. An answer given after
    * it stopped waiting is kept for its next try of the same step.
    */
-  private async askPerson(cardId: string, actor: string, level: BrowserLevel, risk: Risk | null, what: string, url: string, steps?: string[], preview?: () => Promise<AskPreview | undefined>, mismatch?: string | null, forceOnceOnly = false): Promise<BrowserAnswer> {
+  private async askPerson(cardId: string, actor: string, level: BrowserLevel, risk: Risk | null, what: string, url: string, steps?: string[], preview?: () => Promise<AskPreview | undefined>, mismatch?: string | null, forceOnceOnly = false, workdeskId?: string): Promise<BrowserAnswer> {
     const key = `${actor}|${cardId}|${risk?.kind ?? "change"}|${what}`;
     const kept = this.answered.get(key);
     if (kept && kept.until > this.now()) {
@@ -970,7 +970,7 @@ export class BrowserService {
       if (!p) {
         const kind = risk?.kind ?? null;
         const ask: BrowserAsk = {
-          id: `ask-${Date.now().toString(36)}-${++this.askCounter}`, cardId, actor, level, kind, what,
+          id: `ask-${Date.now().toString(36)}-${++this.askCounter}`, cardId, ...(workdeskId ? { workdeskId } : {}), actor, level, kind, what,
           ...(steps && steps.length > 1 ? { steps: steps.slice(0, 20) } : {}),
           url, at: this.now(), answers: answersFor({ kind, url, ...(mismatch ? { mismatch } : {}), ...(forceOnceOnly ? { forceOnceOnly: true } : {}) }),
           ...(shown && (shown.fields?.length || shown.shot) ? { preview: shown } : {}),
@@ -1041,7 +1041,7 @@ export class BrowserService {
   }
 
   /** The guard for one action of `actor` on a tile, at its level there. */
-  private async guardFor(cardId: string, actor: string, page: GuestPage | null, driver?: () => Driver): Promise<StepGuard> {
+  private async guardFor(cardId: string, actor: string, page: GuestPage | null, driver?: () => Driver, workdeskId?: string): Promise<StepGuard> {
     let settings: BrowserActRules = {};
     try {
       settings = (await this.deps.levels?.(cardId, actor)) ?? {};
@@ -1092,7 +1092,7 @@ export class BrowserService {
         this.deps.record({ node: `browser:${cardId}`, action: "ask", backend: "managed", by: actor, ok: true, url: here, approval: `${standing.scope}:${standing.id}` });
         return;
       }
-      const answer = await this.askPerson(cardId, actor, level, risk, what, here, steps, show, mismatch);
+      const answer = await this.askPerson(cardId, actor, level, risk, what, here, steps, show, mismatch, false, workdeskId);
       const given = approvalFrom({ actor, kind: risk?.kind ?? null, url: here, what }, answer, this.now(), "this-action");
       if (given) approvals.push(given);
       approved = true;
@@ -1163,7 +1163,7 @@ export class BrowserService {
       ...(page && pageId !== null ? { driver: () => this.driverFor(page, pageId, cardId) } : {}),
     };
     // The person's own Send on a wire never asks; agents' changes do, at their level here.
-    if (writes && actor !== "user" && binding.kind === "managed") target.guard = await this.guardFor(cardId, actor, page, target.driver);
+    if (writes && actor !== "user" && binding.kind === "managed") target.guard = await this.guardFor(cardId, actor, page, target.driver, ctx.workdeskId);
     const run = async () => {
       if (actor !== "user" && this.secretLocks.has(cardId)) {
         throw new BrowserActionError("A password is being filled on this browser tile. Wait until sign-in finishes.", 409, "secret_fill_in_progress");
@@ -1560,6 +1560,7 @@ export class BrowserService {
               undefined,
               mismatch,
               forceOnceOnly,
+              workdeskId,
             );
           } catch (e) {
             const code = e instanceof DriverError ? e.code : "not_allowed";

@@ -234,6 +234,8 @@ export const MAX_FIELD_CHARS = 400;
 export interface BrowserAsk {
   id: string;
   cardId: string;
+  /** The workdesk the tile is on, so only that workdesk's manager is asked too. */
+  workdeskId?: string;
   /** The asking agent, as a terminal ref ("terminal:123"). */
   actor: string;
   level: BrowserLevel;

@@ -1,3 +1,4 @@
+import { deriveAgentRowState, type PublishedActivity } from "../../shared/agent-activity";
 /**
  * Universal Notch Aggregator (T-103).
  *
@@ -10,12 +11,10 @@
  * 6. Unified UsageWindow[] quotas across ChatEngine limits & quota fetchers
  */
 
-import { terminalFailureLabel } from "../../shared/terminal-failure";
 import path from "node:path";
 import type { ApprovalDecision, ChatAnswers, SettleAskResult, UsageWindow } from "../../shared/chat-events";
 import type { BrowserAnswer, BrowserAsk } from "../../shared/browser-permission";
 import type { Task } from "../../shared/task";
-import type { TerminalTelemetrySnapshot } from "../../shared/telemetry";
 import { findAgentAdapter } from "../../shared/agent-adapters";
 import { maskSecrets } from "../../shared/secret-mask";
 import {
@@ -54,6 +53,7 @@ export interface SavedTerminalMeta {
 }
 
 export interface NotchAggregatorDeps {
+  activityOf?: (id: string) => PublishedActivity | null;
   chatEngine: ChatEngine;
   telemetryService: TelemetryService;
   ptyManager: PtyManager;
@@ -114,67 +114,13 @@ function folderLabel(cwd?: string | null): string | undefined {
   return base || cwd;
 }
 
-function deriveChatStatusLine(
-  transcriptRunning: boolean,
-  failure: string | null,
-  approvalsCount: number,
-  questionsCount: number,
-  transcript: ReturnType<ChatEngine["transcriptOf"]>,
-): string {
-  if (approvalsCount > 0) return "Waiting for tool approval";
-  if (questionsCount > 0) return "Waiting for your answer";
-  if (failure) return cleanShort(failure, 84);
-  if (transcriptRunning && transcript?.retry) {
-    const r = transcript.retry;
-    const count = r.max !== undefined ? `${r.attempt}/${r.max}` : `#${r.attempt}`;
-    return r.error ? `Reconnecting (${count}) — ${cleanShort(r.error, 56)}` : `Reconnecting (${count})…`;
-  }
-  if (transcript) {
-    for (let i = transcript.messages.length - 1; i >= 0; i--) {
-      const m = transcript.messages[i];
-      if (m.role === "assistant") {
-        for (let j = m.parts.length - 1; j >= 0; j--) {
-          const p = m.parts[j];
-          if (p.type === "tool" && p.status === "running") {
-            return `Running ${p.name}…`;
-          }
-          if (p.type === "text" && p.text.trim()) {
-            return cleanShort(p.text, 88);
-          }
-        }
-      }
-    }
-  }
-  return transcriptRunning ? "Working…" : "Ready";
+export function notchActivityStatus(activity: PublishedActivity | null): NotchAgentStatus {
+  const row = deriveAgentRowState({ activity, now: Date.now() });
+  return row === "needs_you" ? "needs_you" : row === "failed" ? "error" : row === "working" || row === "background" || row === "starting" || row === "restarting" ? "running" : "idle";
 }
 
-function isTerminalSnapshotRunning(snapshot: TerminalTelemetrySnapshot | null | undefined): boolean {
-  if (!snapshot || !snapshot.pty_alive) return false;
-  if (snapshot.turn_state === "turn_complete" || snapshot.turn_state === "turn_aborted") {
-    return false;
-  }
-  return (
-    snapshot.active_tool_calls > 0 ||
-    snapshot.turn_state === "in_turn" ||
-    snapshot.turn_state === "tool_running" ||
-    snapshot.turn_state === "tool_pending" ||
-    snapshot.turn_state === "thinking" ||
-    snapshot.task_status === "running" ||
-    snapshot.derived_status === "progressing" ||
-    snapshot.derived_status === "awaiting_contract"
-  );
-}
-
-function deriveTerminalStatusLine(snapshot: TerminalTelemetrySnapshot, tailLines: string[]): string {
-  if (snapshot.turn_state === "awaiting_input") {
-    return tailLines[tailLines.length - 1] ? cleanShort(tailLines[tailLines.length - 1], 88) : "Waiting for input";
-  }
-  if (snapshot.derived_status === "error") return snapshot.output_failure ? `${terminalFailureLabel(snapshot.output_failure.kind)}: ${cleanShort(snapshot.output_failure.line, 60)}` : "Stopped with an error";
-  if (isTerminalSnapshotRunning(snapshot)) {
-    if (snapshot.active_tool_calls > 0) return `Running tool (${snapshot.active_tool_calls})…`;
-    return tailLines[tailLines.length - 1] ? cleanShort(tailLines[tailLines.length - 1], 88) : "Working…";
-  }
-  return tailLines[tailLines.length - 1] ? cleanShort(tailLines[tailLines.length - 1], 88) : "Ready";
+function deriveTerminalStatusLine(status: NotchAgentStatus, tailLines: string[]): string {
+  return status === "needs_you" ? "Waiting for input" : status === "error" ? "Stopped with an error" : status === "running" ? "Working…" : "Ready";
 }
 
 function statusSortRank(status: NotchAgentStatus): number {
@@ -288,14 +234,7 @@ export class NotchAggregator {
       }
 
       const pendingCount = session.approvals.length + session.questions.length;
-      const status: NotchAgentStatus =
-        pendingCount > 0
-          ? "needs_you"
-          : session.failure
-            ? "error"
-            : session.turnRunning
-              ? "running"
-              : "idle";
+      const status = notchActivityStatus(this.deps.activityOf?.(session.terminalId) ?? null);
 
       agentsById.set(session.terminalId, {
         terminalId: session.terminalId,
@@ -306,13 +245,7 @@ export class NotchAggregator {
         isManager: managerTerminalId === session.terminalId,
         folder: folderLabel(session.cwd || saved?.cwd),
         status,
-        statusLine: deriveChatStatusLine(
-          session.turnRunning,
-          session.failure,
-          session.approvals.length,
-          session.questions.length,
-          transcript,
-        ),
+        statusLine: deriveTerminalStatusLine(status, []),
         updatedAt: now,
         pendingCount,
       });
@@ -402,7 +335,8 @@ export class NotchAggregator {
       const rawTail = ptyId !== undefined ? this.deps.ptyManager.getOutput(ptyId, 10) : [];
       const tailLines = stripAnsiLines(rawTail, 4);
 
-      const awaitingInput = snap.turn_state === "awaiting_input";
+      const status = notchActivityStatus(this.deps.activityOf?.(snap.terminal_id) ?? null);
+      const awaitingInput = status === "needs_you";
       if (awaitingInput) {
         const id = `terminal_prompt:${snap.terminal_id}`;
         pending.push({
@@ -416,14 +350,6 @@ export class NotchAggregator {
         });
         terminalsWithDirectAsk.add(snap.terminal_id);
       }
-
-      const status: NotchAgentStatus = awaitingInput
-        ? "needs_you"
-        : snap.derived_status === "error"
-          ? "error"
-          : isTerminalSnapshotRunning(snap)
-            ? "running"
-            : "idle";
 
       const latestIso =
         snap.last_output_at ||
@@ -441,7 +367,7 @@ export class NotchAggregator {
         isManager: managerTerminalId === snap.terminal_id,
         folder: folderLabel(snap.worktree_path || saved?.cwd),
         status,
-        statusLine: deriveTerminalStatusLine(snap, tailLines),
+        statusLine: deriveTerminalStatusLine(status, tailLines),
         updatedAt: (latestIso ? Date.parse(latestIso) : NaN) || now,
         pendingCount: awaitingInput ? 1 : 0,
         lastLines: tailLines,
@@ -621,7 +547,7 @@ export class NotchAggregator {
         agentName,
         harness: agent,
         mode: "chat",
-        running: chatTranscript.running,
+        running: notchActivityStatus(this.deps.activityOf?.(terminalId) ?? null) === "running",
         messages: messages.slice(-14),
         tailLines: [],
       };
@@ -649,7 +575,7 @@ export class NotchAggregator {
       agentName,
       harness,
       mode: "terminal",
-      running: isTerminalSnapshotRunning(snap),
+      running: notchActivityStatus(this.deps.activityOf?.(terminalId) ?? null) === "running",
       messages: [],
       tailLines,
     };

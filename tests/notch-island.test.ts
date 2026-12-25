@@ -495,6 +495,14 @@ describe("NotchAggregator universal bridge", () => {
     };
 
     const aggregator = new NotchAggregator({
+      activityOf: (id) =>
+        id === "term-aider"
+          ? { terminalId: id, workdeskId: "canvas-1", life: "live", turn: { state: "waiting_human", seq: 1, startedAt: Date.now(), endedAt: null }, work: { state: "none" }, confidence: "full" }
+          : id === "term-claude"
+            ? { terminalId: id, workdeskId: "canvas-1", life: "live", turn: { state: "active", seq: 1, startedAt: Date.now(), endedAt: null }, work: { state: "none" }, confidence: "full" }
+            : id === "term-acp"
+              ? { terminalId: id, workdeskId: "canvas-1", life: "live", turn: { state: "waiting_human", seq: 1, startedAt: Date.now(), endedAt: null }, work: { state: "none" }, confidence: "full" }
+              : null,
       chatEngine: mockChatEngine as never,
       telemetryService: mockTelemetry as never,
       ptyManager: mockPty as never,
@@ -581,6 +589,12 @@ describe("NotchAggregator universal bridge", () => {
 
   it("does not mark restored/starting idle terminals as running", () => {
     const aggregator = new NotchAggregator({
+      activityOf: (id) =>
+        id === "term-idle-starting"
+          ? { terminalId: id, workdeskId: "wd-1", life: "live", turn: { state: "unknown", seq: 0, startedAt: null, endedAt: null }, work: { state: "none" }, confidence: "full" }
+          : id === "term-active-turn"
+            ? { terminalId: id, workdeskId: "wd-1", life: "live", turn: { state: "active", seq: 1, startedAt: Date.now(), endedAt: null }, work: { state: "none" }, confidence: "full" }
+            : null,
       chatEngine: { listSessions: () => [], transcriptOf: () => null, agentOf: () => null, isRunning: () => false } as any,
       telemetryService: {
         listTerminalSnapshots: () => [

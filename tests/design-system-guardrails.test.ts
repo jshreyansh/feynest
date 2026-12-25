@@ -615,4 +615,13 @@ describe("Feynest Design System v1.0 guardrails", () => {
       `Unexpected .tc-float glass usage outside approved floating chrome (use opaque .tc-pane for reading/working panes):\n  ${unexpected.join("\n  ")}`,
     );
   });
+
+  it("keeps one dock above each message box: the old bar and its styles stay gone", () => {
+    const files = walkFiles(SRC_DIR, [".ts", ".tsx", ".css"]);
+    const old = files.filter((f) => /tc-orch|OrchestrationBar|orchestrationModel/.test(fs.readFileSync(f, "utf8"))).map((f) => path.relative(REPO_ROOT, f));
+    assert.deepEqual(old, [], "work around a chat belongs in Activity, inside ComposerDock");
+    const mounts = (tag: string) => files.flatMap((f) => (fs.readFileSync(f, "utf8").match(new RegExp(`<${tag}(?=[\\s/>])`, "g")) ?? []).map(() => path.relative(SRC_DIR, f))).sort();
+    assert.deepEqual(mounts("ComposerDock"), ["toolbar/WorkspaceManagerPill.tsx", "toolbar/chat/SessionChat.tsx"]);
+    assert.deepEqual(mounts("Activity"), ["toolbar/chat/ComposerDock.tsx"]);
+  });
 });

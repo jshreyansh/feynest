@@ -97,6 +97,11 @@ export interface TerminalTelemetrySnapshot {
   last_session_event_kind?: string;
   turn_state: TelemetryTurnState;
   turn_started_at?: string;
+  /** Which turn it's on or last had (electron/turn-clock.ts): +1 on each real start, never back. */
+  turn_seq?: number;
+  /** When that turn began and ended (ms). Unlike `turn_started_at`, the start outlasts the turn. */
+  turn_began_at?: number;
+  turn_ended_at?: number;
   /** Its terminal's process runs. An agent in a chat has none: ask `isLive` (shared/agent-activity.ts). */
   pty_alive: boolean;
   /** Its chat's agent runs (electron/manager-chat/chat-engine.ts). */

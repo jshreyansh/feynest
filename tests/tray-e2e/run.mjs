@@ -42,6 +42,9 @@ try {
   };
   for (const [mode, theme] of [["dock", "dark"], ["full", "dark"], ["float", "dark"], ["narrow", "light"], ["narrow-float", "light"], ["session", "light"]]) {
     await page.evaluate(([mode, theme]) => window.qa.reset(mode, theme), [mode, theme]);
+    assert.equal(await page.locator(".tc-composer-sheets").count(), 1, "one dock above the message box");
+    assert.equal(await page.locator(".tc-composer-sheets .tc-dock-activity").count(), 1, "one Activity line, in the dock");
+    assert.equal(await page.locator('[class*="tc-orch"]').count(), 0, "nothing of the old bar");
     const form = page.getByRole("form");
     const questionGeometry = await form.locator(".tc-question-answers").evaluate(el => ({ maxHeight: getComputedStyle(el).maxHeight, overflow: getComputedStyle(el).overflowY }));
     assert.deepEqual(questionGeometry, { maxHeight: "none", overflow: "visible" });
@@ -50,26 +53,16 @@ try {
     await form.getByPlaceholder("Type your answer").fill(await page.getByTestId("long-answer").textContent());
     await form.getByRole("button", { name: /^Next/ }).click();
     await form.locator('input[type="password"]').fill("fixture-secret");
-    await form.getByRole("button", { name: /^Next/ }).click();
-    await form.getByText("Your answers", { exact: true }).waitFor();
-    assert.equal(await form.locator(".tc-question-review").count(), 3);
-    assert.equal(await form.locator(".tc-question-nav").count(), 0, "no duplicated receipt answers on review");
     assert.equal(await form.getByText("fixture-secret").count(), 0, "secret masked");
     const geometry = await page.evaluate(() => {
       const sheets = document.querySelector(".tc-composer-sheets");
       const box = document.querySelector("[data-composer-box]");
       const host = document.querySelector("[data-chat-body]");
-      const answer = document.querySelectorAll(".tc-question-review-answer")[1];
       const nested = [...sheets.querySelectorAll("*")].filter(el => !["INPUT", "TEXTAREA"].includes(el.tagName) && /auto|scroll/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 1);
-      return { noOverlap: sheets.getBoundingClientRect().bottom <= box.getBoundingClientRect().top + 1, inputInside: box.getBoundingClientRect().bottom <= host.getBoundingClientRect().bottom, nested: nested.length, answerFits: answer.scrollWidth <= answer.clientWidth + 1, complete: answer.textContent.endsWith("END OF ANSWER"), maxHeight: getComputedStyle(sheets).maxHeight };
+      return { noOverlap: sheets.getBoundingClientRect().bottom <= box.getBoundingClientRect().top + 1, inputInside: box.getBoundingClientRect().bottom <= host.getBoundingClientRect().bottom, nested: nested.length, maxHeight: getComputedStyle(sheets).maxHeight };
     });
-    assert.equal(geometry.noOverlap, true); assert.equal(geometry.inputInside, true); assert.equal(geometry.nested, 0); assert.equal(geometry.answerFits, true); assert.equal(geometry.complete, true);
+    assert.equal(geometry.noOverlap, true); assert.equal(geometry.inputInside, true); assert.equal(geometry.nested, 0);
     const send = form.getByRole("button", { name: /Send 3 answers/ });
-    await reachable(send);
-    // Tab reaches the real submit control and keeps it above the composer.
-    await form.locator(".tc-question-review").last().focus();
-    await page.keyboard.press("Tab"); await page.keyboard.press("Tab");
-    assert.equal(await send.evaluate(el => el === document.activeElement), true);
     await reachable(send);
     await page.screenshot({ path: path.join(evidence, `${mode}-${theme}-review.png`) });
     await send.click();

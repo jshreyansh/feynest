@@ -9,6 +9,7 @@ import { isSettled, type AgentActivity } from "../shared/agent-activity";
 import type { DelegationRecord, GuardrailTrip, RestartReconcileSummary } from "../shared/delegation";
 import type { DelegationStore } from "./delegation-store";
 import type { NodeEventKind } from "./node-events";
+import { UNKNOWN_JOB_HOLD_MS } from "./node-watches";
 import type { WakeItem } from "./wake-outbox";
 
 /** After a turn ends: time for a message already on its way, or a job it left, to show. */
@@ -32,6 +33,8 @@ export interface DelegationLifecycleDeps {
   now?: () => number;
   settleMs?: number;
   recheckMs?: number;
+  /** How long work a worker left running keeps its delegation open. */
+  maxHoldMs?: number;
   stopGraceMs?: number;
   log?: (line: string) => void;
 }
@@ -45,6 +48,10 @@ interface Stopping {
 export class DelegationLifecycle {
   private readonly settling = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly stopping = new Map<string, Stopping>();
+  /** Since when a worker whose turn is over has had work running, by which turn. */
+  private readonly holding = new Map<string, { seq: number | undefined; since: number }>();
+  /** Follow-ups sent while a turn was on: the turn after it is the subscriber's, not anyone else's. */
+  private readonly followUps = new Map<string, { subscriberId: string; afterSeq: number | undefined }>();
   private closed = false;
   private readonly now: () => number;
 
@@ -72,9 +79,16 @@ export class DelegationLifecycle {
         return;
       }
       this.clearStopping(targetId);
-      if (this.active(targetId).length === 0) this.deps.store.resumeTarget(targetId);
+      const next = this.followUps.get(targetId);
+      if (next && (next.afterSeq === undefined || activity.turn.seq === undefined || activity.turn.seq > next.afterSeq)) {
+        this.followUps.delete(targetId);
+        this.deps.store.resumeTarget(next.subscriberId, targetId, activity.turn.seq, true);
+      }
     }
+    if (activity.turn.state !== "ended") this.holding.delete(targetId);
     if (activity.turn.state === "active") {
+      // A turn it's in again: what the last one's end was about to close goes on.
+      if (activity.turn.seq !== undefined) this.stopSettling(targetId);
       for (const rec of this.active(targetId)) this.deps.store.markRunning(rec.delegationId, rec.attemptId);
     } else if (activity.turn.state === "waiting_human") {
       for (const rec of this.active(targetId)) this.deps.store.markWaitingHuman(rec.delegationId, rec.attemptId);
@@ -84,7 +98,48 @@ export class DelegationLifecycle {
       if (this.active(targetId).length === 0) return;
       this.deps.store.recordTargetTurn(targetId, isSettled(activity));
       this.settleIn(targetId, this.deps.settleMs ?? SETTLE_MS);
+    } else if (activity.turn.state === "ended" && !this.settling.has(targetId) && this.due(targetId, activity).length > 0) {
+      // Its end was never told as one: the state passed through unknown, or the app was closed.
+      this.settleIn(targetId, this.deps.settleMs ?? SETTLE_MS);
     }
+  }
+
+  /** Goes by what each worker is doing now, not by what was seen happening: for when the app starts. */
+  reconcile(): void {
+    for (const targetId of new Set(this.deps.store.list({ activeOnly: true }).map((rec) => rec.targetId))) {
+      const activity = this.deps.activityOf(targetId);
+      if (activity && activity.life !== "closed") this.observe(targetId, activity);
+    }
+  }
+
+  /**
+   * An agent sent a worker a prompt. Its own finished delegation there opens
+   * again; anyone else's, and one the person's own prompt wakes, stays closed.
+   * `seqBefore` and `wasBusy` are from before the prompt went.
+   */
+  prompted(subscriberId: string, targetId: string, seqBefore: number | undefined, wasBusy: boolean): void {
+    if (this.closed) return;
+    this.clearStopping(targetId);
+    if (wasBusy) {
+      this.followUps.set(targetId, { subscriberId, afterSeq: seqBefore });
+      return;
+    }
+    this.followUps.delete(targetId);
+    const turnSeq = seqBefore === undefined ? undefined : seqBefore + 1;
+    const turn = this.deps.activityOf(targetId)?.turn;
+    // What it was about to finish is finished: this is the next piece of work.
+    if (turn?.seq === undefined || turnSeq === undefined || turn.seq < turnSeq) {
+      this.settle(targetId);
+    }
+    const open = this.deps.store.list({ subscriberId, targetId, activeOnly: true })[0];
+    if (open) {
+      if (open.state === "queued") this.deps.store.notePrompted(open.delegationId, turnSeq);
+    } else {
+      this.deps.store.resumeTarget(subscriberId, targetId, turnSeq);
+    }
+    // The turn can have started, or be over, by now.
+    const now = this.deps.activityOf(targetId);
+    if (now) this.observe(targetId, now);
   }
 
   /** Its process ended. One that's moving between its terminal and its chat hasn't. */
@@ -116,6 +171,7 @@ export class DelegationLifecycle {
 
   /** The person wrote to the worker themselves: what they start isn't stopped. */
   userPrompted(targetId: string): void {
+    this.followUps.delete(targetId);
     this.clearStopping(targetId);
   }
 
@@ -124,7 +180,7 @@ export class DelegationLifecycle {
     for (const { subscriberId, targetId } of items) {
       if (!targetId) continue;
       // The news can be read before the delegation has settled.
-      if (this.settling.has(targetId)) this.settle(targetId);
+      this.settle(targetId);
       this.deps.store.acknowledgeTarget(subscriberId, targetId);
     }
   }
@@ -134,10 +190,19 @@ export class DelegationLifecycle {
     this.closed = true;
     for (const id of [...this.settling.keys()]) this.stopSettling(id);
     for (const id of [...this.stopping.keys()]) this.clearStopping(id);
+    this.holding.clear();
+    this.followUps.clear();
   }
 
   private active(targetId: string): DelegationRecord[] {
     return this.deps.store.list({ targetId, activeOnly: true });
+  }
+
+  /** The open attempts that the turn it last had is part of. */
+  private due(targetId: string, activity: AgentActivity): DelegationRecord[] {
+    const { seq } = activity.turn;
+    return this.active(targetId).filter((rec) =>
+      rec.turnSeq === undefined || seq === undefined ? rec.state !== "queued" : seq >= rec.turnSeq);
   }
 
   private ended(targetId: string, outcome: { ok: boolean; error?: string; exitCode?: number }): void {
@@ -145,6 +210,8 @@ export class DelegationLifecycle {
     if (this.settling.has(targetId)) this.settle(targetId);
     this.stopSettling(targetId);
     this.clearStopping(targetId);
+    this.holding.delete(targetId);
+    this.followUps.delete(targetId);
     this.deps.store.completeByTarget(targetId, outcome);
   }
 
@@ -165,24 +232,36 @@ export class DelegationLifecycle {
     this.settling.set(targetId, timer);
   }
 
-  /** Completes its delegations if nothing more is coming. True when there's nothing left to wait for. */
+  /**
+   * Completes the delegations its last turn belongs to, if nothing more is
+   * coming. False only while work it left running is worth looking at again;
+   * anything else shows as a change, and is looked at then.
+   */
   private settle(targetId: string): boolean {
-    if (this.active(targetId).length === 0) {
+    const activity = this.deps.activityOf(targetId);
+    const due = activity?.turn.state === "ended" ? this.due(targetId, activity) : [];
+    if (!activity || due.length === 0) {
       this.stopSettling(targetId);
       return true;
     }
-    const activity = this.deps.activityOf(targetId);
-    if (!activity || activity.turn.state !== "ended" || !isSettled(activity)) return false;
+    let summary: string | undefined;
+    if (!isSettled(activity)) {
+      const { seq } = activity.turn;
+      const held = this.holding.get(targetId);
+      const since = held && held.seq === seq ? held.since : this.now();
+      this.holding.set(targetId, { seq, since });
+      if (this.now() - since < (this.deps.maxHoldMs ?? UNKNOWN_JOB_HOLD_MS)) return false;
+      summary = "finished, left work running";
+    }
     this.stopSettling(targetId);
+    this.holding.delete(targetId);
     const { outcome, error } = activity.turn as { outcome?: string; error?: string };
-    this.deps.store.completeByTarget(
-      targetId,
-      outcome === "error"
-        ? { ok: false, error: error ?? "Its turn ended with an error." }
-        : outcome === "aborted"
-          ? { ok: false, error: "Stopped before it finished." }
-          : { ok: true },
-    );
+    const result = outcome === "error"
+      ? { ok: false, error: error ?? "Its turn ended with an error." }
+      : outcome === "aborted"
+        ? { ok: false, error: "Stopped before it finished." }
+        : { ok: true, ...(summary ? { summary } : {}) };
+    for (const rec of due) this.deps.store.completeAttempt(rec.delegationId, rec.attemptId, result);
     return true;
   }
 

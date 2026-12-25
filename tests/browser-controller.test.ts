@@ -588,6 +588,16 @@ function asking(levels: BrowserActRules | (() => BrowserActRules), buttons: Reco
   return { s, p, driver, shown, records, asked };
 }
 
+test("an ask says which workdesk its tile is on, so only that workdesk's manager shows it", async () => {
+  const { s } = service({ pages: { 7: page() }, driver: fakeDriver({ clickInfoOf: async () => SEND }), levels: {}, askWaitMs: 2000, ctx: { workdeskId: "desk-b" } });
+  const run = s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e1" }] }, "terminal:t1");
+  for (let i = 0; i < 100 && s.pendingAsks().length === 0; i++) await new Promise((r) => setTimeout(r, 5));
+  const [ask] = s.pendingAsks();
+  assert.equal(ask.workdeskId, "desk-b");
+  s.answer(ask.id, "once");
+  await run;
+});
+
 test("at Ask for big steps, a click on Send waits for the person; Allow once lets it through", async () => {
   const { s, driver, asked, shown } = asking({}, { e1: SEND, e2: PLAIN });
   const run = s.drive("browser-1", "act", { steps: [{ do: "click", ref: "e2" }, { do: "click", ref: "e1" }] }, "terminal:t1");

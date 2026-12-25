@@ -1,28 +1,17 @@
-import { useEffect, useMemo } from "react";
+import { useEffect } from "react";
 import { TITLE_STRIP_CSS } from "../toolbar/titleStripHeight";
 import { useProjectStore } from "../stores/projectStore";
-import { useTerminalRuntimeStore } from "../terminal/terminalRuntimeStore";
-import { useSessionStore } from "../stores/sessionStore";
+import { useAgentActivityStore } from "../stores/agentActivityStore";
 import { resolveTerminalWithRuntimeState } from "../stores/terminalRuntimeStateStore";
 import { useCompletionSeenStore } from "../stores/completionSeenStore";
-import { deriveTerminalState, isCanvasTerminal } from "./sessionPanelModel";
+import { derivePublishedTerminalState, isCanvasTerminal } from "./sessionPanelModel";
 
 export function CompletionGlow() {
   const projects = useProjectStore((s) => s.projects);
-  const runtimeTerminals = useTerminalRuntimeStore((s) => s.terminals);
-  const liveSessions = useSessionStore((s) => s.liveSessions);
-  const historySessions = useSessionStore((s) => s.historySessions);
+  const activity = useAgentActivityStore((s) => s.mirror?.byId);
   const seenTerminalIds = useCompletionSeenStore((s) => s.seenTerminalIds);
   const markSeen = useCompletionSeenStore((s) => s.markSeen);
   const syncActiveDoneIds = useCompletionSeenStore((s) => s.syncActiveDoneIds);
-
-  const sessionsById = useMemo(() => {
-    const map = new Map<string, (typeof liveSessions)[number]>();
-    for (const session of [...historySessions, ...liveSessions]) {
-      map.set(session.sessionId, session);
-    }
-    return map;
-  }, [historySessions, liveSessions]);
 
   const terminals: { id: string; state: string; focused: boolean }[] = [];
   for (const p of projects) {
@@ -30,11 +19,7 @@ export function CompletionGlow() {
       for (const t of w.terminals) {
         const resolved = resolveTerminalWithRuntimeState(t);
         if (!isCanvasTerminal(resolved)) continue;
-        const telemetry = runtimeTerminals[resolved.id]?.telemetry ?? null;
-        const session = resolved.sessionId
-          ? sessionsById.get(resolved.sessionId)
-          : undefined;
-        const derived = deriveTerminalState(resolved, telemetry, session);
+        const derived = derivePublishedTerminalState(activity?.[resolved.id]);
         terminals.push({
           id: resolved.id,
           state: derived.state,

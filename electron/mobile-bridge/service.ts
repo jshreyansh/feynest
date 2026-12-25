@@ -1,3 +1,5 @@
+import type { MobileThread } from "../../shared/mobile-protocol";
+import { deriveAgentRowState, type PublishedActivity } from "../../shared/agent-activity";
 /**
  * Feynest on the phone, switched on and off from Settings: the bridge, the
  * relay, and the Mac's key and paired phones on disk. Off until the person
@@ -147,6 +149,15 @@ export function managersFrom(raw: unknown): ManagerRef[] {
 }
 
 /** The renderer's answer (window.__tcApi.mobileWorkdesks), checked. */
+/** Overlay host facts without depending on which workdesk the renderer mounted. */
+export function overlayThreadActivity<T extends ManagerRef>(thread: T, activity: PublishedActivity | null): T & Pick<MobileThread, "agentState" | "stateSince"> {
+  const row = deriveAgentRowState({ activity, now: Date.now() });
+  const agentState: NonNullable<MobileThread["agentState"]> = row === "restarting" ? "starting" : row === "stopped" || row === "cancelled" || row === "didnt_start" ? "unknown" : row;
+  const terminalActivity: MobileTerminalActivity = row === "needs_you" ? "waiting" : row === "working" || row === "background" ? "working" : row === "finished" ? "done" : row === "idle" || row === "closed" ? "idle" : "unknown";
+  const since = activity?.turn.state === "ended" ? activity.turn.endedAt : activity?.turn.startedAt;
+  return { ...thread, terminalActivity, ptyRunning: activity?.life === "live", ptyBusy: row === "working" || row === "background" || row === "needs_you", terminalTool: row === "working" ? activity?.tool : undefined, agentState, ...(since != null ? { stateSince: new Date(since).toISOString() } : {}) };
+}
+
 export function workdesksFrom(raw: unknown): WorkdeskRef[] {
   if (!Array.isArray(raw)) return [];
   const out: WorkdeskRef[] = [];
@@ -225,6 +236,7 @@ export interface MobileServiceDeps {
   relay?: () => RelayConfig | null;
   /** For tests: how to open the relay WebSocket. */
   connect?: (url: string) => SocketLike;
+  activityOf?: (id: string) => PublishedActivity | null;
   managers: () => Promise<unknown>;
   workdesks?: () => Promise<unknown>;
   spawnAgent?: MobileBridgeDeps["spawnAgent"];
@@ -276,6 +288,16 @@ export class MobileService {
   private refresh: ReturnType<typeof setInterval> | null = null;
   private workdeskSyncTimer: ReturnType<typeof setTimeout> | null = null;
 
+  private activityRefresh: ReturnType<typeof setTimeout> | null = null;
+  activityChanged(): void {
+    if (!this.persistence.enabled() || this.activityRefresh) return;
+    this.activityRefresh = setTimeout(() => {
+      this.activityRefresh = null;
+      void this.bridge.refreshManagers().catch(error => console.warn("[mobile] activity refresh failed", error));
+    }, 100);
+    this.activityRefresh.unref?.();
+  }
+
   constructor(private readonly deps: MobileServiceDeps) {
     this.persistence = filePersistence(deps.dir, deps.secrets);
     this.devices = new DeviceStore(this.persistence, () => ({ macId: crypto.randomUUID(), macKey: newMacKeyPair(), relayKey: newRelayKey(), devices: [] }));
@@ -296,8 +318,8 @@ export class MobileService {
       devices: this.devices,
       macName: resolvedMacName,
       channel: () => deps.channel,
-      managers: async () => managersFrom(await deps.managers()),
-      ...(deps.workdesks ? { workdesks: async () => workdesksFrom(await deps.workdesks!()) } : {}),
+      managers: async () => managersFrom(await deps.managers()).map(t => overlayThreadActivity(t, deps.activityOf?.(t.terminalId) ?? null)),
+      ...(deps.workdesks ? { workdesks: async () => workdesksFrom(await deps.workdesks!()).map(w => ({ ...w, threads: w.threads.map(t => overlayThreadActivity(t, deps.activityOf?.(t.terminalId) ?? null)) })) } : {}),
       ...(deps.spawnAgent ? { spawnAgent: deps.spawnAgent } : {}),
       ...(deps.startChat ? { startChat: deps.startChat } : {}),
       ...(deps.assignManager ? { assignManager: deps.assignManager } : {}),
@@ -470,6 +492,8 @@ export class MobileService {
   }
 
   async shutdown(): Promise<void> {
+    if (this.activityRefresh) clearTimeout(this.activityRefresh);
+    this.activityRefresh = null;
     if (this.refresh) clearInterval(this.refresh);
     this.refresh = null;
     if (this.workdeskSyncTimer) clearTimeout(this.workdeskSyncTimer);

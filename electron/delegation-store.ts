@@ -48,6 +48,10 @@ export interface BeginAttemptInput {
   maxDurationMs?: number;
   maxTurns?: number;
   initialState?: "queued" | "running";
+  /** The first turn of the worker that belongs to this attempt. */
+  turnSeq?: number;
+  /** When its prompt was handed over. */
+  promptedAt?: number;
 }
 
 export interface DelegationStoreDeps {
@@ -99,6 +103,8 @@ export class DelegationStore {
       state: input.initialState ?? "running",
       createdAt: existing?.createdAt ?? now,
       updatedAt: now,
+      ...(input.turnSeq !== undefined ? { turnSeq: input.turnSeq } : {}),
+      ...(input.promptedAt !== undefined ? { promptedAt: input.promptedAt } : {}),
       ...(input.cwd ? { cwd: input.cwd } : existing?.cwd ? { cwd: existing.cwd } : {}),
       ...(input.repoPath ? { repoPath: input.repoPath } : existing?.repoPath ? { repoPath: existing.repoPath } : {}),
       ...(input.worktreePath ? { worktreePath: input.worktreePath } : existing?.worktreePath ? { worktreePath: existing.worktreePath } : {}),
@@ -195,16 +201,27 @@ export class DelegationStore {
     return trips;
   }
 
+  /** The subscriber prompted a worker it had opened without one: its first turn is this delegation's. */
+  notePrompted(delegationId: string, turnSeq: number | undefined): void {
+    const rec = this.records.get(delegationId);
+    if (!rec || !ACTIVE_STATES.has(rec.state)) return;
+    rec.promptedAt = this.now();
+    if (turnSeq !== undefined) rec.turnSeq = turnSeq;
+    rec.updatedAt = rec.promptedAt;
+    this.save();
+    this.emit();
+  }
+
   /**
-   * The worker was given more to do after its delegation had finished: that's
-   * a new attempt of the same delegation. One that was cancelled, or stopped
+   * Whoever delegated gave the worker more to do after that had finished: it's
+   * a new attempt of the same delegation. Nobody else's prompt opens it again. One that was cancelled, or stopped
    * by its limits, stays closed. A turn limit counts across attempts, so a
    * worker already at it trips at once.
    */
-  resumeTarget(targetId: string): DelegationRecord | null {
-    if (this.list({ targetId, activeOnly: true }).length > 0) return null;
-    const last = this.list({ targetId })[0];
-    if (!last || last.kind !== "worker" || last.state === "cancelled" || last.guardrails?.tripped) return null;
+  resumeTarget(subscriberId: string, targetId: string, turnSeq?: number, started = false): DelegationRecord | null {
+    if (this.list({ subscriberId, targetId, activeOnly: true }).length > 0) return null;
+    const last = this.list({ subscriberId, targetId }).find((rec) => rec.kind === "worker");
+    if (!last || last.state === "cancelled" || last.guardrails?.tripped) return null;
     const turnsObserved = last.guardrails?.turnsObserved ?? 0;
     this.beginAttempt({
       delegationId: last.delegationId,
@@ -213,6 +230,9 @@ export class DelegationStore {
       subscriberId: last.subscriberId,
       targetId: last.targetId,
       targetTitle: last.targetTitle,
+      initialState: started ? "running" : "queued",
+      turnSeq,
+      promptedAt: this.now(),
       maxDurationMs: last.guardrails?.maxDurationMs,
       maxTurns: last.guardrails?.maxTurns,
     });

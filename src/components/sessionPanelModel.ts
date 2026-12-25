@@ -1,3 +1,4 @@
+import { deriveAgentRowState, type PublishedActivity } from "../../shared/agent-activity";
 import type { SessionInfo } from "../../shared/sessions";
 import type { TerminalTelemetrySnapshot } from "../../shared/telemetry";
 import { resolveTerminalWithRuntimeState } from "../stores/terminalRuntimeStateStore";
@@ -344,6 +345,19 @@ function deriveStateFromTerminal(
   }
 }
 
+/** Maps the host state to the panel's existing presentation vocabulary. */
+export function derivePublishedTerminalState(activity: PublishedActivity | null | undefined) {
+  const row = deriveAgentRowState({ activity: activity ?? null, now: Date.now() });
+  const state: CanvasTerminalState = row === "needs_you" || row === "failed" ? "attention"
+    : row === "working" || row === "background" || row === "starting" || row === "restarting" ? "active"
+    : row === "finished" ? "done" : "idle";
+  return { state, activityAt: activity?.turn.endedAt != null ? new Date(activity.turn.endedAt).toISOString() : undefined,
+    turnStartedAt: activity?.turn.startedAt != null ? new Date(activity.turn.startedAt).toISOString() : undefined,
+    currentTool: activity?.tool,
+    attentionReason: row === "failed" ? "error" as const : row === "needs_you" ? "awaiting_input" as const : undefined };
+}
+
+/** @deprecated Use derivePublishedTerminalState with the host activity mirror. */
 export function deriveTerminalState(
   terminal: Pick<TerminalData, "status" | "sessionId">,
   telemetry: TerminalTelemetrySnapshot | null | undefined,
@@ -416,6 +430,7 @@ export function buildProjectTree(
   >,
   sessionsById: Map<string, SessionInfo>,
   seenTerminalIds?: Set<string>,
+  activityById?: Record<string, PublishedActivity>,
 ): ProjectTreeResult {
   const result: ProjectGroup[] = [];
   const stashed: StashedTerminalItem[] = [];
@@ -460,11 +475,16 @@ export function buildProjectTree(
         const session = resolvedTerminal.sessionId
           ? sessionsById.get(resolvedTerminal.sessionId)
           : undefined;
-        const derived = deriveTerminalState(
-          resolvedTerminal,
-          telemetry,
-          session,
-        );
+        const derived = activityById
+          ? {
+              ...derivePublishedTerminalState(activityById[resolvedTerminal.id]),
+              sessionFilePath: telemetry?.session_file ?? session?.filePath,
+            }
+          : deriveTerminalState(
+              resolvedTerminal,
+              telemetry,
+              session,
+            );
         const title = resolveTerminalTitle(
           resolvedTerminal,
           worktree.name,
@@ -527,6 +547,7 @@ export function buildCanvasTerminalSections(
     TerminalTelemetrySnapshot | null | undefined
   >,
   sessionsById: Map<string, SessionInfo>,
+  activityById?: Record<string, PublishedActivity>,
 ): CanvasTerminalSections {
   let focused: CanvasTerminalItem | null = null;
   const attention: CanvasTerminalItem[] = [];
@@ -547,11 +568,16 @@ export function buildCanvasTerminalSections(
         const session = resolvedTerminal.sessionId
           ? sessionsById.get(resolvedTerminal.sessionId)
           : undefined;
-        const derived = deriveTerminalState(
-          resolvedTerminal,
-          telemetry,
-          session,
-        );
+        const derived = activityById
+          ? {
+              ...derivePublishedTerminalState(activityById[resolvedTerminal.id]),
+              sessionFilePath: telemetry?.session_file ?? session?.filePath,
+            }
+          : deriveTerminalState(
+              resolvedTerminal,
+              telemetry,
+              session,
+            );
         const title = resolveTerminalTitle(
           resolvedTerminal,
           worktree.name,

@@ -85,6 +85,8 @@ function isPersistedWatch(value: unknown): value is PersistedWatch {
     (value.confidence === "full" || value.confidence === "turn_only" || value.confidence === "process_only") &&
     typeof value.sinceEpisode === "number" &&
     Number.isFinite(value.sinceEpisode) &&
+    (value.seqAtPrompt === undefined || (typeof value.seqAtPrompt === "number" && Number.isFinite(value.seqAtPrompt))) &&
+    (value.awaitsStart === undefined || typeof value.awaitsStart === "boolean") &&
     typeof value.createdAt === "number" &&
     Number.isFinite(value.createdAt) &&
     (value.hadActiveWork === undefined || typeof value.hadActiveWork === "boolean")

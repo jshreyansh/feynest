@@ -323,7 +323,7 @@ export function ComposerBox({
             }
             // ↓ with nothing typed: what sits behind the box (the job bar) may take it.
             if (e.key === "ArrowDown" && !value && !e.altKey && !e.metaKey && !e.ctrlKey && !e.shiftKey) {
-              const ask = new Event(COMPOSER_DOWN_EVENT, { cancelable: true });
+              const ask = new Event(COMPOSER_DOWN_EVENT, { bubbles: false, cancelable: true });
               e.currentTarget.closest("[data-composer]")?.dispatchEvent(ask);
               if (ask.defaultPrevented) e.preventDefault();
               return;

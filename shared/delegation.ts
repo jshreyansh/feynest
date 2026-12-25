@@ -9,6 +9,7 @@
  * - optional worktree isolation metadata and turn/duration circuit breakers
  */
 
+import type { AgentRowInput } from "./agent-activity";
 import type { ToolPackId } from "./mcp-tool-packs";
 
 export type DelegationKind = "worker" | "watch" | "ask" | "handoff" | "link";
@@ -49,6 +50,10 @@ export interface DelegationRecord {
   state: DelegationState;
   createdAt: number;
   updatedAt: number;
+  /** The first turn of the worker (`TurnStamp.seq`) that is part of this attempt. */
+  turnSeq?: number;
+  /** When this attempt's prompt was handed to the worker. Absent when it was opened without one. */
+  promptedAt?: number;
   completedAt?: number;
   acknowledgedAt?: number;
   /** Folder where the worker runs (primary or isolated worktree). */
@@ -67,6 +72,16 @@ export interface DelegationRecord {
   reportPath?: string;
   error?: string;
   exitCode?: number | null;
+}
+
+/** What a delegation says about its worker, for `deriveAgentRowState`. Never that it's working. */
+export function delegationRowFacts(rec: DelegationRecord): Pick<AgentRowInput, "outcome" | "prompt" | "handOff"> {
+  const active = rec.state === "queued" || rec.state === "running" || rec.state === "waiting_human";
+  return {
+    outcome: active ? null : rec.state === "cancelled" ? "cancelled" : rec.error ? "failed" : "finished",
+    prompt: active && rec.promptedAt !== undefined && rec.turnSeq !== undefined ? { seqAtPrompt: rec.turnSeq - 1, at: rec.promptedAt } : null,
+    handOff: { ...(rec.turnSeq !== undefined ? { turnSeq: rec.turnSeq } : {}), at: rec.promptedAt ?? rec.createdAt },
+  };
 }
 
 export type CompleteAttemptResult =

@@ -1,3 +1,4 @@
+import { belongsTo } from "../../../shared/task-scope";
 import { carriesOn, columnOf, currentTries, isLive, tryOf, type PartState, type RequestKind, type RunState, type Task, type TaskRequest, type Try } from "../../../shared/task";
 
 /**
@@ -98,14 +99,7 @@ const byNeed = (a: TaskRequest, b: TaskRequest) => KIND_ORDER.indexOf(a.kind) - 
  * (T-81: Claude 12, opened by the user, worked on T-78 for the manager and
  * never showed above its message box).
  */
-export function belongsTo(task: Task, input: Pick<TrayInput, "chat" | "workers">): boolean {
-  if (task.closed) return false;
-  // Making a task holds it only until someone takes it: then it's in the tray
-  // of the chat that works on it or handed it out, not also its maker's.
-  if (task.madeFrom?.target === input.chat && task.tries.length === 0) return true;
-  const mine = `terminal:${input.chat}`;
-  return task.tries.some((t) => t.terminal === input.chat || input.workers.has(t.terminal) || t.by === mine);
-}
+export { belongsTo } from "../../../shared/task-scope";
 
 /** The part a request is about, if it's about one. */
 function partOf(task: Task, request: TaskRequest): string | null {

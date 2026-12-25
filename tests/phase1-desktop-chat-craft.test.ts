@@ -59,9 +59,9 @@ const { useManagerChatStore } = await import("../src/stores/managerChatStore.ts"
 const { useNotificationStore } = await import("../src/stores/notificationStore.ts");
 const { useChatDraftStore } = await import("../src/stores/chatDraftStore.ts");
 const store = await import("../src/stores/wakeVisibilityStore.ts");
-const model = await import("../src/toolbar/chat/orchestrationModel.ts");
+const model = await import("../src/toolbar/chat/chatWorkModel.ts");
 const work = await import("../src/toolbar/chat/workRowModel.ts");
-const { OrchestrationBar } = await import("../src/toolbar/chat/OrchestrationBar.tsx");
+const { Activity } = await import("../src/toolbar/chat/Activity.tsx");
 const { ChatThread } = await import("../src/toolbar/chat/ChatThread.tsx");
 const { EMPTY_TRANSCRIPT } = await import("../shared/chat-transcript.ts");
 const { en } = await import("../src/i18n/en.ts");
@@ -228,29 +228,35 @@ test("a result is listed once, a dismissed one is gone, and a delivered one leav
   assert.equal(model.delegationResults(wakesOf([held("t", { source: "task" })], []), {}, 0)[0].canPromote, false);
   assert.equal(model.delegationResults(wakesOf([held("q", { heldReason: "queued" })], []), {}, 0)[0].state, "telling");
   assert.equal(model.delegationResults(wakesOf([held("q", { heldReason: "queued", tries: 2 })], []), {}, 0)[0].state, "held");
-  const mixed = model.barSummary(model.delegationResults(wakesOf([held("x", { heldReason: "busy", heldSince: 3 * min }), held("y", { heldReason: "stopped", heldSince: 5 * min })], []), {}, 7 * min), 2, 7 * min);
-  assert.deepEqual(mixed, { kind: "held", count: 2, reason: "stopped", waitedMs: 4 * min, working: 2 });
-  assert.equal(model.barSummary([], 0, 0), null);
+  const around = (wakes: ReturnType<typeof wakesOf>, now: number) =>
+    model.buildChatWork({ chat: "mgr", terminals: [], activity: () => undefined, openAsk: () => false, records: [], wakes, hidden: {}, onTasks: new Set(), dismissed: new Set(), now });
+  const mixed = around(wakesOf([held("x", { heldReason: "busy", heldSince: 3 * min }), held("y", { heldReason: "stopped", heldSince: 5 * min })], []), 7 * min);
+  assert.deepEqual(mixed.held, { reason: "stopped", waitedMs: 4 * min, results: 2, allBusy: false, allQueued: false });
+  assert.equal(mixed.counts.finished, 2);
+  assert.equal(model.hasWork(around(wakesOf([], []), 0)), false);
   assert.deepEqual([0, 4 * min, 125 * min, 49 * 60 * min].map(model.shortAge), [null, "4m", "2h", "2d"]);
 });
 
+/** The one line above a chat's message box, with no tasks and nothing asked. */
+const activityOf = (terminalId: string) =>
+  createElement(Activity, { terminalId, agent: "Claude", tray: { rows: [], shown: new Set<string>() }, asks: [], askOpen: false, interruptsOnSendNow: false, onSendNow() {}, onJumpToAsk() {} });
 const button = (host: Element, text: string) => [...host.querySelectorAll("button")].find((b) => b.textContent?.trim() === text || b.getAttribute("aria-label") === text);
 
-test("the bar says a held result, delivers it without touching the draft, and opens to the delegations", async () => {
+test("the Activity line says a held result, opens to it, and delivers it without touching the draft", async () => {
   const now = Date.now();
   const at = now - 4 * 60_000 - 5000;
   useChatDraftStore.getState().setText("mgr", "half a thought");
   const draft = JSON.stringify(useChatDraftStore.getState());
   await act(async () => listener!(snap(now, [held("one", { heldSince: at, enqueuedAt: at })])));
-  const { host } = await draw(createElement(OrchestrationBar, { terminalId: "mgr" }));
+  const { host } = await draw(activityOf("mgr"));
   assert.match(host.textContent!, /1 finished · waiting on your draft \(4m\)/);
 
+  await act(async () => host.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click());
   calls.length = 0;
   await act(async () => button(host, "Deliver now")!.click());
-  assert.deepEqual(calls, [["deliver", "mgr", undefined]]);
+  assert.deepEqual(calls, [["deliver", "mgr", "one"]]);
   assert.equal(JSON.stringify(useChatDraftStore.getState()), draft);
 
-  await act(async () => host.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click());
   assert.match(host.textContent!, /Held · draft/);
   assert.match(host.textContent!, /one is done/);
   assert.equal(host.querySelector("button button"), null, "no button inside a button");
@@ -258,6 +264,13 @@ test("the bar says a held result, delivers it without touching the draft, and op
   await act(async () => button(host, "Promote to task")!.click());
   await act(async () => button(host, "Dismiss")!.click());
   assert.deepEqual(calls, [["promote", "mgr", "one"], ["dismiss", "mgr", "one"]]);
+
+  // Two waiting: one button tells the agent about both.
+  await act(async () => listener!(snap(now, [held("one", { heldSince: at, enqueuedAt: at }), held("two", { heldSince: at, enqueuedAt: at })])));
+  calls.length = 0;
+  await act(async () => button(host, en.orch.deliverAll)!.click());
+  assert.deepEqual(calls, [["deliver", "mgr", undefined]]);
+  assert.equal(JSON.stringify(useChatDraftStore.getState()), draft);
 
   await act(async () => listener!(snap(now + 1, [held("one", { heldReason: "stopped", heldSince: now })], [], true)));
   assert.match(host.textContent!, /1 finished · paused after Stop/);
@@ -310,7 +323,8 @@ test("both languages have the same new words, with no em or en dashes", () => {
   const shape = (o: object): unknown => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === "object" ? shape(v) : typeof v]));
   assert.deepEqual(shape(en.orch), shape(zh.orch));
   assert.deepEqual(shape(en.work), shape(zh.work));
-  for (const words of [en.orch, en.work, zh.orch, zh.work]) {
+  assert.deepEqual(shape(en.linked), shape(zh.linked));
+  for (const words of [en.orch, en.work, en.linked, zh.orch, zh.work, zh.linked]) {
     const text = JSON.stringify(words, (_k, v) => (typeof v === "function" ? String(v) : v));
     assert.doesNotMatch(text, /[\u2013\u2014]/);
   }

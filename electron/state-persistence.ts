@@ -23,6 +23,7 @@ export class StatePersistence {
   private folders: string[] | null = null;
   private ids: string[] | null = null;
   private terminals: Set<string> | null = null;
+  private agents: Map<string, SavedAgent> | null = null;
   private places: Map<string, FolderPlace[]> | null = null;
   private placesSignature = "";
   /** Called when a save changes any workdesk's folders or worktrees (artifacts rewatch on it). */
@@ -81,6 +82,7 @@ export class StatePersistence {
     this.folders = workdeskFolders(parsed);
     this.ids = extractWorkdeskIds(parsed);
     this.terminals = knownTerminalIdsInState(parsed);
+    this.agents = savedAgentsInState(parsed);
     this.places = workdeskPlaces(parsed);
     const signature = JSON.stringify([...this.places]);
     if (signature !== this.placesSignature) {
@@ -167,11 +169,45 @@ export class StatePersistence {
     return this.ids;
   }
 
+  /** Which workdesk a terminal is on and what it's called, as last saved, whether that workdesk is open or not. */
+  savedAgent(terminalId: string): SavedAgent | null {
+    if (!this.agents) this.agents = savedAgentsInState(this.load());
+    return this.agents.get(terminalId) ?? null;
+  }
+
   /** Every terminal id present on any saved workdesk (active or background). */
   knownTerminalIds(): Set<string> {
     if (!this.terminals) this.terminals = knownTerminalIdsInState(this.load());
     return this.terminals;
   }
+}
+
+export interface SavedAgent {
+  workdeskId: string;
+  type: string | null;
+  /** Its own name; empty when it only has its kind's. */
+  name: string;
+}
+
+export function savedAgentsInState(raw: unknown): Map<string, SavedAgent> {
+  const out = new Map<string, SavedAgent>();
+  type Terminal = { id?: unknown; type?: unknown; title?: unknown; customTitle?: unknown; agentName?: unknown };
+  const list = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
+  const text = (value: unknown): string => (typeof value === "string" ? value.trim() : "");
+  for (const canvas of list((raw as { workspace?: { canvases?: unknown } } | null)?.workspace?.canvases)) {
+    const { id: workdeskId, scene } = (canvas ?? {}) as { id?: unknown; scene?: { projects?: unknown; stashedTerminals?: unknown } | null };
+    if (typeof workdeskId !== "string") continue;
+    const open = list(scene?.projects).flatMap((p) =>
+      list((p as { worktrees?: unknown } | null)?.worktrees).flatMap((w) => list((w as { terminals?: unknown } | null)?.terminals)));
+    const stashed = list(scene?.stashedTerminals).map((s) => (s as { terminal?: unknown } | null)?.terminal ?? s);
+    for (const t of [...open, ...stashed] as Array<Terminal | null>) {
+      if (typeof t?.id !== "string" || !t.id) continue;
+      const type = text(t.type) || null;
+      const title = text(t.title);
+      out.set(t.id, { workdeskId, type, name: text(t.customTitle) || text(t.agentName) || (title.toLowerCase() === type ? "" : title) });
+    }
+  }
+  return out;
 }
 
 /** Collects every terminal id from all canvases (active + background) and stashed lists in a saved state. */

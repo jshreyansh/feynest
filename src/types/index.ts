@@ -2248,6 +2248,11 @@ export interface FeynestAPI {
       ) => void,
     ) => () => void;
   };
+  activity: {
+    snapshot: () => Promise<import("../../shared/agent-activity").ActivitySnapshot>;
+    onDelta: (callback: (delta: import("../../shared/agent-activity").ActivityDelta) => void) => () => void;
+    onResumed: (callback: () => void) => () => void;
+  };
   delegations: {
     list: (filter?: {
       subscriberId?: string;

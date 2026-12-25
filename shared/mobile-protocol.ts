@@ -96,6 +96,9 @@ export interface MobileFolder {
 }
 
 export interface MobileThread {
+  agentState?: "needs_you" | "working" | "starting" | "background" | "finished" | "idle" | "failed" | "closed" | "unknown";
+  stateSince?: string;
+  delivery?: "telling" | "held" | "received";
   terminalId: string;
   workdeskId: string;
   workdeskName: string;
@@ -419,6 +422,7 @@ export type MobileImageRef = string;
 
 /** What runs beside a chat: its plan, and the shells, monitors and helpers it left going (T-3). */
 export interface MobileActivity {
+  links?: Array<{ id: string; workdeskName: string; status: string; updatedAt: string }>;
   plan: PlanStep[] | null;
   jobs: Array<{
     id: string;

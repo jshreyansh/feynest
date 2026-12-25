@@ -112,10 +112,135 @@ export type WorkActivity =
   | { state: "holding"; jobs: ActivityJob[] }
   | { state: "left_running"; jobs: ActivityJob[] };
 
+/**
+ * Which turn it is. `seq` rises by one on every real turn start of a terminal
+ * and never goes back, not even across app restarts. Compaction, a session
+ * opening and a move between terminal and chat leave it alone.
+ */
+export interface TurnStamp {
+  seq: number;
+  startedAt: number | null;
+  /** Null while the turn is on, or when nothing said how it ended. */
+  endedAt: number | null;
+}
+
 export interface AgentActivity {
   life: AgentLife;
-  turn: TurnActivity;
+  /** The stamp is absent only where the reader has no turn numbers to go by. */
+  turn: TurnActivity & Partial<TurnStamp>;
   work: WorkActivity;
+}
+
+export type StampedActivity = AgentActivity & { turn: TurnActivity & TurnStamp };
+
+/** One agent as the main process publishes it to every reader. */
+export interface PublishedActivity {
+  terminalId: string;
+  workdeskId: string | null;
+  life: AgentLife;
+  turn: TurnActivity & TurnStamp;
+  /** Its jobs are named by kind only: a command line never leaves the main process this way. */
+  work: WorkActivity;
+  confidence: WatchConfidence;
+  /** The tool in use now, by name. */
+  tool?: string;
+}
+
+/** `epoch` is new on each app start; `rev` rises by one with each delta. */
+export interface ActivitySnapshot {
+  epoch: string;
+  rev: number;
+  items: PublishedActivity[];
+}
+
+export interface ActivityDelta {
+  epoch: string;
+  rev: number;
+  changed: PublishedActivity[];
+  removed: string[];
+}
+
+/** A reader's copy of what was published. */
+export interface ActivityMirror {
+  epoch: string;
+  rev: number;
+  byId: Readonly<Record<string, PublishedActivity>>;
+}
+
+export function mirrorOfSnapshot(snapshot: ActivitySnapshot): ActivityMirror {
+  return { epoch: snapshot.epoch, rev: snapshot.rev, byId: Object.fromEntries(snapshot.items.map((item) => [item.terminalId, item])) };
+}
+
+/**
+ * - `applied`: the next revision, taken.
+ * - `ignored`: one already covered, late or sent twice.
+ * - `resync`: something was missed, or the app started again. The copy is left
+ *   as it was, and the reader asks for a new snapshot.
+ */
+export type ApplyDeltaResult = { status: "applied" | "ignored" | "resync"; state: ActivityMirror | null };
+
+export function applyActivityDelta(state: ActivityMirror | null, delta: ActivityDelta): ApplyDeltaResult {
+  if (!state || delta.epoch !== state.epoch) return { status: "resync", state };
+  if (delta.rev <= state.rev) return { status: "ignored", state };
+  if (delta.rev !== state.rev + 1) return { status: "resync", state };
+  const byId = { ...state.byId };
+  for (const id of delta.removed) delete byId[id];
+  for (const item of delta.changed) byId[item.terminalId] = item;
+  return { status: "applied", state: { epoch: state.epoch, rev: delta.rev, byId } };
+}
+
+export type AgentRowState =
+  | "needs_you"
+  | "restarting"
+  | "working"
+  | "closed"
+  | "failed"
+  | "cancelled"
+  | "finished"
+  | "starting"
+  | "didnt_start"
+  | "background"
+  | "stopped"
+  | "idle"
+  | "unknown";
+
+/** How long an accepted prompt may go without a turn before it counts as not started. */
+export const TURN_START_GRACE_MS = 30_000;
+
+export interface AgentRowInput {
+  /** Null when nothing has been published for it. */
+  activity: Pick<PublishedActivity, "life" | "turn" | "work"> | null;
+  /** It has an approval or a question open. */
+  openAsk?: boolean;
+  /** How the work handed to it came out, from the delegation ledger. Never says "working". */
+  outcome?: "finished" | "failed" | "cancelled" | null;
+  /** The last prompt it accepted, and the turn it was on then. */
+  prompt?: { seqAtPrompt: number; at: number } | null;
+  /** The turn the handed-off work began with, or when it was handed off. */
+  handOff?: { turnSeq?: number; at?: number } | null;
+  now: number;
+}
+
+/** What to call an agent's state, the same everywhere. The first match wins. */
+export function deriveAgentRowState({ activity, openAsk, outcome, prompt, handOff, now }: AgentRowInput): AgentRowState {
+  const turn = activity?.turn;
+  if (openAsk || turn?.state === "waiting_human") return "needs_you";
+  if (activity?.life === "moving") return "restarting";
+  if (activity?.life !== "closed" && turn?.state === "active") return "working";
+  if (activity?.life === "closed") return outcome ?? "closed";
+  if (prompt && (turn?.seq ?? 0) <= prompt.seqAtPrompt) {
+    // Queued behind a turn that was still on: its time runs from that turn's end.
+    const since = Math.max(prompt.at, turn?.endedAt ?? 0);
+    return now - since < TURN_START_GRACE_MS ? "starting" : "didnt_start";
+  }
+  if (!activity || !turn || turn.state !== "ended") return "unknown";
+  if (activity.work.state === "holding") return "background";
+  if (turn.outcome === "error") return "failed";
+  if (turn.outcome === "aborted") return "stopped";
+  const begun = handOff?.turnSeq !== undefined
+    ? turn.seq >= handOff.turnSeq
+    : handOff?.at !== undefined && turn.startedAt !== null && turn.startedAt >= handOff.at;
+  return begun ? "finished" : "idle";
 }
 
 /** The telemetry fields that say whether an agent is there. */
@@ -171,6 +296,11 @@ export function workOf(jobs: readonly ActivityJob[]): WorkActivity {
  */
 export function isSettled(activity: AgentActivity): boolean {
   return activity.life === "live" && activity.turn.state === "ended" && activity.work.state !== "holding";
+}
+
+/** The turn's number as a telemetry snapshot keeps it. */
+export function stampOfSnapshot(snapshot: { turn_seq?: number; turn_began_at?: number; turn_ended_at?: number }): TurnStamp {
+  return { seq: snapshot.turn_seq ?? 0, startedAt: snapshot.turn_began_at ?? null, endedAt: snapshot.turn_ended_at ?? null };
 }
 
 /** Turn states of the telemetry snapshot in which an agent is working. */

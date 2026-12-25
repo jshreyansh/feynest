@@ -379,41 +379,15 @@
   flex-direction: column;
   border-bottom: 1px solid var(--border);
 }
-.tc-dock-act-body .tc-tray + .tc-jobs-list {
-  border-top: 1px solid var(--border);
-}
 .tc-dock-act-queue {
   padding: 4px 6px 6px;
-  border-top: 1px solid var(--border);
-}
-.tc-dock-act-linked {
-  padding: 6px 8px 8px;
-}
-.tc-dock-act-body > * + .tc-dock-act-linked {
   border-top: 1px solid var(--border);
 }
 .tc-dock-act-linked-list {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  margin-top: 4px;
-}
-.tc-dock-act-linked-hide {
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 22px;
-  border-radius: var(--radius-ctrl);
-  border: 0;
-  background: transparent;
-  color: var(--text-muted);
-  cursor: pointer;
-}
-.tc-dock-act-linked-hide:hover {
-  background: var(--fill-hover);
-  color: var(--text-primary);
+  padding: 0 8px 8px;
 }
 .tc-dock-act-qnote {
   margin-left: auto;
@@ -451,24 +425,11 @@
   overflow: hidden;
   white-space: nowrap;
 }
-.tc-dock-act-task,
-.tc-dock-act-tasks {
+.tc-dock-act-task {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-width: 0;
-}
-.tc-dock-act-task {
-  flex: 0 1 auto;
-  max-width: 62%;
-}
-.tc-dock-act-tasks {
-  flex-shrink: 0;
-}
-.tc-dock-act-tasks b {
-  font-weight: 500;
-  color: var(--text-primary);
-  font-variant-numeric: tabular-nums;
 }
 .tc-dock-act-tid {
   flex-shrink: 0;
@@ -487,23 +448,168 @@
 }
 .tc-dock-act-check {
   flex-shrink: 0;
-  color: var(--green);
+  color: var(--status-ok-ink);
   font-weight: 500;
 }
-.tc-dock-act-qsum {
+/* One count in the line: a dot, and the words that say it. */
+.tc-act-count {
   display: inline-flex;
+  flex: none;
   align-items: center;
-  gap: 4px;
-  flex-shrink: 0;
+  gap: 6px;
+  min-width: 0;
   color: var(--text-secondary);
 }
-.tc-dock-act-qsum b {
-  font-weight: 500;
+/* The one that says why a result waits, and the task's name, give way first. */
+.tc-act-count[data-count="finished"],
+.tc-act-count[data-count="failed"],
+.tc-act-count[data-count="task"] { flex: 0 1 auto; }
+.tc-act-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tc-act-age { flex: none; font-variant-numeric: tabular-nums; }
+.tc-act-count[data-tone="needs"] { color: var(--status-warn-ink); }
+.tc-act-count[data-tone="failed"] { color: var(--status-err-ink); }
+.tc-act-dot {
+  width: 7px;
+  height: 7px;
+  flex: none;
+  border-radius: var(--radius-pill);
+}
+.tc-act-count[data-tone="needs"] .tc-act-dot,
+.tc-act-count[data-tone="waiting"] .tc-act-dot { background: var(--status-warn); }
+.tc-act-count[data-tone="failed"] .tc-act-dot { background: var(--status-err); }
+.tc-act-count[data-tone="working"] .tc-act-dot,
+.tc-act-count[data-tone="done"] .tc-act-dot { background: var(--status-ok); }
+.tc-act-unread {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px 4px 12px;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+}
+
+/* Drawer sections and their agents */
+.tc-act-section + .tc-act-section { border-top: 1px solid var(--divider); }
+.tc-act-section > .tc-section-head { min-height: 34px; padding: 5px 8px 3px 12px; }
+.tc-act-more { margin: 0 8px 6px; }
+.tc-agent-list { margin: 0; padding: 0 0 4px; list-style: none; }
+.tc-agent-glyph { width: 16px; height: 16px; flex: none; object-fit: contain; color: var(--text-muted); }
+/* An agent that's gone can't be opened, but its line is still read. A row
+   without buttons is itself the .tc-row. */
+.tc-agent-row .tc-row[aria-disabled="true"],
+.tc-agent-row.tc-row[aria-disabled="true"] { opacity: 1; }
+.tc-agent-wide { display: inline-flex; align-items: center; gap: 4px; }
+.tc-agent-narrow { display: none; }
+.tc-agent-error {
+  margin: 0;
+  padding: 0 12px 8px;
+  font-size: var(--text-xs);
+  color: var(--status-err-ink);
+}
+/* Under its row's words: the row's margin and padding, its icon and the gap. */
+.tc-agent-list .tc-agent-error { padding-left: 42px; }
+.tc-agent-extra {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 0 6px 4px 42px;
+}
+.tc-agent-on-task .tc-agent-extra { padding-left: 28px; }
+.tc-agent-extra-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-xs);
+  color: var(--text-metadata);
+}
+
+/* Narrow panes: a row's buttons go under it, so its words keep their room. */
+@container (max-width: 520px) {
+  .tc-agent-row.tc-row-wrap { flex-wrap: wrap; row-gap: 0; }
+  .tc-agent-row.tc-row-wrap > .tc-row { flex-basis: 100%; }
+  .tc-agent-row > .tc-row-actions { margin-left: auto; padding-bottom: 6px; }
+}
+/* Two counts, the first ones; name and state on the first line, the rest on
+   the second; and one button, with the others in a menu. */
+@container (max-width: 420px) {
+  .tc-act-count:nth-child(n + 3) { display: none; }
+  .tc-agent-row.tc-row,
+  .tc-agent-row > .tc-row { align-items: flex-start; }
+  .tc-agent-wide { display: none; }
+  .tc-agent-narrow { display: inline-flex; }
+}
+
+/* Result cards, under the conversation */
+.tc-result-cards {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 18px;
+}
+.tc-result-card {
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-card);
+  corner-shape: squircle;
+  background: var(--surface-card);
+}
+.tc-result-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.tc-result-who {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  border-radius: var(--radius-ctrl);
+}
+.tc-result-who:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+button.tc-result-who:hover .tc-result-name { text-decoration: underline; text-underline-offset: 2px; }
+.tc-result-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
   color: var(--text-primary);
+}
+.tc-result-age {
+  flex: none;
+  margin-left: auto;
+  font-size: var(--text-xs);
+  color: var(--text-metadata);
   font-variant-numeric: tabular-nums;
 }
-.tc-dock-act-qwait {
-  color: var(--amber);
+.tc-result-text {
+  display: -webkit-box;
+  margin: 6px 0 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  font-size: var(--text-base);
+  line-height: 1.55;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+}
+.tc-result-card .tc-agent-error { padding: 6px 0 0; }
+
+/* A turn's steps open downwards to their own height. */
+.tc-work-step {
+  display: grid;
+  grid-template-rows: 1fr;
+  animation: tc-work-reveal var(--duration-natural) var(--ease-standard);
+}
+.tc-work-step > * { min-height: 0; min-width: 0; overflow: hidden; }
+@keyframes tc-work-reveal {
+  from { grid-template-rows: 0fr; opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .tc-work-step { animation: none; }
 }
 
 /* TaskRow jump pill in Activity */
@@ -538,9 +644,6 @@
 @container (max-width: 400px) {
   .tc-dock-who-chip { display: none; }
   .tc-dock-folded-who { display: none; }
-  .tc-dock-act-qwait { display: none; }
-  .tc-dock-act-task { max-width: 56%; }
-  .tc-dock-act-word { display: none; }
 }
 @container (max-width: 320px) {
   .tc-dock-act-ttitle { display: none; }

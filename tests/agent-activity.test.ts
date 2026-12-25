@@ -154,7 +154,9 @@ test("what a chat left running shows in its activity, by class, after its turn e
   x.agent().print(claude.done);
   await settle();
   const activity = x.tracker.activity(x.id)!;
-  assert.deepEqual(activity.turn, { state: "ended", outcome: "ok" });
+  const { startedAt, endedAt, ...turn } = activity.turn;
+  assert.deepEqual(turn, { state: "ended", outcome: "ok", seq: 1 });
+  assert.ok(startedAt !== null && endedAt !== null && endedAt >= startedAt);
   assert.equal(activity.work.state, "holding");
   assert.equal(isSettled(activity), false);
   assert.equal(x.tracker.busyState("claude", x.id), "busy");

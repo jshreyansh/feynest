@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import { create } from "zustand";
 import { ArrowUpRight, Bot, ChevronDown, ChevronRight } from "lucide-react";
 import { useT } from "../../i18n/useT";
@@ -13,6 +13,7 @@ import { ago } from "../../tasks/taskWords";
 import { useNow } from "../../tasks/useNow";
 import { agentIcon } from "../agentIcons";
 import { asksOnTask, chatTree, type DockAsk } from "./dockModel";
+import type { AgentWork } from "./chatWorkModel";
 import { useTerminalStates } from "./useJobBar";
 import { ROWS_SHOWN, buildTray, since, type TrayAgent, type TrayPart, type TrayRow, type TrayView } from "./taskTrayModel";
 import { AgentLabel, useAgentLabel } from "../../tasks/ManagerMark";
@@ -32,7 +33,7 @@ type Dict = ReturnType<typeof useT>;
 interface TrayUi {
   open: Record<string, boolean>;
   all: Record<string, boolean>;
-  toggle: (key: string) => void;
+  setOpen: (key: string, open: boolean) => void;
   setAll: (chat: string, all: boolean) => void;
 }
 
@@ -40,7 +41,7 @@ interface TrayUi {
 const useTrayUi = create<TrayUi>((set) => ({
   open: {},
   all: {},
-  toggle: (key) => set((s) => ({ open: { ...s.open, [key]: !s.open[key] } })),
+  setOpen: (key, open) => set((s) => ({ open: { ...s.open, [key]: open } })),
   setAll: (chat, all) => set((s) => ({ all: { ...s.all, [chat]: all } })),
 }));
 
@@ -64,13 +65,26 @@ export function useTaskTray(chat: string): TrayView {
       workers,
       names,
       types,
-      busy: (id) => {
-        const state = stateOf(id);
-        return state === "active" ? true : state === "attention" || state === "idle" || state === "done" ? false : undefined;
-      },
+      // Only a turn that is on counts as busy; not knowing isn't working.
+      busy: (id) => stateOf(id) === "working",
     });
   }, [tasks, projects, stateOf, chat]);
 }
+
+/** What the chat knows of the agents on its tasks, and how to show what can be done about each. */
+interface TaskWork {
+  of: ReadonlyMap<string, AgentWork>;
+  /** The one try each agent's work is shown under: it can be on several. */
+  under: ReadonlyMap<string, string>;
+  render: (work: AgentWork) => ReactNode;
+}
+
+const NO_WORK: ReadonlyMap<string, AgentWork> = new Map();
+
+const agentsOf = (row: TrayRow): TrayAgent[] => [...row.parts.flatMap((p) => (p.agent ? [p.agent] : [])), ...row.agents];
+
+/** Something under this task failed or waits to be delivered: it isn't left out or closed. */
+const pressing = (row: TrayRow, work: TaskWork) => agentsOf(row).some((a) => work.under.get(a.terminal) === a.tryId && work.of.get(a.terminal)?.section === "attention");
 
 /** Task rows rendered inside expanded Activity. */
 export function TaskRows({
@@ -78,18 +92,26 @@ export function TaskRows({
   view,
   asks,
   holder,
+  work = NO_WORK,
+  renderWork,
   onJumpToAsk,
 }: {
   terminalId: string;
   view: TrayView;
   asks: readonly DockAsk[];
   holder?: string;
+  /** The chat's agents on these tasks, by terminal (chatWorkModel). */
+  work?: ReadonlyMap<string, AgentWork>;
+  renderWork?: (work: AgentWork) => ReactNode;
   onJumpToAsk: (askKey: string) => void;
 }) {
   const t = useT();
   const all = useTrayUi((s) => !!s.all[terminalId]);
   if (view.rows.length === 0) return null;
-  const shown = all ? view.rows : view.rows.slice(0, ROWS_SHOWN);
+  const under = new Map<string, string>();
+  for (const a of view.rows.flatMap(agentsOf)) if (!under.has(a.terminal)) under.set(a.terminal, a.tryId);
+  const known: TaskWork = { of: work, under, render: renderWork ?? (() => null) };
+  const shown = all ? view.rows : view.rows.filter((r, i) => i < ROWS_SHOWN || pressing(r, known));
   const hidden = view.rows.length - shown.length;
   return (
     <div className="tc-tray" role="region" aria-label={t.tb.tray.label}>
@@ -100,6 +122,7 @@ export function TaskRows({
           chat={terminalId}
           taskAsks={asksOnTask(asks, row.task.id)}
           holder={holder}
+          work={known}
           onJumpToAsk={onJumpToAsk}
           t={t}
         />
@@ -127,6 +150,7 @@ function Segments({ row }: { row: TrayRow }) {
 
 function RowMeta({ row, open, t }: { row: TrayRow; open: boolean; t: Dict }) {
   const w = t.tb.tray;
+  const working = new Set(agentsOf(row).filter((a) => a.spinning).map((a) => a.terminal)).size;
   const count = row.partsTotal > 0 ? `${row.partsDone}/${row.partsTotal}` : null;
   if (row.tone === "check")
     return (
@@ -142,10 +166,10 @@ function RowMeta({ row, open, t }: { row: TrayRow; open: boolean; t: Dict }) {
     <span className="tc-tray-meta">
       <Segments row={row} />
       {count && <span className="tabular-nums">{count}</span>}
-      {!open && row.working > 0 && (
+      {!open && working > 0 && (
         <>
           {count && <span className="tc-tray-sep tc-tray-wide">·</span>}
-          <span className="tc-tray-wide">{w.working(row.working)}</span>
+          <span className="tc-tray-wide">{w.working(working)}</span>
         </>
       )}
     </span>
@@ -157,6 +181,7 @@ function Row({
   chat,
   taskAsks,
   holder,
+  work,
   onJumpToAsk,
   t,
 }: {
@@ -164,17 +189,19 @@ function Row({
   chat: string;
   taskAsks: readonly DockAsk[];
   holder?: string;
+  work: TaskWork;
   onJumpToAsk: (askKey: string) => void;
   t: Dict;
 }) {
   const key = `${chat}:${row.task.id}`;
-  const open = useTrayUi((s) => !!s.open[key]);
+  const chosen = useTrayUi((s) => s.open[key]);
+  const open = chosen ?? pressing(row, work);
   const Chev = open ? ChevronDown : ChevronRight;
   const hasAsks = taskAsks.length > 0;
   return (
     <div className="tc-tray-task" data-tone={hasAsks ? "needs" : row.tone} data-open={open || undefined}>
       <div className="tc-tray-row-wrap">
-        <button type="button" className="tc-tray-row" aria-expanded={open} title={open ? t.tb.tray.collapse : t.tb.tray.expand} onClick={() => useTrayUi.getState().toggle(key)}>
+        <button type="button" className="tc-tray-row" aria-expanded={open} title={open ? t.tb.tray.collapse : t.tb.tray.expand} onClick={() => useTrayUi.getState().setOpen(key, !open)}>
           <span className="tc-tray-dot" data-tone={hasAsks ? "needs" : row.tone} aria-hidden="true" />
           <span className="tc-tray-id">{`T-${row.task.n}`}</span>
           <span className="tc-tray-title">{row.task.title || t.tb.untitled}</span>
@@ -192,12 +219,18 @@ function Row({
           </button>
         )}
       </div>
-      {open && <Body row={row} holder={holder} t={t} />}
+      {open && <Body row={row} holder={holder} work={work} t={t} />}
     </div>
   );
 }
 
-function Body({ row, holder, t }: { row: TrayRow; holder?: string; t: Dict }) {
+/** What can be done about an agent's work, under the first try of its that's listed. */
+function WorkUnder({ agent, work }: { agent: TrayAgent; work: TaskWork }) {
+  const its = work.of.get(agent.terminal);
+  return its && work.under.get(agent.terminal) === agent.tryId ? <>{work.render(its)}</> : null;
+}
+
+function Body({ row, holder, work, t }: { row: TrayRow; holder?: string; work: TaskWork; t: Dict }) {
   const { task } = row;
   const w = t.tb.tray;
   const checks = row.asks.filter((r) => r.kind === "check");
@@ -205,7 +238,7 @@ function Body({ row, holder, t }: { row: TrayRow; holder?: string; t: Dict }) {
   return (
     <div className="tc-tray-body">
       {row.parts.map((p) => (
-        <PartLine key={p.id} part={p} task={task} t={t} />
+        <PartLine key={p.id} part={p} task={task} work={work} t={t} />
       ))}
       {row.agents.length > 0 && (
         <div className="tc-tray-part">
@@ -213,11 +246,14 @@ function Body({ row, holder, t }: { row: TrayRow; holder?: string; t: Dict }) {
           <span className="tc-tray-ptext">{w.wholeTask}</span>
           <span className="tc-tray-agents">
             {row.agents.map((a) => (
-              <AgentChip key={a.tryId} agent={a} t={t} />
+              <AgentChip key={a.tryId} agent={a} work={work.of.get(a.terminal)} t={t} />
             ))}
           </span>
         </div>
       )}
+      {row.agents.map((a) => (
+        <WorkUnder key={a.tryId} agent={a} work={work} />
+      ))}
       {checks.map((r) => (
         <CheckRow key={r.id} task={task} request={r} t={t} />
       ))}
@@ -232,7 +268,7 @@ function Body({ row, holder, t }: { row: TrayRow; holder?: string; t: Dict }) {
   );
 }
 
-function PartLine({ part, task, t }: { part: TrayPart; task: Task; t: Dict }) {
+function PartLine({ part, task, work, t }: { part: TrayPart; task: Task; work: TaskWork; t: Dict }) {
   const w = t.tb.tray;
   const asking = part.asks.some((r) => r.kind !== "check");
   const checks = part.asks.filter((r) => r.kind === "check");
@@ -244,11 +280,12 @@ function PartLine({ part, task, t }: { part: TrayPart; task: Task; t: Dict }) {
           {part.text}
         </span>
         {part.agent ? (
-          <AgentChip agent={part.agent} t={t} />
+          <AgentChip agent={part.agent} work={work.of.get(part.agent.terminal)} t={t} />
         ) : (
           <span className="tc-tray-unassigned">{part.meantFor ? w.meantFor(part.meantFor) : part.state === "done" ? w.done : w.unassigned}</span>
         )}
       </div>
+      {part.agent && <WorkUnder agent={part.agent} work={work} />}
       {checks.map((r) => (
         <CheckRow key={r.id} task={task} request={r} t={t} />
       ))}
@@ -303,17 +340,19 @@ const clip = (text: string) => (text.length > 28 ? `${text.slice(0, 27).trimEnd(
  * works (as at the foot of the manager chat), held still while it waits.
  * Takes you to its tile.
  */
-function AgentChip({ agent, t }: { agent: TrayAgent; t: Dict }) {
+function AgentChip({ agent, work, t }: { agent: TrayAgent; work?: AgentWork; t: Dict }) {
   const now = useNow();
   const icon = agentIcon(agent.type) ?? null;
   const ring = agent.tone === "working" || agent.tone === "waiting" || agent.tone === "quiet";
-  const took = agent.tone === "working" ? since(agent.since, now) : null;
-  const word = agent.tone === "queued" && agent.after ? t.tb.tray.after(clip(agent.after)) : t.tb.tray.tones[agent.tone];
+  // On the task, but its turn isn't on: say what it's doing instead.
+  const notNow = agent.tone === "working" && !agent.spinning;
+  const took = agent.tone === "working" && !notNow ? since(agent.since, now) : null;
+  const word = agent.tone === "queued" && agent.after ? t.tb.tray.after(clip(agent.after)) : notNow ? t.orch.state[work?.state ?? "unknown"].toLowerCase() : t.tb.tray.tones[agent.tone];
   return (
     <button
       type="button"
       className="tc-tray-agent"
-      data-tone={agent.tone}
+      data-tone={notNow ? "quiet" : agent.tone}
       disabled={!agent.here}
       title={[agent.here ? t.tb.tray.goToAgent(agent.name) : t.tb.tray.gone, agent.tone === "queued" && agent.after ? t.tb.tray.after(agent.after) : null].filter(Boolean).join("\n")}
       onClick={() => goToTerminal(agent.terminal)}

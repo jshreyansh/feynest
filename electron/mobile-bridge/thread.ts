@@ -1,3 +1,4 @@
+import { belongsTo } from "../../shared/task-scope";
 /**
  * The chat as the phone gets it (T-mobile v2): the Mac's own transcript
  * messages, trimmed to travel, with pictures named by refs the phone asks
@@ -8,7 +9,7 @@
 
 import type { ChatMessage, ChatPart, ChatTranscript } from "../../shared/chat-transcript";
 import { MOBILE_LIMITS, type MobileActivity, type MobileImageRef, type MobileThreadMessage } from "../../shared/mobile-protocol";
-import { columnOf, currentTries, type Task } from "../../shared/task";
+import { columnOf, type Task } from "../../shared/task";
 import { viewedImagePath } from "../../shared/viewed-image";
 
 /** A picture an agent took that isn't a file, such as a browser screenshot: kept here so the phone can ask for it. */
@@ -292,10 +293,9 @@ export function cleanAttachments(raw: unknown): { name: string; mime: "image/jpe
  * The board tasks a chat is running, for the phone's activity line: those it
  * holds or handed out a part of, still open. Newest first, a handful.
  */
-export function chatTasks(tasks: readonly Task[], terminalId: string, limit = 8): MobileActivity["tasks"] {
-  const actor = `terminal:${terminalId}`;
+export function chatTasks(tasks: readonly Task[], terminalId: string, limit = 8, workers: ReadonlySet<string> = new Set()): MobileActivity["tasks"] {
   return tasks
-    .filter((task) => !task.closed && currentTries(task).some((t) => t.terminal === terminalId || t.by === actor))
+    .filter((task) => belongsTo(task, { chat: terminalId, workers }))
     .sort((a, b) => b.n - a.n)
     .slice(0, limit)
     .map((task) => ({

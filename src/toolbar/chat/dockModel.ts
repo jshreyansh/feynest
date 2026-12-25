@@ -96,8 +96,8 @@ export interface DockInput {
   canvas: readonly CanvasRequest[];
   /** Pending browser permission asks (from BrowserService). */
   browser?: readonly BrowserAsk[];
-  /** Managers also surface browser asks from standalone workdesk agents. */
-  includeAllBrowserAsks?: boolean;
+  /** The workdesk this chat manages, if it's a manager: it also shows the browser asks of that workdesk's other agents. */
+  managesWorkdesk?: string | null;
 }
 
 /** Still needs you: not answered, or the answer didn't arrive. A finish to check isn't an ask. */
@@ -108,7 +108,7 @@ const isOpen = (r: TaskRequest) => r.kind !== "check" && (!r.answer || !!r.answe
  * agent waiting in its chat also puts an `allow` on its task: that's the
  * same ask, so only the chat's is listed, under the task.
  */
-export function dockAsks({ chat, tree, tasks, asksOf, canvas, browser = [], includeAllBrowserAsks = false }: DockInput): DockAsk[] {
+export function dockAsks({ chat, tree, tasks, asksOf, canvas, browser = [], managesWorkdesk = null }: DockInput): DockAsk[] {
   const out: DockAsk[] = [];
   const open = tasks.map((task) => ({ task, requests: task.requests.filter(isOpen) }));
   const allowed = new Map<string, Task>();
@@ -162,7 +162,7 @@ export function dockAsks({ chat, tree, tasks, asksOf, canvas, browser = [], incl
 
   for (const ask of browser) {
     const terminal = ask.actor.startsWith("terminal:") ? ask.actor.slice("terminal:".length) : null;
-    if (terminal !== chat && !(terminal && tree.has(terminal)) && !includeAllBrowserAsks) continue;
+    if (terminal !== chat && !(terminal && tree.has(terminal)) && !(managesWorkdesk && ask.workdeskId === managesWorkdesk)) continue;
     const source: DockSource = terminal === chat || !terminal ? { kind: "chat" } : sourceOf(terminal);
     out.push({
       key: `browser:${ask.id}`,

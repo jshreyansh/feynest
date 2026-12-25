@@ -75,7 +75,14 @@ test("P1-8: queued, running, needs you, running, finished with its process still
   h.life.delivered([{ subscriberId: "m", targetId: "w" }]);
   assert.equal(h.now(), "acknowledged");
 
-  // More work on it is a new attempt, and the process closing later ends nothing twice.
+  // A turn nobody who delegated asked for doesn't open it again.
+  h.see(act("active"), "turn_started");
+  assert.equal(h.now(), "acknowledged");
+  h.see(act("ended"), "turn_completed");
+  assert.equal(h.now(), "acknowledged");
+
+  // More work from its delegator is a new attempt, and the process closing later ends nothing twice.
+  h.life.prompted("m", "w", undefined, false);
   h.see(act("active"), "turn_started");
   assert.equal(h.now(), "running");
   assert.equal(h.store.get(rec.delegationId)!.attemptNumber, 2);

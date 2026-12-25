@@ -38,7 +38,7 @@ import type { ConnectedBrowserBroker } from "./connected-browser-broker";
 import { BrowserService, checkBrowserCaller, type BrowserTileContext, type GuestPage } from "./browser-service";
 import type { AgentLoginCandidate, CredentialSource } from "../shared/browser-logins";
 import type { AgentActivityTracker } from "./agent-activity";
-import { hasRuntime, type LivenessView, type WatchUntil } from "../shared/agent-activity";
+import { deriveAgentRowState, hasRuntime, type AgentRowState, type LivenessView, type WatchUntil } from "../shared/agent-activity";
 import type { NodeWatches } from "./node-watches";
 import type { WakeOutbox } from "./wake-outbox";
 import { READ_ONLY_BROWSER_ACTIONS } from "../shared/browser-controller";
@@ -103,7 +103,7 @@ import {
   toolPackForRole,
   type ToolPackId,
 } from "../shared/mcp-tool-packs";
-import type { IsolationMode } from "../shared/delegation";
+import { delegationRowFacts, type IsolationMode } from "../shared/delegation";
 
 interface IsolatedWorktree {
   repoPath: string;
@@ -166,6 +166,10 @@ interface ApiServerDeps {
   registerToolPack?: (terminalId: string, pack: ToolPackId | null) => void;
   /** Cancels a delegation and stops its worker; false when it had finished. */
   cancelDelegation?: (delegationId: string, reason: string) => boolean;
+  /** An agent's message went into another agent; the turn and state are the receiver's from just before. */
+  delegationPrompted?: (subscriberId: string, targetId: string, seqBefore: number | undefined, wasBusy: boolean) => void;
+  /** An agent was told how another's work came out. */
+  delegationDelivered?: (items: Array<{ subscriberId: string; targetId: string }>) => void;
   /** Resolves a worker terminal's assigned MCP tool pack (for native connector). */
   resolveToolPack?: (terminalId: string | null) => ToolPackId;
   /** The agent the person assigned to curate memory, if any (electron/curator-agent-runner.ts). */
@@ -2362,9 +2366,45 @@ export class ApiServer {
       ((await this.execRenderer(
         `window.__tcApi.isWorkspaceManager(${JSON.stringify(forTerminalId)})`,
       )) as boolean);
-    return this.execRenderer(
+    const nodes = (await this.execRenderer(
       `window.__tcApi.listWorkspaceNodes(${JSON.stringify(forTerminalId)}, ${JSON.stringify(everything)})`,
-    );
+    )) as unknown;
+    if (!Array.isArray(nodes)) return nodes;
+    return nodes.map((node: { kind?: string; id: string; type?: string | null }) => {
+      const state = node.kind === "terminal" ? this.agentState(node.id, node.type, forTerminalId) : null;
+      return state ? { ...node, state } : node;
+    });
+  }
+
+  /**
+   * What an agent is doing, in the same words everywhere in the app. Null for
+   * a plain terminal. A node's `status` is only what its screen shows.
+   */
+  private agentState(id: string, type: string | null | undefined, caller: string | null | undefined): AgentRowState | null {
+    if (!this.deps.activity || !findAgentAdapter(type ?? "")) return null;
+    const handed = this.deps.delegations?.list({ targetId: id }) ?? [];
+    const rec = handed.find((r) => r.subscriberId === caller) ?? handed[0];
+    return deriveAgentRowState({
+      activity: this.deps.activity.activity(id),
+      ...(rec ? delegationRowFacts(rec) : {}),
+      now: Date.now(),
+    });
+  }
+
+  /** The turn an agent is on, and whether it's busy, for before something is sent to it. */
+  private turnNow(id: string): { seq: number | undefined; busy: boolean } {
+    return {
+      seq: this.deps.activity?.activity(id)?.turn.seq,
+      busy: this.deps.chat?.isBusy?.(id) === true || snapshotSaysBusy(this.deps.telemetryService.getTerminalSnapshot(id)),
+    };
+  }
+
+  /** One agent's words reached another: an answer closes what it was about, anything else is more work. */
+  private agentHeard(id: string, message: { from: string; text: string }, before: { seq: number | undefined; busy: boolean }): void {
+    if (!message.from.startsWith("terminal:")) return;
+    const from = message.from.slice("terminal:".length);
+    if (message.text.startsWith("[Answer from ")) this.deps.delegationDelivered?.([{ subscriberId: id, targetId: from }]);
+    else this.deps.delegationPrompted?.(from, id, before.seq, before.busy);
   }
 
   /** Agents read and draw on their own workdesk's canvas, and it has to be the open one. */
@@ -2473,9 +2513,11 @@ export class ApiServer {
     const act = this.deps.activity?.activity(id) ?? null;
     const inChat = this.deps.chat?.running(id) === true;
     const confidence = watchConfidenceFor(state.type, inChat);
+    const agentState = this.agentState(id, state.type, caller);
     const callerWatches = caller && this.deps.watches ? this.deps.watches.watchesFor(caller, id) : undefined;
     return {
       ...state,
+      ...(agentState ? { state: agentState } : {}),
       busy: this.terminalBusyState(state.type, id),
       ...(act ? { turn: act.turn, work: act.work } : {}),
       jobs,
@@ -2798,14 +2840,16 @@ export class ApiServer {
     const manager = Boolean(await this.execRenderer(`window.__tcApi.isWorkspaceManager(${JSON.stringify(terminalId)})`));
     if (!manager) requireOwnedNode(terminalId, await this.findNode(typeof body?.id === "string" ? body.id : ""));
     if (body?.watch !== undefined && typeof body.watch !== "boolean") throw new Error("watch must be a boolean");
-    const busyBeforeSend = this.deps.chat?.isBusy?.(body?.id) === true || snapshotSaysBusy(this.deps.telemetryService.getTerminalSnapshot(body?.id));
+    const before = this.turnNow(body?.id);
     const result = await this.nodePrompts.send(terminalId, body, { isManager: manager });
     if (result?.ok && typeof body?.id === "string") {
-      const promptEpisode = this.deps.watches?.notePromptSent(body.id, busyBeforeSend);
+      // One sent twice went in once.
+      const promptEpisode = result.duplicate ? undefined : this.deps.watches?.notePromptSent(body.id, before.busy, { seqAtPrompt: before.seq });
+      if (!result.duplicate) this.deps.delegationPrompted?.(terminalId, body.id, before.seq, before.busy);
       if (body.watch !== false && this.deps.watches) {
         const target = await this.findNode(body.id);
         const workdesk = await this.execRenderer("window.__tcApi.getActiveCanvasId()") as string;
-        this.deps.watches.register({ subscriberId: terminalId, targetId: body.id, targetTitle: target?.id ?? body.id, workdesk, until: "settled", includeWaiting: false, confidence: watchConfidenceFor(target?.terminalType ?? "shell", false), sinceEpisode: promptEpisode });
+        this.deps.watches.register({ subscriberId: terminalId, targetId: body.id, targetTitle: (await this.taskTerminal(body.id).catch(() => null))?.name ?? body.id, workdesk, until: "settled", includeWaiting: false, confidence: watchConfidenceFor(target?.terminalType ?? "shell", false), sinceEpisode: promptEpisode });
       }
     }
     return result;
@@ -2849,6 +2893,7 @@ export class ApiServer {
     }
     // Said before it goes in: its turn starts as soon as it has.
     if (!item.tag) this.deps.tasks.spokenTo(item.terminalId);
+    const before = this.turnNow(item.terminalId);
     const result = await this.submitToTerminal({
       terminalId: item.terminalId,
       ptyId: target.ptyId,
@@ -2859,6 +2904,7 @@ export class ApiServer {
     });
     if (!result.ok) return { ok: false, detail: result.detail ?? result.error };
     this.deps.recordAgentPrompt({ targetTerminalId: item.terminalId, by: item.from, text: item.text });
+    this.agentHeard(item.terminalId, item, before);
     if (item.askId) this.wireAsks.started(item.askId);
     if (item.tag) this.deps.tasks.mailDelivered(item.tag, item.terminalId);
     return { ok: true };
@@ -3124,10 +3170,13 @@ export class ApiServer {
     const chat = this.deps.chat!;
     const busy = snapshotSaysBusy(this.deps.telemetryService.getTerminalSnapshot(id)) && chat.waitingToRetry?.(id) !== true;
     if (!message.tag) this.deps.tasks.spokenTo(id);
+    // Its turn can begin inside send.
+    const before = this.turnNow(id);
     const ok = chat.send(id, message.text, { fromHost: true });
     if (!ok) return { ok: false, detail: "the chat isn't taking messages right now (it may be compacting); try again shortly" };
     const from = message.from as CaptureNodeRef;
     this.deps.recordAgentPrompt({ targetTerminalId: id, by: from, text: message.text });
+    this.agentHeard(id, message, before);
     if (message.askId) {
       // Its answer is the reply of the turn that takes the question: this one
       // when it steers or is idle, else the next, once this one ends.
@@ -3639,6 +3688,8 @@ export class ApiServer {
             toolPack,
             // An agent opened without a prompt hasn't been given its work yet.
             initialState: prompt || !findAgentAdapter(type) ? "running" : "queued",
+            // It's new: its first turn is this work.
+            ...(findAgentAdapter(type) ? { turnSeq: 1, ...(prompt ? { promptedAt: Date.now() } : {}) } : {}),
             ...(maxDurationMs ? { maxDurationMs } : {}),
             ...(maxTurns ? { maxTurns } : {}),
           });
@@ -3673,7 +3724,7 @@ export class ApiServer {
       const registered = this.deps.watches.register({
         subscriberId: terminalId,
         targetId: result.id,
-        targetTitle: name ?? result.id,
+        targetTitle: name ?? (await this.taskTerminal(result.id).catch(() => null))?.name ?? result.id,
         workdesk,
         until: "settled",
         includeWaiting: false,
@@ -3725,7 +3776,7 @@ export class ApiServer {
         by: `terminal:${terminalId}`,
         text: prompt,
       });
-      this.deps.watches?.notePromptSent(result.id, false);
+      this.deps.watches?.notePromptSent(result.id, false, { seqAtPrompt: 0, launching: true });
     }
     return result;
   }

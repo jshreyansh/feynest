@@ -1,10 +1,11 @@
+import type { PublishedActivity } from "../../shared/agent-activity";
 import type { TerminalTelemetrySnapshot } from "../../shared/telemetry";
 import { shownColumn } from "../attention/waitingCount";
 import { columnOf, sortTasks, type Column, type Task } from "../../shared/task";
 import { findAgentAdapter } from "../../shared/agent-adapters";
 import type { ProjectData, TerminalData } from "../types/index.ts";
 import { agentNames, agentsIn } from "../tasks/agentNames";
-import { deriveTerminalState, isCanvasTerminal, isTaskBrief, type CanvasTerminalState } from "../components/sessionPanelModel";
+import { derivePublishedTerminalState, isCanvasTerminal, isTaskBrief, type CanvasTerminalState } from "../components/sessionPanelModel";
 
 /**
  * The workdesk view's grid (T7): every node on the canvas on screen, as
@@ -143,6 +144,7 @@ export interface WorkdeskInputs {
   waiting?: ReadonlySet<string>;
   /** Chats whose agent failed or stopped, waiting on you to restart or switch it (T-107). */
   failed?: ReadonlySet<string>;
+  activity?: Readonly<Record<string, PublishedActivity>>;
   projects: readonly ProjectData[];
   telemetry: ReadonlyMap<string, TerminalTelemetrySnapshot | null | undefined>;
   browsers: ReadonlyArray<{ id: string; url: string; title: string; identityId: string; favicon?: string }>;
@@ -178,10 +180,10 @@ export function buildWorkdeskSections(input: WorkdeskInputs): WorkdeskSections {
       for (const terminal of worktree.terminals) {
         if (!isCanvasTerminal(terminal)) continue;
         const telemetry = input.telemetry.get(terminal.id) ?? null;
-        const derived = deriveTerminalState(terminal, telemetry, undefined);
+        const derived = derivePublishedTerminalState(input.activity?.[terminal.id]);
         // It asked you to allow something, whatever its turn is doing.
-        const failed = !!terminal.chatMode && !!input.failed?.has(terminal.id);
-        const asked = !failed && derived.state !== "attention" && !!input.waiting?.has(terminal.id);
+        const failed = (input.failed?.has(terminal.id) ?? false) || derived.attentionReason === "error";
+        const asked = (input.waiting?.has(terminal.id) ?? false) || derived.attentionReason === "awaiting_input";
         const isAgent = findAgentAdapter(terminal.type) !== null || (terminal.type === "custom" && !!terminal.customAgentId);
         const first = telemetry?.first_user_prompt;
         const prompt = first && !isTaskBrief(first) ? first : undefined;
