@@ -1739,7 +1739,7 @@ const pullOnWakeService = new PullOnWakeService({
   getExecution: (id) => cloudRegistry.get(id),
   getLaunchRequest: (id) => cloudRegistry.getLaunchRequest(id),
   isChatResumedOnMac: (terminalId, sinceMs) => {
-    const transcript = chatEngine.transcript(terminalId);
+    const transcript = chatEngine.transcriptOf(terminalId);
     if (transcript) {
       for (let i = transcript.messages.length - 1; i >= 0; i--) {
         const msg = transcript.messages[i];

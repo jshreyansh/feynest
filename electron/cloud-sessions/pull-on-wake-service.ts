@@ -186,11 +186,12 @@ export class PullOnWakeService {
       if (execution.location.handoffBranch) {
         remoteBranch = execution.location.handoffBranch;
       } else {
+        const provider = execution.location.provider;
         const listed = this.options.handoffs.listRemoteBranches({ terminalId: input.terminalId, cwd: launch.cwd });
         if (listed.ok) {
           const picked =
             listed.branches.find((b) => !b.isDefault && b.continuesHandoff) ??
-            listed.branches.find((b) => !b.isDefault && !b.sentCopy && b.kind === execution.location.provider) ??
+            listed.branches.find((b) => !b.isDefault && !b.sentCopy && b.kind === provider) ??
             listed.branches.find((b) => !b.isDefault && !b.sentCopy);
           if (picked) {
             remoteBranch = picked.name;
