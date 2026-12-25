@@ -73,3 +73,7 @@ resources/curator-runtime/
 # Generated App Store marketing screenshots. Ignored here, not in mobile/app/.gitignore:
 # that file is part of the iPhone update fingerprint, and changing it strands installed builds.
 mobile/app/store-screenshots/
+
+# Meta glasses SDK binaries. Their terms let us ship them inside the app, not republish
+# the files here. How to get them: docs/mobile-glasses-sdk.md
+mobile/app/modules/feynest-glasses/ios/Frameworks/
