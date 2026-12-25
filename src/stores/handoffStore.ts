@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { create } from "zustand";
 import { isAgentTerminalType } from "../../shared/agent-adapters";
-import { isVendorCloudExecution, type CloudVendor, type ExecutionTargetV1 } from "../../shared/execution-target";
+import { isVendorCloudExecution, type CloudVendor, type ExecutionTargetV1, type ObservationV1 } from "../../shared/execution-target";
 import { handoffStageIndex } from "../../shared/handoff-contract";
 import type {
   BringToMacPreflightReport,
@@ -13,6 +13,8 @@ import type {
   HandoffRecordV1,
   HandoffStage,
   LeavingDeskCandidate,
+  ListRemoteBranchesRequest,
+  ListRemoteBranchesResult,
   MoveToCloudRequest,
   MoveToCloudResult,
   OutboxCandidate,
@@ -47,6 +49,7 @@ interface HandoffState {
   startMoveToCloud: (request: MoveToCloudRequest) => Promise<MoveToCloudResult>;
   rollbackHandoff: (handoffId: string) => Promise<{ ok: boolean; record?: HandoffRecordV1; error?: string }>;
   preflightBringToMac: (request: BringToMacPreflightRequest) => Promise<Checked<BringToMacPreflightReport>>;
+  listRemoteBranches: (request: ListRemoteBranchesRequest) => Promise<ListRemoteBranchesResult>;
   executeBringToMac: (request: BringToMacRequest) => Promise<BringToMacResult>;
   openMove: (target: HandoffTargetRef) => void;
   closeMove: () => void;
@@ -150,6 +153,18 @@ export const useHandoffStore = create<HandoffState>((set) => {
       }
     },
 
+    listRemoteBranches: async (request) => {
+      const api = handoffApi();
+      if (!api?.listRemoteBranches) {
+        return { ok: false, defaultBranch: null, remoteUrl: null, branches: [], error: unavailable() };
+      }
+      try {
+        return await api.listRemoteBranches(request);
+      } catch (error) {
+        return { ok: false, defaultBranch: null, remoteUrl: null, branches: [], error: reasonOf(error) };
+      }
+    },
+
     executeBringToMac: async (request) => {
       const api = handoffApi();
       if (!api) return { ok: false, importedArtifacts: [], error: unavailable() };
@@ -226,12 +241,19 @@ export interface LeavingDeskRow extends Omit<LeavingDeskCandidate, "provider" | 
   type: string;
   provider: CloudVendor | null;
   reason?: LeavingDeskReason;
+  projectName?: string;
+  worktreeName?: string;
+  isManager?: boolean;
+  cloudState?: ObservationV1["remoteState"];
+  cloudSessionId?: string;
+  cloudUrl?: string;
 }
 
 export function buildLeavingDeskCandidates(
   projects: readonly ProjectData[],
   executions: Readonly<Record<string, ExecutionTargetV1>>,
   busyIds: ReadonlySet<string>,
+  managerTerminalId?: string | null,
 ): LeavingDeskRow[] {
   const rows: LeavingDeskRow[] = [];
   for (const project of projects) {
@@ -239,7 +261,8 @@ export function buildLeavingDeskCandidates(
       for (const terminal of worktree.terminals) {
         // A view of another agent's job, not something running by itself.
         if (terminal.jobSource) continue;
-        const inCloud = isVendorCloudExecution(executions[terminal.id] ?? terminal.execution);
+        const execution = executions[terminal.id] ?? terminal.execution;
+        const inCloud = isVendorCloudExecution(execution);
         const custom = !!terminal.customAgentId || !!terminal.profileId;
         const eligible = canMoveToCloud({
           type: terminal.type,
@@ -247,7 +270,12 @@ export function buildLeavingDeskCandidates(
           hasCustomAgent: !!terminal.customAgentId,
           hasProfile: !!terminal.profileId,
         });
-        const vendor = canOfferCloud({ type: terminal.type }) ? (terminal.type as CloudVendor) : null;
+        const vendor =
+          inCloud && execution.location.kind === "vendor_cloud"
+            ? execution.location.provider
+            : canOfferCloud({ type: terminal.type })
+              ? (terminal.type as CloudVendor)
+              : null;
         const reason: LeavingDeskReason | undefined = eligible
           ? undefined
           : inCloud
@@ -265,6 +293,16 @@ export function buildLeavingDeskCandidates(
           cwd: worktree.path,
           busy: busyIds.has(terminal.id),
           eligible,
+          projectName: project.name,
+          worktreeName: worktree.name,
+          ...(managerTerminalId && terminal.id === managerTerminalId ? { isManager: true } : {}),
+          ...(inCloud && execution.location.kind === "vendor_cloud"
+            ? {
+                cloudState: execution.observation.remoteState,
+                ...(execution.location.cloudSessionId ? { cloudSessionId: execution.location.cloudSessionId } : {}),
+                ...(execution.location.cloudUrl ? { cloudUrl: execution.location.cloudUrl } : {}),
+              }
+            : {}),
           ...(reason ? { reason } : {}),
         });
       }

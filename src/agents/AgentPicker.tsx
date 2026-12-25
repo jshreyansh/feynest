@@ -33,7 +33,7 @@ export function PickerPopover({ anchor, label, width = 320, align = "left", role
       const a = { left: boundary?.left ?? rect.left, right: boundary?.right ?? rect.right, top: rect.top, bottom: rect.bottom };
       const height = (inner.current?.offsetHeight ?? 0) + 14;
       const viewport = { width: window.innerWidth, height: window.innerHeight };
-      if (side.current === null && beside) topOffset.current = Math.min(0, viewport.height - EDGE - height - a.top);
+      if (beside) topOffset.current = Math.min(topOffset.current, viewport.height - EDGE - height - a.top);
       side.current ??= pickerSide(a, Math.min(width, window.innerWidth - EDGE * 2), height, viewport, beside);
       setPlace(pickerPlacement(a, width, height, viewport, side.current, align, topOffset.current));
     };
@@ -116,6 +116,22 @@ export function PickerHeading({ children, trailing }: { children: ReactNode; tra
     <div className="tc-ap-head">
       <span>{children}</span>
       {trailing}
+    </div>
+  );
+}
+
+/** The top of a chooser's second step: back to the list, and whose options these are. */
+export function LaunchStepHeader({ entry, label, onBack }: { entry: DockEntry; label: string; onBack: () => void }) {
+  const t = useT();
+  return (
+    <div className="tc-ap-subhead">
+      <button type="button" data-pick="" aria-label={t.back} className="tc-ap-back" onClick={onBack}>
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M10 3.5L5.5 8 10 12.5" />
+        </svg>
+      </button>
+      <DockIcon art={entry.art} scale={0.72} />
+      <span className="min-w-0 flex-1 truncate text-[13px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">{label}</span>
     </div>
   );
 }

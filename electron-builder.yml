@@ -14,6 +14,7 @@ directories:
 files:
   - dist/**/*
   - dist-electron/**/*
+  - "!dist-electron/feynest-worker-daemon"
   # Explicit production node_modules allowlist: Vite bundles all renderer and
   # most main-process libraries into dist/ and dist-electron/. Only true runtime
   # externals (and their transitive deps) belong in app.asar. Enforced by
@@ -92,6 +93,10 @@ electronFuses:
 
 mac:
   extraResources:
+    # Native universal Worker Daemon helper (signed separately from Feynest.app's
+    # Keychain bundle identity so background workers start with runAsNode: false).
+    - from: dist-electron/feynest-worker-daemon
+      to: worker-daemon/feynest-worker-daemon
     # electron-builder excludes a source directory's root node_modules.
     # Copy each package from inside it so native runtime files reach the app.
     - from: resources/memory-engine/runtime/darwin-${arch}/node_modules/onnxruntime-node
@@ -116,6 +121,9 @@ mac:
   # environment. Absent those, electron-builder skips notarizing and says so —
   # which is what a local unsigned build should do.
   notarize: true
+  # electron-builder's own signing, but the worker daemon helper gets its own
+  # identifier and no entitlements.
+  sign: scripts/sign-mac.cjs
   # No `identity` key on purpose: electron-builder finds the Developer ID
   # Application certificate in the keychain, or takes CSC_LINK/CSC_KEY_PASSWORD
   # in CI. Pinning it here would make every machine without that exact

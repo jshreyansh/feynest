@@ -8,6 +8,9 @@ import { useNotificationStore } from "../stores/notificationStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
 import { useProjectStore } from "../stores/projectStore";
 import type { ProjectData, TerminalData, TerminalType, WorktreeData } from "../types";
+import type { CloudVendor } from "../../shared/execution-target";
+import type { CloudLaunchInput } from "../stores/cloudExecutionStore";
+import { launchCloudTerminal } from "./cloudLaunch";
 import { createTerminalInScene } from "./terminalSceneActions";
 import { waitForTerminalReady } from "./sceneConnectionActions";
 import { getLivePtyId } from "./terminalLookup";
@@ -146,7 +149,7 @@ export function seatManager(terminalId: string, options?: { briefedAtLaunch?: bo
 }
 
 /** Where a new manager starts: the given folder, the focused one, or the busiest. */
-function managerHome(start?: { projectId: string; worktreeId: string }): { projectId: string; worktreeId: string } | null {
+export function managerHome(start?: { projectId: string; worktreeId: string }): { projectId: string; worktreeId: string } | null {
   if (start) return start;
   const { focusedProjectId, focusedWorktreeId, projects } = useProjectStore.getState();
   if (focusedProjectId && focusedWorktreeId) return { projectId: focusedProjectId, worktreeId: focusedWorktreeId };
@@ -216,6 +219,30 @@ export function startManager(
     initialPrompt: firstMessage ? `${briefing}\n\nThe user's first request:\n${firstMessage}` : briefing,
   });
   seatManager(terminal.id, { briefedAtLaunch: true });
+  return true;
+}
+
+/**
+ * Starts a vendor's Cloud session and gives it the seat. It isn't sent the
+ * briefing: that tells a manager to use tools on this Mac, which a session on
+ * the vendor's machine can't reach. False when it didn't start; the person has
+ * been told why.
+ */
+export async function startCloudManager(
+  provider: CloudVendor,
+  start: { projectId?: string; worktreeId?: string; input?: CloudLaunchInput; accountId?: string } = {},
+): Promise<boolean> {
+  const { projectId, worktreeId, input, accountId } = start;
+  const home = managerHome(projectId && worktreeId ? { projectId, worktreeId } : undefined);
+  if (!home) {
+    useNotificationStore.getState().notify("warn", getTranslations().manager_needs_folder);
+    return false;
+  }
+  const canvasId = activeCanvasId();
+  const created = await launchCloudTerminal(provider, home, { input, accountId });
+  if (!created) return false;
+  // Another workdesk was opened meanwhile: its seat isn't this one's.
+  if (activeCanvasId() === canvasId) seatManager(created.id, { briefedAtLaunch: true });
   return true;
 }
 

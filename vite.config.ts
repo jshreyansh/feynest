@@ -8,6 +8,7 @@ import path from "path";
 import { build as esbuild, context as esbuildCtx, type Plugin as EsbuildPlugin } from "esbuild";
 import { ensureCliLauncher } from "./electron/cli-launchers";
 import { buildConnector } from "./feynest-bridge/native/build.mjs";
+import { buildWorkerDaemonHelper } from "./electron/worker-daemon/native/build.mjs";
 import { copyKitFonts, generateKitTokensCss } from "./src/artifact-kit/generate-tokens";
 
 /**
@@ -351,6 +352,16 @@ function cleanDistElectron(): Plugin {
   };
 }
 
+function buildWorkerDaemonNative(): Plugin {
+  return {
+    name: "build-worker-daemon-native",
+    buildStart() {
+      // Native universal macOS worker daemon helper (zero Electron RunAsNode dependency).
+      buildWorkerDaemonHelper("dist-electron/feynest-worker-daemon");
+    },
+  };
+}
+
 export default defineConfig({
   plugins: [
     react(),
@@ -359,6 +370,7 @@ export default defineConfig({
     buildPreload("electron/preload.ts", "dist-electron/preload.cjs"),
     buildPreload("electron/memory-search/worker.ts", "dist-electron/memory-worker.cjs"),
     buildPreload("electron/worker-daemon/server.ts", "dist-electron/worker-daemon.cjs", ["node-pty"]),
+    buildWorkerDaemonNative(),
     buildPreload(
       "electron/browser-observer-preload.ts",
       "dist-electron/browser-observer-preload.cjs",

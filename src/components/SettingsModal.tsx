@@ -45,6 +45,7 @@ import { useEditorStore, watchEditors } from "../stores/editorStore";
 import { orderEditors } from "../../shared/editors";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { PhoneSettings } from "./PhoneSettings";
+import { AlwaysOnHostSettings } from "./AlwaysOnHostSettings";
 import { BrowserLoginsSettings } from "./BrowserLoginsSettings";
 import type { BrowserObservationSummary } from "../../shared/browser-observation";
 
@@ -715,6 +716,7 @@ const TAB_LABEL_KEYS: Record<Tab, string> = {
   appearance: "settings_appearance",
   features: "settings_features",
   phone: "settings_phone",
+  host: "settings_host",
   browser: "settings_browser",
   agent: "settings_agent",
   shortcuts: "settings_shortcuts",
@@ -919,6 +921,7 @@ export function SettingsModal({ onClose }: Props) {
       "appearance",
       "features",
       "phone",
+      "host",
       "browser",
       "agent",
       "shortcuts",
@@ -1721,6 +1724,13 @@ export function SettingsModal({ onClose }: Props) {
               </section>
             )}
 
+            {tab === "host" && (
+              <section>
+                <SectionHeader title={t.host.title} subtitle={t.host.subtitle} />
+                <AlwaysOnHostSettings hideHeader />
+              </section>
+            )}
+
             {tab === "browser" && (
               <section>
                 <SectionHeader
@@ -1803,8 +1813,9 @@ export function SettingsModal({ onClose }: Props) {
                       <ChoiceSegment
                         value={newAgentMode}
                         options={[
-                          { value: "terminal", label: t.workdesk_view_terminal },
+                          { value: "auto", label: t.settings_new_agent_auto },
                           { value: "chat", label: t.workdesk_view_chat },
+                          { value: "terminal", label: t.workdesk_view_terminal },
                         ]}
                         onChange={(v) => setNewAgentMode(v)}
                       />

@@ -123,6 +123,12 @@ export interface CloudLaunchRequest {
   environmentId?: string;
   projectRef?: string;
   prompt?: string;
+  /** Optional launch-time model override from the shared capability catalog. */
+  model?: string;
+  /** Optional launch-time reasoning effort override. */
+  effort?: string;
+  /** Optional launch-time execution mode override (for vendors that support it). */
+  mode?: string;
   /** Opt-in for Claude local bundle upload (CCR_FORCE_BUNDLE=1). */
   useLocalBundle?: boolean;
 }
@@ -328,6 +334,7 @@ export function createInitialCloudExecution(
   authorityHostId = "local-mac",
 ): ExecutionTargetV1 {
   const profile = getVendorCloudProfile(req.provider);
+  const awaitingFirstPrompt = req.provider === "codex" && !req.prompt?.trim();
   return {
     schema: "feynest/execution/v1",
     logicalSessionId: terminalId,
@@ -343,9 +350,10 @@ export function createInitialCloudExecution(
       observerHostId: authorityHostId,
       lastConfirmedAt: now,
       certainty: "authoritative",
-      remoteState: "starting",
+      remoteState: awaitingFirstPrompt ? "idle" : "starting",
+      ...(awaitingFirstPrompt ? { reason: "Ready for your first prompt" } : {}),
     },
-    lifeV1: "starting",
+    lifeV1: awaitingFirstPrompt ? "live" : "starting",
     ownership: {
       authorityHostId,
       epoch: 1,
@@ -410,7 +418,15 @@ export function formatObservationStatus(
     case "waiting_human":
       return { label: "Needs your input", certainty: observation.certainty, stale: false };
     case "idle":
-      return { label: `Cloud idle (${ago})`, certainty: observation.certainty, stale: false };
+      return {
+        label:
+          observation.reason === "Ready for your first prompt" ||
+          observation.reason === "Connected to remote workspace"
+            ? observation.reason
+            : `Cloud idle (${ago})`,
+        certainty: observation.certainty,
+        stale: false,
+      };
     case "finished":
       return { label: `Finished (${ago})`, certainty: observation.certainty, stale: false };
     case "failed":

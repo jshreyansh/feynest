@@ -6,7 +6,7 @@ import path from "node:path";
 import vm from "node:vm";
 import { DatabaseSync } from "node:sqlite";
 import { HandoffMachine, type HandoffEffect } from "../electron/cloud-sessions/handoff-machine";
-import { HandoffService, validateMoveRequest, validateBringRequest, validateHandoffId } from "../electron/cloud-sessions/handoff-service";
+import { HandoffService, validateMoveRequest, validateBringRequest, validateListRemoteBranchesRequest, validateHandoffId } from "../electron/cloud-sessions/handoff-service";
 import { HANDOFF_STAGES, type HandoffRecordV1 } from "../shared/handoff-contract";
 import { createInitialCloudExecution } from "../shared/execution-target";
 import { git, gitText, snapshot, sha256 } from "../electron/cloud-sessions/handoff-snapshot";
@@ -142,14 +142,14 @@ function ipcHarness(t: any) {
   const frame = {}, contents = { mainFrame: frame }; const handlers = new Map<string, (...args: any[]) => any>(); let calls = 0;
   const stored = { ...record(), cwd: dir };
   const context = { fs, path, mainWindow: { isDestroyed: () => false, webContents: contents }, ipcMain: { handle: (name: string, fn: (...args: any[]) => any) => handlers.set(name, fn) },
-    statePersistence: { workdeskFolders: () => [dir] }, resolveRegisteredWorktree: async () => ({ ok: false }), validateMoveRequest, validateBringRequest, validateHandoffId,
-    handoffService: { preflightMoveToCloud: (r: any) => { calls++; return r; }, startMoveToCloud: (r: any) => { calls++; return r; }, getHandoff: () => stored, listHandoffs: () => [stored], rollbackHandoff: () => { calls++; return { ok: true }; }, preflightBringToMac: (r: any) => { calls++; return r; }, executeBringToMac: (r: any) => { calls++; return r; } },
+    statePersistence: { workdeskFolders: () => [dir] }, resolveRegisteredWorktree: async () => ({ ok: false }), validateMoveRequest, validateBringRequest, validateListRemoteBranchesRequest, validateHandoffId,
+    handoffService: { preflightMoveToCloud: (r: any) => { calls++; return r; }, startMoveToCloud: (r: any) => { calls++; return r; }, getHandoff: () => stored, listHandoffs: () => [stored], rollbackHandoff: () => { calls++; return { ok: true }; }, preflightBringToMac: (r: any) => { calls++; return r; }, listRemoteBranches: (r: any) => { calls++; return { ok: true, defaultBranch: "main", remoteUrl: null, branches: [], ...r }; }, executeBringToMac: (r: any) => { calls++; return r; } },
   };
   return { dir, context, handlers, block: senderBlock + handlersBlock, event: { sender: contents, senderFrame: frame }, calls: () => calls };
 }
 
-test("all seven actual handoff IPC handlers reject foreign senders and non-main frames", async (t) => {
-  const ts = await import("typescript"); const h = ipcHarness(t); vm.runInNewContext(ts.transpile(h.block, { target: ts.ScriptTarget.ES2022 }), h.context); assert.equal(h.handlers.size, 7);
+test("all eight actual handoff IPC handlers reject foreign senders and non-main frames", async (t) => {
+  const ts = await import("typescript"); const h = ipcHarness(t); vm.runInNewContext(ts.transpile(h.block, { target: ts.ScriptTarget.ES2022 }), h.context); assert.equal(h.handlers.size, 8);
   for (const [name, handler] of h.handlers) for (const event of [{ sender: {}, senderFrame: {} }, { sender: h.event.sender, senderFrame: {} }]) await assert.rejects(Promise.resolve().then(() => handler(event)), /app window/, name);
   assert.equal(h.calls(), 0);
 });

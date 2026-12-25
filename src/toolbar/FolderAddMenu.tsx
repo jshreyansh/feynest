@@ -60,7 +60,8 @@ export function FolderAddMenu({
     void loadFolderConfig(project.path).then((cfg) => {
       if (!active || !cfg) return;
       if (git && cfg.workspaceMode === "worktree") {
-        setMode("worktree");
+        // Unless something else was picked while it loaded.
+        setMode((now) => (now === "local" ? "worktree" : now));
       }
     });
     return () => {
@@ -143,7 +144,7 @@ export function FolderAddMenu({
       <button
         ref={buttonRef}
         type="button"
-        className={`tc-sq-sm absolute ${buttonClassName} top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center text-[var(--text-muted)] transition-opacity duration-quick hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:opacity-100 ${open ? "bg-[var(--surface-hover)] opacity-100" : "opacity-0 group-hover:opacity-100"}`}
+        className={`tc-sq-sm absolute ${buttonClassName} top-1/2 inline-flex h-6 w-6 -translate-y-1/2 items-center justify-center text-[var(--text-muted)] transition-opacity duration-quick hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] focus-visible:opacity-100 ${open ? "bg-[var(--surface-hover)] opacity-100" : "opacity-55 group-hover:opacity-100"}`}
         aria-haspopup="menu"
         aria-expanded={open}
         title={t.nav_folder_add(project.name)}

@@ -17,9 +17,9 @@ function text(value: unknown, max = 4096): value is string { return typeof value
 export function validateCloudLaunchRequest(value: unknown): asserts value is CloudLaunchRequest {
   const r = value as CloudLaunchRequest;
   if (!r || typeof r !== "object" || !isCloudVendor(r.provider) || !text(r.cwd) || !path.isAbsolute(r.cwd)) throw new Error("Invalid cloud launch request");
-  const keys = new Set(["provider", "cwd", "workdeskId", "folderId", "environmentId", "projectRef", "prompt", "useLocalBundle"]);
+  const keys = new Set(["provider", "cwd", "workdeskId", "folderId", "environmentId", "projectRef", "prompt", "model", "effort", "mode", "useLocalBundle"]);
   if (Object.keys(r).some((key) => !keys.has(key))) throw new Error("Unknown cloud launch field");
-  for (const key of ["workdeskId", "folderId", "environmentId", "projectRef"] as const) if (r[key] !== undefined && !text(r[key])) throw new Error(`Invalid ${key}`);
+  for (const key of ["workdeskId", "folderId", "environmentId", "projectRef", "model", "effort", "mode"] as const) if (r[key] !== undefined && !text(r[key], 512)) throw new Error(`Invalid ${key}`);
   if (r.prompt !== undefined && (typeof r.prompt !== "string" || r.prompt.length > 100_000 || r.prompt.includes("\0"))) throw new Error("Invalid cloud prompt");
   if (r.useLocalBundle !== undefined && typeof r.useLocalBundle !== "boolean") throw new Error("Invalid bundle option");
 }

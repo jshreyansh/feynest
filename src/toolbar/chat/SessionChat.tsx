@@ -145,15 +145,29 @@ export function SessionChatBody({ terminalId, agent, compact = false }: { termin
   const { asks } = useDockAsks(terminalId);
   const queue = useQueue(terminalId);
   const sendNow = async (text: string, attachments: ChatAttachmentInfo[] = []) => {
-    const ok = await sendToManagerChat(terminalId, text, attachments);
-    if (!ok) useNotificationStore.getState().notify("warn", t.project_chat_send_not_ready);
-    return ok;
+    try {
+      const ok = await sendToManagerChat(terminalId, text, attachments);
+      if (!ok) useNotificationStore.getState().notify("warn", t.project_chat_send_not_ready);
+      return ok;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      useManagerChatStore.getState().apply(terminalId, { kind: "turn_ended", outcome: "error", error: message });
+      useNotificationStore.getState().notify("warn", message);
+      return false;
+    }
   };
   const interruptsOnSendNow = !agentSupportsMidTurnSteer(agent);
   const interruptAndSend = async (text: string, attachments: ChatAttachmentInfo[] = []) => {
-    const ok = await sendNowToManagerChat(terminalId, text, attachments);
-    if (!ok) useNotificationStore.getState().notify("warn", t.project_chat_send_not_ready);
-    return ok;
+    try {
+      const ok = await sendNowToManagerChat(terminalId, text, attachments);
+      if (!ok) useNotificationStore.getState().notify("warn", t.project_chat_send_not_ready);
+      return ok;
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      useManagerChatStore.getState().apply(terminalId, { kind: "turn_ended", outcome: "error", error: message });
+      useNotificationStore.getState().notify("warn", message);
+      return false;
+    }
   };
   // Written while it works: queued, to go when the turn ends.
   const send = async (text: string, attachments: ChatAttachmentInfo[] = []) => {

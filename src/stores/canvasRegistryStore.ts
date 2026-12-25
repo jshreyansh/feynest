@@ -97,6 +97,8 @@ interface CanvasRegistryActions {
   /** Assign (or clear, with `null`) which terminal holds the workspace
    * manager role for canvas `id`. See docs/workspace_project_manager.md. */
   setWorkspaceManager: (id: string, terminalId: string | null) => void;
+  /** Whether an agent on a canvas that isn't open starts with full access again. The open one's is in the project store. */
+  setFrozenAutoApprove: (terminalId: string, autoApprove: boolean) => void;
   /**
    * Record this canvas's answer to "which profile do agents work as here?".
    * `null` is not the same as never setting it: it records that the question
@@ -264,6 +266,24 @@ export const useCanvasRegistryStore = create<CanvasRegistryStore>(
       const nextIdx =
         (idx + direction + canvases.length) % canvases.length;
       get().switchCanvas(canvases[nextIdx].id);
+    },
+
+    setFrozenAutoApprove: (terminalId, autoApprove) => {
+      const { canvases, activeCanvasId } = get();
+      const home = canvases.find((c) => c.id !== activeCanvasId && collectSceneTerminalIds(c.scene).includes(terminalId));
+      if (!home) return;
+      const scene = {
+        ...home.scene,
+        projects: home.scene.projects.map((p) => ({
+          ...p,
+          worktrees: p.worktrees.map((w) => ({
+            ...w,
+            terminals: w.terminals.map((t) => (t.id === terminalId ? { ...t, autoApprove: autoApprove || undefined } : t)),
+          })),
+        })),
+      };
+      set({ canvases: canvases.map((c) => (c === home ? { ...c, scene } : c)) });
+      markDirty();
     },
 
     setWorkspaceManager: (id, terminalId) => {

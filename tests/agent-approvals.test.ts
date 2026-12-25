@@ -70,3 +70,25 @@ test("Antigravity has a bypass flag too, added to new and resumed launches (T-91
   assert.deepEqual(getTerminalLaunchOptions("antigravity", "c-1", true)?.args, ["--dangerously-skip-permissions", "--conversation", "c-1"]);
   assert.deepEqual(getTerminalLaunchOptions("antigravity", "c-1", false)?.args, ["--conversation", "c-1"]);
 });
+
+test("a launch that's closed while it waits takes its question with it", async () => {
+  const started: string[] = [];
+  const first = new AbortController();
+  const second = new AbortController();
+  void requestAgentApproval("/repo-a", "repo-a", first.signal).then(() => started.push("first"));
+  const kept = requestAgentApproval("/repo-a", "repo-a", second.signal).then((c) => started.push(`second:${c}`));
+  first.abort();
+  assert.deepEqual(useAgentApprovalStore.getState().pending.map((p) => p.waiting), [1]);
+  answerAgentApproval("/repo-a", "ask");
+  await kept;
+  second.abort();
+  assert.deepEqual(started, ["second:ask"]);
+
+  const only = new AbortController();
+  void requestAgentApproval("/repo-b", "repo-b", only.signal).then(() => started.push("only"));
+  only.abort();
+  assert.deepEqual(useAgentApprovalStore.getState().pending, []);
+  answerAgentApproval("/repo-b", "bypass");
+  await Promise.resolve();
+  assert.deepEqual(started, ["second:ask"]);
+});

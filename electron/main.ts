@@ -1,8 +1,10 @@
-import { HandoffService, validateMoveRequest, validateBringRequest, validateHandoffId } from "./cloud-sessions/handoff-service";
+import { HandoffService, validateMoveRequest, validateBringRequest, validateListRemoteBranchesRequest, validateHandoffId } from "./cloud-sessions/handoff-service";
+import { AlwaysOnHostClient } from "./cloud-sessions/host-client";
 import { CloudRegistry, validateCloudTerminalId, validateCloudLaunchRequest, validateCloudPatch, type CloudExecutionPatch } from "./cloud-sessions/cloud-registry";
 import { getAllVendorCloudProfiles } from "../shared/execution-target";
-import { buildClaudeCloudPtyLaunch, parseClaudeCloudOutput, sendClaudeCloudFollowUp, teleportClaudeCloudSession } from "./cloud-sessions/claude-cloud-service";
-import { buildAgyCloudPtyLaunch } from "./cloud-sessions/agy-cloud-launch";
+import { buildClaudeCloudPtyLaunch, checkClaudeCloudRepoReady, parseClaudeCloudOutput, sendClaudeCloudFollowUp, teleportClaudeCloudSession } from "./cloud-sessions/claude-cloud-service";
+import { buildAgyCloudPtyLaunch, parseAgyCloudOutput } from "./cloud-sessions/agy-cloud-launch";
+import { AgentCapabilitiesCache } from "./agent-capabilities-cache";
 import { FsThumbnails, registerThumbnailIpc } from "./fs-thumbnail";
 import { HistoryPolicy } from './history-policy';
 import { HistoryService } from './history-service';
@@ -59,8 +61,13 @@ import { WorkdeskRegistry } from "./workdesk-registry";
 import { DelegationLifecycle, restartWakes } from "./delegation-lifecycle";
 import { ActivityPublisher } from "./activity-publisher";
 import { TurnStore } from "./turn-store";
-import { WorkerDaemonClient } from "./worker-daemon/client";
-import { readWorkerDaemonStatus, workerDaemonEnabled } from "./worker-daemon/gate";
+import { resolveWorkerDaemonHelperPath, WorkerDaemonClient } from "./worker-daemon/client";
+import {
+  readWorkerDaemonStatus,
+  workerDaemonEnabled,
+  workerDaemonEnvOverride,
+  writeWorkerDaemonPreference,
+} from "./worker-daemon/gate";
 import { normalizeToolPack, TOOL_PACK_ENV, type ToolPackId } from "../shared/mcp-tool-packs";
 import type { DaemonSessionMeta } from "./worker-daemon/protocol";
 import { ProjectScanner } from "./project-scanner";
@@ -326,7 +333,8 @@ import {
   toMobileWorkdeskLinkMessage,
   toMobileWorkdeskLinkTarget,
 } from "./mobile-bridge/workdesk-data";
-import { reopen as reopenTask } from "../shared/task";
+import { activeTries, isLive, reopen as reopenTask } from "../shared/task";
+import { saysLooksGood } from "../shared/mobile-protocol";
 import { resolveArtifactFile, thumbnailPath } from "./artifact-store";
 import { MOBILE_LIMITS } from "../shared/mobile-protocol";
 import { toFileUrl } from "./file-url";
@@ -660,15 +668,33 @@ let apiServerStarted: Promise<number> | null = null;
 let orphanSweepTimer: ReturnType<typeof setTimeout> | null = null;
 const rendererReloads = createReloadLimiter({ max: 3, windowMs: 60_000 });
 const terminalToolPacks = new Map<string, ToolPackId>();
-/** Null unless workers may run in the detached service (electron/worker-daemon/gate.ts): then nothing can start or contact it. */
-const workerDaemonClient = workerDaemonEnabled()
-  ? new WorkerDaemonClient({
-      socketPath: path.join(FEYNEST_DIR, "worker-daemon.sock"),
-      metaPath: path.join(FEYNEST_DIR, "worker-daemon.json"),
-      daemonScriptPath: path.join(__dirname, "worker-daemon.cjs"),
-      log: (line) => dbg(line),
-    })
-  : null;
+const workerDaemonPrefPath = path.join(FEYNEST_DIR, "worker-daemon-pref.json");
+const workerDaemonHelperPath = resolveWorkerDaemonHelperPath({
+  isPackaged: app.isPackaged,
+  resourcesPath: process.resourcesPath,
+  distElectronDir: __dirname,
+});
+const workerDaemonScriptPath = path.join(__dirname, "worker-daemon.cjs");
+const workerDaemonAvailable = Boolean(
+  workerDaemonHelperPath || ((!app.isPackaged || process.platform !== "darwin") && fs.existsSync(workerDaemonScriptPath)),
+);
+const workerDaemonEnv = workerDaemonEnvOverride();
+let workerDaemonActive = workerDaemonEnabled(process.env, {
+  prefPath: workerDaemonPrefPath,
+  available: workerDaemonAvailable,
+});
+/** Null only when the daemon is unavailable or hard-disabled via FEYNEST_WORKER_DAEMON=0. */
+const workerDaemonClient =
+  workerDaemonAvailable && workerDaemonEnv !== "off"
+    ? new WorkerDaemonClient({
+        socketPath: path.join(FEYNEST_DIR, "worker-daemon.sock"),
+        metaPath: path.join(FEYNEST_DIR, "worker-daemon.json"),
+        helperBinaryPath: workerDaemonHelperPath,
+        daemonScriptPath: workerDaemonScriptPath,
+        isPackaged: app.isPackaged,
+        log: (line) => dbg(line),
+      })
+    : null;
 // Workers that outlive the app keep the credentials they were started with.
 if (workerDaemonClient) terminalCredentials.usePersistedSecret(path.join(FEYNEST_DIR, "terminal-credentials.key"));
 const ptyManager = new PtyManager(workerDaemonClient ? { daemon: workerDaemonClient } : {});
@@ -1246,37 +1272,97 @@ const cloudRegistry = new CloudRegistry(path.join(FEYNEST_DIR, "cloud-executions
 cloudRegistry.onChange((terminalId, execution) => {
   if (execution) sendToWindow(mainWindow, "cloud:executionChanged", { terminalId, execution });
 });
+const agentCapabilitiesCache = new AgentCapabilitiesCache(path.join(FEYNEST_DIR, "agent-capabilities.json"));
+agentCapabilitiesCache.onChange((snapshot) => {
+  sendToWindow(mainWindow, "cloud:capabilitiesChanged", snapshot);
+});
 const cloudPtyBuffers = new Map<string, string>();
 function observeCloudPtyOutput(terminalId: string, data: string): void {
   const execution = cloudRegistry.get(terminalId);
-  if (execution?.location.kind !== "vendor_cloud" || execution.location.provider !== "claude") return;
+  if (execution?.location.kind !== "vendor_cloud") return;
+  const provider = execution.location.provider;
+  if (provider !== "claude" && provider !== "antigravity") return;
   const buffer = ((cloudPtyBuffers.get(terminalId) ?? "") + data).slice(-32_768);
   const lineEnd = buffer.lastIndexOf("\n");
   cloudPtyBuffers.set(terminalId, lineEnd < 0 ? buffer : buffer.slice(lineEnd + 1));
-  if (lineEnd < 0) return;
-  const parsed = parseClaudeCloudOutput(buffer.slice(0, lineEnd + 1));
+
+  if (provider === "antigravity") {
+    // Interactive TUIs redraw without newlines, so inspect the incoming chunk and trailing buffer.
+    const signal = parseAgyCloudOutput(data.length > 0 ? data : buffer);
+    if (!signal.state) return;
+    if (
+      execution.observation.remoteState === signal.state &&
+      execution.observation.reason === (signal.reason ?? execution.observation.reason)
+    ) return;
+    cloudRegistry.update(terminalId, {
+      lifeV1: "live",
+      observation: {
+        remoteState: signal.state,
+        attachment: "attached",
+        certainty: "authoritative",
+        lastConfirmedAt: Date.now(),
+        ...(signal.reason ? { reason: signal.reason } : {}),
+      },
+    });
+    return;
+  }
+
+  // Claude Cloud: parse URLs/session IDs/errors ONLY from completed lines so partial
+  // chunks never capture a truncated session ID; check interactive consent prompts live.
+  const lineParsed = lineEnd >= 0 ? parseClaudeCloudOutput(buffer.slice(0, lineEnd + 1)) : {};
+  const liveParsed = parseClaudeCloudOutput(data);
+  const parsed = {
+    ...lineParsed,
+    ...(liveParsed.needsConsent ? { needsConsent: true } : {}),
+    ...(liveParsed.authExpired ? { authExpired: true } : {}),
+  };
   const patch: CloudExecutionPatch = {};
   if (parsed.sessionId && parsed.sessionId !== execution.location.cloudSessionId) patch.cloudSessionId = parsed.sessionId;
   if (parsed.url && parsed.url !== execution.location.cloudUrl) patch.cloudUrl = parsed.url;
-  if (parsed.authExpired && execution.observation.remoteState !== "waiting_human") patch.observation = {
-    remoteState: "waiting_human", certainty: "last_known", reason: "Claude authentication needs attention in the terminal.", lastConfirmedAt: Date.now(),
-  };
-  else if ((patch.cloudSessionId || patch.cloudUrl) && !parsed.authExpired) patch.observation = {
-    remoteState: "unknown", certainty: "last_known", reason: "Cloud session created. Open the vendor to check progress.", lastConfirmedAt: Date.now(),
-  };
+  if (parsed.authExpired && execution.observation.remoteState !== "waiting_human") {
+    patch.observation = {
+      remoteState: "waiting_human", certainty: "last_known", reason: "Claude authentication needs attention in the terminal.", lastConfirmedAt: Date.now(),
+    };
+  } else if (parsed.errorMessage && !execution.location.cloudSessionId && !patch.cloudSessionId) {
+    if (execution.observation.remoteState !== "failed" || execution.observation.reason !== parsed.errorMessage) {
+      patch.observation = {
+        remoteState: "failed", certainty: "authoritative", reason: parsed.errorMessage, lastConfirmedAt: Date.now(),
+      };
+    }
+  } else if ((patch.cloudSessionId || patch.cloudUrl) && !parsed.authExpired) {
+    patch.observation = {
+      remoteState: "unknown", certainty: "last_known", reason: "Session live on claude.ai. Queue follow-ups below or open on claude.ai.", lastConfirmedAt: Date.now(),
+    };
+  } else if (parsed.needsConsent && !execution.location.cloudSessionId && execution.observation.remoteState !== "waiting_human") {
+    patch.observation = {
+      remoteState: "waiting_human", certainty: "authoritative", reason: "Approve the prompt in the terminal to start Claude Cloud.", lastConfirmedAt: Date.now(),
+    };
+  }
   if (Object.keys(patch).length) cloudRegistry.update(terminalId, { ...patch, lifeV1: "live" });
 }
 function cloudPtyExited(terminalId: string): void {
   if (cloudPtyBuffers.has(terminalId)) observeCloudPtyOutput(terminalId, "\n");
   cloudPtyBuffers.delete(terminalId);
-  if (cloudRegistry.get(terminalId)) cloudRegistry.update(terminalId, { observation: {
-    attachment: "detached", certainty: "last_known", remoteState: "unknown", reason: "Local terminal exited. The remote session may still be running.",
+  const execution = cloudRegistry.get(terminalId);
+  if (!execution || execution.location.kind !== "vendor_cloud") return;
+  // Keep explicit failure reasons intact instead of replacing them with a generic exit message.
+  if (execution.observation.remoteState === "failed") {
+    cloudRegistry.update(terminalId, { observation: { attachment: "detached" } });
+    return;
+  }
+  const reason =
+    execution.location.provider === "claude" && execution.location.cloudSessionId
+      ? "Session live on claude.ai. Queue follow-ups below or open on claude.ai."
+      : "Local terminal exited. The remote session may still be running.";
+  cloudRegistry.update(terminalId, { observation: {
+    attachment: "detached", certainty: "last_known", remoteState: "unknown", reason,
   } });
 }
 
 const localChatChildren = new Map<string, Set<import("node:child_process").ChildProcessWithoutNullStreams>>();
 const chatEngine = new ChatEngine({
   cloudRegistry,
+  capabilities: agentCapabilitiesCache,
   spawn: (command, args, options) => {
     const child = spawnChild(command, [...args], { ...options, stdio: "pipe" });
     const id = options.env?.FEYNEST_TERMINAL_ID;
@@ -1636,6 +1722,33 @@ const handoffService = new HandoffService({
 });
 handoffService.onChange((record) => sendToWindow(mainWindow, "cloudHandoff:changed", record));
 cloudRegistry.onChange((terminalId, execution) => { if (execution) handoffService.observeDestination(terminalId, execution); });
+
+/**
+ * The user's own always-on host (`feyn host`), on this Mac or another machine.
+ * Its bearer tokens stay in this process.
+ */
+const alwaysOnHostClient = new AlwaysOnHostClient({
+  dataDir: FEYNEST_DIR,
+  secretBox: {
+    isAvailable: () => safeStorage.isEncryptionAvailable(),
+    encrypt: (plaintext) => safeStorage.encryptString(plaintext).toString("base64"),
+    decrypt: (base64) => safeStorage.decryptString(Buffer.from(base64, "base64")),
+  },
+  resolveCli: async () => {
+    const script = path.join(getCliDir(), "feyn.js");
+    if (!fs.existsSync(script)) throw new Error("the feyn command isn't in this copy of Feynest");
+    const loginEnv = await getLoginShellEnv();
+    const node = resolveBridgeExecPath(process.execPath, loginEnv);
+    // The packaged app can't run as Node (electron-builder.yml, electronFuses):
+    // running it here would open a second Feynest.
+    if (app.isPackaged && node === process.execPath) throw new Error("it needs Node.js, which wasn't found on this Mac");
+    const env: Record<string, string | undefined> = { ...loginEnv, FEYNEST_INSTANCE: process.env.VITE_DEV_SERVER_URL ? "dev" : "prod" };
+    if (node === process.execPath) env.ELECTRON_RUN_AS_NODE = "1";
+    return { file: node, args: [script], env };
+  },
+  spawn: (file, args, options) => spawnChild(file, args, options),
+  ownershipEpoch: (terminalId) => cloudRegistry.get(terminalId)?.ownership.epoch ?? null,
+});
 
 /**
  * A picture of an attached file for the chat, at most 480px: Quick Look's
@@ -4012,8 +4125,20 @@ async function prepareTerminalLaunch(options: TerminalCreateRequest): Promise<Pt
         throw new Error("This cloud launch was already attempted. Check the vendor before explicitly creating a new terminal.");
       }
       const launch = provider === "claude"
-        ? buildClaudeCloudPtyLaunch({ prompt: request.prompt, useLocalBundle: request.useLocalBundle, selfHostedPool: request.environmentId?.startsWith("ccpool_") ? request.environmentId : undefined })
-        : buildAgyCloudPtyLaunch({ prompt: request.prompt, projectRef: request.projectRef });
+        ? buildClaudeCloudPtyLaunch({
+            prompt: request.prompt,
+            useLocalBundle: request.useLocalBundle,
+            selfHostedPool: request.environmentId?.startsWith("ccpool_") ? request.environmentId : undefined,
+            model: request.model,
+            effort: request.effort,
+          })
+        : buildAgyCloudPtyLaunch({
+            prompt: request.prompt,
+            projectRef: request.projectRef,
+            model: request.model,
+            effort: request.effort,
+            mode: request.mode,
+          });
       const launchCwd = provider === "claude" && request.useLocalBundle ? handoffService.bundleCheckout(options.terminalId!, options.cwd) : options.cwd;
       // Persist the attempt before spawning, including the ambiguous failure case.
       cloudRegistry.claimCreate(options.terminalId!);
@@ -4173,7 +4298,7 @@ async function prepareTerminalLaunch(options: TerminalCreateRequest): Promise<Pt
           : {}),
         ...(hookSocketPath ? { FEYNEST_SOCKET: hookSocketPath } : {}),
       },
-      ...(workerDaemonClient && options.origin === "agent" && findAgentAdapter(options.terminalType)
+      ...(workerDaemonActive && workerDaemonClient && options.origin === "agent" && findAgentAdapter(options.terminalType)
         ? {
             daemonize: true,
             daemonMeta: {
@@ -4307,11 +4432,16 @@ function setupIpc() {
     return { sessionId: execution.location.cloudSessionId, cwd, command: spec.file, env: spec.env };
   };
   ipcMain.handle("cloud:getProfiles", (event) => { cloudSender(event); return getAllVendorCloudProfiles(); });
+  ipcMain.handle("cloud:getCapabilities", (event) => { cloudSender(event); return agentCapabilitiesCache.list(); });
   ipcMain.handle("cloud:getExecution", (event, id: unknown) => { cloudSender(event); validateCloudTerminalId(id); return cloudRegistry.get(id); });
   ipcMain.handle("cloud:listExecutions", (event) => { cloudSender(event); return cloudRegistry.list(); });
   ipcMain.handle("cloud:registerExecution", async (event, id: unknown, value: unknown) => {
     cloudSender(event); validateCloudTerminalId(id); validateCloudLaunchRequest(value);
     const cwd = await cloudFolder(value.cwd);
+    if (value.provider === "claude" && !value.environmentId?.startsWith("ccpool_")) {
+      const ready = await checkClaudeCloudRepoReady(cwd);
+      if (!ready.ok) throw new Error(ready.error);
+    }
     const live = ptyManager.findByTerminal(id) !== undefined || chatEngine.isRunning(id);
     if (live && !cloudRegistry.get(id)) throw new Error("Use a new terminal for cloud execution");
     const alreadyRegistered = cloudRegistry.get(id);
@@ -4520,6 +4650,10 @@ function setupIpc() {
     cloudSender(event); validateBringRequest(request); const cwd = await cloudFolder(request.cwd);
     return handoffService.preflightBringToMac({ ...request, cwd });
   });
+  ipcMain.handle("cloudHandoff:listRemoteBranches", async (event, request: unknown) => {
+    cloudSender(event); validateListRemoteBranchesRequest(request); const cwd = await cloudFolder(request.cwd);
+    return handoffService.listRemoteBranches({ ...request, cwd });
+  });
   ipcMain.handle("cloudHandoff:executeBringToMac", async (event, request: unknown) => {
     cloudSender(event); validateBringRequest(request, true); const cwd = await cloudFolder(request.cwd);
     return handoffService.executeBringToMac({ ...request, cwd });
@@ -4540,6 +4674,22 @@ function setupIpc() {
   ipcMain.handle("cloudHandoff:getHandoff", async (event, id: unknown) => { cloudSender(event); return scopedHandoff(id); });
 
   // Cloud handoff IPC registration ends here.
+
+  ipcMain.handle("alwaysOnHost:getConfig", async (event) => { cloudSender(event); return alwaysOnHostClient.getConfig(); });
+  ipcMain.handle("alwaysOnHost:getStatus", async (event) => { cloudSender(event); return alwaysOnHostClient.getStatus(); });
+  ipcMain.handle("alwaysOnHost:startLocal", async (event) => { cloudSender(event); return alwaysOnHostClient.startLocal(); });
+  ipcMain.handle("alwaysOnHost:stopLocal", async (event) => { cloudSender(event); return alwaysOnHostClient.stopLocal(); });
+  ipcMain.handle("alwaysOnHost:configureRemote", async (event, request: unknown) => { cloudSender(event); return alwaysOnHostClient.configureRemote(request); });
+  ipcMain.handle("alwaysOnHost:resetToLocal", async (event) => { cloudSender(event); return alwaysOnHostClient.resetToLocal(); });
+  ipcMain.handle("alwaysOnHost:listPullIntents", async (event) => { cloudSender(event); return alwaysOnHostClient.listPullIntents(); });
+  ipcMain.handle("alwaysOnHost:enqueuePullIntent", async (event, request: { cwd?: unknown } | null | undefined) => {
+    cloudSender(event);
+    const cwd = await cloudFolder(request?.cwd);
+    return alwaysOnHostClient.enqueuePullIntent({ ...request, cwd });
+  });
+  ipcMain.handle("alwaysOnHost:cancelPullIntent", async (event, id: unknown) => { cloudSender(event); return alwaysOnHostClient.cancelPullIntent(id); });
+  ipcMain.handle("alwaysOnHost:getServiceTemplate", async (event, platform: unknown) => { cloudSender(event); return alwaysOnHostClient.getServiceTemplate(platform); });
+  // Always-on host IPC registration ends here.
 
   // Stagger redraw nudges across concurrent terminal attaches (e.g. returning
   // to a heavy workdesk) so multiple TUI agents don't repaint on the same frame.
@@ -6002,7 +6152,41 @@ function setupIpc() {
   });
   ipcMain.handle("daemon:status", async (event) => {
     if (!wakeSender(event)) throw new Error("Invalid daemon sender");
-    return readWorkerDaemonStatus(workerDaemonClient);
+    return readWorkerDaemonStatus(workerDaemonClient, {
+      enabled: workerDaemonActive,
+      available: workerDaemonAvailable,
+      envOverride: workerDaemonEnv,
+    });
+  });
+  ipcMain.handle("daemon:set-enabled", async (event, enabled: unknown) => {
+    if (!wakeSender(event)) throw new Error("Invalid daemon sender");
+    if (typeof enabled !== "boolean") throw new Error("Invalid daemon enabled value");
+    if (workerDaemonAvailable && workerDaemonEnv === null) {
+      writeWorkerDaemonPreference(workerDaemonPrefPath, enabled);
+      workerDaemonActive = enabled;
+    }
+    return readWorkerDaemonStatus(workerDaemonClient, {
+      enabled: workerDaemonActive,
+      available: workerDaemonAvailable,
+      envOverride: workerDaemonEnv,
+    });
+  });
+  ipcMain.handle("daemon:stop-session", async (event, terminalId: unknown, instanceId?: unknown) => {
+    if (!wakeSender(event)) throw new Error("Invalid daemon sender");
+    if (typeof terminalId !== "string" || terminalId.length === 0 || terminalId.length > 200) {
+      throw new Error("Invalid daemon terminal id");
+    }
+    if (instanceId !== undefined && (typeof instanceId !== "string" || instanceId.length === 0 || instanceId.length > 100)) {
+      throw new Error("Invalid daemon instance id");
+    }
+    if (!workerDaemonClient) return { ok: false };
+    const ptyId = ptyManager.findByTerminal(terminalId);
+    if (ptyId !== undefined && ptyManager.isDaemonized(ptyId)) {
+      await ptyManager.destroy(ptyId);
+    } else {
+      await workerDaemonClient.killSession(terminalId, instanceId);
+    }
+    return { ok: true };
   });
   ipcMain.handle("daemon:shutdown", async (event) => {
     if (!wakeSender(event)) throw new Error("Invalid daemon sender");
@@ -9543,6 +9727,14 @@ app.whenReady().then(async () => {
         );
         return res ?? { ok: false, refusal: "failed" };
       },
+      configureChat: async (terminalId, change) => {
+        const win = mainWindow;
+        if (!win || win.isDestroyed() || win.webContents.isCrashed()) return { ok: false, refusal: "failed", detail: "Window unavailable" };
+        const res = await win.webContents.executeJavaScript(
+          `window.__tcApi?.mobileConfigureChat?.(${JSON.stringify(terminalId)}, ${JSON.stringify(change)}) ?? { ok: false, refusal: "unsupported" }`,
+        );
+        return res ?? { ok: false, refusal: "failed" };
+      },
       assignManager: async (req) => {
         const win = mainWindow;
         if (!win || win.isDestroyed() || win.webContents.isCrashed()) return { ok: false, refusal: "failed", detail: "Window unavailable" };
@@ -9609,6 +9801,16 @@ app.whenReady().then(async () => {
       taskAsks: (id) => taskAsksForTerminal(taskStore.all(), id),
       answerTaskRequest: async ({ workdeskId, taskId, requestId, text }) => {
         try {
+          const task = taskStore.get(workdeskId, taskId);
+          const check = task?.requests.find((r) => r.id === requestId && r.kind === "check" && !r.answer);
+          if (task && check) {
+            // Finished work isn't a question: words about it accept it or send it back, as on the Mac's own card.
+            if (saysLooksGood(text)) return { ok: true, task: toMobileTaskDetail(await taskRunner.close(workdeskId, taskId, "done", "user")) };
+            const at = task.tries.find((t) => t.id === check.try);
+            if (!at) return { ok: false, refusal: "failed", detail: "Nobody is on that task to send it back to." };
+            const back = await taskRunner.handOver({ workdesk: workdeskId, id: taskId, terminal: at.terminal, part: at.part, note: text, how: "queue", elsewhere: true, by: "user" });
+            return { ok: true, task: toMobileTaskDetail(back.task) };
+          }
           const saved = await taskRunner.answer(workdeskId, taskId, requestId, text, "user");
           return { ok: true, task: toMobileTaskDetail(saved) };
         } catch (err) {
@@ -9643,7 +9845,10 @@ app.whenReady().then(async () => {
       },
       replyTask: async ({ workdeskId, taskId, text }) => {
         try {
-          const saved = await taskRunner.say(workdeskId, taskId, text, "user", "You");
+          // Said to whoever is on it: without a try, it would only be kept on the task.
+          const task = taskStore.get(workdeskId, taskId);
+          const on = task?.closed ? undefined : task && activeTries(task).filter((t) => isLive(t.state)).at(-1);
+          const saved = await taskRunner.say(workdeskId, taskId, text, "user", "You", on?.id);
           return { ok: true, task: toMobileTaskDetail(saved) };
         } catch (err) {
           const detail = err instanceof Error ? err.message : "Couldn't send task reply.";

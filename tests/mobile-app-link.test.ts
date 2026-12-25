@@ -5,7 +5,7 @@ import { MobileBridge, type BridgeChat, type ManagerRef, type MobileBridgeDeps }
 import { keyFromX963, newMacKeyPair, open, seal, x963FromKey, hmac as macHmac } from "../electron/mobile-bridge/device-crypto.ts";
 import { DeviceStore, memoryPersistence } from "../electron/mobile-bridge/device-store.ts";
 import { newRelayKey } from "../electron/mobile-bridge/relay-identity.ts";
-import type { MobileApprovalAsk, MobileQuestionAsk, MobileWire, PairInvite } from "../shared/mobile-protocol.ts";
+import type { MobileApprovalAsk, MobileEvent, MobileQuestionAsk, MobileTaskDetail, MobileWire, PairInvite } from "../shared/mobile-protocol.ts";
 import type { ChatAttachment } from "../shared/chat-events.ts";
 import { EMPTY_TRANSCRIPT, reduceChat, type ChatMessage, type ChatTranscript, type OpenAsk } from "../shared/chat-transcript.ts";
 import type { PhoneKeys } from "../mobile/app/src/link/keys.ts";
@@ -15,7 +15,7 @@ import { connectUrl, helloSigningString, Relay, type Socket } from "../mobile/ap
 import { liveStatus, phoneMessages } from "../mobile/app/src/chat/phoneThread.ts";
 import { canSettle, chatWorkers, emptyInbox, isFinished, isWaiting, isWorking, threadStatus } from "../mobile/app/src/chat/threadInboxModel.ts";
 import { workdesksFrom } from "../electron/mobile-bridge/service.ts";
-import { pairInviteLink } from "../shared/mobile-protocol.ts";
+import { LOOKS_GOOD, pairInviteLink, saysLooksGood, taskAskId } from "../shared/mobile-protocol.ts";
 
 // The Expo app's link to the Mac, run against the Mac's real bridge. The
 // keys here are node:crypto ones doing what the Swift module does in the
@@ -171,7 +171,8 @@ function world(extra: Partial<MobileBridgeDeps> = {}) {
         this.onmessage?.({ data: JSON.stringify({ t: "welcome", macOnline }) });
       } else if (f.t === "send" && macOnline) {
         const from = (f.wire as { deviceId?: string; from?: string }).deviceId ?? (f.wire as { from?: string }).from;
-        void bridge.handleWire(f.wire, from);
+        // Never answered before send() returns, as on a real socket.
+        queueMicrotask(() => void bridge.handleWire(f.wire, from));
       }
     }
     close() {
@@ -885,4 +886,111 @@ test("terminal-mode threads surface honest working/waiting telemetry and manager
     workers.map((w) => w.terminalId),
     ["w-wait", "w-run", "w-done"],
   );
+});
+
+// ── finished work, and what an agent runs with ─────────────────────────────
+
+const finished = (over: Partial<MobileQuestionAsk["questions"][number]> = {}): MobileQuestionAsk => ({
+  kind: "question",
+  terminalId: "m1",
+  requestId: taskAskId("w1", "t112"),
+  at: "2026-12-25T10:00:00Z",
+  secret: false,
+  questions: [{ id: "c1", header: "T-112", question: "The importer is done.", options: null, multiSelect: false, allowOther: true, ...over }],
+});
+const finishedTask = { id: "t112", n: 112, workdeskId: "w1", title: "Importer", ownerTerminalId: "m1", requests: [{ id: "c1", kind: "check", byName: "Codex", text: "The importer is done.", at: "" }] } as unknown as MobileTaskDetail;
+
+/** The phone on a Mac as old as Feynest 0.62.0: finished work comes as a question, and takes no answer. */
+async function onOldMac() {
+  const done: string[] = [];
+  const answers: string[] = [];
+  const p = await pairedPhone({
+    taskDetail: () => finishedTask,
+    completeTask: async (r) => (done.push(`${r.workdeskId}/${r.taskId}:${r.done}`), { ok: true }),
+    answerTaskRequest: async (r) => (answers.push(r.text), { ok: false, refusal: "failed", detail: "That isn't a question" }),
+  });
+  const old = p.link as unknown as { handle(e: MobileEvent): void };
+  old.handle({ type: "hello", macName: "Studio Mac", version: 1 });
+  old.handle({ type: "asks", asks: [finished()] });
+  return { ...p, done, answers };
+}
+
+test("an older Mac's finished work is told apart from a question, and Looks good closes it", async () => {
+  const p = await onOldMac();
+  assert.equal(p.link.getState().asks.length, 1);
+  await settle();
+  const [ask] = p.link.getState().asks as MobileQuestionAsk[];
+  assert.equal(ask.questions[0].kind, "check");
+  assert.deepEqual(ask.questions[0].options, [{ label: LOOKS_GOOD, recommended: true }]);
+  p.link.answer(ask, { c1: [LOOKS_GOOD] }, "tap");
+  assert.equal(p.link.getState().asks.length, 0, "gone at once");
+  await settle();
+  assert.deepEqual(p.done, ["w1/t112:true"]);
+  assert.deepEqual(p.answers, []);
+  assert.equal(p.link.getState().notice, null);
+});
+
+test("sending finished work back on an older Mac reaches the agent in its chat", async () => {
+  const p = await onOldMac();
+  await settle();
+  const [ask] = p.link.getState().asks as MobileQuestionAsk[];
+  p.link.answer(ask, { c1: ["Looks good but the dates are wrong"] }, "typed");
+  await settle();
+  assert.deepEqual(p.done, []);
+  assert.deepEqual(p.answers, []);
+  assert.deepEqual(p.sent.map((s) => s.text), ["T-112 isn't finished yet. Looks good but the dates are wrong"]);
+});
+
+test("a refused Looks good brings the card back", async () => {
+  const p = await pairedPhone({ taskDetail: () => finishedTask, completeTask: async () => ({ ok: false, refusal: "failed" }), taskAsks: () => [finished({ kind: "check" })] });
+  const old = p.link as unknown as { handle(e: MobileEvent): void };
+  old.handle({ type: "hello", macName: "Studio Mac", version: 1 });
+  old.handle({ type: "asks", asks: [finished({ kind: "check" })] });
+  p.link.answer(p.link.getState().asks[0] as MobileQuestionAsk, { c1: [LOOKS_GOOD] }, "tap");
+  await settle();
+  assert.equal(p.link.getState().asks.length, 1);
+  assert.ok(p.link.getState().notice);
+});
+
+test("only plain approval accepts finished work", () => {
+  for (const yes of ["Looks good", "looks good!", "It looks good to me.", "yes, looks great", "LGTM", "ok"]) assert.equal(saysLooksGood(yes), true, yes);
+  for (const no of ["looks good but fix the title", "not good", "no", "done? the tests fail", ""]) assert.equal(saysLooksGood(no), false, no);
+});
+
+const agentRuns = () => ({
+  ...transcriptOf([]),
+  capabilities: {
+    models: [
+      { id: "opus", label: "Opus", efforts: ["low", "high"], isDefault: true },
+      { id: "haiku", label: "Haiku", efforts: [] },
+    ],
+    modes: [
+      { id: "default", label: "Ask before edits" },
+      { id: "full-access", label: "Full access" },
+    ],
+  },
+  settings: { model: "opus", effort: null, mode: "default" },
+}) as unknown as ChatTranscript;
+
+test("an agent's model and permissions are seen and changed from the phone", async () => {
+  const changes: unknown[] = [];
+  const p = await pairedPhone({ configureChat: async (id, change) => (changes.push([id, change]), { ok: true }) });
+  p.setTranscript(agentRuns());
+  p.link.openChat("m1");
+  await settle();
+  const s = p.link.chat("m1").activity?.settings;
+  assert.deepEqual([s?.model, s?.mode, s?.modes.map((m) => m.needsFaceId)], ["opus", "default", [false, true]]);
+  await p.link.configureChat("m1", { model: "haiku" });
+  // Signed with this phone's Face ID key, which the Mac checks.
+  await p.link.configureChat("m1", { mode: "full-access" });
+  assert.deepEqual(changes, [["m1", { model: "haiku" }], ["m1", { mode: "full-access" }]]);
+  await assert.rejects(p.link.configureChat("m1", { model: "gpt-nope" }));
+  await assert.rejects(p.link.configureChat("m1", { model: "haiku", effort: "high" }), "that model has no such effort");
+  assert.equal(changes.length, 2);
+});
+
+test("an older Mac isn't asked to change anything", async () => {
+  const p = await pairedPhone();
+  (p.link as unknown as { handle(e: MobileEvent): void }).handle({ type: "hello", macName: "Studio Mac", version: 1 });
+  await assert.rejects(p.link.configureChat("m1", { model: "haiku" }), /Update Feynest on your Mac/);
 });

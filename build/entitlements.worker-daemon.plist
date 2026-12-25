@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!--
+  None, on purpose. The worker daemon helper is plain C: it runs no JavaScript,
+  so it needs none of the hardened runtime exceptions Feynest.app has.
+-->
+<plist version="1.0">
+<dict/>
+</plist>

@@ -11,6 +11,7 @@ import {
   pairInviteLink,
   parsePairInvite,
   approvalChallenge,
+  modeChallenge,
   pairingReplyTranscript,
   pairingTranscript,
   type MobileCommand,
@@ -657,4 +658,29 @@ test("task ask_user requests surface as interactive multi-step chat asks and set
   );
   assert.equal(answered.at(-1)?.requestId, "r3");
   assert.equal(answered.at(-1)?.text, "Japan");
+});
+
+test("a mode that does more by itself needs this phone's Face ID over that mode, on that chat", async () => {
+  const changes: unknown[] = [];
+  const transcript = {
+    messages: [],
+    capabilities: { models: [], modes: [{ id: "plan", label: "Plan" }, { id: "full-access", label: "Full access" }] },
+    settings: { model: null, effort: null, mode: "plan" },
+  };
+  const { bridge, phone, out, macId } = await paired({ configureChat: async (_id, c) => (changes.push(c), { ok: true }) });
+  (bridge as unknown as { deps: { chat: { transcript: () => unknown; running: () => boolean } } }).deps.chat.transcript = () => transcript;
+  (bridge as unknown as { deps: { chat: { running: () => boolean } } }).deps.chat.running = () => true;
+  const last = () => events(phone, out).filter((e) => e.type === "result").at(-1);
+  const sign = (mode: string, terminalId: string, seq: number) => phone.signFaceId(modeChallenge({ macId, deviceId: phone.deviceId, terminalId, mode, seq }));
+
+  await bridge.handleWire(phone.command({ type: "configure_chat", terminalId: "m1", mode: "full-access" }));
+  assert.deepEqual(last(), { type: "result", seq: 1, ok: false, refusal: "face_id_signature_bad" });
+  await bridge.handleWire(phone.command({ type: "configure_chat", terminalId: "m1", mode: "full-access", faceIdSignature: sign("full-access", "m2", 2) }));
+  assert.deepEqual(last(), { type: "result", seq: 2, ok: false, refusal: "face_id_signature_bad" });
+  await bridge.handleWire(phone.command({ type: "configure_chat", terminalId: "m1", mode: "bypassPermissions", faceIdSignature: sign("bypassPermissions", "m1", 3) }));
+  assert.deepEqual(last(), { type: "result", seq: 3, ok: false, refusal: "malformed" }, "only what the agent offers");
+  assert.deepEqual(changes, []);
+  await bridge.handleWire(phone.command({ type: "configure_chat", terminalId: "m1", mode: "full-access", faceIdSignature: sign("full-access", "m1", 4) }));
+  await bridge.handleWire(phone.command({ type: "configure_chat", terminalId: "m1", mode: "plan" }));
+  assert.deepEqual(changes, [{ mode: "full-access" }, { mode: "plan" }]);
 });

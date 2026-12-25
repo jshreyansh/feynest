@@ -968,7 +968,7 @@ export function WorkspaceManagerPill() {
               {assignOpen && (
                 <div
                   className="tc-menu-pop bottom-[calc(100%+8px)] left-1/2 w-[320px] -translate-x-1/2"
-                  style={{ position: "absolute" }}
+                  style={{ position: "absolute", maxHeight: "min(480px, 70vh)" }}
                   onKeyDown={(e) => {
                     if (e.key === "Escape") setAssignOpen(false);
                   }}

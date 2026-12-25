@@ -226,9 +226,9 @@ test("Claude: consent note first, then follow up and bring back once linked", ()
 });
 
 test("Codex and Antigravity show their own notes and none of Claude's actions", () => {
-  const codex = markup(execution("codex", { cloudSessionId: "s1", cloudUrl: URLS.codex }));
+  const codex = markup(execution("codex", { cloudSessionId: "s1", cloudUrl: URLS.codex }, { remoteState: "starting" }));
   assert.match(codex, /Starts in ~25 to 40s\. Do not retry while starting\./);
-  assert.match(codex, /stay on your Mac/);
+  assert.match(codex, /Local Mac tools \(browser tiles, Touch ID logins, local builds\) stay on your Mac/);
   const working = markup(execution("codex", { cloudSessionId: "s1" }, { remoteState: "working" }));
   assert.doesNotMatch(working, /Do not retry/);
   const antigravity = markup(execution("antigravity", { cloudSessionId: "s1", cloudUrl: URLS.antigravity }));

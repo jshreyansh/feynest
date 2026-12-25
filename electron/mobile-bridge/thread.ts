@@ -8,7 +8,7 @@ import { belongsTo } from "../../shared/task-scope";
  */
 
 import type { ChatMessage, ChatPart, ChatTranscript } from "../../shared/chat-transcript";
-import { MOBILE_LIMITS, type MobileActivity, type MobileImageRef, type MobileThreadMessage } from "../../shared/mobile-protocol";
+import { MOBILE_LIMITS, modeNeedsFaceId, type MobileActivity, type MobileChatSettings, type MobileImageRef, type MobileThreadMessage } from "../../shared/mobile-protocol";
 import { columnOf, type Task } from "../../shared/task";
 import { viewedImagePath } from "../../shared/viewed-image";
 
@@ -220,6 +220,62 @@ export function activityOf(transcript: ChatTranscript | null, tasks: MobileActiv
   }));
   const plan = transcript?.plan?.length ? transcript.plan.slice(0, 30).map((s) => ({ text: clipText(s.text, 200), status: s.status })) : null;
   return { plan, jobs, tasks: tasks.slice(0, 20) };
+}
+
+const PHONE_MODELS = 60;
+
+/** What the agent runs with and offers, for the phone. Null until the agent has said. */
+export function chatSettingsOf(transcript: ChatTranscript | null): MobileChatSettings | null {
+  const caps = transcript?.capabilities;
+  if (!transcript || !caps || (caps.models.length === 0 && caps.modes.length === 0)) return null;
+  const { model, effort, mode, appliedMode } = transcript.settings;
+  // The one in use is always among them, however long the list.
+  const shown = caps.models.filter((m, i) => i < PHONE_MODELS || m.id === model);
+  return {
+    models: shown.map((m) => ({
+      id: m.id,
+      label: clipText(m.label, 80),
+      ...(m.description ? { description: clipText(m.description, 140) } : {}),
+      efforts: m.efforts.slice(0, 10),
+      ...(m.defaultEffort ? { defaultEffort: m.defaultEffort } : {}),
+      ...(m.isDefault ? { isDefault: true } : {}),
+    })),
+    modes: caps.modes.slice(0, 20).map((m) => ({
+      id: m.id,
+      label: clipText(m.label, 60),
+      ...(m.description ? { description: clipText(m.description, 140) } : {}),
+      needsFaceId: modeNeedsFaceId(m.id),
+    })),
+    model,
+    effort,
+    mode,
+    ...(appliedMode && appliedMode !== mode ? { appliedMode } : {}),
+  };
+}
+
+/** A change the phone asked for, if this agent offers all of it. Null when it doesn't, so none of it applies. */
+export function offeredChange(
+  transcript: ChatTranscript | null,
+  cmd: { model?: unknown; effort?: unknown; mode?: unknown },
+): { model?: string | null; effort?: string | null; mode?: string } | null {
+  const caps = transcript?.capabilities;
+  if (!transcript || !caps) return null;
+  const out: { model?: string | null; effort?: string | null; mode?: string } = {};
+  if (cmd.model !== undefined) {
+    if (cmd.model !== null && !caps.models.some((m) => m.id === cmd.model)) return null;
+    out.model = cmd.model as string | null;
+  }
+  if (cmd.effort !== undefined) {
+    const id = out.model !== undefined ? out.model : transcript.settings.model;
+    const model = caps.models.find((m) => m.id === id) ?? caps.models.find((m) => m.isDefault) ?? caps.models[0];
+    if (cmd.effort !== null && !model?.efforts.includes(cmd.effort as string)) return null;
+    out.effort = cmd.effort as string | null;
+  }
+  if (cmd.mode !== undefined) {
+    if (!caps.modes.some((m) => m.id === cmd.mode)) return null;
+    out.mode = cmd.mode as string;
+  }
+  return Object.keys(out).length ? out : null;
 }
 
 /** Where the picture a ref names lives on this Mac, checked against the chat's own record. Never a path the phone sent. */

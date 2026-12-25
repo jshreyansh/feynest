@@ -51,15 +51,68 @@ export interface IncompatibleDaemon {
 export interface WorkerDaemonClientOptions {
   socketPath: string;
   metaPath: string;
-  /** Absolute path to the bundled `dist-electron/worker-daemon.cjs` script. */
+  /**
+   * Absolute path to the signed native `feynest-worker-daemon` helper binary.
+   * Preferred on macOS because `Feynest.app` disables Electron's `runAsNode`
+   * fuse for Keychain security. Never uses `ELECTRON_RUN_AS_NODE=1`.
+   */
+  helperBinaryPath?: string;
+  /** Absolute path to the bundled `dist-electron/worker-daemon.cjs` script (fallback when no native helper). */
   daemonScriptPath?: string;
-  /** Executable to spawn the daemon with (defaults to `process.execPath` with `ELECTRON_RUN_AS_NODE=1`). */
+  /** Executable to spawn `daemonScriptPath` with (defaults to `process.execPath` with `ELECTRON_RUN_AS_NODE=1` in dev/non-macOS). */
   execPath?: string;
+  /** When true on macOS, refuses to fall back to `process.execPath` with `ELECTRON_RUN_AS_NODE=1`. */
+  isPackaged?: boolean;
+  /** Extra CLI flags passed when launching the native helper (e.g. test timing overrides). */
+  helperArgs?: string[];
   log?: (line: string) => void;
 }
 
+/**
+ * Resolves the native macOS Worker Daemon helper binary path for both packaged
+ * `.app` bundles (`Contents/Resources/worker-daemon/feynest-worker-daemon`) and
+ * dev builds (`dist-electron/feynest-worker-daemon`).
+ */
+export function resolveWorkerDaemonHelperPath(opts: {
+  isPackaged: boolean;
+  resourcesPath?: string;
+  distElectronDir: string;
+  platform?: NodeJS.Platform;
+}): string | undefined {
+  if ((opts.platform ?? process.platform) !== "darwin") return undefined;
+  const candidate = opts.isPackaged
+    ? path.join(opts.resourcesPath ?? "", "worker-daemon", "feynest-worker-daemon")
+    : path.join(opts.distElectronDir, "feynest-worker-daemon");
+  try {
+    const stat = fs.statSync(candidate);
+    if (stat.isFile() && (stat.mode & 0o111) !== 0) return candidate;
+  } catch {
+    // Helper binary not present.
+  }
+  return undefined;
+}
+
+/**
+ * Strips Electron/Node injection env vars before launching the native helper so
+ * no parent-process `ELECTRON_RUN_AS_NODE` or `NODE_OPTIONS` leaks into it.
+ */
+function sanitizedHelperEnv(base: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...base };
+  delete env.ELECTRON_RUN_AS_NODE;
+  delete env.NODE_OPTIONS;
+  delete env.DYLD_INSERT_LIBRARIES;
+  return env;
+}
+
 const RPC_TIMEOUT_MS = 10_000;
-const SPAWN_READY_TIMEOUT_MS = 5_000;
+const STOP_TIMEOUT_MS = 5_000;
+/**
+ * How long a daemon that's still starting is waited for; one that ends or can't
+ * start is noticed at once. macOS checks a newly installed helper before its
+ * first run, which can take several seconds. Giving up meanwhile would open the
+ * worker as an ordinary terminal, which ends with the app.
+ */
+const SPAWN_READY_TIMEOUT_MS = 30_000;
 /** Exit code given for a worker lost with its daemon: nobody saw how it ended. */
 export const LOST_WORKER_EXIT_CODE = -1;
 /** Clears the screen and scrollback before a worker's recent output is written again. */
@@ -250,16 +303,41 @@ export class WorkerDaemonClient {
   private async connectOrStart(): Promise<void> {
     if (await this.connectIfRunning()) return;
     await this.retireIncompatible();
+
+    const helper = this.options.helperBinaryPath;
+    const useNativeHelper = Boolean(helper && fs.existsSync(helper));
     const script = this.options.daemonScriptPath;
-    if (!script || !fs.existsSync(script)) throw new Error("Worker daemon script is unavailable");
+
+    if (!useNativeHelper) {
+      if (this.options.isPackaged && process.platform === "darwin" && !this.options.execPath) {
+        throw new Error("Worker daemon native helper binary is unavailable");
+      }
+      if (!script || !fs.existsSync(script)) {
+        throw new Error("Worker daemon script is unavailable");
+      }
+    }
 
     fs.mkdirSync(path.dirname(this.options.socketPath), { recursive: true, mode: 0o700 });
     fs.mkdirSync(path.dirname(this.options.metaPath), { recursive: true, mode: 0o700 });
-    const child = spawnChild(
-      this.options.execPath ?? process.execPath,
-      [script, "--feynest-worker-daemon", "--socket", this.options.socketPath, "--meta", this.options.metaPath],
-      { detached: true, stdio: "ignore", env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } },
-    );
+
+    const child = useNativeHelper
+      ? spawnChild(
+          helper!,
+          [
+            "--feynest-worker-daemon",
+            "--socket",
+            this.options.socketPath,
+            "--meta",
+            this.options.metaPath,
+            ...(this.options.helperArgs ?? []),
+          ],
+          { detached: true, stdio: "ignore", env: sanitizedHelperEnv() },
+        )
+      : spawnChild(
+          this.options.execPath ?? process.execPath,
+          [script!, "--feynest-worker-daemon", "--socket", this.options.socketPath, "--meta", this.options.metaPath],
+          { detached: true, stdio: "ignore", env: { ...process.env, ELECTRON_RUN_AS_NODE: "1" } },
+        );
     let ended: string | null = null;
     child.once("error", (error) => { ended = error.message; });
     child.once("exit", (code) => {
@@ -338,7 +416,7 @@ export class WorkerDaemonClient {
         );
       }
       await connection.request({ op: "shutdown" }).catch(() => {});
-      const deadline = Date.now() + SPAWN_READY_TIMEOUT_MS;
+      const deadline = Date.now() + STOP_TIMEOUT_MS;
       while (isPidAlive(meta.pid) && fs.existsSync(meta.socketPath) && Date.now() < deadline) {
         await new Promise((r) => setTimeout(r, 50));
       }
@@ -473,7 +551,7 @@ export class WorkerDaemonClient {
       // It answers, stops every worker (their exits arrive meanwhile), then closes the socket.
       const connection = this.connection;
       await this.request({ op: "shutdown" }).catch(() => {});
-      const deadline = Date.now() + SPAWN_READY_TIMEOUT_MS;
+      const deadline = Date.now() + STOP_TIMEOUT_MS;
       while (connection?.alive && Date.now() < deadline) await new Promise((r) => setTimeout(r, 20));
       if (this.connection === connection) this.disconnect();
       return;

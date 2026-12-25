@@ -184,7 +184,7 @@ test("Settings shows the running service, and stops it only once that's confirme
   assert.match(dialog.textContent!, /The 2 agents running in it stop now\./);
   await click(button(dialog, en.worker_service.stop));
   assert.equal(stops, 1);
-  assert.match(host.textContent!, new RegExp(en.worker_service.notRunning));
+  assert.match(host.textContent!, new RegExp(en.worker_service.standby));
   assert.equal(button(host, en.worker_service.stop), undefined);
   await render(null as never);
 

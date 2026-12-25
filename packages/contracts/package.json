@@ -1,0 +1,38 @@
+{
+  "name": "@feynest/contracts",
+  "version": "1.0.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/src/index.ts",
+      "default": "./dist/src/index.js"
+    },
+    "./execution-target": {
+      "types": "./dist/src/execution-target.ts",
+      "default": "./dist/src/execution-target.js"
+    },
+    "./handoff": {
+      "types": "./dist/src/handoff.ts",
+      "default": "./dist/src/handoff.js"
+    },
+    "./host": {
+      "types": "./dist/src/host.ts",
+      "default": "./dist/src/host.js"
+    },
+    "./compatibility": {
+      "types": "./dist/src/compatibility.ts",
+      "default": "./dist/src/compatibility.js"
+    }
+  },
+  "sideEffects": false,
+  "license": "MIT",
+  "files": [
+    "dist",
+    "fixtures"
+  ],
+  "scripts": {
+    "build": "node build.mjs",
+    "prepare": "node build.mjs"
+  },
+  "types": "./dist/src/index.ts"
+}

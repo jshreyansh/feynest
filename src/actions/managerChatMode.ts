@@ -1,10 +1,12 @@
 import { hasRunningChatJobs, settleChatJobsBeforeLeaving } from "./chatJobLifecycle";
+import { resolveLaunchSurface } from "../../shared/agent-capabilities";
 import type { ApprovalDecision, ChatAttachResult, ChatAttachmentInfo, SettleAskResult } from "../../shared/chat-events";
 import type { ViewedImage } from "../../shared/viewed-image";
 import { useManagerChatStore } from "../stores/managerChatStore";
 import { useNotificationStore } from "../stores/notificationStore";
 import { useProjectStore } from "../stores/projectStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
+import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
 import { agentSupportsStickyFullAccess } from "../../shared/agent-adapters";
 import {
   customAgentSupportsChat,
@@ -139,22 +141,28 @@ export async function startTerminalChat(terminalId: string): Promise<boolean> {
 }
 
 /**
- * An agent you just started opens the way Settings says: in its terminal
- * (the default) or as a chat. Called right after it's created, before its
- * tile starts a terminal; one given a first prompt opens in its terminal,
- * which is what types the prompt in. Pure ACP-only registry/custom agents
- * always open directly in chat mode because they have no interactive TUI.
+ * An agent you just started opens the way Settings says: Auto (picks the best
+ * surface per agent/cloud target), Chat when supported, or Terminal. Manager-
+ * spawned local workers stay in Terminal by default for reliable TUI/MCP use.
  */
 export function openNewAgentAsSet(terminalId: string): void {
   const found = findTerminal(terminalId);
-  if (!found || !hasChatMode(found.terminal.type, found.terminal.customAgentId)) return;
-  const chatOnlyCustom =
-    found.terminal.type === "custom" &&
-    !customAgentSupportsTerminal(findCustomAgent(found.terminal.customAgentId));
-  if (!chatOnlyCustom) {
-    if (usePreferencesStore.getState().newAgentMode !== "chat") return;
-    if (found.terminal.initialPrompt || found.terminal.sessionId) return;
-  }
+  if (!found) return;
+  const supportsChat = hasChatMode(found.terminal.type, found.terminal.customAgentId);
+  const supportsTerminal =
+    found.terminal.type !== "custom" ||
+    customAgentSupportsTerminal(findCustomAgent(found.terminal.customAgentId));
+  const surface = resolveLaunchSurface({
+    agent: found.terminal.type,
+    origin: found.terminal.origin === "agent" ? "agent" : "user",
+    preference: usePreferencesStore.getState().newAgentMode,
+    inCloud: found.terminal.execution?.location.kind === "vendor_cloud",
+    supportsChat,
+    supportsTerminal,
+    hasInitialPrompt: Boolean(found.terminal.initialPrompt),
+    hasResumeSession: Boolean(found.terminal.sessionId),
+  });
+  if (surface !== "chat") return;
   void moveManagerToChat(terminalId);
 }
 
@@ -388,4 +396,17 @@ export function configureChat(terminalId: string, settings: { model?: string | n
       useProjectStore.getState().updateTerminalAutoApprove(found.project.id, found.worktree.id, terminalId, full);
     }
   });
+}
+
+/**
+ * The same from a paired phone, for that chat alone: it may be on a workdesk
+ * that isn't open, and it never changes what new agents start with.
+ */
+export async function configureChatFromPhone(terminalId: string, settings: { model?: string | null; effort?: string | null; mode?: string }): Promise<void> {
+  await window.feynest.chat.configure(terminalId, settings);
+  if (!settings.mode || settings.mode === "plan") return;
+  const full = settings.mode === "full-access";
+  const found = findTerminal(terminalId);
+  if (!found) useCanvasRegistryStore.getState().setFrozenAutoApprove(terminalId, full);
+  else if (agentSupportsStickyFullAccess(found.terminal.type)) useProjectStore.getState().updateTerminalAutoApprove(found.project.id, found.worktree.id, terminalId, full);
 }

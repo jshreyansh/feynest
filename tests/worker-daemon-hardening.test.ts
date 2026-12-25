@@ -5,11 +5,13 @@ import fs from "node:fs";
 import net from "node:net";
 import os from "node:os";
 import path from "node:path";
+import v8 from "node:v8";
+import vm from "node:vm";
 import { pathToFileURL } from "node:url";
 import { WorkerDaemonClient, LOST_WORKER_EXIT_CODE } from "../electron/worker-daemon/client.ts";
 import { startWorkerDaemonServer, WorkerDaemonAlreadyRunningError, type WorkerDaemonServerOptions } from "../electron/worker-daemon/server.ts";
 import { WORKER_DAEMON_PROTOCOL_VERSION } from "../electron/worker-daemon/protocol.ts";
-import { readWorkerDaemonStatus, workerDaemonEnabled } from "../electron/worker-daemon/gate.ts";
+import { readWorkerDaemonStatus, workerDaemonEnabled, writeWorkerDaemonPreference } from "../electron/worker-daemon/gate.ts";
 import { PtyManager } from "../electron/pty-manager.ts";
 import { TerminalCredentials } from "../electron/terminal-credentials.ts";
 import { HookReceiver } from "../electron/hook-receiver.ts";
@@ -63,13 +65,27 @@ const sh = (terminalId: string, script: string) => ({
   terminalId, file: "/bin/sh", args: ["-c", script], cwd: root, env: { PATH: process.env.PATH! }, cols: 80, rows: 24,
 });
 
-test("gate: the service is off unless asked for, and nothing is contacted to say so", async () => {
-  assert.equal(workerDaemonEnabled({}), false);
+test("gate: the service is on unless turned off, and when it can't run nothing is contacted to say so", async () => {
+  assert.equal(workerDaemonEnabled({}), true);
   assert.equal(workerDaemonEnabled({ FEYNEST_WORKER_DAEMON: "0" }), false);
-  assert.equal(workerDaemonEnabled({ FEYNEST_WORKER_DAEMON: "true" }), false);
+  assert.equal(workerDaemonEnabled({ FEYNEST_WORKER_DAEMON: "true" }), true, "not an override: the setting decides");
   assert.equal(workerDaemonEnabled({ FEYNEST_WORKER_DAEMON: "1" }), true);
+  // The Settings switch: kept owner-only, and never over the environment.
+  const prefPath = path.join(root, "pref", "worker-daemon-pref.json");
+  assert.equal(workerDaemonEnabled({}, { prefPath, available: true }), true, "on until turned off");
+  assert.equal(workerDaemonEnabled({}, { prefPath, available: false }), false, "nothing to launch");
+  writeWorkerDaemonPreference(prefPath, false);
+  assert.equal(fs.statSync(prefPath).mode & 0o777, 0o600);
+  assert.equal(workerDaemonEnabled({}, { prefPath, available: true }), false);
+  assert.equal(workerDaemonEnabled({ FEYNEST_WORKER_DAEMON: "1" }, { prefPath, available: true }), true);
+  writeWorkerDaemonPreference(prefPath, true);
+  assert.equal(workerDaemonEnabled({}, { prefPath, available: true }), true);
+  assert.equal(workerDaemonEnabled({ FEYNEST_WORKER_DAEMON: "0" }, { prefPath, available: true }), false);
+  assert.equal(workerDaemonEnabled({ FEYNEST_WORKER_DAEMON: "1" }, { prefPath, available: false }), false, "nothing to launch");
+  fs.writeFileSync(prefPath, "{ broken");
+  assert.equal(workerDaemonEnabled({}, { prefPath, available: true }), true);
   const began = performance.now();
-  assert.deepEqual(await readWorkerDaemonStatus(null), { enabled: false, connected: false, liveCount: 0, sessions: [], incompatible: null });
+  assert.deepEqual(await readWorkerDaemonStatus(null), { enabled: false, available: false, envOverride: null, connected: false, liveCount: 0, sessions: [], incompatible: null });
   assert.ok(performance.now() - began < 100);
 
   // Without a service, a worker marked to outlive the app starts as any other does.
@@ -82,11 +98,15 @@ test("gate: the service is off unless asked for, and nothing is contacted to say
 test("gate: main makes a client only behind it, and every daemon and delegation IPC checks its sender's frame", () => {
   const main = fs.readFileSync(new URL("../electron/main.ts", import.meta.url), "utf8");
   assert.equal(main.match(/new WorkerDaemonClient\(/g)?.length, 1);
-  assert.match(main, /const workerDaemonClient = workerDaemonEnabled\(\)\s*\?\s*new WorkerDaemonClient\(/);
+  // The client exists while the switch is off, so turning it back on needs no restart
+  // and workers left from before stay listed; new workers go to it only while on.
+  assert.match(main, /const workerDaemonClient =\s*workerDaemonAvailable && workerDaemonEnv !== "off"\s*\?\s*new WorkerDaemonClient\(/);
+  assert.match(main, /let workerDaemonActive = workerDaemonEnabled\(/);
+  assert.match(main, /workerDaemonActive && workerDaemonClient && options\.origin === "agent"[\s\S]{0,120}daemonize: true/);
   assert.match(main, /new PtyManager\(workerDaemonClient \? \{ daemon: workerDaemonClient \} : \{\}\)/);
   assert.match(main, /if \(workerDaemonClient\) terminalCredentials\.usePersistedSecret/);
   const handlers = [...main.matchAll(/ipcMain\.handle\(\s*"((?:delegations|daemon):[^"]+)"[\s\S]*?\n {2}\}\);/g)];
-  assert.deepEqual(handlers.map((h) => h[1]).sort(), ["daemon:shutdown", "daemon:status", "delegations:cancel", "delegations:list"]);
+  assert.deepEqual(handlers.map((h) => h[1]).sort(), ["daemon:set-enabled", "daemon:shutdown", "daemon:status", "daemon:stop-session", "delegations:cancel", "delegations:list"]);
   for (const [body, name] of handlers) assert.match(body, /if \(!wakeSender\(event\)/, name);
   assert.match(main, /wakeSender = [\s\S]{0,300}senderFrame/);
 });
@@ -392,10 +412,19 @@ test("P1-7: a second service refuses to start over a running one, whose socket i
   }
 });
 
-test("a client that stops reading holds back a bounded amount, and catches up from recent output", async () => {
+const collectGarbage = (() => {
+  v8.setFlagsFromString("--expose-gc");
+  return vm.runInNewContext("gc") as () => void;
+})();
+
+test("a client that stops reading holds back a bounded amount, and catches up from recent output", async (t) => {
   const d = await daemon({ maxClientBacklogBytes: 64 * 1024 });
   const c = d.client();
   const stalled = net.createConnection(d.socketPath);
+  t.after(async () => {
+    stalled.destroy();
+    await d.server.close();
+  });
   await new Promise((r) => stalled.on("connect", r));
   const { token } = JSON.parse(fs.readFileSync(d.metaPath, "utf8"));
   const h = await c.spawnSession(sh("t", "read go; yes 0123456789012345678901234567890123456789 | head -c 30000000; echo LAST_LINE; sleep 30"));
@@ -404,15 +433,19 @@ test("a client that stops reading holds back a bounded amount, and catches up fr
   stalled.pause();
   let said = "";
   h.onData((x) => { said = (said + x).slice(-200); });
-  const base = process.memoryUsage().external + process.memoryUsage().heapUsed;
+  // Collected first: what's still held is the question, not garbage nobody has cleared yet.
+  const held = () => {
+    collectGarbage();
+    const { external, heapUsed } = process.memoryUsage();
+    return external + heapUsed;
+  };
+  const base = held();
   h.write("go\n");
   await until("the reading client to get it all", () => said.includes("LAST_LINE"), 20_000);
-  const grown = process.memoryUsage().external + process.memoryUsage().heapUsed - base;
+  const grown = held() - base;
   assert.ok(grown < 25_000_000, `grew by ${Math.round(grown / 1e6)} MB`);
   let caught = "";
   stalled.on("data", (x) => { caught = (caught + x).slice(-2_000_000); });
   stalled.resume();
   await until("the stalled one to catch up", () => caught.includes("LAST_LINE"));
-  stalled.destroy();
-  await d.server.close();
 });

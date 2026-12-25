@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
-import type { ExecutionTargetV1 } from "../../shared/execution-target";
+import { formatObservationStatus, type ExecutionTargetV1 } from "../../shared/execution-target";
 import { useT } from "../i18n/useT";
 import { cloudStatus, useCloudExecution, useCloudExecutionStore } from "../stores/cloudExecutionStore";
+import { StatusChip } from "./ui/parts";
 
 /**
  * Where a session runs, not how it's doing: always neutral, so it never
@@ -37,22 +38,104 @@ export function CloudMark({ terminalId, size = 12 }: { terminalId: string; size?
 }
 
 const RELABEL_MS = 30_000;
+const ELAPSED_MS = 1_000;
 
-/** The glyph and what was last heard, in neutral ink. */
+/** When each session entered the state it's in, kept here so the count survives its tile being closed and opened. */
+const phases = new Map<string, { key: string; since: number }>();
+
+function phaseSince(terminalId: string, { executionId, observation }: ExecutionTargetV1, now = Date.now()): number {
+  const key = `${executionId}:${observation.remoteState}`;
+  const known = phases.get(terminalId);
+  if (known?.key === key) return known.since;
+  const since = Math.min(observation.lastConfirmedAt ?? now, now);
+  phases.set(terminalId, { key, since });
+  return since;
+}
+
+// Changes are noted as they arrive, also for a session nothing is showing.
+useCloudExecutionStore.subscribe((state, before) => {
+  if (state.executions === before.executions) return;
+  for (const [id, execution] of Object.entries(state.executions)) phaseSince(id, execution);
+});
+
+/** "12s", then "1m 05s". */
+export function formatElapsed(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${String(seconds % 60).padStart(2, "0")}s`;
+}
+
+/** Starting or working, and heard from recently enough to say so. */
+export function cloudIsActive({ observation }: ExecutionTargetV1, now = Date.now()): boolean {
+  const { remoteState, attachment, certainty } = observation;
+  if (remoteState !== "starting" && remoteState !== "working") return false;
+  if (attachment === "detached" || certainty === "unknown") return false;
+  return !formatObservationStatus(observation, now).stale;
+}
+
+/** How a Cloud session is doing: a moving ring and a running count while it's busy, otherwise what was last heard. */
 export function CloudStatusBadge({ terminalId, execution }: { terminalId: string; execution: ExecutionTargetV1 }) {
   const t = useT();
   const queuedAt = useCloudExecutionStore((s) => s.queuedAt[terminalId]);
-  // "3m ago" goes on counting while nothing arrives.
+  const status = cloudStatus(execution, queuedAt);
+  const active = !status.queued && cloudIsActive(execution);
+  // The count runs each second; "3m ago" only needs a look now and then.
   const [, tick] = useState(0);
   useEffect(() => {
-    const timer = setInterval(() => tick((n) => n + 1), RELABEL_MS);
+    const timer = setInterval(() => tick((n) => n + 1), active ? ELAPSED_MS : RELABEL_MS);
     return () => clearInterval(timer);
-  }, []);
-  const status = cloudStatus(execution, queuedAt);
+  }, [active]);
+
+  const { remoteState, attachment, certainty } = execution.observation;
+  if (remoteState === "failed" && !status.queued) {
+    return (
+      <span role="status" className="inline-flex min-w-0">
+        <StatusChip tone="err">{status.label}</StatusChip>
+      </span>
+    );
+  }
+  if (remoteState === "waiting_human" && !status.queued) {
+    return (
+      <span role="status" className="inline-flex min-w-0">
+        <StatusChip tone="warn">{status.label}</StatusChip>
+      </span>
+    );
+  }
+  // Nothing has been sent yet (e.g. Codex before first turn), so there's no session at the vendor yet.
+  // Antigravity remote workspaces never expose a session ID and report "Connected to remote workspace".
+  const unsent =
+    remoteState === "idle" &&
+    attachment !== "detached" &&
+    certainty !== "unknown" &&
+    execution.location.kind === "vendor_cloud" &&
+    execution.location.provider !== "antigravity" &&
+    !execution.location.cloudSessionId;
+  const label = status.queued
+    ? t.cloud_queued
+    : active
+      ? remoteState === "starting" ? t.cloud_starting : t.cloud_working
+      : unsent
+        ? t.cloud_ready
+        : status.label;
   return (
-    <span className="inline-flex min-w-0 items-center gap-1.5 text-[11px] text-[var(--text-muted)]" role="status">
-      <CloudGlyph />
-      <span className="truncate">{status.queued ? t.cloud_queued : status.label}</span>
+    <span
+      data-cloud-active={active ? "" : undefined}
+      className="inline-flex h-5 min-w-0 items-center gap-1.5 rounded-full bg-[var(--surface-card)] px-2 text-[11px] text-[var(--text-secondary)]"
+    >
+      {active ? (
+        <span
+          aria-hidden="true"
+          className="h-2.5 w-2.5 shrink-0 animate-spin rounded-full border-[1.5px] border-[var(--accent)] border-t-transparent motion-reduce:animate-none"
+        />
+      ) : (
+        <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--text-muted)]" />
+      )}
+      <span role="status" className="truncate">{label}</span>
+      {/* Outside the status, so a screen reader isn't told every second. */}
+      {active && (
+        <span aria-hidden="true" className="shrink-0 tabular-nums text-[var(--text-muted)]">
+          · {formatElapsed(Date.now() - phaseSince(terminalId, execution))}
+        </span>
+      )}
     </span>
   );
 }

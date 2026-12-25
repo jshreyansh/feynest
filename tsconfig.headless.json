@@ -13,6 +13,8 @@
   },
   "include": [
     "headless-runtime",
+    "host",
+    "packages/contracts/src",
     "electron/pty-manager.ts",
     "electron/pty-launch.ts",
     "electron/telemetry-service.ts",

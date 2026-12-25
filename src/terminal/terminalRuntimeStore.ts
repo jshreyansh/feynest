@@ -39,6 +39,7 @@ import {
 import { agentSupportsStickyFullAccess } from "../../shared/agent-adapters";
 import { buildCustomTerminalArgs } from "../../shared/custom-agents";
 import { findCustomAgent } from "../stores/customAgentsStore";
+import { useCloudExecutionStore } from "../stores/cloudExecutionStore";
 import { useProjectStore } from "../stores/projectStore";
 import { sessionHeldByOtherTerminal } from "../actions/terminalLookup";
 import { useTerminalFindStore } from "../stores/terminalFindStore";
@@ -2298,6 +2299,20 @@ async function spawnPty(
     source: startSize?.source ?? "default",
   });
 
+  // Never auto-relaunch a restored or already-attempted Cloud PTY on reload.
+  await useCloudExecutionStore.getState().hydrate();
+  const cloudExec = useCloudExecutionStore.getState().executions[runtime.meta.terminal.id];
+  if (cloudExec?.location.kind === "vendor_cloud") {
+    const freshLaunch =
+      !cloudExec.location.cloudSessionId &&
+      cloudExec.observation.attachment === "attached" &&
+      cloudExec.observation.reason !== "Cloud launch requested. Do not retry automatically.";
+    if (!freshLaunch) {
+      setStatus(runtime, "idle");
+      return;
+    }
+  }
+
   try {
     const created = await window.feynest.terminal.create(options);
     const ptyId = typeof created === "number" ? created : created.ptyId;
@@ -2762,7 +2777,10 @@ function startTerminalRuntime(runtime: ManagedTerminalRuntime) {
         (agentSupportsStickyFullAccess(runtime.meta.terminal.type) && resolveAgentFullAccess(prefs, runtime.meta.terminal.type) === true ? "bypass" : undefined),
     );
     if (approval === "needs-answer") {
-      void requestAgentApproval(projectPath, project?.name ?? projectPath).then((choice) => doSpawn(choice));
+      // Closed while it waits, it takes its question with it.
+      const closed = new AbortController();
+      runtime.globalDisposers.push(() => closed.abort());
+      void requestAgentApproval(projectPath, project?.name ?? projectPath, closed.signal).then((choice) => doSpawn(choice));
       return;
     }
     if (approval === "ask" && runtime.meta.terminal.autoApprove) setAutoApprove(runtime, false);
@@ -2839,6 +2857,18 @@ export function ensureTerminalRuntime(meta: TerminalRuntimeMeta) {
       destroyTerminalRuntime(meta.terminal.id, { caller: "ensureTerminalRuntime", reason: "terminal_moved_to_chat" });
     }
     return null;
+  }
+  // Restored or already-linked Cloud terminals must never auto-relaunch a
+  // second vendor create on app reload (main rejects duplicate creates).
+  if (meta.terminal.execution?.location.kind === "vendor_cloud" && !runtimeRegistry.has(meta.terminal.id)) {
+    const live = useCloudExecutionStore.getState().executions[meta.terminal.id];
+    const loc = live?.location.kind === "vendor_cloud" ? live.location : null;
+    const freshLaunch =
+      Boolean(loc) &&
+      !loc?.cloudSessionId &&
+      live?.observation.attachment === "attached" &&
+      live?.observation.reason !== "Cloud launch requested. Do not retry automatically.";
+    if (!freshLaunch) return null;
   }
   const resolvedMeta = withResolvedRuntimeMeta(meta);
   const existing = runtimeRegistry.get(meta.terminal.id);

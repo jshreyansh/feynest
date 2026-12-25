@@ -341,7 +341,10 @@ async function runNoteCommand(command: string | undefined, rest: string[]): Prom
 
 async function main() {
   try {
-    if (group === "project") {
+    if (group === "host") {
+      const { runHostCommand } = await import("../host/host-daemon");
+      await runHostCommand(command, rest);
+    } else if (group === "project") {
       if (command === "add" && rest[0]) {
         const result = await request("POST", "/project/add", { path: rest[0] });
         if (jsonFlag) console.log(JSON.stringify(result, null, 2));
@@ -939,10 +942,11 @@ async function main() {
       console.log(JSON.stringify(state, null, 2));
     } else {
       console.log(
-        "Usage: feyn <project|workflow|worktree|terminal|telemetry|task|browser|diff|record|state> <command> [args]",
+        "Usage: feyn <host|project|workflow|worktree|terminal|telemetry|task|browser|diff|record|state> <command> [args]",
       );
       console.log("");
       console.log("Commands:");
+      console.log("  host <start|status|stop|init-service>          Control your own always-on host");
       console.log(
         "  project add <path>                          Add a project",
       );

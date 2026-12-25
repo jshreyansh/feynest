@@ -1,0 +1,16 @@
+{
+  "terminalId": "terminal-legacy",
+  "workdeskId": "workdesk-legacy",
+  "life": "live",
+  "turn": {
+    "state": "ended",
+    "outcome": "ok",
+    "seq": 2,
+    "startedAt": 1000,
+    "endedAt": 2000
+  },
+  "work": {
+    "state": "none"
+  },
+  "confidence": "full"
+}

@@ -103,16 +103,25 @@ export class WorkdeskRegistry {
   private readonly entries = new Map<string, RegisteredWorkdesk>();
   private readonly liveSessionIds = new Map<string, string>();
   private readonly now: () => number;
+  private hydrated = false;
 
   constructor(private readonly deps: WorkdeskRegistryDeps) {
     this.now = deps.now ?? Date.now;
+  }
+
+  private snapshot(): RegisteredWorkdesk[] {
+    return [...this.entries.values()].map((e) => structuredClone(e));
   }
 
   /** Re-reads saved workspace canvases into the main-process catalog. */
   refresh(): RegisteredWorkdesk[] {
     const raw = this.deps.loadSnapshot();
     const state = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
-    const canvases = Array.isArray(state?.canvases) ? state.canvases : [];
+    const workspace =
+      state?.workspace && typeof state.workspace === "object"
+        ? (state.workspace as Record<string, unknown>)
+        : state;
+    const canvases = Array.isArray(workspace?.canvases) ? workspace.canvases : [];
     const seen = new Set<string>();
     const at = this.now();
 
@@ -151,7 +160,8 @@ export class WorkdeskRegistry {
       if (!seen.has(existingId)) this.entries.delete(existingId);
     }
 
-    return this.list();
+    this.hydrated = true;
+    return this.snapshot();
   }
 
   /** Updates live manager runtime info (e.g. newly captured sessionId or newly started manager). */
@@ -180,8 +190,8 @@ export class WorkdeskRegistry {
   }
 
   list(): RegisteredWorkdesk[] {
-    if (this.entries.size === 0) this.refresh();
-    return [...this.entries.values()].map((e) => structuredClone(e));
+    if (!this.hydrated) return this.refresh();
+    return this.snapshot();
   }
 
   get(workdeskId: string): RegisteredWorkdesk | null {

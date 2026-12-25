@@ -108,6 +108,7 @@ import { WorktreeLabelLayer } from "./WorktreeLabelLayer";
 import { ConnectionLayer, RestingWiresLayer } from "./ConnectionLayer";
 import { SpatialWaypointsLayer } from "./SpatialWaypointsLayer";
 import { ContextMenu } from "../components/ContextMenu";
+import { CanvasCloudMenu, type CanvasCloudPoint } from "./CanvasCloudMenu";
 import { createTerminalInScene } from "../actions/terminalSceneActions";
 import { addBrowserCardToScene } from "../actions/sceneCardActions";
 import type { TerminalType } from "../types";
@@ -376,6 +377,8 @@ function XyFlowCanvasInner() {
     flowX: number;
     flowY: number;
   } | null>(null);
+  /** Where "Start in Cloud..." was picked; it outlives the menu it was picked from. */
+  const [cloudPoint, setCloudPoint] = useState<CanvasCloudPoint | null>(null);
 
   const handlePaneContextMenu = useCallback(
     (event: React.MouseEvent | MouseEvent) => {
@@ -1323,6 +1326,10 @@ function XyFlowCanvasInner() {
               onClick: () => handleContextMenuPick(type),
             })),
             {
+              label: t.cloud_start_here,
+              onClick: () => setCloudPoint(contextMenu),
+            },
+            {
               label: "New Browser",
               onClick: handleAddBrowserFromMenu,
             },
@@ -1338,6 +1345,7 @@ function XyFlowCanvasInner() {
           onClose={() => setContextMenu(null)}
         />
       )}
+      {cloudPoint && <CanvasCloudMenu point={cloudPoint} onClose={() => setCloudPoint(null)} />}
 
       {/* One boundary per overlay, not one around the group: sharing a
           boundary would mean a crash in any of them takes out all of them,

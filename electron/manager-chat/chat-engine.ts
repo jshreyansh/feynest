@@ -1,5 +1,7 @@
 import { startCodexCloudDriver } from "../cloud-sessions/codex-cloud-driver";
 import type { CloudRegistry } from "../cloud-sessions/cloud-registry";
+import type { AgentCapabilitiesCache } from "../agent-capabilities-cache";
+import { capabilityKeyFor } from "../../shared/agent-capabilities";
 import { DEFAULT_CONTEXT_POLICY, contextPolicy, type ContextPolicy } from "../../shared/chat-context";
 import type { ChatTurn } from "../../shared/agent-activity";
 import { EMPTY_TRANSCRIPT, reduceChat, type ChatTranscript, type OpenAsk } from "../../shared/chat-transcript";
@@ -76,7 +78,8 @@ export interface ChatLaunch {
 }
 
 export interface ChatEngineDeps {
-  cloudRegistry?: Pick<CloudRegistry, "get" | "update"> & Partial<Pick<CloudRegistry, "claimCreate">>;
+  cloudRegistry?: Pick<CloudRegistry, "get" | "update"> & Partial<Pick<CloudRegistry, "claimCreate" | "getLaunchRequest">>;
+  capabilities?: Pick<AgentCapabilitiesCache, "get" | "record">;
   spawn: SpawnFn;
   /** The command, Feynest's bridge wiring and environment for this manager. */
   prepare: (request: ChatStartRequest) => Promise<ChatLaunch>;
@@ -559,11 +562,17 @@ export class ChatEngine {
       },
       log: this.deps.log,
     };
+    const launchRequest = cloudLocation ? this.deps.cloudRegistry?.getLaunchRequest?.(request.terminalId) ?? null : null;
     const driver =
       cloudLocation ? startCodexCloudDriver({
         ...driverOptions,
         bridgeArgs: [],
         environmentId: cloudLocation.environmentId,
+        models: this.deps.capabilities?.get("codex").models,
+        initialSettings: {
+          model: launchRequest?.model ?? launch.initialModel ?? null,
+          effort: launchRequest?.effort ?? null,
+        },
         onCreateAttempt: () => { this.deps.cloudRegistry?.claimCreate?.(request.terminalId); },
         onObservation: (remoteState, reason) => {
           if (ownsSession()) this.deps.cloudRegistry?.update(request.terminalId, {
@@ -818,7 +827,12 @@ export class ChatEngine {
     session.control = reduceControl(session.control, event);
     appendEvent(session.events, event);
     this.deps.onEvent(terminalId, event);
-    if (event.kind === "capabilities") this.dropStaleModel(terminalId, session, event.models);
+    if (event.kind === "capabilities") {
+      this.dropStaleModel(terminalId, session, event.models);
+      if (cloud?.location.kind !== "vendor_cloud") {
+        this.deps.capabilities?.record(capabilityKeyFor(session.agent, session.customAgentId), event.models, event.modes);
+      }
+    }
     if ((event.kind === "turn_ended" || event.kind === "exited") && event.failure?.kind === "model_unavailable" && session.chosen?.model) {
       // Started again, it shouldn't ask for the same missing model.
       this.deps.log?.(`[chat] ${terminalId} (${session.agent}) model ${session.chosen.model} unavailable; dropped from what the chat picked`);

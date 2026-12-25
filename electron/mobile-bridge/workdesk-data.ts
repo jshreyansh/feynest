@@ -17,6 +17,7 @@ import type {
   MobileWorkdeskLinkMessage,
   MobileWorkdeskLinkTarget,
 } from "../../shared/mobile-protocol";
+import { LOOKS_GOOD, taskAskId } from "../../shared/mobile-protocol";
 import { describeCronExpression, type ScheduleDefinition, type ScheduleRun } from "../../shared/schedules";
 import { columnOf, currentTries, isActive, type Task } from "../../shared/task";
 import type { WorkdeskLinkTarget, WorkdeskLinkView, WorkdeskMessageCard } from "../../shared/workdesk-links";
@@ -209,27 +210,6 @@ export function toMobileArtifactSummary(workdeskId: string, item: ArtifactSummar
   };
 }
 
-const TASK_ASK_PREFIX = "taskreq:";
-
-export function taskAskId(workdeskId: string, taskId: string): string {
-  return `${TASK_ASK_PREFIX}${encodeURIComponent(workdeskId)}:${encodeURIComponent(taskId)}`;
-}
-
-export function parseTaskAskId(requestId: string): { workdeskId: string; taskId: string } | null {
-  if (!requestId.startsWith(TASK_ASK_PREFIX)) return null;
-  const rest = requestId.slice(TASK_ASK_PREFIX.length);
-  const sep = rest.indexOf(":");
-  if (sep <= 0 || sep >= rest.length - 1) return null;
-  try {
-    const workdeskId = decodeURIComponent(rest.slice(0, sep));
-    const taskId = decodeURIComponent(rest.slice(sep + 1));
-    if (!workdeskId || !taskId) return null;
-    return { workdeskId, taskId };
-  } catch {
-    return null;
-  }
-}
-
 /**
  * Surfaces unanswered Task board requests (`ask_user` / `ask_approval`) created
  * by or belonging to a terminal's active tasks as interactive multi-step
@@ -265,7 +245,9 @@ export function taskAsksForTerminal(tasks: readonly Task[], terminalId: string):
               { label: "Go ahead", recommended: true },
               { label: "Don't" },
             ]
-          : null;
+          : r.kind === "check"
+            ? [{ label: LOOKS_GOOD, recommended: true }]
+            : null;
 
       const label = openReqs.length > 1 ? `T-${task.n} · ${i + 1}/${openReqs.length}` : `T-${task.n}`;
       return {
@@ -275,6 +257,7 @@ export function taskAsksForTerminal(tasks: readonly Task[], terminalId: string):
         options,
         multiSelect: !!r.multi,
         allowOther: true,
+        kind: r.kind === "check" ? ("check" as const) : ("question" as const),
       };
     });
 

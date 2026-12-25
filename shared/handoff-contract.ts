@@ -167,6 +167,35 @@ export interface BringToMacPreflightRequest {
   commitOid?: string;
 }
 
+export type RemoteBranchKind = "handoff" | "claude" | "codex" | "other";
+
+export interface RemoteBranchCandidate {
+  name: string;
+  commitOid: string;
+  kind: RemoteBranchKind;
+  subject?: string;
+  committedAt?: number | null;
+  aheadCount?: number;
+  isDefault?: boolean;
+  /** Has the commit this chat was sent with, and newer ones: what the Cloud session pushed. */
+  continuesHandoff?: boolean;
+  /** Still exactly what this Mac sent, so bringing it back brings nothing new. */
+  sentCopy?: boolean;
+}
+
+export interface ListRemoteBranchesRequest {
+  terminalId: string;
+  cwd: string;
+}
+
+export interface ListRemoteBranchesResult {
+  ok: boolean;
+  defaultBranch: string | null;
+  remoteUrl: string | null;
+  branches: RemoteBranchCandidate[];
+  error?: string;
+}
+
 export interface OutboxCandidate {
   slug: string;
   fileCount: number;

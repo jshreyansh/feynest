@@ -4,16 +4,35 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
-import { buildClaudeCloudPtyLaunch, parseClaudeCloudOutput, sendClaudeCloudFollowUp, teleportClaudeCloudSession, type ClaudeCloudRunner } from "../electron/cloud-sessions/claude-cloud-service";
+import { buildClaudeCloudPtyLaunch, checkClaudeCloudRepoReady, parseClaudeCloudOutput, sendClaudeCloudFollowUp, teleportClaudeCloudSession, type ClaudeCloudRunner } from "../electron/cloud-sessions/claude-cloud-service";
+import { buildAgyCloudPtyLaunch, parseAgyCloudOutput } from "../electron/cloud-sessions/agy-cloud-launch";
 
 const url = "https://claude.ai/code/session_123?from=cli&m=0";
 function tmp(t: any) { const dir = fs.mkdtempSync(path.join(os.tmpdir(), "claude-cloud-test-")); t.after(() => fs.rmSync(dir, { recursive: true, force: true })); return dir; }
 
-test("Claude managed cloud PTY uses only cloud and prompt with opt-in bundle env", () => {
+test("Claude managed cloud PTY uses only cloud and prompt with opt-in bundle env and optional model/effort", () => {
   assert.deepEqual(buildClaudeCloudPtyLaunch({ prompt: "fix it" }), { args: ["--cloud", "fix it"], env: {} });
-  assert.deepEqual(buildClaudeCloudPtyLaunch({}), { args: ["--cloud"], env: {} });
-  assert.deepEqual(buildClaudeCloudPtyLaunch({ useLocalBundle: true }).env, { CCR_FORCE_BUNDLE: "1" });
+  assert.deepEqual(buildClaudeCloudPtyLaunch({ prompt: "fix it", model: "opus", effort: "high" }), {
+    args: ["--model", "opus", "--effort", "high", "--cloud", "fix it"], env: {},
+  });
+  assert.deepEqual(buildClaudeCloudPtyLaunch({ prompt: "fix it", model: "default" }), { args: ["--cloud", "fix it"], env: {} });
+  assert.throws(() => buildClaudeCloudPtyLaunch({}), /task description/i);
+  assert.throws(() => buildClaudeCloudPtyLaunch({ prompt: "   " }), /task description/i);
+  assert.deepEqual(buildClaudeCloudPtyLaunch({ prompt: "fix it", useLocalBundle: true }).env, { CCR_FORCE_BUNDLE: "1" });
   assert.ok(!JSON.stringify(buildClaudeCloudPtyLaunch({ prompt: "fix" })).includes("127.0.0.1"));
+});
+
+test("Claude repo preflight blocks empty git folders before opening a dead terminal", async (t) => {
+  const dir = tmp(t);
+  assert.equal((await checkClaudeCloudRepoReady(dir)).ok, false);
+  execFileSync("git", ["init", "-q", dir]);
+  const noCommit = await checkClaudeCloudRepoReady(dir);
+  assert.equal(noCommit.ok, false);
+  assert.match(noCommit.error, /no git commits/i);
+  fs.writeFileSync(path.join(dir, "README.md"), "hello\n");
+  execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "add", "README.md"], { cwd: dir });
+  execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "init"], { cwd: dir });
+  assert.deepEqual(await checkClaudeCloudRepoReady(dir), { ok: true });
 });
 
 test("Claude only passes environment for explicit self-hosted ccpool", () => {
@@ -122,14 +141,17 @@ test("actual main PTY launch path bypasses bridge setup and guards repeated clou
   }
 });
 
-test("actual PTY observer waits for a complete session line and does not declare remote completion on local exit", async (t) => {
+test("actual PTY observer waits for a complete session line and parses both Claude and Antigravity live states", async (t) => {
   const ts = await import("typescript"); const vm = await import("node:vm"); const dir = tmp(t);
   const { CloudRegistry } = await import("../electron/cloud-sessions/cloud-registry"); const store = new CloudRegistry(path.join(dir, "registry.json"));
   store.register("t1", { provider: "claude", cwd: dir });
+  store.register("t2", { provider: "antigravity", cwd: dir });
   const source = fs.readFileSync(new URL("../electron/main.ts", import.meta.url), "utf8");
   const block = source.slice(source.indexOf("const cloudPtyBuffers ="), source.indexOf("const chatEngine = new ChatEngine("));
-  const context: any = { cloudRegistry: store, parseClaudeCloudOutput };
+  const context: any = { cloudRegistry: store, parseClaudeCloudOutput, parseAgyCloudOutput };
   vm.runInNewContext(ts.transpile(block, { target: ts.ScriptTarget.ES2022 }), context);
+  context.observeCloudPtyOutput("t1", "Upload this repository to Anthropic?");
+  assert.equal(store.get("t1")!.observation.remoteState, "waiting_human");
   context.observeCloudPtyOutput("t1", "View https://claude.ai/code/session_");
   let e = store.get("t1")!; assert.equal(e.location.kind === "vendor_cloud" && e.location.cloudSessionId, undefined);
   context.observeCloudPtyOutput("t1", "complete?from=cli\n");
@@ -137,4 +159,25 @@ test("actual PTY observer waits for a complete session line and does not declare
   assert.equal(e.observation.remoteState, "unknown");
   context.cloudPtyExited("t1"); e = store.get("t1")!;
   assert.equal(e.observation.attachment, "detached"); assert.equal(e.observation.remoteState, "unknown");
+
+  // Antigravity Cloud transitions out of starting cleanly on trust prompt -> booted -> generating -> idle.
+  assert.equal(store.get("t2")!.observation.remoteState, "starting");
+  context.observeCloudPtyOutput("t2", "Do you trust the contents of this project?");
+  assert.equal(store.get("t2")!.observation.remoteState, "waiting_human");
+  context.observeCloudPtyOutput("t2", "Antigravity CLI 1.6.4\nremote workspace");
+  assert.equal(store.get("t2")!.observation.remoteState, "idle");
+  context.observeCloudPtyOutput("t2", "Generating... remote · CLI Project (MacBook-Air-9.local)");
+  assert.equal(store.get("t2")!.observation.remoteState, "working");
+  context.observeCloudPtyOutput("t2", "Hey! How can I help you today?\n> \n? for shortcuts");
+  assert.equal(store.get("t2")!.observation.remoteState, "idle");
+  // Fast turn where both markers arrive in one chunk settles on the later state.
+  context.observeCloudPtyOutput("t2", "esc to cancel\nDone!\n? for shortcuts");
+  assert.equal(store.get("t2")!.observation.remoteState, "idle");
+});
+
+test("Antigravity Cloud launch forwards optional model, effort, and mode flags", () => {
+  assert.deepEqual(
+    buildAgyCloudPtyLaunch({ projectRef: "proj-1", model: "Gemini Neon (High)", effort: "high", mode: "plan", prompt: "hi" }).args,
+    ["--remote-agent", "--project", "proj-1", "--model", "Gemini Neon (High)", "--effort", "high", "--mode", "plan", "--prompt-interactive", "hi"],
+  );
 });

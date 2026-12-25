@@ -5,6 +5,7 @@ import type {
   MoveToCloudRequest,
 } from "../../shared/handoff-contract";
 import type { ChatTranscript } from "../../shared/chat-transcript";
+import { isWorkspaceManagerBriefing } from "../../shared/manager-role";
 import { useChatDraftStore } from "../stores/chatDraftStore";
 import { buildCloudRequest, cloudApi, cloudOpensInChat, useCloudExecutionStore } from "../stores/cloudExecutionStore";
 import { useHandoffStore } from "../stores/handoffStore";
@@ -35,7 +36,64 @@ const clip = (text: string, limit: number) => {
   return clean.length <= limit ? clean : `${clean.slice(0, limit - 3).trimEnd()}...`;
 };
 
-/** A first draft of what moves, in the chat's own words. The person can change all of it. */
+const INJECTED_PREFIXES = [
+  "[Feynest]",
+  "[From ",
+  "[Answer from ",
+  "[Reply from ",
+  "[Canvas]",
+  "[System]",
+  "Tacit task ",
+];
+
+const INJECTED_SNIPPETS = [
+  "You've been assigned the workdesk manager role",
+  "You've been assigned the workspace manager role",
+  "Delegate only bounded independent work that justifies another agent session",
+  "Your tools come from the `feynest` MCP server",
+];
+
+/** True when a chat message or initial prompt is Feynest's own injected role/system briefing, not human input. */
+export function isInjectedHandoffText(text: string | null | undefined): boolean {
+  if (typeof text !== "string") return false;
+  const trimmed = text.trim();
+  if (!trimmed) return true;
+  if (isWorkspaceManagerBriefing(trimmed)) return true;
+  if (INJECTED_PREFIXES.some((prefix) => trimmed.startsWith(prefix))) return true;
+  if (INJECTED_SNIPPETS.some((snippet) => trimmed.includes(snippet))) return true;
+  return false;
+}
+
+/** A clean single-line preview of what a thread was actually doing, skipping Feynest boilerplate. */
+export function cleanThreadPreview(
+  transcript: ChatTranscript | undefined,
+  initialPrompt?: string,
+  max = 110,
+): string | null {
+  for (let i = (transcript?.messages?.length ?? 0) - 1; i >= 0; i--) {
+    const message = transcript!.messages[i];
+    let raw = "";
+    if (message.role === "user") {
+      if (isInjectedHandoffText(message.text)) continue;
+      raw = message.text;
+    } else if (message.role === "assistant") {
+      raw = message.parts
+        .flatMap((part) => (part.type === "text" ? [part.text] : []))
+        .join(" ");
+    }
+    const clean = raw.replace(/\*\*|__/g, "").replace(/`/g, "").replace(/\s+/g, " ").trim();
+    if (clean && !isInjectedHandoffText(clean)) {
+      return clean.length <= max ? clean : `${clean.slice(0, max - 3).trimEnd()}...`;
+    }
+  }
+  if (initialPrompt && !isInjectedHandoffText(initialPrompt)) {
+    const clean = initialPrompt.replace(/\*\*|__/g, "").replace(/`/g, "").replace(/\s+/g, " ").trim();
+    if (clean) return clean.length <= max ? clean : `${clean.slice(0, max - 3).trimEnd()}...`;
+  }
+  return null;
+}
+
+/** A first draft of what moves, in the chat's own words. Strips Feynest role briefings so only real human goals prefill. */
 export function draftCapsule(transcript: ChatTranscript | undefined, initialPrompt?: string): CapsuleDraft {
   let first = "";
   let lastAsk = "";
@@ -43,6 +101,7 @@ export function draftCapsule(transcript: ChatTranscript | undefined, initialProm
   let endedOnAsk = false;
   for (const message of transcript?.messages ?? []) {
     if (message.role === "user" && message.text.trim()) {
+      if (isInjectedHandoffText(message.text)) continue;
       first ||= message.text;
       lastAsk = message.text;
       endedOnAsk = true;
@@ -54,8 +113,9 @@ export function draftCapsule(transcript: ChatTranscript | undefined, initialProm
       }
     }
   }
+  const safeInitial = initialPrompt && !isInjectedHandoffText(initialPrompt) ? initialPrompt : "";
   return {
-    goal: clip(first || initialPrompt || "", GOAL_CHARS),
+    goal: clip(first || safeInitial, GOAL_CHARS),
     summary: clip(lastReply, SUMMARY_CHARS),
     nextStep: endedOnAsk && lastAsk !== first ? clip(lastAsk, GOAL_CHARS) : "",
   };

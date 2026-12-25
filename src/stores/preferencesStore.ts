@@ -11,6 +11,7 @@ import {
   sanitizeWorktreeCompactColumns,
 } from "../canvas/worktreeCompactLayout";
 import { DEFAULT_WALLPAPER_LOOK, sanitizeWallpaperLook, type WallpaperLook } from "../canvas/wallpaper";
+import { sanitizeNewAgentMode, type NewAgentMode } from "../../shared/agent-capabilities";
 
 const DEFAULT_FONT_SIZE = 13;
 const DEFAULT_MIN_CONTRAST = 1;
@@ -24,7 +25,7 @@ export interface CliCommandConfig {
   args: string[];
 }
 
-export type NewAgentMode = "terminal" | "chat";
+export type { NewAgentMode };
 
 export interface StoredTerminalSize {
   w: number;
@@ -497,7 +498,7 @@ function loadPreferences(): SavedPrefs {
         notchPrefs: sanitizeNotchPrefs(parsed.notchPrefs),
         defaultEditor: typeof parsed.defaultEditor === "string" ? parsed.defaultEditor : null,
         lastManagerAgent: typeof parsed.lastManagerAgent === "string" ? parsed.lastManagerAgent : null,
-        newAgentMode: parsed.newAgentMode === "chat" ? "chat" : "terminal",
+        newAgentMode: sanitizeNewAgentMode(parsed.newAgentMode),
         agentAutoCompactAt: autoCompactSetting(parsed.agentAutoCompactAt) === undefined
           ? AUTO_COMPACT_DEFAULT : parsed.agentAutoCompactAt,
         agentSleep: agentSleepSetting(parsed.agentSleep) === undefined ? AGENT_SLEEP_DEFAULT : agentSleepSetting(parsed.agentSleep)!,
@@ -542,7 +543,7 @@ function loadPreferences(): SavedPrefs {
     notchPrefs: DEFAULT_NOTCH_PREFS,
     defaultEditor: null,
     lastManagerAgent: null,
-    newAgentMode: "terminal",
+    newAgentMode: "auto",
     agentAutoCompactAt: AUTO_COMPACT_DEFAULT,
     agentSleep: AGENT_SLEEP_DEFAULT,
   };

@@ -33,8 +33,22 @@ test("cloud create excludes localhost bridge and closes stdin immediately", () =
   assert.equal(s.children[0].stdin.writableEnded, true);
   assert.equal(s.calls[0].env?.FEYNEST_TERMINAL_TOKEN, undefined);
   assert.equal(s.calls[0].env?.CODEX_HOME, "/isolated");
-  assert.equal(s.events[0].kind, "started"); assert.deepEqual(s.states, ["starting"]);
+  assert.equal(s.events[0].kind, "capabilities");
+  assert.equal(s.events[1].kind, "settings");
+  assert.equal(s.events[2].kind, "started");
+  assert.deepEqual(s.states, ["starting"]);
   s.children[0].print({ type: "thread.started", thread_id: "thread-1" }); complete(s.children[0]);
+});
+
+test("configure passes model and effort flags to Codex Cloud exec and emits updated settings", () => {
+  const s = setup();
+  s.driver.configure({ model: "gpt-5.4", effort: "high" });
+  const lastSettings = [...s.events].reverse().find((e) => e.kind === "settings") as any;
+  assert.equal(lastSettings?.settings.model, "gpt-5.4");
+  assert.equal(lastSettings?.settings.effort, "high");
+  s.driver.send("hello");
+  assert.deepEqual(s.calls[0].args, ["exec", "--cloud", "--json", "-m", "gpt-5.4", "--effort", "high", "--env", "env-123", "hello"]);
+  complete(s.children[0]);
 });
 
 test("a delayed thread.started remains starting at 23 seconds without retry, then reports ID immediately", (t) => {
@@ -111,8 +125,15 @@ test("synchronous spawn failure is a single clean failure", () => {
   driver.send("hello"); assert.equal(calls, 1); assert.match((events.at(-1) as any).error, /ENOENT/);
 });
 
-test("attachments are refused without launching a local or remote process", () => {
-  const s = setup(); s.driver.send("hello", [{ kind: "image" } as any]); assert.equal(s.calls.length, 0); assert.equal((s.events.at(-1) as any).outcome, "error");
+test("image attachments pass -i while non-image attachments are refused without spawning", () => {
+  const s = setup();
+  s.driver.send("hello", [{ kind: "file", name: "a.txt", path: "/tmp/a.txt" }]);
+  assert.equal(s.calls.length, 0);
+  assert.equal((s.events.at(-1) as any).outcome, "error");
+  s.driver.send("look", [{ kind: "image", name: "shot.png", path: "/tmp/shot.png" }]);
+  assert.equal(s.calls.length, 1);
+  assert.deepEqual(s.calls[0].args, ["exec", "--cloud", "--json", "-i", "/tmp/shot.png", "--env", "env-123", "look"]);
+  complete(s.children[0]);
 });
 
 test("ChatEngine selects cloud driver, persists ID before reply, skips local history and disables generic retries", async (t) => {

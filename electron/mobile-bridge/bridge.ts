@@ -13,6 +13,10 @@ import {
   MOBILE_LIMITS,
   MOBILE_PROTOCOL_VERSION,
   approvalChallenge,
+  MOBILE_FEATURES,
+  modeChallenge,
+  modeNeedsFaceId,
+  parseTaskAskId,
   pairingReplyTranscript,
   pairingTranscript,
   type MobileActivity,
@@ -48,8 +52,7 @@ import type { PushAlert, PushMeta } from "../../shared/relay-protocol";
 import { approvalAsk, judgeApproval } from "./approval-policy";
 import { hmac, keyFromX963, newPairingCode, newToken, normalisePairingCode, open as openBox, sameMac, seal, sharedKey, verifyFaceId } from "./device-crypto";
 import type { DeviceStore, PairedDevice } from "./device-store";
-import { activityOf, cleanAttachments, fitSingleMessage, imageSource, threadMessages, trimMessage, type Shot } from "./thread";
-import { parseTaskAskId } from "./workdesk-data";
+import { activityOf, chatSettingsOf, cleanAttachments, fitSingleMessage, imageSource, offeredChange, threadMessages, trimMessage, type Shot } from "./thread";
 
 export interface ManagerRef {
   terminalId: string;
@@ -131,6 +134,11 @@ export interface MobileBridgeDeps {
   }) => Promise<SpawnAgentResult>;
   /** Wakes an unstarted chat-mode agent, or moves a chat-capable PTY worker into Chat mode. */
   startChat?: (terminalId: string) => Promise<{ ok: true } | { ok: false; refusal?: MobileRefusal; detail?: string }>;
+  /** Changes a running chat's model, effort or mode, the way the Mac's own picker does. Already checked against what the agent offers. */
+  configureChat?: (
+    terminalId: string,
+    change: { model?: string | null; effort?: string | null; mode?: string },
+  ) => Promise<{ ok: true } | { ok: false; refusal?: MobileRefusal; detail?: string }>;
   /** Seats an existing agent or starts a new agent as the workdesk manager. */
   assignManager?: (req: {
     workdeskId: string;
@@ -603,6 +611,7 @@ export class MobileBridge {
       type: "hello",
       macName: this.deps.macName(),
       version: MOBILE_PROTOCOL_VERSION,
+      features: [...MOBILE_FEATURES],
       ...(channel === "dev" ? { channel: "dev" } : {}),
     });
   }
@@ -615,6 +624,7 @@ export class MobileBridge {
           type: "hello",
           macName: this.deps.macName(),
           version: MOBILE_PROTOCOL_VERSION,
+          features: [...MOBILE_FEATURES],
           ...(channel === "dev" ? { channel: "dev" } : {}),
         });
         this.tell(device, { type: "managers", managers: await this.managerList() });
@@ -1111,6 +1121,25 @@ export class MobileBridge {
         this.deps.chat.interrupt(m.terminalId);
         return this.ok(device, seq);
       }
+      case "configure_chat": {
+        if (!this.deps.configureChat) return this.refuse(device, seq, "unsupported");
+        const m = await this.manager(cmd.terminalId);
+        if (!m) return this.refuse(device, seq, "unknown_manager");
+        if (!m.chat) return this.refuse(device, seq, "not_a_chat");
+        if (!this.deps.chat.running(m.terminalId)) return this.refuse(device, seq, "not_running");
+        const change = offeredChange(this.deps.chat.transcript(m.terminalId), cmd);
+        if (!change) return this.refuse(device, seq, "malformed");
+        if (change.mode && modeNeedsFaceId(change.mode)) {
+          const challenge = modeChallenge({ macId: this.deps.devices.macId, deviceId: device.deviceId, terminalId: m.terminalId, mode: change.mode, seq });
+          if (!cmd.faceIdSignature || !verifyFaceId(device.faceIdKey, challenge, cmd.faceIdSignature)) {
+            return this.refuse(device, seq, "face_id_signature_bad");
+          }
+        }
+        const done = await this.deps.configureChat(m.terminalId, change);
+        if (!done.ok) return this.refuse(device, seq, done.refusal ?? "failed", done.detail);
+        this.tellAll({ type: "activity", terminalId: m.terminalId, activity: this.activity(m.terminalId) }, true);
+        return this.ok(device, seq);
+      }
       case "prepare_voice_approval": {
         const m = await this.manager(cmd.terminalId);
         if (!m) return this.refuse(device, seq, "unknown_manager");
@@ -1273,6 +1302,8 @@ export class MobileBridge {
       case "job":
       case "jobs_running":
       case "plan":
+      case "capabilities":
+      case "settings":
         this.activityDirty.add(terminalId);
         this.flushTimer ??= setTimeout(() => this.flush(), MOBILE_LIMITS.deltaFlushMs);
         return;
@@ -1319,7 +1350,10 @@ export class MobileBridge {
   }
 
   private activity(terminalId: string): MobileActivity {
-    return activityOf(this.deps.chat.transcript(terminalId), this.deps.tasks?.(terminalId) ?? []);
+    const transcript = this.deps.chat.transcript(terminalId);
+    const activity = activityOf(transcript, this.deps.tasks?.(terminalId) ?? []);
+    const settings = this.deps.configureChat && this.deps.chat.running(terminalId) ? chatSettingsOf(transcript) : null;
+    return settings ? { ...activity, settings } : activity;
   }
 
   /**

@@ -4,6 +4,21 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.62.1] - 2026-12-25
+
+### Added
+- **Cloud Agents from Your Desk**: Start Claude Code, Codex, or Antigravity in that provider's own cloud from the agent picker, the canvas menu, or a folder, using the login you already have. No Feynest account is needed.
+- **Move to Cloud, Bring to Mac & Leaving Desk**: Send a chat's goal, summary, and code to the cloud from a snapshot that never touches your branch, staged changes, or files, with a check for secrets first. Bring the work back into its own worktree, never merged for you. **Leaving desk** moves several agents in one go.
+- **Always-on Host (Early)**: Added **Settings -> Always-on Host** and `feyn host`, a small service for this Mac, a Mac mini, or your own server that watches for finished cloud work and pulls it in for review. It doesn't run agents itself yet.
+- **Helper Agents Keep Running After Quit**: Agents started by another agent now keep working in a separate signed helper when you quit or update Feynest, and reconnect when you open it again. Agents you open yourself still stop when you quit. You can turn this off in **Settings**.
+- **Phone Chat Controls**: The iPhone app can now see and change a chat's model, effort, and permission mode. The change applies to that chat only, and turning approvals off needs Face ID.
+
+### Changed
+- **Clearer Move to Cloud Form**: An empty goal or summary now says what is missing instead of only disabling the button.
+
+### Fixed
+- **Approval Question Closes with Its Agent**: "Run without approvals?" now goes away when the agent that was waiting on it is closed.
+
 ## [0.62.0] - 2026-12-24
 
 ### Added

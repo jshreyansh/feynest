@@ -51,7 +51,8 @@ import { useProjectStore } from "../stores/projectStore";
 import { useAgentName } from "../tasks/useAgents";
 import { CloudGlyph, CloudMark } from "../components/CloudGlyph";
 import { CloudSessionBar, useHidesTokenUsage } from "../toolbar/chat/CloudSessionBar";
-import { useCloudExecution } from "../stores/cloudExecutionStore";
+import { ClaudeCloudChat } from "../toolbar/chat/ClaudeCloudChat";
+import { isClaudeCloudLinked, useCloudExecution, useCloudExecutionStore } from "../stores/cloudExecutionStore";
 
 /**
  * One node full size in the workdesk view's tabs (T7, G2). A terminal's
@@ -603,7 +604,10 @@ function TerminalTab({ card, t, onClose }: { card: TerminalCard; t: Dict; onClos
   const openChat = useChatDockStore((s) => s.setOpen);
   const transcript = useManagerTranscript(card.chatMode ? card.id : null);
   // A Cloud session has one surface: switching would start the agent on this Mac.
-  const inCloud = useCloudExecution(card.id) !== null;
+  const cloudExecution = useCloudExecution(card.id);
+  const inCloud = cloudExecution !== null;
+  const showTerminalLog = useCloudExecutionStore((s) => Boolean(s.showTerminalLog[card.id]));
+  const showClaudeCloudChat = !card.chatMode && isClaudeCloudLinked(cloudExecution) && !showTerminalLog;
   const hidesTokenUsage = useHidesTokenUsage(card.id);
   const switchable = !inCloud && canSwitchAgentMode(card.type, card.launch.customAgentId);
   const largeContext = useLargeContext(card.id, card.chatMode);
@@ -703,10 +707,12 @@ function TerminalTab({ card, t, onClose }: { card: TerminalCard; t: Dict; onClos
         </TabNameRow>
       )}
       {turnUndo.dialog}
-      {!card.chatMode && <CanvasAskStrip terminalId={card.id} />}
-      {!card.chatMode && <CloudSessionBar terminalId={card.id} />}
+      {!card.chatMode && !showClaudeCloudChat && <CanvasAskStrip terminalId={card.id} />}
+      {!card.chatMode && !showClaudeCloudChat && <CloudSessionBar terminalId={card.id} />}
       {card.jobSource ? (
         <JobOutputTile source={card.jobSource} />
+      ) : showClaudeCloudChat ? (
+        <ClaudeCloudChat terminalId={card.id} />
       ) : card.chatMode ? (
         card.isManager ? (
           // The manager's chat is the docked one.

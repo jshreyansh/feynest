@@ -1,7 +1,8 @@
 /* Names on hover for the rail and the folder strip (see hoverLabel.ts). */
 #pb-tip {
   position: fixed;
-  z-index: var(--z-tooltip);
+  /* Over the panels, under any open menu: a name must never cover one. */
+  z-index: calc(var(--z-menu) - 1);
   left: 0;
   top: 0;
   pointer-events: none;

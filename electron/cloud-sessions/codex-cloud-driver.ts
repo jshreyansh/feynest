@@ -1,10 +1,14 @@
 import { StringDecoder } from "node:string_decoder";
-import type { ChatAttachment } from "../../shared/chat-events";
+import type { ChatAttachment, ChatModelOption, ChatSettings } from "../../shared/chat-events";
+import { defaultCapabilitiesFor } from "../../shared/agent-capabilities";
 import type { ObservationV1 } from "../../shared/execution-target";
 import type { ChatDriver, DriverOptions } from "../manager-chat/drivers";
 
 export interface CodexCloudDriverOptions extends DriverOptions {
   environmentId?: string;
+  /** Shared live-discovered Codex models (falls back to default catalog). */
+  models?: readonly ChatModelOption[];
+  initialSettings?: Partial<ChatSettings>;
   onCreateAttempt?: () => void;
   onObservation?: (state: ObservationV1["remoteState"], reason?: string) => void;
 }
@@ -19,23 +23,38 @@ export function startCodexCloudDriver(options: CodexCloudDriverOptions): ChatDri
   let turn = 0;
   let exitPromise = Promise.resolve();
   const pending: Array<{ text: string; attachments: readonly ChatAttachment[] }> = [];
+  const models = options.models && options.models.length > 0 ? [...options.models] : defaultCapabilitiesFor("codex").models;
+  const settings: ChatSettings = {
+    model: options.initialSettings?.model ?? null,
+    effort: options.initialSettings?.effort ?? null,
+    mode: null,
+  };
+  // Advertise Model & Effort controls immediately so ComposerSettings renders
+  // the exact same chips as local Codex Chat (minus local sandbox modes).
+  options.emit({ kind: "capabilities", models, modes: [] });
+  options.emit({ kind: "settings", settings: { ...settings } });
 
   const send = (text: string, attachments: readonly ChatAttachment[] = []) => {
     if (closed) return;
     if (child) { pending.push({ text, attachments }); return; }
-    if (attachments.length) {
-      options.emit({ kind: "turn_ended", outcome: "error", error: "Cloud attachments are not supported. Send text or a repository reference." });
+    const unsupported = attachments.filter((item) => item.kind !== "image" || !item.path);
+    if (unsupported.length) {
+      options.emit({ kind: "turn_ended", outcome: "error", error: "Codex Cloud supports image attachments only. Send images, text, or a repository reference." });
       return;
     }
+    const imageArgs = attachments.flatMap((item) => ["-i", item.path]);
+    const modelArgs = settings.model ? ["-m", settings.model] : [];
+    const effortArgs = settings.effort ? ["--effort", settings.effort] : [];
     const args = ["exec", ...(sessionId ? ["resume"] : []), "--cloud", "--json",
+      ...modelArgs, ...effortArgs, ...imageArgs,
       ...(options.environmentId ? ["--env", options.environmentId] : []), ...(sessionId ? [sessionId] : []), text];
     const currentTurn = ++turn;
     interrupted = false;
     interruptionSignal = "SIGINT";
-    options.emit({ kind: "started" });
-    options.onObservation?.("starting", "Waiting for the cloud thread ID. Do not retry while starting.");
     let proc: ReturnType<DriverOptions["spawn"]>;
     try {
+      options.emit({ kind: "started" });
+      options.onObservation?.("starting", "Waiting for the cloud thread ID. Do not retry while starting.");
       if (!sessionId) options.onCreateAttempt?.();
       // bridgeArgs are deliberately excluded: localhost MCP cannot reach a vendor VM.
       const env = { ...options.env };
@@ -130,7 +149,11 @@ export function startCodexCloudDriver(options: CodexCloudDriverOptions): ChatDri
     interrupt: () => { pending.length = 0; if (child) { interrupted = true; interruptionSignal = "SIGINT"; child.kill("SIGINT"); } },
     answer: () => "gone",
     answerQuestion: () => "gone",
-    configure: () => {},
+    configure: (change) => {
+      if (change.model !== undefined) settings.model = change.model;
+      if (change.effort !== undefined) settings.effort = change.effort;
+      options.emit({ kind: "settings", settings: { ...settings } });
+    },
     stop: () => { closed = true; pending.length = 0; if (child) { interrupted = true; interruptionSignal = "SIGTERM"; child.kill("SIGTERM"); } else options.emit({ kind: "exited", code: null }); },
     forceKill: () => { child?.kill("SIGKILL"); },
     get waitForExit() { return exitPromise; },

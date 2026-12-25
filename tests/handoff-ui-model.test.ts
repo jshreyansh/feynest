@@ -1,8 +1,12 @@
 import { afterEach, test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { HandoffService } from "../electron/cloud-sessions/handoff-service";
 import { createInitialCloudExecution } from "../shared/execution-target";
 import {
   HANDOFF_STAGES,
@@ -22,7 +26,7 @@ import {
   resetHandoffStore,
   useHandoffStore,
 } from "../src/stores/handoffStore";
-import { buildCloudPrompt, draftCapsule, moveToCloud } from "../src/actions/cloudHandoff";
+import { buildCloudPrompt, cleanThreadPreview, draftCapsule, isInjectedHandoffText, moveToCloud } from "../src/actions/cloudHandoff";
 import {
   MoveToCloudFooter,
   MoveToCloudView,
@@ -35,10 +39,11 @@ import {
   BringToMacFooter,
   BringToMacView,
   INITIAL_BRING_FORM,
+  branchToOffer,
   canSubmitBring,
   type BringToMacViewProps,
 } from "../src/toolbar/chat/BringToMacDialog";
-import { LeavingDeskView, planBatchMove, readyToMove, type DeskPicks } from "../src/toolbar/chat/LeavingDeskModal";
+import { LeavingDeskView, planBatchMove, readyToMove, withMovesElsewhere, type DeskPicks } from "../src/toolbar/chat/LeavingDeskModal";
 import { resetCloudExecutionStore } from "../src/stores/cloudExecutionStore";
 import { useProjectStore } from "../src/stores/projectStore";
 import type { ProjectData } from "../src/types";
@@ -470,8 +475,10 @@ test("the prompt never claims code that wasn't sent", () => {
   assert.match(pushedPrompt, /feynest\/outbox\/v1/);
 });
 
-test("the first draft uses the chat's own words", () => {
+test("the first draft uses the chat's own words and strips Feynest manager briefings", () => {
   const messages = [
+    { id: "0", role: "user", text: "You've been assigned the workdesk manager role for this canvas. Your tools come from the `feynest` MCP server." },
+    { id: "0b", role: "user", text: "[Feynest] claude (terminal 1) finished." },
     { id: "1", role: "user", text: "Fix the login" },
     { id: "2", role: "assistant", parts: [{ type: "text", text: "Found the cause." }] },
     { id: "3", role: "user", text: "Now add a test" },
@@ -479,6 +486,46 @@ test("the first draft uses the chat's own words", () => {
   const transcript = { messages } as unknown as Parameters<typeof draftCapsule>[0];
   assert.deepEqual(draftCapsule(transcript), { goal: "Fix the login", summary: "Found the cause.", nextStep: "Now add a test" });
   assert.deepEqual(draftCapsule(undefined, "Start here"), { goal: "Start here", summary: "", nextStep: "" });
+  assert.deepEqual(
+    draftCapsule(undefined, "You've been assigned the workdesk manager role for this canvas."),
+    { goal: "", summary: "", nextStep: "" },
+  );
+  assert.equal(isInjectedHandoffText("Delegate only bounded independent work that justifies another agent session"), true);
+  assert.equal(cleanThreadPreview(transcript), "Now add a test");
+  assert.equal(cleanThreadPreview(undefined, "You've been assigned the workdesk manager role for this canvas."), null);
+});
+
+test("Bring to Mac shows auto-discovered remote branches, empty push state, and side-by-side Claude paths", () => {
+  const discovered = bringMarkup({
+    report: null,
+    branch: "",
+    canBringChat: true,
+    openUrl: "https://claude.ai/code/session_abc",
+    remoteBranches: [
+      { name: "feynest/wip/handoff-1", commitOid: "a".repeat(40), kind: "handoff", subject: "WIP snapshot" },
+      { name: "claude/fix-auth", commitOid: "b".repeat(40), kind: "claude", subject: "Fix OAuth", aheadCount: 3 },
+      { name: "main", commitOid: "c".repeat(40), kind: "other", isDefault: true },
+    ],
+  });
+  assert.match(discovered, /data-handoff-claude-paths=""/);
+  assert.match(discovered, /Bring full chat \+ branch/);
+  assert.match(discovered, /Pull code only into a worktree/);
+  assert.match(discovered, /feynest\/wip\/handoff-1/);
+  assert.match(discovered, /claude\/fix-auth/);
+  assert.match(discovered, /Fix OAuth · \+3/);
+  assert.doesNotMatch(discovered, />main</);
+
+  const empty = bringMarkup({
+    report: null,
+    branch: "",
+    openUrl: "https://claude.ai/code/session_abc",
+    remoteBranches: [{ name: "main", commitOid: "c".repeat(40), kind: "other", isDefault: true }],
+    onOpenLiveView: noop,
+    onRefreshBranches: noop,
+  });
+  assert.match(empty, /Nothing pushed to origin yet/);
+  assert.match(empty, /Open live view/);
+  assert.match(empty, /Refresh/);
 });
 
 test("Bring to Mac offers no cancel unless stopping the vendor's turn is proven", () => {
@@ -593,4 +640,202 @@ test("a batch never pushes to a public repository", () => {
   assert.equal(refused.ok, false);
   const blockers = [{ code: "unmerged_conflicts" as const, message: "Conflicts" }];
   assert.deepEqual(planBatchMove("codex", report({ ok: false, blockers })), { ok: false, blockers });
+});
+
+test("Leaving desk renders Running in Cloud as rich thread cards with Open and Bring to Mac actions", () => {
+  const cloud = createInitialCloudExecution("cloudy", { provider: "codex", cwd: "/repo" }, NOW);
+  const rows = buildLeavingDeskCandidates(
+    projectsWith({ id: "one", type: "claude" }, { id: "cloudy", type: "codex" }),
+    { cloudy: cloud },
+    new Set(),
+    "one",
+  );
+  const html = renderToStaticMarkup(
+    createElement(LeavingDeskView, {
+      rows,
+      picks: {},
+      stages: {},
+      meta: {
+        one: { displayTitle: "Claude 1", modelLabel: "Opus 4.6", preview: "Refactor billing screen" },
+        cloudy: { displayTitle: "Codex 7", modelLabel: "Codex Cloud", preview: "Added unit tests" },
+      },
+      running: false,
+      onPick: noop,
+      onReview: noop,
+      onOpenThread: noop,
+      onBringToMac: noop,
+    }),
+  );
+  assert.match(html, /data-desk="in-cloud"/);
+  assert.match(html, /Running in Cloud/);
+  assert.match(html, /Codex 7/);
+  assert.match(html, /Added unit tests/);
+  assert.match(html, />Open</);
+  assert.match(html, />Bring to Mac</);
+  assert.match(html, />Manager</);
+  assert.match(html, /Refactor billing screen/);
+});
+
+test("HandoffService.listRemoteBranches discovers and ranks remote cloud/handoff branches", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "feynest-branches-"));
+  const remoteDir = path.join(dir, "remote.git");
+  const repoDir = path.join(dir, "repo");
+  const journalFile = path.join(dir, "handoffs.sqlite");
+  const worktreeRoot = path.join(dir, "worktrees");
+  try {
+    execFileSync("git", ["init", "--bare", remoteDir]);
+    execFileSync("git", ["init", "-b", "main", repoDir]);
+    execFileSync("git", ["-C", repoDir, "config", "user.email", "test@feynest.si"]);
+    execFileSync("git", ["-C", repoDir, "config", "user.name", "Feynest Test"]);
+    writeFileSync(path.join(repoDir, "README.md"), "hello\n");
+    execFileSync("git", ["-C", repoDir, "add", "."]);
+    execFileSync("git", ["-C", repoDir, "commit", "-m", "initial"]);
+    execFileSync("git", ["-C", repoDir, "remote", "add", "origin", remoteDir]);
+    execFileSync("git", ["-C", repoDir, "push", "-u", "origin", "main"]);
+
+    execFileSync("git", ["-C", repoDir, "checkout", "-b", "claude/fix-oauth"]);
+    writeFileSync(path.join(repoDir, "auth.ts"), "export const ok = true;\n");
+    execFileSync("git", ["-C", repoDir, "add", "."]);
+    execFileSync("git", ["-C", repoDir, "commit", "-m", "Fix OAuth flow"]);
+    execFileSync("git", ["-C", repoDir, "push", "origin", "claude/fix-oauth"]);
+
+    execFileSync("git", ["-C", repoDir, "checkout", "main"]);
+    execFileSync("git", ["-C", repoDir, "checkout", "-b", "feynest/wip/handoff-1234"]);
+    writeFileSync(path.join(repoDir, "wip.ts"), "export const wip = 1;\n");
+    execFileSync("git", ["-C", repoDir, "add", "."]);
+    execFileSync("git", ["-C", repoDir, "commit", "-m", "WIP snapshot"]);
+    execFileSync("git", ["-C", repoDir, "push", "origin", "feynest/wip/handoff-1234"]);
+    execFileSync("git", ["-C", repoDir, "checkout", "main"]);
+
+    const exec = createInitialCloudExecution("t-cloud", { provider: "claude", cwd: repoDir }, NOW);
+    const service = new HandoffService({
+      journalFile,
+      worktreeRoot,
+      getExecution: () => exec,
+      quiesce: async () => {},
+    });
+    try {
+      const res = service.listRemoteBranches({ terminalId: "t-cloud", cwd: repoDir });
+      assert.equal(res.ok, true);
+      assert.equal(res.defaultBranch, "main");
+      assert.deepEqual(
+        res.branches.map((b) => [b.name, b.kind, !!b.isDefault]),
+        [
+          ["feynest/wip/handoff-1234", "handoff", false],
+          ["claude/fix-oauth", "claude", false],
+          ["main", "other", true],
+        ],
+      );
+      assert.equal(res.branches[1].subject, "Fix OAuth flow");
+      assert.equal(res.branches[1].aheadCount, 1);
+    } finally {
+      service.close();
+    }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("Bring to Mac offers the branch with the Cloud's new work, not the copy this Mac sent", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "feynest-continues-"));
+  const remote = path.join(dir, "remote.git");
+  const repo = path.join(dir, "repo");
+  const cloud = path.join(dir, "cloud");
+  const run = (cwd: string, ...args: string[]) =>
+    execFileSync("git", ["-c", "user.email=test@feynest.si", "-c", "user.name=Feynest Test", ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim();
+  const commit = (cwd: string, file: string, message: string) => {
+    writeFileSync(path.join(cwd, file), `${message}\n`);
+    run(cwd, "add", ".");
+    run(cwd, "commit", "-m", message);
+    return run(cwd, "rev-parse", "HEAD");
+  };
+  const wip = "feynest/wip/handoff-1";
+  let service: HandoffService | undefined;
+  try {
+    run(dir, "init", "--bare", "-b", "main", remote);
+    run(dir, "init", "-b", "main", repo);
+    commit(repo, "README.md", "initial");
+    run(repo, "remote", "add", "origin", remote);
+    run(repo, "push", "origin", "main");
+    run(repo, "checkout", "--detach");
+    const sent = commit(repo, "wip.ts", "snapshot");
+    run(repo, "push", "origin", `${sent}:refs/heads/${wip}`);
+    run(repo, "checkout", "main");
+
+    // Another machine: nothing it commits is in this checkout's objects.
+    run(dir, "clone", remote, cloud);
+    run(cloud, "checkout", "-b", "claude/unrelated", "origin/main");
+    commit(cloud, "other.ts", "unrelated");
+    run(cloud, "push", "origin", "claude/unrelated");
+
+    const exec = createInitialCloudExecution("t-cloud", { provider: "claude", cwd: repo }, NOW);
+    if (exec.location.kind === "vendor_cloud") exec.location.handoffBranch = wip;
+    service = new HandoffService({ journalFile: path.join(dir, "h.sqlite"), worktreeRoot: path.join(dir, "wt"), getExecution: () => exec, quiesce: async () => {} });
+    const machine = (service as unknown as { machine: { create(r: HandoffRecordV1): void; patch(id: string, epoch: number, p: Partial<HandoffRecordV1>): void } }).machine;
+    const handoffId = "7b0c2f1e-4a53-4f0e-9d2a-5f7c1a2b3c4d";
+    machine.create(record({ handoffId, provider: "claude", cwd: repo }));
+    machine.patch(handoffId, 1, { snapshotCommitOid: sent, targetTerminalId: "t-cloud", remoteBranch: wip });
+    const list = () => {
+      const listed = service!.listRemoteBranches({ terminalId: "t-cloud", cwd: repo });
+      assert.equal(listed.ok, true);
+      return listed.branches;
+    };
+
+    let branches = list();
+    assert.equal(branches[0].name, wip);
+    assert.equal(branches[0].sentCopy, true);
+    assert.equal(branches.some((b) => b.continuesHandoff), false);
+    assert.equal(branchToOffer(branches, wip), wip);
+
+    run(cloud, "checkout", "-b", "claude/fix", `origin/${wip}`);
+    const fixed = commit(cloud, "fix.ts", "Fix it");
+    run(cloud, "push", "origin", "claude/fix");
+    const refs = run(repo, "for-each-ref");
+    branches = list();
+    assert.deepEqual([branches[0].name, branches[0].commitOid, branches[0].subject, branches[0].continuesHandoff], ["claude/fix", fixed, "Fix it", true]);
+    assert.ok(branches[0].committedAt);
+    assert.equal(branches.find((b) => b.name === "claude/unrelated")?.continuesHandoff, undefined);
+    assert.equal(branchToOffer(branches, wip), "claude/fix");
+    assert.equal(run(repo, "for-each-ref"), refs, "listing moves no ref");
+
+    // Work pushed to the sent branch itself counts too.
+    run(cloud, "push", "origin", "--delete", "claude/fix");
+    run(cloud, "push", "origin", `claude/fix:${wip}`);
+    branches = list();
+    assert.deepEqual([branches[0].name, branches[0].continuesHandoff, branches[0].sentCopy], [wip, true, undefined]);
+  } finally {
+    service?.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a branch is offered by itself only when there's no doubt which one", () => {
+  const b = (name: string, over = {}) => ({ name, commitOid: "a".repeat(40), kind: "other" as const, ...over });
+  assert.equal(branchToOffer([b("main", { isDefault: true })], ""), "");
+  assert.equal(branchToOffer([b("one"), b("main", { isDefault: true })], ""), "one");
+  assert.equal(branchToOffer([b("one"), b("two")], ""), "");
+  assert.equal(branchToOffer([b("one"), b("two")], "two"), "two");
+});
+
+test("Leaving desk sees a move made from the chat's own dialog and won't move it again", () => {
+  const rows = buildLeavingDeskCandidates(projectsWith({ id: "one", type: "claude" }), {}, new Set());
+  const picks: DeskPicks = { one: { selected: true, goal: "g", warnings: [], status: { kind: "idle" } } };
+  const at = (over: Partial<HandoffRecordV1>, own = picks, reviewing: string | null = null) =>
+    withMovesElsewhere(own, { h: record({ sourceTerminalId: "one", ...over }) }, NOW, reviewing);
+
+  const moved = at({ status: "active", stage: "launching", targetTerminalId: "cloud-1" });
+  assert.equal(moved.one.status.kind, "opened");
+  assert.deepEqual(readyToMove(rows, moved), []);
+  assert.equal(at({ status: "active", stage: "quiescing" }, picks, "one").one.status.kind, "moving");
+  const paused = at({ status: "active", stage: "pushed" });
+  assert.equal(paused.one.status.kind, "paused");
+  assert.deepEqual(readyToMove(rows, paused), []);
+  // Taken back, or from before the list opened: it can be moved.
+  assert.equal(at({ status: "rolled_back" }).one.status.kind, "idle");
+  assert.equal(at({ status: "committed", targetTerminalId: "cloud-1", createdAt: NOW - 1 }).one.status.kind, "idle");
+  // The list's own failure clears once its dialog opens or rolls back the move.
+  const failed: DeskPicks = { one: { ...picks.one, status: { kind: "not_opened", record: record(), error: "offline" } } };
+  assert.equal(at({ status: "active", stage: "pushed" }, failed).one.status.kind, "not_opened");
+  assert.equal(at({ status: "active", stage: "launching", targetTerminalId: "cloud-1" }, failed).one.status.kind, "opened");
+  assert.equal(at({ status: "rolled_back" }, failed).one.status.kind, "rolled_back");
 });

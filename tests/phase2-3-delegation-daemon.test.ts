@@ -556,6 +556,48 @@ test("WorkdeskRegistry resolves unmounted workdesk Manager launch specs from per
   assert.equal(registry.findByManagerId("term-mgr-be")?.managerSpec?.sessionId, "sess-updated");
 });
 
+test("WorkdeskRegistry handles empty snapshots without recursion and reads nested workspace.canvases", () => {
+  const emptyRegistry = new WorkdeskRegistry({ loadSnapshot: () => ({ version: 2, workspace: { canvases: [] } }) });
+  assert.deepEqual(emptyRegistry.list(), []);
+  assert.equal(emptyRegistry.findByManagerId("missing-term"), null);
+  assert.equal(emptyRegistry.get("missing-wd"), null);
+
+  const nestedRegistry = new WorkdeskRegistry({
+    loadSnapshot: () => ({
+      version: 2,
+      workspace: {
+        canvases: [
+          {
+            id: "wd-nested",
+            name: "Nested Desk",
+            scene: {
+              workspaceManagerTerminalId: "term-nested-mgr",
+              projects: [
+                {
+                  id: "p1",
+                  path: "/tmp/nested",
+                  worktrees: [
+                    {
+                      id: "wt1",
+                      path: "/tmp/nested",
+                      terminals: [{ id: "term-nested-mgr", type: "codex", sessionId: "sess-nested" }],
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      },
+    }),
+  });
+  const found = nestedRegistry.findByManagerId("term-nested-mgr");
+  assert.ok(found);
+  assert.equal(found.id, "wd-nested");
+  assert.equal(found.managerSpec?.agent, "codex");
+  assert.equal(found.managerSpec?.cwd, "/tmp/nested");
+});
+
 test("Local Worker Daemon: auth enforcement, worker survives client disconnect, reattaches with replay, and reports offline exits", async () => {
   const dir = makeTempDir("feynest-daemon-test-");
   const socketPath = path.join(dir, "worker-daemon.sock");

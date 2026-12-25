@@ -147,10 +147,10 @@ export function MoveToCloudView({ provider, report, checking, error, blockers, f
       )}
       <section className="flex flex-col gap-3">
         <SectionHeader className="!px-0 !pt-0" label={t.handoff_capsule} />
-        <Field label={t.handoff_goal} htmlFor="handoff-goal">
+        <Field label={t.handoff_goal} htmlFor="handoff-goal" hint={form.goal.trim() ? undefined : t.handoff_goal_needed}>
           <TextInput id="handoff-goal" value={form.goal} onChange={(e) => onForm({ goal: e.target.value })} />
         </Field>
-        <Field label={t.handoff_summary} htmlFor="handoff-summary" hint={t.handoff_summary_hint}>
+        <Field label={t.handoff_summary} htmlFor="handoff-summary" hint={form.summary.trim() ? t.handoff_summary_hint : t.handoff_summary_needed}>
           <TextArea id="handoff-summary" rows={5} value={form.summary} onChange={(e) => onForm({ summary: e.target.value })} />
         </Field>
         <Field label={t.handoff_next_step} htmlFor="handoff-next">

@@ -69,3 +69,7 @@ resources/curator-runtime/
 
 # Local curator r3 development results and inference scratch
 .cache/curator-r3/
+
+# Generated App Store marketing screenshots. Ignored here, not in mobile/app/.gitignore:
+# that file is part of the iPhone update fingerprint, and changing it strands installed builds.
+mobile/app/store-screenshots/

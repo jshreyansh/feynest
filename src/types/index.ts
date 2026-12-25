@@ -2268,6 +2268,10 @@ export interface FeynestAPI {
     status: () => Promise<
       import("../../shared/worker-daemon").WorkerDaemonStatus
     >;
+    setEnabled: (enabled: boolean) => Promise<
+      import("../../shared/worker-daemon").WorkerDaemonStatus
+    >;
+    stopSession: (terminalId: string, instanceId?: string) => Promise<{ ok: boolean }>;
     shutdown: () => Promise<{ ok: boolean }>;
   };
   cloud: {
@@ -2276,6 +2280,9 @@ export interface FeynestAPI {
         import("../../shared/execution-target").CloudVendor,
         import("../../shared/execution-target").VendorCloudProfile
       >
+    >;
+    getCapabilities: () => Promise<
+      Record<string, import("../../shared/agent-capabilities").AgentCapabilitySnapshot>
     >;
     getExecution: (
       terminalId: string,
@@ -2312,6 +2319,11 @@ export interface FeynestAPI {
         execution: import("../../shared/execution-target").ExecutionTargetV1;
       }) => void,
     ) => () => void;
+    onCapabilitiesChanged: (
+      callback: (
+        snapshot: import("../../shared/agent-capabilities").AgentCapabilitySnapshot,
+      ) => void,
+    ) => () => void;
   };
   cloudHandoff: {
     preflightMoveToCloud: (
@@ -2330,6 +2342,9 @@ export interface FeynestAPI {
     preflightBringToMac: (
       request: import("../../shared/handoff-contract").BringToMacPreflightRequest,
     ) => Promise<import("../../shared/handoff-contract").BringToMacPreflightReport>;
+    listRemoteBranches: (
+      request: import("../../shared/handoff-contract").ListRemoteBranchesRequest,
+    ) => Promise<import("../../shared/handoff-contract").ListRemoteBranchesResult>;
     executeBringToMac: (
       request: import("../../shared/handoff-contract").BringToMacRequest,
     ) => Promise<import("../../shared/handoff-contract").BringToMacResult>;
@@ -2340,6 +2355,33 @@ export interface FeynestAPI {
     onHandoffChanged: (
       callback: (record: import("../../shared/handoff-contract").HandoffRecordV1) => void,
     ) => () => void;
+  };
+  alwaysOnHost: {
+    getConfig: () => Promise<import("../../shared/host-contract").HostEndpointConfigV1>;
+    getStatus: () => Promise<import("../../shared/host-contract").HostStatusV1>;
+    startLocal: () => Promise<{ ok: boolean; status?: import("../../shared/host-contract").HostStatusV1; error?: string }>;
+    stopLocal: () => Promise<{ ok: boolean; status?: import("../../shared/host-contract").HostStatusV1; error?: string }>;
+    configureRemote: (
+      request: import("../../shared/host-contract").HostConfigureRemoteRequest,
+    ) => Promise<{ ok: boolean; config?: import("../../shared/host-contract").HostEndpointConfigV1; status?: import("../../shared/host-contract").HostStatusV1; error?: string }>;
+    resetToLocal: () => Promise<{ ok: boolean; config?: import("../../shared/host-contract").HostEndpointConfigV1; status?: import("../../shared/host-contract").HostStatusV1; error?: string }>;
+    listPullIntents: () => Promise<import("../../shared/host-contract").PullOnWakeIntentV1[]>;
+    enqueuePullIntent: (request: {
+      terminalId: string;
+      cwd: string;
+      remoteBranch?: string;
+      commitOid?: string;
+      mode: "isolated_worktree" | "artifacts_only";
+      worktreeName?: string;
+      importOutboxSlugs?: string[];
+      expectedOwnershipEpoch?: number;
+    }) => Promise<{ ok: boolean; intent?: import("../../shared/host-contract").PullOnWakeIntentV1; error?: string }>;
+    cancelPullIntent: (
+      intentId: string,
+    ) => Promise<{ ok: boolean; intent?: import("../../shared/host-contract").PullOnWakeIntentV1; error?: string }>;
+    getServiceTemplate: (
+      platform?: "darwin" | "linux",
+    ) => Promise<import("../../shared/host-contract").HostServiceTemplateV1>;
   };
 }
 

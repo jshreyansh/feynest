@@ -9,9 +9,10 @@
  * fixed text when the Mac needs an answer.
  *
  * The phone can do exactly what the commands below say and nothing else.
- * There is no command to change a chat's permission mode, model or settings,
- * no "always allow", and no way to answer a secret question: those stay on
- * the Mac.
+ * There is no "always allow" and no way to answer a secret question: those
+ * stay on the Mac. A chat's model, effort and permission mode can be changed
+ * (configure_chat), only to what that agent offers, and a mode that lets it do
+ * more without asking needs Face ID.
  */
 
 import type { ChatJobKind, ChatJobState } from "./chat-jobs";
@@ -390,6 +391,12 @@ export interface MobileQuestionAsk {
     options: { label: string; description?: string; recommended?: boolean }[] | null;
     multiSelect: boolean;
     allowOther: boolean;
+    /**
+     * Set for a board task's requests by Macs that tell them apart. "check": the
+     * work is finished and waits for a look, so it takes "Looks good" or words
+     * to send it back with, not an answer.
+     */
+    kind?: "question" | "check";
   }>;
   /** A secret question is answered on the Mac only. */
   secret: boolean;
@@ -436,7 +443,56 @@ export interface MobileActivity {
   }>;
   /** Board tasks this chat is on, when the Mac can tell. */
   tasks: Array<{ id: string; n: number; title: string; column: string; partsDone: number; partsTotal: number }>;
+  /** What the agent runs with, and what it offers. Absent from an older Mac, or while the agent hasn't said. */
+  settings?: MobileChatSettings;
 }
+
+export interface MobileChatSettings {
+  models: Array<{ id: string; label: string; description?: string; efforts: string[]; defaultEffort?: string; isDefault?: boolean }>;
+  modes: Array<{ id: string; label: string; description?: string; needsFaceId: boolean }>;
+  /** Null: the agent's own default. */
+  model: string | null;
+  effort: string | null;
+  mode: string | null;
+  /** The mode it's still working in, when `mode` only starts with its next turn. */
+  appliedMode?: string;
+}
+
+/** Modes that ask before anything changes. Any other can do more by itself, so choosing it from the phone needs Face ID. */
+const ASKING_MODES: ReadonlySet<string> = new Set(["default", "read-only", "plan"]);
+export const modeNeedsFaceId = (mode: string): boolean => !ASKING_MODES.has(mode);
+
+// ── A board task's requests, as asks ────────────────────────────────
+
+const TASK_ASK_PREFIX = "taskreq:";
+
+export function taskAskId(workdeskId: string, taskId: string): string {
+  return `${TASK_ASK_PREFIX}${encodeURIComponent(workdeskId)}:${encodeURIComponent(taskId)}`;
+}
+
+export function parseTaskAskId(requestId: string): { workdeskId: string; taskId: string } | null {
+  if (!requestId.startsWith(TASK_ASK_PREFIX)) return null;
+  const rest = requestId.slice(TASK_ASK_PREFIX.length);
+  const sep = rest.indexOf(":");
+  if (sep <= 0 || sep >= rest.length - 1) return null;
+  try {
+    const workdeskId = decodeURIComponent(rest.slice(0, sep));
+    const taskId = decodeURIComponent(rest.slice(sep + 1));
+    if (!workdeskId || !taskId) return null;
+    return { workdeskId, taskId };
+  } catch {
+    return null;
+  }
+}
+
+/** A board task's request from a Mac that doesn't say whether it's a question or finished work. */
+export function kindUnknown(ask: MobileAsk): ask is MobileQuestionAsk {
+  return ask.kind === "question" && parseTaskAskId(ask.requestId) !== null && ask.questions.some((q) => !q.kind && !q.options?.length);
+}
+
+/** Whether words said or typed about finished work only accept it. Anything more ("looks good but…") sends it back. */
+export const saysLooksGood = (text: string): boolean =>
+  /^(?:yes[,.]? )?(?:(?:it |that |this )?looks (?:good|great|fine)(?: to me)?|lgtm|all good|good|great|approved?|accept(?:ed)?|done|ok(?:ay)?|yes)[.! ]*$/i.test(text.trim());
 
 /** A picture sent with a message from the phone: a JPEG or PNG, base64. */
 export interface MobileAttachmentIn {
@@ -463,6 +519,16 @@ export type MobileCommand =
       prompt?: string;
     }
   | { type: "start_chat"; terminalId: string }
+  | {
+      /** Change what a running chat works with. Only what `MobileActivity.settings` offers; null is the agent's default. */
+      type: "configure_chat";
+      terminalId: string;
+      model?: string | null;
+      effort?: string | null;
+      mode?: string;
+      /** For a mode with needsFaceId: a signature over modeChallenge(...) by the phone's Face ID key. */
+      faceIdSignature?: string;
+    }
   | {
       type: "assign_manager";
       workdeskId: string;
@@ -591,8 +657,18 @@ export type MobileRefusal =
   | "malformed"
   | "failed";
 
+/**
+ * task_checks: words sent about finished work accept it or send it back.
+ * chat_settings: a chat's model, effort and mode can be seen and changed.
+ */
+export type MobileFeature = "task_checks" | "chat_settings";
+export const MOBILE_FEATURES: readonly MobileFeature[] = ["task_checks", "chat_settings"];
+
+/** The one choice a finished task takes; anything typed instead sends it back. */
+export const LOOKS_GOOD = "Looks good";
+
 export type MobileEvent =
-  | { type: "hello"; macName: string; version: number; channel?: "dev" }
+  | { type: "hello"; macName: string; version: number; channel?: "dev"; /** What this Mac can do that older ones can't. */ features?: MobileFeature[] }
   | { type: "managers"; managers: MobileManager[] }
   | { type: "workdesks"; workdesks: MobileWorkdesk[] }
   | { type: "agent_spawned"; workdeskId: string; thread: MobileThread }
@@ -680,6 +756,11 @@ export function pairingReplyTranscript(parts: { macId: string; deviceId: string;
 /** What the Face ID key signs to allow one risky permission, once. */
 export function approvalChallenge(parts: { macId: string; deviceId: string; terminalId: string; requestId: string; seq: number }): string {
   return ["feynest-allow-once-v1", parts.macId, parts.deviceId, parts.terminalId, parts.requestId, String(parts.seq)].join("\n");
+}
+
+/** What the Face ID key signs to let one agent do more by itself. */
+export function modeChallenge(parts: { macId: string; deviceId: string; terminalId: string; mode: string; seq: number }): string {
+  return ["feynest-chat-mode-v1", parts.macId, parts.deviceId, parts.terminalId, parts.mode, String(parts.seq)].join("\n");
 }
 
 export const MOBILE_LIMITS = {

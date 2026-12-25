@@ -1,0 +1,12 @@
+{
+  "terminalId": "terminal-legacy",
+  "workdeskId": "workdesk-legacy",
+  "workdeskName": "Legacy",
+  "name": "Worker",
+  "agent": "codex",
+  "isManager": false,
+  "chat": true,
+  "running": true,
+  "busy": false,
+  "openAsks": 0
+}

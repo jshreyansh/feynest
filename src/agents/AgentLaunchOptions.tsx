@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import {
   isAccountHarnessId,
@@ -11,9 +11,11 @@ import { useAccountsStore } from "../stores/accountsStore";
 import { useHarnessProfilesStore } from "../stores/harnessProfilesStore";
 import { useProjectStore } from "../stores/projectStore";
 import { DOCK_ENTRIES, useDockAvailability, type DockEntry, type WorkerFolder } from "../toolbar/dockEntries";
+import { executionControlSupport } from "../../shared/agent-capabilities";
 import { isCloudVendor, supportsVendorCloud, type CloudVendor } from "../../shared/execution-target";
-import { canOfferCloud, type CloudLaunchInput } from "../stores/cloudExecutionStore";
-import { Checkbox, Field, Segmented, TextInput } from "../components/ui/parts";
+import { canOfferCloud, useAgentCapabilities, type CloudLaunchInput } from "../stores/cloudExecutionStore";
+import { Button, Checkbox, Dropdown, Field, Segmented, TextArea, TextInput } from "../components/ui/parts";
+import { effortLabel } from "../toolbar/chat/composerSettingsModel";
 import { useT } from "../i18n/useT";
 import { AgentOption, PickerHeading, compactConnectionName } from "./AgentPicker";
 
@@ -168,58 +170,172 @@ export function CloudAgentList({ onPick }: { onPick: (entry: DockEntry) => void 
   );
 }
 
-/** What one vendor takes before a Cloud launch, and the row that starts it. */
-export function CloudLaunchForm({ entry, onLaunch }: { entry: DockEntry; onLaunch: (provider: CloudVendor, input: CloudLaunchInput) => void }) {
+/** The task being written, kept until it starts: the popover closes when the window loses focus. */
+let taskDraft = "";
+
+/** What one vendor takes before a Cloud launch, and the button that starts it. */
+export function CloudLaunchForm({
+  entry,
+  note,
+  onLaunch,
+}: {
+  entry: DockEntry;
+  /** Said in place of the usual line, when there's more to know. */
+  note?: string;
+  onLaunch: (provider: CloudVendor, input: CloudLaunchInput) => void;
+}) {
   const t = useT();
+  const id = useId();
   const { missing, title } = useDockAvailability(entry);
   const [ref, setRef] = useState("");
+  const [prompt, setPrompt] = useState(taskDraft);
   const [bundle, setBundle] = useState(false);
+  const [model, setModel] = useState("");
+  const [effort, setEffort] = useState("");
+  const [mode, setMode] = useState("");
+  const taskRef = useRef<HTMLTextAreaElement>(null);
+  // Picking Cloud leaves the focus on what was pressed; the task is what's next.
+  useEffect(() => taskRef.current?.focus(), []);
   const provider = entry.terminalType;
+  const capabilities = useAgentCapabilities(isCloudVendor(provider) ? provider : "");
+  const controls = executionControlSupport(provider, "vendor_cloud");
+  const selectedModelOption =
+    capabilities.models.find((m) => m.id === model) ??
+    capabilities.models.find((m) => m.isDefault) ??
+    capabilities.models[0] ??
+    null;
+  const effortChoices = selectedModelOption?.efforts ?? [];
+  useEffect(() => {
+    if (effort && !effortChoices.includes(effort)) setEffort("");
+  }, [effort, effortChoices]);
   if (!isCloudVendor(provider)) return null;
-  const name = entry.label(t);
-  const refLabel = provider === "codex" ? t.cloud_environment : t.cloud_project;
+  const takesTask = provider === "claude";
+  const blocked = missing || (takesTask && !prompt.trim());
+  const showModelPicker = controls.model !== "none" && capabilities.models.length > 0;
+  const showEffortPicker = controls.effort !== "none" && effortChoices.length > 0;
+  const showModePicker = controls.mode !== "none" && capabilities.modes.length > 0;
   const launch = () => {
-    if (missing) return;
+    if (blocked) return;
+    if (takesTask) taskDraft = "";
     onLaunch(
       provider,
-      provider === "claude" ? { useLocalBundle: bundle } : provider === "codex" ? { environmentId: ref } : { projectRef: ref },
+      {
+        ...(takesTask
+          ? { prompt: prompt.trim(), useLocalBundle: bundle }
+          : provider === "codex"
+            ? { environmentId: ref }
+            : { projectRef: ref }),
+        ...(model ? { model } : {}),
+        ...(effort ? { effort } : {}),
+        ...(mode ? { mode } : {}),
+      },
     );
   };
+  const launchOnEnter = (e: KeyboardEvent) => {
+    if (e.key !== "Enter" || e.shiftKey || e.nativeEvent.isComposing) return;
+    e.preventDefault();
+    launch();
+  };
   return (
-    <div className="flex flex-col gap-2">
-      <div className="px-1.5">
-        {provider === "claude" ? (
-          <Checkbox checked={bundle} onChange={setBundle} label={t.cloud_bundle} />
-        ) : (
-          <Field label={refLabel} htmlFor="cloud-launch-ref">
-            <TextInput
-              id="cloud-launch-ref"
-              size="sm"
-              value={ref}
-              placeholder={t.cloud_blank_default}
-              onChange={(e) => setRef(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                  e.preventDefault();
-                  launch();
-                }
+    <div className="flex flex-col gap-3 px-1.5 pb-1">
+      {takesTask ? (
+        <>
+          <Field label={t.cloud_task} htmlFor={id}>
+            <TextArea
+              ref={taskRef}
+              id={id}
+              data-pick=""
+              data-first=""
+              rows={3}
+              required
+              value={prompt}
+              placeholder={t.cloud_task_placeholder}
+              onChange={(e) => {
+                taskDraft = e.target.value;
+                setPrompt(e.target.value);
               }}
+              onKeyDown={launchOnEnter}
             />
           </Field>
-        )}
+          <div className="flex flex-col gap-1">
+            <Checkbox checked={bundle} onChange={setBundle} label={t.cloud_bundle} />
+            <p className="pl-5 text-[10.5px] leading-snug text-[var(--text-muted)]">
+              {t.cloud_bundle_hint}
+            </p>
+          </div>
+        </>
+      ) : (
+        <Field label={provider === "codex" ? t.cloud_environment : t.cloud_project} htmlFor={id}>
+          <TextInput
+            id={id}
+            size="sm"
+            value={ref}
+            placeholder={t.cloud_blank_default}
+            onChange={(e) => setRef(e.target.value)}
+            onKeyDown={launchOnEnter}
+          />
+        </Field>
+      )}
+      {(showModelPicker || showEffortPicker || showModePicker) && (
+        <OwnArrowKeys className="grid grid-cols-2 gap-2">
+          {showModelPicker && (
+            <Field label={t.chat_settings_model} className={showEffortPicker ? "" : "col-span-2"}>
+              <Dropdown
+                label={t.chat_settings_model}
+                value={model}
+                options={[
+                  { value: "", label: t.cloud_default_choice },
+                  ...capabilities.models
+                    .filter((m) => m.id !== "default")
+                    .map((m) => ({ value: m.id, label: m.short ?? m.label })),
+                ]}
+                onChange={setModel}
+              />
+            </Field>
+          )}
+          {showEffortPicker && (
+            <Field label={t.chat_settings_effort}>
+              <Dropdown
+                label={t.chat_settings_effort}
+                value={effort}
+                options={[
+                  { value: "", label: t.cloud_default_choice },
+                  ...effortChoices.map((level) => ({ value: level, label: effortLabel(level, t) })),
+                ]}
+                onChange={setEffort}
+              />
+            </Field>
+          )}
+          {showModePicker && (
+            <Field label={t.chat_settings_mode} className="col-span-2">
+              <Dropdown
+                label={t.chat_settings_mode}
+                value={mode}
+                options={[
+                  { value: "", label: t.cloud_default_choice },
+                  ...capabilities.modes.map((m) => ({ value: m.id, label: m.label })),
+                ]}
+                onChange={setMode}
+              />
+            </Field>
+          )}
+        </OwnArrowKeys>
+      )}
+      <div className="flex flex-col gap-2.5 border-t border-[var(--divider)] pt-3">
+        <p className="text-[11px] leading-snug text-[var(--text-muted)]">{note ?? t.cloud_launch_note}</p>
+        {missing && <p className="text-[11px] leading-snug text-[var(--status-err-ink)]">{title ?? t.agent_not_installed}</p>}
+        <Button
+          tone="primary"
+          size="md"
+          className="w-full"
+          data-pick=""
+          data-first={takesTask ? undefined : ""}
+          disabled={blocked}
+          onClick={launch}
+        >
+          {t.cloud_start(entry.label(t))}
+        </Button>
       </div>
-      <p className="px-1.5 text-[11px] leading-snug text-[var(--text-muted)]">{t.cloud_launch_note}</p>
-      <AgentOption
-        first
-        role="menuitem"
-        type={provider}
-        name={t.cloud_start(name)}
-        detail={missing ? t.agent_not_installed : undefined}
-        affordance="launch"
-        disabled={missing}
-        title={missing ? (title ?? t.agent_not_installed) : undefined}
-        onPick={launch}
-      />
     </div>
   );
 }
@@ -231,7 +347,7 @@ export function CloudLaunchPanel({ onLaunch }: { onLaunch: (provider: CloudVendo
   const [id, setId] = useState(entries[0].id);
   const entry = entries.find((e) => e.id === id) ?? entries[0];
   return (
-    <div className="flex flex-col gap-2">
+    <div className="flex flex-col gap-3">
       <OwnArrowKeys className="px-1.5">
         <Segmented
           as="radio"
@@ -265,6 +381,8 @@ export function AgentLaunchOptions({
   onLaunch,
   initialTarget = "local",
   onLaunchCloud,
+  onTargetChange,
+  cloudNote,
 }: {
   label: string;
   entry: DockEntry;
@@ -279,6 +397,10 @@ export function AgentLaunchOptions({
   initialTarget?: "local" | "cloud";
   /** Offers Cloud for the agents that have it; without it the chooser is local only. */
   onLaunchCloud?: (folder: WorkerFolder, provider: CloudVendor, input: CloudLaunchInput, accountId?: string) => void;
+  /** Keeps the caller's own Local | Cloud control in step. */
+  onTargetChange?: (target: "local" | "cloud") => void;
+  /** Said in the Cloud form in place of the usual line. */
+  cloudNote?: string;
 }) {
   const [target, setTarget] = useState<LaunchTarget>(initialTarget);
   const offersCloud =
@@ -286,7 +408,13 @@ export function AgentLaunchOptions({
   const inCloud = offersCloud && target === "cloud";
   const targetPicker = offersCloud ? (
     <div className="px-1.5 pb-2">
-      <LaunchTargetPicker value={target} onChange={setTarget} />
+      <LaunchTargetPicker
+        value={target}
+        onChange={(next) => {
+          setTarget(next);
+          onTargetChange?.(next === "cloud" ? "cloud" : "local");
+        }}
+      />
     </div>
   ) : null;
   const connections = useHarnessProfilesStore((s) => s.connections);
@@ -512,10 +640,11 @@ export function AgentLaunchOptions({
         )}
 
         <div className="mt-2.5">
-          <PickerHeading>Launch</PickerHeading>
+          {!inCloud && <PickerHeading>Launch</PickerHeading>}
           {inCloud ? (
             <CloudLaunchForm
               entry={entry}
+              note={cloudNote}
               onLaunch={(provider, input) => withAccount((accountId) => onLaunchCloud?.(selectedFolder, provider, input, accountId))}
             />
           ) : <AgentOption

@@ -143,6 +143,7 @@ import {
   installManagerChatListener,
   moveManagerToChat,
   sendToManagerChat,
+  configureChatFromPhone,
 } from "./actions/managerChatMode";
 import { seatManager, workdeskHasWork } from "./actions/managerSeat";
 import { useManagerChatStore } from "./stores/managerChatStore";
@@ -1446,6 +1447,12 @@ export function App() {
           }
         }
         return { ok: false, refusal: "unknown_manager" };
+      },
+
+      // A model, effort or mode picked on the phone: the same change the chat's own picker makes.
+      mobileConfigureChat: async (terminalId: string, change: { model?: string | null; effort?: string | null; mode?: string }) => {
+        await configureChatFromPhone(terminalId, change);
+        return { ok: true };
       },
 
       // Assign or reassign a workdesk's manager from the phone: either seat an

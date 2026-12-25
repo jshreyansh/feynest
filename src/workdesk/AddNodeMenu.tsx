@@ -277,13 +277,10 @@ export function AddNodeMenu({ onAdded, vertical = false, onOpenChange }: { onAdd
           )}
           {step === "root" && (
             <>
-              <PickerHeading
-                trailing={
-                  <LaunchTargetPicker fill={false} value={target} onChange={(next) => setTarget(next === "cloud" ? "cloud" : "local")} />
-                }
-              >
-                {t.workdesk_add_agent}
-              </PickerHeading>
+              <div className="px-1.5 pb-2 pt-0.5">
+                <LaunchTargetPicker value={target} onChange={(next) => setTarget(next === "cloud" ? "cloud" : "local")} />
+              </div>
+              <PickerHeading>{t.workdesk_add_agent}</PickerHeading>
               {target === "cloud" ? <CloudAgentList onPick={pickCloudAgent} /> : <NewAgentTiles role="menuitem" actionLabel={t.nav_new_chat_with} onPick={(entry, profile, customAgent) => pickAgentOrTerminal(entry, profile, customAgent)} />}
               <div className="tc-ap-rule" />
               {profiles.length > 1 ? <>
@@ -353,6 +350,7 @@ export function AddNodeMenu({ onAdded, vertical = false, onOpenChange }: { onAdd
               pickingFolder={pickingFolder}
               onPickingFolderChange={setPickingFolder}
               initialTarget={target}
+              onTargetChange={setTarget}
               onLaunchCloud={(folder, provider, input, accountId) => {
                 setOpen(false);
                 setPendingAgent(null);

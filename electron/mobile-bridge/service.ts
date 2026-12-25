@@ -241,6 +241,7 @@ export interface MobileServiceDeps {
   workdesks?: () => Promise<unknown>;
   spawnAgent?: MobileBridgeDeps["spawnAgent"];
   startChat?: MobileBridgeDeps["startChat"];
+  configureChat?: MobileBridgeDeps["configureChat"];
   assignManager?: MobileBridgeDeps["assignManager"];
   removeManager?: MobileBridgeDeps["removeManager"];
   workdeskTasks?: MobileBridgeDeps["workdeskTasks"];
@@ -322,6 +323,7 @@ export class MobileService {
       ...(deps.workdesks ? { workdesks: async () => workdesksFrom(await deps.workdesks!()).map(w => ({ ...w, threads: w.threads.map(t => overlayThreadActivity(t, deps.activityOf?.(t.terminalId) ?? null)) })) } : {}),
       ...(deps.spawnAgent ? { spawnAgent: deps.spawnAgent } : {}),
       ...(deps.startChat ? { startChat: deps.startChat } : {}),
+      ...(deps.configureChat ? { configureChat: deps.configureChat } : {}),
       ...(deps.assignManager ? { assignManager: deps.assignManager } : {}),
       ...(deps.removeManager ? { removeManager: deps.removeManager } : {}),
       ...(deps.workdeskTasks ? { workdeskTasks: deps.workdeskTasks } : {}),

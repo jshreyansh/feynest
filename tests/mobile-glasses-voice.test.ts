@@ -23,8 +23,8 @@ import {
   presenceLine,
 } from "../mobile/app/src/voice/companion.ts";
 import { micButtonOf, routeName, stageOf } from "../mobile/app/src/voice/stageState.ts";
-import { isRealtimeVoice, OpenAIRealtimeClient, REALTIME_VOICES, realtimeInstructions, testOpenAIKey, toolLabel, type ApprovalOutcome, type OpenAIRealtimeOptions, type RealtimeSocket } from "../mobile/app/src/voice/providers/openaiRealtime.ts";
-import { allThreads, buildWorldRadar, clockLine, diffWorldRadar, endedBetween, finishedBetween, RADAR_TEXT_CHARS, snippet, threadKey, radarText, spokenRadar, spokenThread, threadNamedIn } from "../mobile/app/src/voice/signalPool.ts";
+import { isRealtimeVoice, OpenAIRealtimeClient, REPLY_AGAIN_MS, STALL_MS, REALTIME_VOICES, realtimeInstructions, testOpenAIKey, toolLabel, type ApprovalOutcome, type OpenAIRealtimeOptions, type RealtimeSocket } from "../mobile/app/src/voice/providers/openaiRealtime.ts";
+import { allThreads, askKeyOf, buildWorldRadar, clockLine, diffWorldRadar, endedBetween, finishedBetween, RADAR_TEXT_CHARS, snippet, threadKey, radarText, spokenRadar, spokenThread, threadNamedIn } from "../mobile/app/src/voice/signalPool.ts";
 import { companionDock, registerCompanionDock, subscribeCompanionDock } from "../mobile/app/src/voice/companionDock.ts";
 import { applyGlassesPatch, conciergeStatus, DEFAULT_GLASSES, mayUsePaidVoice, parseGlasses, ringTarget } from "../mobile/app/src/voice/glassesPrefs.ts";
 import { AVATAR_GESTURES, setAvatarVisemes, triggerAvatarGesture } from "../mobile/app/modules/feynest-avatar/index.ts";
@@ -38,7 +38,7 @@ import { cleanStageDirections, discardPhotosWith, finishTools, forgetPhotos, lat
 import { pcmChunks, PREVIEW_LINE, PREVIEW_MODEL, previewHint, VoicePreview, type VoicePreviewDeps } from "../mobile/app/src/voice/voicePreview.ts";
 import { FAST_CAPTURE, glassesBlocker, glassesConnected, glassesSetUp, glassesStatus, GlassesVision, GlassesVisionError, HD_CAPTURE, KEPT_PHOTO_MS, KEPT_PHOTOS, LAST_PHOTO_MS, visionErrorDetail, visionErrorWords, WORDS, type GlassesCaptureProfile, type GlassesNative, type GlassesVisionShot } from "../mobile/app/src/voice/glassesVision.ts";
 import type { GlassesState } from "../mobile/app/modules/feynest-glasses/index.ts";
-import { MOBILE_LIMITS } from "../shared/mobile-protocol.ts";
+import { kindUnknown, LOOKS_GOOD, MOBILE_LIMITS, taskAskId } from "../shared/mobile-protocol.ts";
 import { executeVoiceTool, threadMeant, VOICE_TOOLS, type VoiceToolDeps, type VoiceToolLink, type VoiceView } from "../mobile/app/src/voice/tools.ts";
 import { MacLink, type ChatView, type PairedMac, type PhoneKeys } from "../mobile/app/src/link/macLink.ts";
 import type { Socket } from "../mobile/app/src/link/relay.ts";
@@ -2691,6 +2691,7 @@ function phone(over: { available?: boolean; ringMe?: boolean; live?: boolean; st
     // As the session does: hanging up ends the conversation, which hangs up.
     onHangUp: () => (log.push("hung up"), line.hangUp()),
     onMute: (m) => void log.push(`ui mute ${m}`),
+    onOtherEnded: () => void log.push("other ended"),
   });
   return { line, log, answers };
 }
@@ -2840,7 +2841,7 @@ function sessionRig(o: { config?: Partial<SessionConfig>; state?: MultiLinkState
       log.push("engine ended");
     }
   }
-  const audio = { made: 0, log: [] as string[], cb: null as any, chunk: (_: string) => {} };
+  const audio = { failResume: 0, made: 0, log: [] as string[], cb: null as any, chunk: (_: string) => {} };
   const shots: GlassesVisionShot[] = [];
   const link = {
     getState: () => state,
@@ -2890,7 +2891,8 @@ function sessionRig(o: { config?: Partial<SessionConfig>; state?: MultiLinkState
     MOBILE_LIMITS,
     buildWorldRadar,
     finishedBetween,
-    askKeyOf: (macId: string, a: MobileAsk) => `${macId}|${a.terminalId}|${a.requestId}`,
+    askKeyOf,
+    kindUnknown,
     cleanManagerName: (n: string) => n,
     spokenChoices,
     speakable,
@@ -2917,10 +2919,13 @@ function sessionRig(o: { config?: Partial<SessionConfig>; state?: MultiLinkState
         beginReply: () => did("beginReply"),
         isPlaying: () => false,
         pause: async () => did("pause"),
-        resume: async () => did("resume"),
+        resume: async () => {
+          did("resume");
+          if (audio.failResume-- > 0) throw new Error("busy");
+        },
       };
     },
-    setNativeMuted: () => {},
+    setNativeMuted: (m: boolean) => void audio.log.push(`muted ${m}`),
     getAudioRoute: () => null,
     onRouteChange: () => ({ remove: () => {} }),
     isCallKitAvailable: () => o.callKit ?? true,
@@ -2948,6 +2953,7 @@ function sessionRig(o: { config?: Partial<SessionConfig>; state?: MultiLinkState
     pickVoice: async () => null,
     setVoice: () => {},
     isSpeaking: async () => false,
+    readBackPreview,
     speakNow: async (t: string) => (said.push(t), true),
     stopSpeaking: () => {},
     glassesVision: { fitWith: () => {}, keepWarm: () => {}, rest: () => {}, capture: () => (o.capture ? o.capture().then((s) => (shots.push(s), s)) : Promise.reject(new Error("no capture"))), last: () => shots.at(-1) ?? null, recent: () => shots, drop: () => {} },
@@ -3056,7 +3062,7 @@ for (const provider of ["openai", "muse", "apple"] as const) {
     r.appState.on("background");
     await r.settle();
     assert.equal(r.view().live, true);
-    assert.equal(r.view().askKey, "mac-1|t-qa|q1");
+    assert.equal(r.view().askKey, "mac-1|t-qa:q1");
     if (provider === "apple") assert.equal(r.lives.length, 0);
     else {
       assert.match(r.lives[0].briefs[0], /QA reviewer in Tacit dev asks a question/);
@@ -3065,7 +3071,7 @@ for (const provider of ["openai", "muse", "apple"] as const) {
       assert.deepEqual(r.lives[0].announced, [], "said once, not again as news");
     }
     r.session.end();
-    assert.equal(r.log.at(-1), "end c1");
+    assert.deepEqual(r.log.slice(-2), ["end c1", "voip voip-1 true"], "and calls can ring here again");
   });
 }
 
@@ -3078,7 +3084,7 @@ test("session: an answered call waits for a request that hasn't arrived yet", as
   assert.match(r.said[0], /getting it from your Mac/);
   r.setState(world([askQuestion("t-copy", "other"), askQuestion("t-qa", "q1")]));
   await r.settle();
-  assert.equal(r.view().askKey, "mac-1|t-qa|q1");
+  assert.equal(r.view().askKey, "mac-1|t-qa:q1");
 });
 
 test("session: with ringing on, a new ask never opens the microphone by itself", async (t) => {
@@ -3529,4 +3535,140 @@ test("glasses: dual-profile capture uses 640px fast for casual looks and 1200px 
   await tools.run("look_through_glasses", { purpose: "send_to_thread", terminalId: "Copywriter" });
   await tools.run("look_through_glasses", { purpose: "both", terminalId: "Copywriter", question: "What is this?" });
   assert.deepEqual(profiles, ["fast", "hd", "hd", "hd", "hd"]);
+});
+
+// ── a conversation that a question comes in on ──────────────────────────────
+
+const finishedAsk = (over: Partial<MobileQuestionAsk["questions"][number]> = {}): MobileQuestionAsk => ({
+  kind: "question",
+  terminalId: "t-qa",
+  requestId: taskAskId("wd-a", "t112"),
+  at: "2026-12-25T10:00:00Z",
+  secret: false,
+  questions: [{ id: "c1", header: "T-112", question: "The importer is done.", options: [{ label: LOOKS_GOOD, recommended: true }], multiSelect: false, allowOther: true, kind: "check", ...over }],
+});
+
+test("phone line: another call ending during a conversation says so, and nothing when there's none", async () => {
+  const p = phone({ live: true });
+  await p.line.dial("Birdie");
+  p.line.incoming({ uuid: "c2" });
+  p.line.ended("c2");
+  assert.deepEqual(p.log, ["start Birdie", "end c2", "other ended"]);
+  assert.equal(p.line.up, true);
+  const idle = phone();
+  idle.line.ended("c3");
+  assert.deepEqual(idle.log, []);
+});
+
+test("session: while you're talking no Mac rings this phone, and it rings again after", async (t) => {
+  const r = sessionRig({ config: { ringMe: true } });
+  t.after(() => r.session.stop());
+  const rings = () => r.log.filter((l) => l.startsWith("voip"));
+  assert.deepEqual(rings(), ["voip voip-1 true"]);
+  r.session.talk();
+  await r.settle();
+  assert.deepEqual(rings(), ["voip voip-1 true", "voip null true"]);
+  r.session.end();
+  assert.equal(rings().at(-1), "voip voip-1 true");
+  assert.equal(rings().length, 3);
+});
+
+test("session: a ring that slips through doesn't silence the conversation, and it stays muted if it was", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const r = sessionRig({ config: { ringMe: true } });
+  t.after(() => r.session.stop());
+  r.session.talk();
+  await r.settle();
+  r.session.toggleMute();
+  r.audio.log.length = 0;
+  r.audio.failResume = 1;
+  r.emit("incoming", { uuid: "c2", terminalId: "t-qa" });
+  r.emit("ended", { uuid: "c2" });
+  t.mock.timers.tick(0);
+  await r.settle();
+  t.mock.timers.tick(400);
+  await r.settle();
+  assert.deepEqual(r.audio.log, ["resume", "resume", "muted true"], "tried again until the microphone was free");
+  assert.equal(r.view().live, true);
+  assert.equal(r.view().mode, "realtime");
+  assert.equal(r.lives[0].ended, false);
+  r.session.end();
+  r.audio.log.length = 0;
+  t.mock.timers.tick(2_000);
+  await r.settle();
+  assert.deepEqual(r.audio.log, [], "never opens the microphone after hanging up");
+});
+
+test("realtime: a reply that fails is asked for again, then the call says why it ended", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const c = call();
+  c.start();
+  const asked = () => c.types().filter((x) => x === "response.create").length;
+  const fail = (code: string) => c.say({ type: "response.done", response: { id: "r", status: "failed", status_details: { error: { code, message: "slow down" } } } });
+  c.client.brief("Tell them.");
+  assert.equal(asked(), 1);
+  c.say({ type: "response.created", response: { id: "r" } });
+  fail("rate_limit_exceeded");
+  assert.equal(asked(), 1, "not at once");
+  t.mock.timers.tick(REPLY_AGAIN_MS[0]);
+  assert.equal(asked(), 2);
+  // One that never begins counts as failed too.
+  t.mock.timers.tick(STALL_MS);
+  t.mock.timers.tick(REPLY_AGAIN_MS[1]);
+  assert.equal(asked(), 3);
+  c.say({ type: "response.created", response: { id: "r" } });
+  c.say({ type: "response.done", response: { id: "r", status: "completed" } });
+  assert.notEqual(c.client.phase, "closed");
+  for (const wait of REPLY_AGAIN_MS) {
+    fail("rate_limit_exceeded");
+    t.mock.timers.tick(wait);
+  }
+  assert.notEqual(c.client.phase, "closed", "a good reply starts the count again");
+  fail("rate_limit_exceeded");
+  assert.equal(c.client.phase, "closed");
+});
+
+test("Muse: a reply that fails is asked for again", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"] });
+  const m = muse(world());
+  m.client.connect();
+  m.socket.onopen?.();
+  m.hear("session.created");
+  const asked = () => m.sent.filter((f) => f.type === "response.create").length;
+  m.client.brief("Tell them.");
+  assert.equal(asked(), 1);
+  m.hear("response.created");
+  m.hear("response.done", { response: { status: "failed" } });
+  assert.equal(asked(), 1);
+  t.mock.timers.tick(REPLY_AGAIN_MS[0] + 10);
+  assert.equal(asked(), 2);
+  m.client.close();
+});
+
+test("finished work is told as finished, never as a question", () => {
+  const brief = formatAskBrief({ who: "QA reviewer", workdesk: "Tacit dev", ask: finishedAsk() });
+  assert.match(brief, /finished a task and wants the user's look/);
+  assert.match(brief, /only when the user says so/);
+  assert.doesNotMatch(brief, /asks a question/);
+  assert.match(composeNews([{ key: "k", kind: "check", who: "QA", workdesk: "Dev", about: "the importer" }]), /QA in Dev finished a task and wants their look at it: the importer[\s\S]*ask what they'd like to do/);
+});
+
+test("a board task's next request is news, though it keeps its request id", () => {
+  const first = finishedAsk({ id: "q1", kind: "question" });
+  assert.notEqual(askKeyOf("mac-1", first), askKeyOf("mac-1", finishedAsk()));
+  const lines = diffWorldRadar(buildWorldRadar(world([first])), buildWorldRadar(world([finishedAsk()])));
+  assert.ok(lines.some((l) => /finished a task and waits for the user's look/.test(l)), lines.join("\n"));
+});
+
+test("session: finished work on Apple's voice takes yes, or what's missing", async (t) => {
+  const r = sessionRig({ config: { provider: "apple" } });
+  t.after(() => r.session.stop());
+  r.session.talk();
+  await r.settle();
+  const s = r.session as any;
+  await s.takeAsk({ key: "k", macId: "mac-1", ask: finishedAsk(), who: "QA reviewer", workdesk: "Tacit dev" });
+  await r.settle();
+  assert.match(r.said.at(-1)!, /QA reviewer in Tacit dev finished a task\. The importer is done\. Does it look good\?/);
+  s.onQuestion(s.focus, { kind: "unmatched", transcript: "the dates are wrong" });
+  assert.equal(r.view().draft, "the dates are wrong");
 });

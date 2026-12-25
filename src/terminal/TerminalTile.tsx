@@ -86,13 +86,14 @@ import { CloudGlyph } from "../components/CloudGlyph";
 import { reclaimTerminalView, useTerminalViewHolder } from "./terminalRuntimeStore";
 import { CloudMark } from "../components/CloudGlyph";
 import { CloudSessionBar, useHidesTokenUsage } from "../toolbar/chat/CloudSessionBar";
-import { useCloudExecution } from "../stores/cloudExecutionStore";
+import { isClaudeCloudLinked, useCloudExecution, useCloudExecutionStore } from "../stores/cloudExecutionStore";
 
 // Only a manager in chat mode needs this; loaded on demand, it keeps the
 // tile's own module free of image imports (and testable in Node).
 // Only when the wterm engine is chosen: it compiles WebAssembly as it loads.
 const WtermTile = lazy(() => import("./WtermTile").then((m) => ({ default: m.WtermTile })));
 const ChatModeBody = lazy(() => import("./ChatModeBody").then((m) => ({ default: m.ChatModeBody })));
+const ClaudeCloudChat = lazy(() => import("../toolbar/chat/ClaudeCloudChat").then((m) => ({ default: m.ClaudeCloudChat })));
 
 /** Files dropped on a terminal, for the record: main names them and decides if it counts. */
 
@@ -243,7 +244,10 @@ export function TerminalTile({
   const turnUndo = useTurnUndo(terminal.id, !!terminal.chatMode);
   // Terminal or Chat: the agent's own, switched here, in its Grid tab or
   // in the manager panel. Cloud sessions stay on their vendor surface.
-  const inCloud = useCloudExecution(terminal.id) !== null;
+  const cloudExecution = useCloudExecution(terminal.id);
+  const inCloud = cloudExecution !== null;
+  const showTerminalLog = useCloudExecutionStore((s) => Boolean(s.showTerminalLog[terminal.id]));
+  const showClaudeCloudChat = !terminal.chatMode && isClaudeCloudLinked(cloudExecution) && !showTerminalLog;
   const movesToCloud =
     !terminal.jobSource &&
     canMoveToCloud({
@@ -1150,8 +1154,8 @@ export function TerminalTile({
       )}
 
       {/* In a chat it's a card above the message box. */}
-      {!terminal.chatMode && !terminal.minimized && <CanvasAskStrip terminalId={terminal.id} />}
-      {!terminal.chatMode && !terminal.minimized && <CloudSessionBar terminalId={terminal.id} />}
+      {!terminal.chatMode && !showClaudeCloudChat && !terminal.minimized && <CanvasAskStrip terminalId={terminal.id} />}
+      {!terminal.chatMode && !showClaudeCloudChat && !terminal.minimized && <CloudSessionBar terminalId={terminal.id} />}
 
       {pendingSwitch && !terminal.minimized && (
         <PendingSwitchLine terminalId={terminal.id} className="shrink-0 border-b border-[var(--border)] px-2.5 py-1 nopan" />
@@ -1159,6 +1163,12 @@ export function TerminalTile({
 
       {terminal.jobSource ? (
         !terminal.minimized && <JobOutputTile source={terminal.jobSource} />
+      ) : showClaudeCloudChat ? (
+        !terminal.minimized && (
+          <Suspense fallback={null}>
+            <ClaudeCloudChat terminalId={terminal.id} compact />
+          </Suspense>
+        )
       ) : terminal.chatMode ? (
         // Chat mode starts no process: the manager's tile points to the
         // docked chat; a continued session's tile is the chat itself.

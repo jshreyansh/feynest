@@ -3,17 +3,32 @@ import { execFile } from "node:child_process";
 import { stripVTControlCharacters } from "node:util";
 import { isAllowedVendorCloudUrl, type CloudFollowUpResult, type CloudTeleportResult } from "../../shared/execution-target";
 
-export interface ClaudeCloudPtyOptions { prompt?: string; selfHostedPool?: string; useLocalBundle?: boolean }
+export interface ClaudeCloudPtyOptions { prompt?: string; selfHostedPool?: string; useLocalBundle?: boolean; model?: string; effort?: string }
 export function buildClaudeCloudPtyLaunch(options: ClaudeCloudPtyOptions) {
+  const prompt = options.prompt?.trim();
+  const model = options.model?.trim();
+  const effort = options.effort?.trim();
   if (options.selfHostedPool && !/^ccpool_[A-Za-z0-9_-]+$/.test(options.selfHostedPool)) throw new Error("Invalid self-hosted Claude pool");
+  if (!options.selfHostedPool && !prompt) throw new Error("Claude Cloud requires a short task description before starting.");
+  const flagArgs = [
+    ...(model && model !== "default" ? ["--model", model] : []),
+    ...(effort ? ["--effort", effort] : []),
+  ];
   // A self-hosted pool dispatch cannot be combined with --cloud <task>.
   const args = options.selfHostedPool
-    ? ["--environment", options.selfHostedPool, ...(options.prompt ? [options.prompt] : [])]
-    : ["--cloud", ...(options.prompt ? [options.prompt] : [])];
+    ? [...flagArgs, "--environment", options.selfHostedPool, ...(prompt ? [prompt] : [])]
+    : [...flagArgs, "--cloud", prompt!];
   return { args, env: options.useLocalBundle ? { CCR_FORCE_BUNDLE: "1" } : {} as Record<string, string> };
 }
 const SESSION = /^session_[A-Za-z0-9_-]+$/;
-export function parseClaudeCloudOutput(chunk: string): { sessionId?: string; url?: string; teleportCommand?: string; authExpired?: boolean } {
+export function parseClaudeCloudOutput(chunk: string): {
+  sessionId?: string;
+  url?: string;
+  teleportCommand?: string;
+  authExpired?: boolean;
+  needsConsent?: boolean;
+  errorMessage?: string;
+} {
   const clean = stripVTControlCharacters(chunk);
   const result: ReturnType<typeof parseClaudeCloudOutput> = {};
   for (const raw of clean.match(/https:\/\/[^\s<>"']+/g) ?? []) {
@@ -27,7 +42,34 @@ export function parseClaudeCloudOutput(chunk: string): { sessionId?: string; url
   const teleport = /\bclaude\s+--teleport\s+(session_[A-Za-z0-9_-]+)/.exec(clean);
   if (teleport) { result.sessionId ??= teleport[1]; result.teleportCommand = `claude --teleport ${teleport[1]}`; }
   if (/auth(?:entication)?[^\n]*(?:expired|expir(?:es|y))|oauth[^\n]*(?:expired|expir)|(?:sign|log)\s*in again|claude auth login/i.test(clean)) result.authExpired = true;
+  if (/Upload this repository to Anthropic\?|Do you trust the (?:files|contents) in this folder\?|Yes,\s*upload it|Yes,\s*I trust/i.test(clean)) result.needsConsent = true;
+  const noBranch = /Error:\s*Repository has no local branch[^\n]*/i.exec(clean);
+  if (noBranch) {
+    result.errorMessage = "This folder has no git commits yet. Commit your files first (git add . && git commit -m \"initial\"), then retry.";
+  } else {
+    const errLine = /^Error:\s*(.+)$/m.exec(clean);
+    if (errLine && errLine[1].trim()) result.errorMessage = errLine[1].trim();
+  }
   return result;
+}
+
+/**
+ * Preflights a folder before starting Claude Cloud so folders without a git
+ * repo or without an initial commit fail immediately with an actionable
+ * message instead of opening a terminal that drops to shell.
+ */
+export async function checkClaudeCloudRepoReady(cwd: string, runner: ClaudeCloudRunner = run): Promise<{ ok: true } | { ok: false; error: string }> {
+  try {
+    await runner("git", ["rev-parse", "--show-toplevel"], { cwd, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } });
+  } catch {
+    return { ok: false, error: "Claude Cloud requires a git repository with at least one commit. Initialize git and make a first commit in this folder, then retry." };
+  }
+  try {
+    await runner("git", ["rev-parse", "--verify", "HEAD"], { cwd, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } });
+    return { ok: true };
+  } catch {
+    return { ok: false, error: "This folder has no git commits yet. Make a first commit (git add . && git commit -m \"initial\") so Claude Cloud can seed your code, then retry." };
+  }
 }
 
 export type ClaudeCloudRunner = (command: string, args: readonly string[], options: { cwd: string; env?: NodeJS.ProcessEnv }) => Promise<{ stdout: string; stderr: string }>;

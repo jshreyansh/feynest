@@ -2314,6 +2314,7 @@ contextBridge.exposeInMainWorld("feynest", {
     startMoveToCloud: (request: Parameters<FeynestAPI["cloudHandoff"]["startMoveToCloud"]>[0]) => ipcRenderer.invoke("cloudHandoff:startMoveToCloud", request),
     rollbackHandoff: (id: string) => ipcRenderer.invoke("cloudHandoff:rollbackHandoff", id),
     preflightBringToMac: (request: Parameters<FeynestAPI["cloudHandoff"]["preflightBringToMac"]>[0]) => ipcRenderer.invoke("cloudHandoff:preflightBringToMac", request),
+    listRemoteBranches: (request: Parameters<FeynestAPI["cloudHandoff"]["listRemoteBranches"]>[0]) => ipcRenderer.invoke("cloudHandoff:listRemoteBranches", request),
     executeBringToMac: (request: Parameters<FeynestAPI["cloudHandoff"]["executeBringToMac"]>[0]) => ipcRenderer.invoke("cloudHandoff:executeBringToMac", request),
     listHandoffs: () => ipcRenderer.invoke("cloudHandoff:listHandoffs"),
     getHandoff: (id: string) => ipcRenderer.invoke("cloudHandoff:getHandoff", id),
@@ -2323,8 +2324,21 @@ contextBridge.exposeInMainWorld("feynest", {
       return () => ipcRenderer.removeListener("cloudHandoff:changed", listener);
     },
   } satisfies FeynestAPI["cloudHandoff"],
+  alwaysOnHost: {
+    getConfig: () => ipcRenderer.invoke("alwaysOnHost:getConfig"),
+    getStatus: () => ipcRenderer.invoke("alwaysOnHost:getStatus"),
+    startLocal: () => ipcRenderer.invoke("alwaysOnHost:startLocal"),
+    stopLocal: () => ipcRenderer.invoke("alwaysOnHost:stopLocal"),
+    configureRemote: (request: Parameters<FeynestAPI["alwaysOnHost"]["configureRemote"]>[0]) => ipcRenderer.invoke("alwaysOnHost:configureRemote", request),
+    resetToLocal: () => ipcRenderer.invoke("alwaysOnHost:resetToLocal"),
+    listPullIntents: () => ipcRenderer.invoke("alwaysOnHost:listPullIntents"),
+    enqueuePullIntent: (request: Parameters<FeynestAPI["alwaysOnHost"]["enqueuePullIntent"]>[0]) => ipcRenderer.invoke("alwaysOnHost:enqueuePullIntent", request),
+    cancelPullIntent: (intentId: string) => ipcRenderer.invoke("alwaysOnHost:cancelPullIntent", intentId),
+    getServiceTemplate: (platform?: "darwin" | "linux") => ipcRenderer.invoke("alwaysOnHost:getServiceTemplate", platform),
+  } satisfies FeynestAPI["alwaysOnHost"],
   cloud: {
     getProfiles: () => ipcRenderer.invoke("cloud:getProfiles"),
+    getCapabilities: () => ipcRenderer.invoke("cloud:getCapabilities"),
     getExecution: (id: string) => ipcRenderer.invoke("cloud:getExecution", id),
     listExecutions: () => ipcRenderer.invoke("cloud:listExecutions"),
     registerExecution: (id: string, request: Parameters<FeynestAPI["cloud"]["registerExecution"]>[1]) => ipcRenderer.invoke("cloud:registerExecution", id, request),
@@ -2337,10 +2351,19 @@ contextBridge.exposeInMainWorld("feynest", {
       ipcRenderer.on("cloud:executionChanged", listener);
       return () => ipcRenderer.removeListener("cloud:executionChanged", listener);
     },
+    onCapabilitiesChanged: (callback: Parameters<FeynestAPI["cloud"]["onCapabilitiesChanged"]>[0]) => {
+      const listener = (_event: Electron.IpcRendererEvent, event: Parameters<typeof callback>[0]) => callback(event);
+      ipcRenderer.on("cloud:capabilitiesChanged", listener);
+      return () => ipcRenderer.removeListener("cloud:capabilitiesChanged", listener);
+    },
   } satisfies FeynestAPI["cloud"],
   daemon: {
     status: () =>
       ipcRenderer.invoke("daemon:status") as Promise<import("../shared/worker-daemon").WorkerDaemonStatus>,
+    setEnabled: (enabled: boolean) =>
+      ipcRenderer.invoke("daemon:set-enabled", enabled) as Promise<import("../shared/worker-daemon").WorkerDaemonStatus>,
+    stopSession: (terminalId: string, instanceId?: string) =>
+      ipcRenderer.invoke("daemon:stop-session", terminalId, instanceId) as Promise<{ ok: boolean }>,
     shutdown: () =>
       ipcRenderer.invoke("daemon:shutdown") as Promise<{ ok: boolean }>,
   },

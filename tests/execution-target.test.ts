@@ -19,9 +19,13 @@ test("vendor profiles reflect proven surfaces and unsupported OpenCode cloud", (
 
 test("initial execution separates location, observation and epoch ownership", () => {
   const execution = createInitialCloudExecution("t1", { provider: "codex", cwd: "/repo", environmentId: "env-1" }, 1000, "mac-1");
-  assert.equal(execution.schema, "feynest/execution/v1"); assert.equal(execution.lifeV1, "starting"); assert.equal(execution.observation.remoteState, "starting");
+  assert.equal(execution.schema, "feynest/execution/v1"); assert.equal(execution.lifeV1, "live"); assert.equal(execution.observation.remoteState, "idle");
+  assert.equal(formatObservationStatus(execution.observation, 1500).label, "Ready for your first prompt");
   assert.equal(execution.ownership.epoch, 1); assert.equal(execution.ownership.authorityHostId, "mac-1");
   assert.equal(execution.location.kind === "vendor_cloud" && execution.location.environmentId, "env-1");
+
+  const claudeExecution = createInitialCloudExecution("t2", { provider: "claude", cwd: "/repo", prompt: "fix tests" }, 1000, "mac-1");
+  assert.equal(claudeExecution.lifeV1, "starting"); assert.equal(claudeExecution.observation.remoteState, "starting");
 });
 
 test("stale, future or detached observations do not claim current remote work", () => {
@@ -113,7 +117,10 @@ function ipcHarness(t: any) {
   const context = {
     mainWindow, ipcMain: { handle: (name: string, fn: (...args: any[]) => any) => handlers.set(name, fn) },
     cloudRegistry: state.store, validateCloudTerminalId, validateCloudLaunchRequest, validateCloudPatch,
-    getAllVendorCloudProfiles, fs, path, statePersistence: { workdeskFolders: () => [state.dir] },
+    getAllVendorCloudProfiles, agentCapabilitiesCache: { list: () => ({}) },
+    checkClaudeCloudRepoReady: async () => ({ ok: true as const }),
+    handoffService: { bindDestination: () => null, destinationRegistrationFailed: () => {} },
+    fs, path, statePersistence: { workdeskFolders: () => [state.dir] },
     resolveRegisteredWorktree: async () => ({ ok: false }), ptyManager: { findByTerminal: () => undefined }, chatEngine: { isRunning: () => false },
     shell: { openExternal: async () => {} },
   };
@@ -123,7 +130,7 @@ function ipcHarness(t: any) {
 test("every actual cloud IPC handler rejects foreign senders and subframes", async (t) => {
   const ts = await import("typescript"); const h = ipcHarness(t);
   vm.runInNewContext(ts.transpile(h.block, { target: ts.ScriptTarget.ES2022 }), h.context);
-  assert.equal(h.handlers.size, 8);
+  assert.equal(h.handlers.size, 9);
   for (const [name, handler] of h.handlers) {
     for (const event of [{ sender: {}, senderFrame: {} }, { sender: h.event.sender, senderFrame: {} }]) {
       let rejected = false;

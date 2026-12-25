@@ -5,6 +5,7 @@ type SettingsTab =
   | "appearance"
   | "features"
   | "phone"
+  | "host"
   | "browser"
   | "agent"
   | "shortcuts";

@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { getVendorCloudProfile, isCloudVendor, type CloudLaunchRequest, type ExecutionTargetV1 } from "../../shared/execution-target";
-import { isValidHandoffId, isValidOutboxSlug, remoteWipBranchForHandoff, type HandoffCapsuleV1, type HandoffRecordV1, type HandoffPreflightRequest, type HandoffPreflightReport, type MoveToCloudRequest, type MoveToCloudResult, type BringToMacPreflightRequest, type BringToMacPreflightReport, type BringToMacRequest, type BringToMacResult, type HandoffBlocker } from "../../shared/handoff-contract";
+import { isValidHandoffId, isValidOutboxSlug, remoteWipBranchForHandoff, type HandoffCapsuleV1, type HandoffRecordV1, type HandoffPreflightRequest, type HandoffPreflightReport, type MoveToCloudRequest, type MoveToCloudResult, type BringToMacPreflightRequest, type BringToMacPreflightReport, type BringToMacRequest, type BringToMacResult, type HandoffBlocker, type ListRemoteBranchesRequest, type ListRemoteBranchesResult, type RemoteBranchCandidate, type RemoteBranchKind } from "../../shared/handoff-contract";
 import { HandoffMachine } from "./handoff-machine";
 import { DEFAULT_POLICY, HandoffRefusal, git, gitText, importOutbox, inspectOutboxes, pinCommit, preflightSnapshot, safeRelative, sha256, snapshot, treeEntries, type SnapshotPolicy } from "./handoff-snapshot";
 import { validateCloudTerminalId } from "./cloud-registry";
@@ -41,6 +41,12 @@ export function validateBringRequest(v: unknown, execute = false): asserts v is 
     for (const key of ["importOutboxSlugs", "overwriteExistingArtifacts"]) if (v[key] !== undefined) validateList(v[key], true);
     if ((v.overwriteExistingArtifacts as string[] | undefined)?.some((s) => !(v.importOutboxSlugs as string[] | undefined)?.includes(s))) throw new Error("Overwrite approval must refer to a selected outbox slug");
   }
+}
+export function validateListRemoteBranchesRequest(v: unknown): asserts v is ListRemoteBranchesRequest {
+  if (!object(v)) throw new Error("Invalid remote branches request");
+  keys(v, ["terminalId", "cwd"]);
+  validateCloudTerminalId(v.terminalId);
+  if (!boundedText(v.cwd) || !path.isAbsolute(v.cwd)) throw new Error("Invalid local folder");
 }
 export function validateHandoffId(value: unknown): asserts value is string { if (typeof value !== "string" || !isValidHandoffId(value)) throw new Error("Invalid handoff ID"); }
 export interface HandoffServiceOptions {
@@ -227,6 +233,192 @@ export class HandoffService {
       return pinCommit(request.cwd, resolved);
     }
     return pinCommit(request.cwd, request.commitOid!);
+  }
+  /** Brings in the pushed commits this checkout doesn't have, without moving any ref. */
+  private fetchMissingTips(cwd: string, tips: ReadonlyArray<{ name: string; commitOid: string }>, order: (name: string) => number): void {
+    const missing = tips.filter(({ commitOid }) => {
+      try { git(cwd, ["cat-file", "-e", `${commitOid}^{commit}`]); return false; } catch { return true; }
+    }).sort((a, b) => order(a.name) - order(b.name)).slice(0, 20);
+    if (missing.length === 0) return;
+    try {
+      git(cwd, ["fetch", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "origin", ...new Set(missing.map((b) => b.commitOid))]);
+    } catch (error) {
+      // The list still works; it only can't tell which branch has the Cloud's work.
+      console.warn("[handoff] could not fetch pushed branches:", error instanceof Error ? error.message : error);
+    }
+  }
+  listRemoteBranches(request: ListRemoteBranchesRequest): ListRemoteBranchesResult {
+    validateListRemoteBranchesRequest(request);
+    let remoteUrl: string | null = null;
+    try {
+      safeRemote(request.cwd);
+      remoteUrl = gitText(request.cwd, ["remote", "get-url", "origin"]);
+    } catch (error) {
+      return {
+        ok: false,
+        defaultBranch: null,
+        remoteUrl: null,
+        branches: [],
+        error: blocker(error).message,
+      };
+    }
+
+    let defaultBranch: string | null = null;
+    try {
+      const sym = gitText(request.cwd, ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
+      if (sym.startsWith("origin/")) defaultBranch = sym.slice("origin/".length);
+    } catch {
+      // origin/HEAD may not be set locally; infer from ls-remote below.
+    }
+
+    let rawHeads = "";
+    try {
+      rawHeads = gitText(request.cwd, ["ls-remote", "--heads", "origin"]);
+    } catch {
+      return {
+        ok: false,
+        defaultBranch,
+        remoteUrl,
+        branches: [],
+        error: "Could not reach origin to list pushed branches. Check your connection or enter a branch name manually.",
+      };
+    }
+
+    const metaByOid = new Map<string, { subject?: string; committedAt?: number | null }>();
+    try {
+      const refLines = gitText(request.cwd, [
+        "for-each-ref",
+        "--format=%(objectname)\t%(committerdate:unix)\t%(subject)",
+        "refs/remotes/origin/",
+      ]);
+      for (const line of refLines.split("\n")) {
+        if (!line.trim()) continue;
+        const [oid, unix, ...rest] = line.split("\t");
+        if (!oid) continue;
+        const ts = Number(unix);
+        metaByOid.set(oid, {
+          committedAt: Number.isFinite(ts) && ts > 0 ? ts * 1000 : null,
+          subject: rest.join("\t").trim() || undefined,
+        });
+      }
+    } catch {
+      // Optional metadata enrichment; safe to omit.
+    }
+
+    let headOid: string | null = null;
+    try {
+      headOid = gitText(request.cwd, ["rev-parse", "HEAD"]);
+    } catch {
+      headOid = null;
+    }
+
+    const parsed: Array<{ name: string; commitOid: string }> = [];
+    for (const line of rawHeads.split("\n")) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const [commitOid, ref] = trimmed.split(/\s+/);
+      if (!commitOid || !ref?.startsWith("refs/heads/")) continue;
+      const name = ref.slice("refs/heads/".length);
+      if (!name) continue;
+      parsed.push({ name, commitOid });
+    }
+
+    if (!defaultBranch) {
+      if (parsed.some((b) => b.name === "main")) defaultBranch = "main";
+      else if (parsed.some((b) => b.name === "master")) defaultBranch = "master";
+    }
+
+    const execution = this.options.getExecution(request.terminalId);
+    const provider = execution?.location.kind === "vendor_cloud" ? execution.location.provider : null;
+    const handoffBranch = execution?.location.kind === "vendor_cloud" ? execution.location.handoffBranch ?? null : null;
+
+    const classify = (name: string): RemoteBranchKind => {
+      if (name.startsWith("feynest/wip/")) return "handoff";
+      if (/^claude[/\-]/i.test(name)) return "claude";
+      if (/^codex[/\-]/i.test(name)) return "codex";
+      return "other";
+    };
+
+    // The commit this chat left with. Whatever contains it and goes further is the Cloud's work.
+    const sentOid = this.machine
+      .list()
+      .filter((r) => r.direction === "local_to_cloud" && r.targetTerminalId === request.terminalId && r.snapshotCommitOid)
+      .sort((a, b) => b.updatedAt - a.updatedAt)[0]?.snapshotCommitOid ?? null;
+    if (sentOid) this.fetchMissingTips(request.cwd, parsed.filter((b) => b.name !== defaultBranch), (name) => {
+      const kind = classify(name);
+      return name === handoffBranch || kind === provider ? 0 : kind === "handoff" ? 2 : 1;
+    });
+    const continuesSent = (oid: string): boolean => {
+      if (!sentOid || oid === sentOid) return false;
+      try {
+        git(request.cwd, ["merge-base", "--is-ancestor", sentOid, oid]);
+        return true;
+      } catch {
+        return false;
+      }
+    };
+
+    const candidates: RemoteBranchCandidate[] = parsed.map(({ name, commitOid }) => {
+      let meta = metaByOid.get(commitOid);
+      if (!meta) {
+        try {
+          const info = gitText(request.cwd, ["show", "-s", "--format=%ct\t%s", commitOid]);
+          const [unix, ...rest] = info.split("\t");
+          const ts = Number(unix);
+          meta = {
+            committedAt: Number.isFinite(ts) && ts > 0 ? ts * 1000 : null,
+            subject: rest.join("\t").trim() || undefined,
+          };
+        } catch {
+          meta = {};
+        }
+      }
+      let aheadCount: number | undefined;
+      if (headOid && meta.subject !== undefined) {
+        try {
+          const count = Number(gitText(request.cwd, ["rev-list", "--count", `${headOid}..${commitOid}`]));
+          if (Number.isFinite(count)) aheadCount = count;
+        } catch {
+          aheadCount = undefined;
+        }
+      }
+      return {
+        name,
+        commitOid,
+        kind: classify(name),
+        ...(meta.subject ? { subject: meta.subject } : {}),
+        ...(meta.committedAt !== undefined ? { committedAt: meta.committedAt } : {}),
+        ...(aheadCount !== undefined ? { aheadCount } : {}),
+        isDefault: defaultBranch !== null && name === defaultBranch,
+        ...(continuesSent(commitOid) ? { continuesHandoff: true } : {}),
+        ...(sentOid === commitOid ? { sentCopy: true } : {}),
+      };
+    });
+
+    const rank = (b: RemoteBranchCandidate): number => {
+      if (b.isDefault) return 5;
+      if (b.continuesHandoff) return -1;
+      if (handoffBranch && b.name === handoffBranch) return 0;
+      if (b.kind === "handoff") return 1;
+      if (provider && b.kind === provider) return 2;
+      if (b.kind === "claude" || b.kind === "codex") return 3;
+      return 4;
+    };
+
+    candidates.sort((a, b) => {
+      const dr = rank(a) - rank(b);
+      if (dr !== 0) return dr;
+      const dt = (b.committedAt ?? 0) - (a.committedAt ?? 0);
+      if (dt !== 0) return dt;
+      return a.name.localeCompare(b.name);
+    });
+
+    return {
+      ok: true,
+      defaultBranch,
+      remoteUrl,
+      branches: candidates.slice(0, 20),
+    };
   }
   preflightBringToMac(request: BringToMacPreflightRequest): BringToMacPreflightReport {
     validateBringRequest(request); const provider = this.provider(request.terminalId);
