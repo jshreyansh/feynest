@@ -1,3 +1,4 @@
+import { HandoffService, validateMoveRequest, validateBringRequest, validateHandoffId } from "./cloud-sessions/handoff-service";
 import { CloudRegistry, validateCloudTerminalId, validateCloudLaunchRequest, validateCloudPatch, type CloudExecutionPatch } from "./cloud-sessions/cloud-registry";
 import { getAllVendorCloudProfiles } from "../shared/execution-target";
 import { buildClaudeCloudPtyLaunch, parseClaudeCloudOutput, sendClaudeCloudFollowUp, teleportClaudeCloudSession } from "./cloud-sessions/claude-cloud-service";
@@ -1273,9 +1274,18 @@ function cloudPtyExited(terminalId: string): void {
   } });
 }
 
+const localChatChildren = new Map<string, Set<import("node:child_process").ChildProcessWithoutNullStreams>>();
 const chatEngine = new ChatEngine({
   cloudRegistry,
-  spawn: (command, args, options) => spawnChild(command, [...args], { ...options, stdio: "pipe" }),
+  spawn: (command, args, options) => {
+    const child = spawnChild(command, [...args], { ...options, stdio: "pipe" });
+    const id = options.env?.FEYNEST_TERMINAL_ID;
+    if (id) {
+      const children = localChatChildren.get(id) ?? new Set(); children.add(child); localChatChildren.set(id, children);
+      child.once("close", () => { children.delete(child); if (children.size === 0) localChatChildren.delete(id); });
+    }
+    return child;
+  },
   jobState: chatJobStore(path.join(FEYNEST_DIR, "chat-jobs.json"), (line) => console.warn(line)),
   // A background job's output file, as its agent named it (T-3): only its end, only a plain file.
   readTail: async (path, bytes) => {
@@ -1297,6 +1307,7 @@ const chatEngine = new ChatEngine({
   },
   prepare: async ({ terminalId, agent, cwd, profileId, customAgentId, accountId }) => {
     const loginEnv = await getLoginShellEnv();
+    if (handoffService.sourceFrozen(terminalId)) throw new Error("Source is paused for handoff. Roll it back before restarting locally.");
     if (agent === "custom") {
       const resolvedCustom = customAgentStore.resolveChatLaunch(customAgentId);
       const serverPath = getFeynestBridgeCliPath();
@@ -1596,6 +1607,35 @@ const chatEngine = new ChatEngine({
   },
   log: (line) => dbg(line),
 });
+
+const handoffService = new HandoffService({
+  journalFile: path.join(FEYNEST_DIR, "handoffs.sqlite"),
+  worktreeRoot: path.join(FEYNEST_DIR, "handoff-worktrees"),
+  getExecution: (id) => cloudRegistry.get(id),
+  quiesce: async (request) => {
+    if (cloudRegistry.get(request.terminalId)) throw new Error("Select a local source terminal");
+    const knownCwd = chatEngine.cwdOf(request.terminalId) ?? telemetryService.getTerminalSnapshot(request.terminalId)?.worktree_path;
+    if (knownCwd && fs.realpathSync(knownCwd) !== fs.realpathSync(request.cwd)) throw new Error("Source terminal belongs to another folder");
+    if (telemetryService.agentsIn(request.cwd, request.terminalId).some((agent) => agent.running)) throw new Error("Another local agent is editing this folder. Pause it before handoff.");
+    if (chatEngine.isRunning(request.terminalId)) {
+      const children = [...(localChatChildren.get(request.terminalId) ?? [])];
+      if (!children.length) throw new Error("Cannot prove the local chat process is quiescent");
+      chatEngine.interrupt(request.terminalId);
+      await chatEngine.stopAndWait(request.terminalId, 10_000);
+      if (children.some((child) => child.exitCode === null && child.signalCode === null)) throw new Error("Local chat has not confirmed exit. Retry after it stops.");
+    }
+    const ptyId = ptyManager.findByTerminal(request.terminalId);
+    if (ptyId !== undefined) {
+      let exited = ptyManager.isAsleep(ptyId);
+      ptyManager.onExit(ptyId, () => { exited = true; });
+      if (!exited) ptyManager.write(ptyId, "\x03");
+      await ptyManager.destroy(ptyId);
+      if (!exited) throw new Error("Local terminal exit was not confirmed. Source ownership is retained.");
+    }
+  },
+});
+handoffService.onChange((record) => sendToWindow(mainWindow, "cloudHandoff:changed", record));
+cloudRegistry.onChange((terminalId, execution) => { if (execution) handoffService.observeDestination(terminalId, execution); });
 
 /**
  * A picture of an attached file for the chat, at most 480px: Quick Look's
@@ -3974,15 +4014,18 @@ async function prepareTerminalLaunch(options: TerminalCreateRequest): Promise<Pt
       const launch = provider === "claude"
         ? buildClaudeCloudPtyLaunch({ prompt: request.prompt, useLocalBundle: request.useLocalBundle, selfHostedPool: request.environmentId?.startsWith("ccpool_") ? request.environmentId : undefined })
         : buildAgyCloudPtyLaunch({ prompt: request.prompt, projectRef: request.projectRef });
+      const launchCwd = provider === "claude" && request.useLocalBundle ? handoffService.bundleCheckout(options.terminalId!, options.cwd) : options.cwd;
       // Persist the attempt before spawning, including the ambiguous failure case.
       cloudRegistry.claimCreate(options.terminalId!);
       cloudRegistry.update(options.terminalId!, { observation: { reason: "Cloud launch requested. Do not retry automatically.", lastConfirmedAt: Date.now() } });
       const cleanEnv: Record<string, string | undefined> = { ...accountEnv, ...launch.env };
       for (const key of Object.keys(mergedInheritedEnv)) if (/^(FEYNEST_|TACIT_|CONDUCTOR_)/.test(key)) cleanEnv[key] = undefined;
       for (const key of ["FEYNEST_TERMINAL_ID", "FEYNEST_TERMINAL_TOKEN", "FEYNEST_TERMINAL_TYPE", "FEYNEST_SOCKET", "FEYNEST_PORT_FILE", "FEYNEST_INSTANCE"]) cleanEnv[key] = undefined;
-      return { ...options, shell: chatAgentCommand(provider), args: launch.args,
+      return { ...options, cwd: launchCwd, shell: chatAgentCommand(provider), args: launch.args,
         extraPathEntries: getTerminalExtraPathEntries(cliDir, provider), envOverrides: cleanEnv };
     }
+
+    if (options.terminalId && handoffService.sourceFrozen(options.terminalId)) throw new Error("Source is paused for handoff. Roll it back before restarting locally.");
 
     // Every agent terminal — manager, canvas worker, spawned worker — gets
     // the workspace tools through its adapter (shared/agent-adapters.ts).
@@ -4271,7 +4314,10 @@ function setupIpc() {
     const cwd = await cloudFolder(value.cwd);
     const live = ptyManager.findByTerminal(id) !== undefined || chatEngine.isRunning(id);
     if (live && !cloudRegistry.get(id)) throw new Error("Use a new terminal for cloud execution");
-    return cloudRegistry.register(id, { ...value, cwd });
+    const alreadyRegistered = cloudRegistry.get(id);
+    const binding = value.prompt ? handoffService.bindDestination(id, { ...value, cwd }, !!alreadyRegistered) : null;
+    try { return cloudRegistry.register(id, { ...value, cwd }); }
+    catch (error) { if (binding && !alreadyRegistered) handoffService.destinationRegistrationFailed(binding); throw error; }
   });
   ipcMain.handle("cloud:updateExecution", (event, id: unknown, patch: unknown) => {
     cloudSender(event); validateCloudTerminalId(id); validateCloudPatch(patch); return cloudRegistry.update(id, patch);
@@ -4305,6 +4351,7 @@ function setupIpc() {
       if (!mainWindow || mainWindow.isDestroyed() || _event.sender !== mainWindow.webContents || _event.senderFrame !== mainWindow.webContents.mainFrame) {
         throw new Error("Terminal creation requires the app window");
       }
+      if (options.terminalId && handoffService.sourceFrozen(options.terminalId)) throw new Error("Source is paused for handoff. Roll back the handoff before restarting locally.");
       if (options.autoCompactAt !== undefined && autoCompactSetting(options.autoCompactAt) === undefined) {
         throw new Error("Invalid terminal compaction setting");
       }
@@ -4451,6 +4498,48 @@ function setupIpc() {
     },
   );
 
+
+  const scopedHandoff = async (id: unknown) => {
+    validateHandoffId(id); const record = handoffService.getHandoff(id);
+    if (record) await cloudFolder(record.cwd);
+    return record;
+  };
+  ipcMain.handle("cloudHandoff:preflightMoveToCloud", async (event, request: unknown) => {
+    cloudSender(event); validateMoveRequest(request); const cwd = await cloudFolder(request.cwd);
+    return handoffService.preflightMoveToCloud({ ...request, cwd });
+  });
+  ipcMain.handle("cloudHandoff:startMoveToCloud", async (event, request: unknown) => {
+    cloudSender(event); validateMoveRequest(request, true); const cwd = await cloudFolder(request.cwd);
+    return handoffService.startMoveToCloud({ ...request, cwd });
+  });
+  ipcMain.handle("cloudHandoff:rollbackHandoff", async (event, id: unknown) => {
+    cloudSender(event); const record = await scopedHandoff(id);
+    return record ? handoffService.rollbackHandoff(record.handoffId) : { ok: false, error: "Unknown handoff" };
+  });
+  ipcMain.handle("cloudHandoff:preflightBringToMac", async (event, request: unknown) => {
+    cloudSender(event); validateBringRequest(request); const cwd = await cloudFolder(request.cwd);
+    return handoffService.preflightBringToMac({ ...request, cwd });
+  });
+  ipcMain.handle("cloudHandoff:executeBringToMac", async (event, request: unknown) => {
+    cloudSender(event); validateBringRequest(request, true); const cwd = await cloudFolder(request.cwd);
+    return handoffService.executeBringToMac({ ...request, cwd });
+  });
+  ipcMain.handle("cloudHandoff:listHandoffs", async (event) => {
+    cloudSender(event);
+    const visible = [];
+    for (const record of handoffService.listHandoffs()) {
+      try {
+        await cloudFolder(record.cwd);
+        visible.push(record);
+      } catch {
+        // Records from other workdesks or removed folders stay hidden instead of failing hydration.
+      }
+    }
+    return visible;
+  });
+  ipcMain.handle("cloudHandoff:getHandoff", async (event, id: unknown) => { cloudSender(event); return scopedHandoff(id); });
+
+  // Cloud handoff IPC registration ends here.
 
   // Stagger redraw nudges across concurrent terminal attaches (e.g. returning
   // to a heavy workdesk) so multiple TUI agents don't repaint on the same frame.
@@ -5993,6 +6082,7 @@ function setupIpc() {
       return { ok: false, error: "invalid account" };
     }
     if (!chatId(terminalId)) return { ok: false, error: "invalid terminal" };
+    if (handoffService.sourceFrozen(terminalId)) return { ok: false, error: "Source is paused for handoff. Roll it back before restarting locally." };
     if (agent !== "claude" && agent !== "codex" && agent !== "opencode" && agent !== "antigravity" && agent !== "custom") {
       return { ok: false, error: "this agent has no chat mode yet" };
     }

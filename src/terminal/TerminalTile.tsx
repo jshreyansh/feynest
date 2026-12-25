@@ -80,6 +80,9 @@ import { refreshRegisteredTerminalViewports } from "./terminalRegistry";
 import { AgentModeSwitch, PendingSwitchLine, useAgentBusy, usePendingSwitch } from "../components/AgentModeSwitch";
 import { canSwitchAgentMode, requestManagerMove } from "../actions/managerChatMode";
 import { openChatHandoff } from "../actions/chatHandoff";
+import { openMoveToCloud } from "../actions/cloudHandoff";
+import { canMoveToCloud } from "../stores/handoffStore";
+import { CloudGlyph } from "../components/CloudGlyph";
 import { reclaimTerminalView, useTerminalViewHolder } from "./terminalRuntimeStore";
 import { CloudMark } from "../components/CloudGlyph";
 import { CloudSessionBar, useHidesTokenUsage } from "../toolbar/chat/CloudSessionBar";
@@ -241,6 +244,14 @@ export function TerminalTile({
   // Terminal or Chat: the agent's own, switched here, in its Grid tab or
   // in the manager panel. Cloud sessions stay on their vendor surface.
   const inCloud = useCloudExecution(terminal.id) !== null;
+  const movesToCloud =
+    !terminal.jobSource &&
+    canMoveToCloud({
+      type: terminal.type,
+      inCloud,
+      hasCustomAgent: !!terminal.customAgentId,
+      hasProfile: !!terminal.profileId,
+    });
   const hidesTokenUsage = useHidesTokenUsage(terminal.id);
   const switchable = !inCloud && canSwitchAgentMode(terminal.type, terminal.customAgentId);
   const agentBusy = useAgentBusy(terminal.id, !!terminal.chatMode);
@@ -1006,6 +1017,21 @@ export function TerminalTile({
           {switchable && !terminal.minimized && (
             <AgentModeSwitch terminalId={terminal.id} type={terminal.type} customAgentId={terminal.customAgentId} chatMode={!!terminal.chatMode} busy={agentBusy} size="tile" />
           )}
+          {movesToCloud && !terminal.minimized && (
+            <button
+              type="button"
+              className="tc-tile-action text-[var(--text-muted)] hover:text-[var(--text-primary)] p-1 rounded-md hover:bg-[var(--border)] @max-[450px]:hidden"
+              title={t.handoff_move}
+              aria-label={t.handoff_move}
+              onMouseDown={(e) => e.stopPropagation()}
+              onClick={(e) => {
+                e.stopPropagation();
+                openMoveToCloud(terminal.id, agentName ?? terminal.title);
+              }}
+            >
+              <CloudGlyph size={12} />
+            </button>
+          )}
           {(undoState.kind === "ready" || undoState.kind === "running") && !terminal.minimized && (
             <button
               type="button"
@@ -1354,6 +1380,9 @@ export function TerminalTile({
                       onClick: () => openChatHandoff(terminal.id, "manual"),
                     },
                   ]
+                : []),
+              ...(movesToCloud
+                ? [{ label: t.handoff_move, onClick: () => openMoveToCloud(terminal.id, agentName ?? terminal.title) }]
                 : []),
               ...(acceptsTaskDrop && !onTask ? [{ label: t.tb.trackChat, onClick: () => trackChat(terminal.id) }] : []),
               {

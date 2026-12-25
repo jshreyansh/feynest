@@ -15,6 +15,9 @@ import { useFolderConfigStore } from "../stores/folderConfigStore";
 import { openWorktreePreviewBrowser, runFolderScript } from "../actions/folderLifecycle";
 import { stashTerminalInScene } from "../actions/terminalSceneActions";
 import { openChatHandoff } from "../actions/chatHandoff";
+import { openMoveToCloud } from "../actions/cloudHandoff";
+import { canMoveToCloud } from "../stores/handoffStore";
+import { findTerminal } from "../actions/terminalLookup";
 import { showOpenNodeOnCanvas } from "./workdeskModeSwitch";
 import { ChatTextSizeControl } from "../toolbar/chat/ChatTextSize";
 import { useT } from "../i18n/useT";
@@ -46,7 +49,7 @@ import { useTurnUndo } from "../terminal/useTurnUndo";
 import { TerminalNameBox } from "../terminal/TerminalNameBox";
 import { useProjectStore } from "../stores/projectStore";
 import { useAgentName } from "../tasks/useAgents";
-import { CloudMark } from "../components/CloudGlyph";
+import { CloudGlyph, CloudMark } from "../components/CloudGlyph";
 import { CloudSessionBar, useHidesTokenUsage } from "../toolbar/chat/CloudSessionBar";
 import { useCloudExecution } from "../stores/cloudExecutionStore";
 
@@ -233,6 +236,16 @@ function TerminalTabMoreMenu({
   const openChat = useChatDockStore((s) => s.setOpen);
   const showTextSize = card.chatMode && !card.isManager;
   const showHandoff = isAgentTerminalType(card.type);
+  const inCloud = useCloudExecution(card.id) !== null;
+  const agentName = useAgentName(card.id);
+  const showMoveToCloud =
+    open &&
+    canMoveToCloud({
+      type: card.type,
+      inCloud,
+      hasCustomAgent: !!card.launch.customAgentId,
+      hasProfile: !!findTerminal(card.id)?.terminal.profileId,
+    });
   useEffect(() => {
     if (!open) return;
     const onDown = (e: MouseEvent) => {
@@ -356,6 +369,22 @@ function TerminalTabMoreMenu({
                   <ArrowRightLeft size={14} strokeWidth={1.5} aria-hidden="true" />
                 </span>
                 <span className="truncate whitespace-nowrap">Continue in another harness…</span>
+              </button>
+            )}
+            {showMoveToCloud && (
+              <button
+                type="button"
+                role="menuitem"
+                className="tc-rail-btn flex h-8 w-full items-center gap-2.5 px-2.5 text-left text-[13px] text-[var(--text-primary)]"
+                onClick={() => {
+                  setOpen(false);
+                  openMoveToCloud(card.id, agentName ?? card.label);
+                }}
+              >
+                <span className="flex w-4 shrink-0 justify-center">
+                  <CloudGlyph size={14} />
+                </span>
+                <span className="truncate whitespace-nowrap">{t.handoff_move}</span>
               </button>
             )}
             <button

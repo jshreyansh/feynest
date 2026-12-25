@@ -2313,6 +2313,34 @@ export interface FeynestAPI {
       }) => void,
     ) => () => void;
   };
+  cloudHandoff: {
+    preflightMoveToCloud: (
+      request: import("../../shared/handoff-contract").HandoffPreflightRequest,
+    ) => Promise<import("../../shared/handoff-contract").HandoffPreflightReport>;
+    startMoveToCloud: (
+      request: import("../../shared/handoff-contract").MoveToCloudRequest,
+    ) => Promise<import("../../shared/handoff-contract").MoveToCloudResult>;
+    rollbackHandoff: (
+      handoffId: string,
+    ) => Promise<{
+      ok: boolean;
+      record?: import("../../shared/handoff-contract").HandoffRecordV1;
+      error?: string;
+    }>;
+    preflightBringToMac: (
+      request: import("../../shared/handoff-contract").BringToMacPreflightRequest,
+    ) => Promise<import("../../shared/handoff-contract").BringToMacPreflightReport>;
+    executeBringToMac: (
+      request: import("../../shared/handoff-contract").BringToMacRequest,
+    ) => Promise<import("../../shared/handoff-contract").BringToMacResult>;
+    listHandoffs: () => Promise<import("../../shared/handoff-contract").HandoffRecordV1[]>;
+    getHandoff: (
+      handoffId: string,
+    ) => Promise<import("../../shared/handoff-contract").HandoffRecordV1 | null>;
+    onHandoffChanged: (
+      callback: (record: import("../../shared/handoff-contract").HandoffRecordV1) => void,
+    ) => () => void;
+  };
 }
 
 export interface UpdateEventInfo {

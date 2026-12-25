@@ -2309,6 +2309,20 @@ contextBridge.exposeInMainWorld("feynest", {
       return () => ipcRenderer.removeListener("delegations:changed", listener);
     },
   },
+  cloudHandoff: {
+    preflightMoveToCloud: (request: Parameters<FeynestAPI["cloudHandoff"]["preflightMoveToCloud"]>[0]) => ipcRenderer.invoke("cloudHandoff:preflightMoveToCloud", request),
+    startMoveToCloud: (request: Parameters<FeynestAPI["cloudHandoff"]["startMoveToCloud"]>[0]) => ipcRenderer.invoke("cloudHandoff:startMoveToCloud", request),
+    rollbackHandoff: (id: string) => ipcRenderer.invoke("cloudHandoff:rollbackHandoff", id),
+    preflightBringToMac: (request: Parameters<FeynestAPI["cloudHandoff"]["preflightBringToMac"]>[0]) => ipcRenderer.invoke("cloudHandoff:preflightBringToMac", request),
+    executeBringToMac: (request: Parameters<FeynestAPI["cloudHandoff"]["executeBringToMac"]>[0]) => ipcRenderer.invoke("cloudHandoff:executeBringToMac", request),
+    listHandoffs: () => ipcRenderer.invoke("cloudHandoff:listHandoffs"),
+    getHandoff: (id: string) => ipcRenderer.invoke("cloudHandoff:getHandoff", id),
+    onHandoffChanged: (callback: Parameters<FeynestAPI["cloudHandoff"]["onHandoffChanged"]>[0]) => {
+      const listener = (_event: Electron.IpcRendererEvent, record: Parameters<typeof callback>[0]) => callback(record);
+      ipcRenderer.on("cloudHandoff:changed", listener);
+      return () => ipcRenderer.removeListener("cloudHandoff:changed", listener);
+    },
+  } satisfies FeynestAPI["cloudHandoff"],
   cloud: {
     getProfiles: () => ipcRenderer.invoke("cloud:getProfiles"),
     getExecution: (id: string) => ipcRenderer.invoke("cloud:getExecution", id),

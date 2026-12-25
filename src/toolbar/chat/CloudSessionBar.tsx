@@ -6,11 +6,12 @@ import {
   type VendorCloudOp,
   type VendorCloudProfile,
 } from "../../../shared/execution-target";
+import { openBringToMac } from "../../actions/cloudHandoff";
 import { CloudStatusBadge } from "../../components/CloudGlyph";
-import { Button, TextInput } from "../../components/ui/parts";
+import { Button, StatusChip, TextInput } from "../../components/ui/parts";
 import { useT } from "../../i18n/useT";
 import { useCloudExecution, useCloudExecutionStore, useCloudHydration } from "../../stores/cloudExecutionStore";
-import { useProjectStore } from "../../stores/projectStore";
+import { formatHandoffStage, useActiveHandoff, useHandoffHydration } from "../../stores/handoffStore";
 
 export const CLOUD_LABEL: Record<CloudVendor, string> = {
   claude: "Claude Cloud",
@@ -24,6 +25,9 @@ export interface CloudBarModel {
   /** The session's page, when it's one we may open. */
   openUrl: string | null;
   followUp: boolean;
+  /** There is a session, so there may be something pushed to bring to this Mac. */
+  bringToMac: boolean;
+  /** Claude can bring its conversation back too. */
   bringBack: boolean;
   /** Claude is still asking in its terminal, or hasn't said which session it made. */
   awaitingConsent: boolean;
@@ -46,6 +50,7 @@ export function cloudBarModel(
     starting: execution.observation.remoteState === "starting",
     openUrl: cloudUrl && isAllowedVendorCloudUrl(cloudUrl) ? cloudUrl : null,
     followUp: linked && proven("sendFollowUp"),
+    bringToMac: !!cloudSessionId,
     bringBack: linked && proven("pullTranscript"),
     awaitingConsent: provider === "claude" && !cloudSessionId,
     hidesTokenUsage: profile.hidesTokenUsage === true,
@@ -59,18 +64,10 @@ export function useHidesTokenUsage(terminalId: string): boolean {
   return cloudBarModel(execution, profiles)?.hidesTokenUsage ?? false;
 }
 
-function folderOf(terminalId: string): string | null {
-  for (const project of useProjectStore.getState().projects) {
-    for (const worktree of project.worktrees) {
-      if (worktree.terminals.some((terminal) => terminal.id === terminalId)) return worktree.path;
-    }
-  }
-  return null;
-}
-
 /** Says a session runs in a vendor's Cloud, how it's doing, and what can be done from here. */
 export function CloudSessionBar({ terminalId }: { terminalId: string }) {
   useCloudHydration();
+  useHandoffHydration();
   const execution = useCloudExecution(terminalId);
   const profiles = useCloudExecutionStore((s) => s.profiles);
   const model = cloudBarModel(execution, profiles);
@@ -82,8 +79,9 @@ export function CloudSessionBar({ terminalId }: { terminalId: string }) {
 export function CloudSessionBarView({ terminalId, execution, model }: { terminalId: string; execution: ExecutionTargetV1; model: CloudBarModel }) {
   const t = useT();
   const [draft, setDraft] = useState("");
-  const [busy, setBusy] = useState<"open" | "followUp" | "bringBack" | null>(null);
-  const [outcome, setOutcome] = useState<{ error: boolean; text: string } | null>(null);
+  const [busy, setBusy] = useState<"open" | "followUp" | null>(null);
+  const [outcome, setOutcome] = useState<string | null>(null);
+  const handoff = useActiveHandoff(terminalId);
   const store = useCloudExecutionStore.getState();
 
   const run = async (kind: NonNullable<typeof busy>, work: () => Promise<{ ok: boolean; error?: string }>, done?: () => void) => {
@@ -93,7 +91,7 @@ export function CloudSessionBarView({ terminalId, execution, model }: { terminal
     const result = await work();
     setBusy(null);
     if (result.ok) done?.();
-    else setOutcome({ error: true, text: result.error ?? t.cloud_action_failed });
+    else setOutcome(result.error ?? t.cloud_action_failed);
   };
 
   const queue = () => {
@@ -101,14 +99,7 @@ export function CloudSessionBarView({ terminalId, execution, model }: { terminal
     void run("followUp", () => store.sendClaudeFollowUp(terminalId, draft), () => setDraft(""));
   };
 
-  const bringBack = () =>
-    void run("bringBack", async () => {
-      const cwd = folderOf(terminalId);
-      if (!cwd) return { ok: false, error: t.cloud_folder_missing };
-      const result = await store.teleportClaude(terminalId, cwd);
-      if (result.ok) setOutcome({ error: false, text: result.warning ?? t.cloud_brought_back });
-      return result;
-    });
+  const bringToMac = () => setOutcome(openBringToMac(terminalId) ? null : t.cloud_folder_missing);
 
   const reason = execution.observation.remoteState === "failed" ? execution.observation.reason : undefined;
   const lines: Array<string | null> = [
@@ -129,9 +120,10 @@ export function CloudSessionBarView({ terminalId, execution, model }: { terminal
       <div className="flex min-w-0 flex-wrap items-center gap-x-2.5 gap-y-1.5">
         <span className="shrink-0 text-[12px] font-medium text-[var(--text-primary)]">{CLOUD_LABEL[model.provider]}</span>
         <CloudStatusBadge terminalId={terminalId} execution={execution} />
+        {handoff && <StatusChip>{formatHandoffStage(handoff.stage)}</StatusChip>}
         <span className="ml-auto flex shrink-0 items-center gap-1.5">
-          {model.bringBack && (
-            <Button busy={busy === "bringBack"} disabled={busy !== null} title={t.cloud_bring_back_hint} onClick={bringBack}>
+          {model.bringToMac && (
+            <Button disabled={busy !== null} onClick={bringToMac}>
               {t.cloud_bring_back}
             </Button>
           )}
@@ -174,11 +166,8 @@ export function CloudSessionBarView({ terminalId, execution, model }: { terminal
       ))}
       {reason && <p className="text-[11px] leading-snug text-[var(--status-err-ink)]">{reason}</p>}
       {outcome && (
-        <p
-          role={outcome.error ? "alert" : "status"}
-          className={`text-[11px] leading-snug ${outcome.error ? "text-[var(--status-err-ink)]" : "text-[var(--text-secondary)]"}`}
-        >
-          {outcome.text}
+        <p role="alert" className="text-[11px] leading-snug text-[var(--status-err-ink)]">
+          {outcome}
         </p>
       )}
     </section>

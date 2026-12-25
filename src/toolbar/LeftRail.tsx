@@ -30,6 +30,9 @@ import { PickerPopover } from "../agents/AgentPicker";
 import { AgentLaunchOptions, shouldShowLaunchOptions } from "../agents/AgentLaunchOptions";
 import { addCloudTerminal } from "../actions/dockActions";
 import { CLOUD_LABEL } from "./chat/CloudSessionBar";
+import { HandoffDialogsHost } from "./chat/HandoffDialogsHost";
+import { CloudGlyph } from "../components/CloudGlyph";
+import { useHandoffStore } from "../stores/handoffStore";
 import { useNotificationStore } from "../stores/notificationStore";
 import { getTranslations } from "../i18n/useT";
 import { selectEnabledProfiles, useHarnessProfilesStore } from "../stores/harnessProfilesStore";
@@ -495,6 +498,8 @@ export function LeftRail() {
 
 
   const openSettings = useSettingsModalStore((s) => s.openSettings);
+  const leavingDeskOpen = useHandoffStore((s) => s.leavingDeskOpen);
+  const openLeavingDesk = useHandoffStore((s) => s.openLeavingDesk);
   const hubOpen = useHubStore((s) => s.open);
   const toggleHub = useHubStore((s) => s.toggleHub);
   const hubShortcut = useShortcutStore((s) => s.shortcuts.toggleHub);
@@ -673,6 +678,16 @@ export function LeftRail() {
           {/* Another workdesk has a task waiting on you; the Hub says which. */}
           {waitingElsewhere > 0 && !hubOpen && <RailDot color="var(--amber)" />}
         </button>
+        <button
+          className={`${buttonCls} text-[var(--text-muted)]`}
+          data-open={leavingDeskOpen ? "" : undefined}
+          onClick={() => openLeavingDesk()}
+          title={t.handoff_leaving_desk}
+          aria-label={t.handoff_leaving_desk}
+          aria-haspopup="dialog"
+        >
+          <CloudGlyph size={14} />
+        </button>
         {/* Update, and only when there is one. */}
         {updateStatus !== "idle" && (
           <UpdateStatusButton status={updateStatus} t={t} onClick={() => setShowUpdate(true)} />
@@ -691,6 +706,7 @@ export function LeftRail() {
     </div>
     {/* Outside the rail: its backdrop blur would trap a fixed modal inside it. */}
     {showUpdate && <UpdateModal onClose={() => setShowUpdate(false)} />}
+    <HandoffDialogsHost />
     </>
   );
 }

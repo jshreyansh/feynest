@@ -233,7 +233,12 @@ test("Codex and Antigravity show their own notes and none of Claude's actions", 
   assert.doesNotMatch(working, /Do not retry/);
   const antigravity = markup(execution("antigravity", { cloudSessionId: "s1", cloudUrl: URLS.antigravity }));
   assert.match(antigravity, /Mac hostname is visible to Google as default remote project name\./);
-  for (const html of [codex, working, antigravity]) assert.doesNotMatch(html, /Queue follow-up|Bring to Mac/);
+  for (const html of [codex, working, antigravity]) {
+    // What was pushed can come back from any vendor; the conversation only from Claude.
+    assert.match(html, />Bring to Mac</);
+    assert.doesNotMatch(html, /Queue follow-up|Bringing the conversation back/);
+  }
+  assert.doesNotMatch(markup(execution("codex")), /Bring to Mac/);
 });
 
 test("an action whose operation isn't proven is not rendered", () => {
@@ -242,9 +247,11 @@ test("an action whose operation isn't proven is not rendered", () => {
     const profiles = structuredClone(getAllVendorCloudProfiles());
     profiles.claude.ops.sendFollowUp.support = support;
     assert.doesNotMatch(markup(linked, profiles), /Queue follow-up/);
-    assert.match(markup(linked, profiles), />Bring to Mac</);
+    assert.match(markup(linked, profiles), /Bringing the conversation back/);
+    assert.equal(cloudBarModel(linked, profiles)?.bringBack, true);
     profiles.claude.ops.pullTranscript.support = support;
-    assert.doesNotMatch(markup(linked, profiles), /Bring to Mac/);
+    assert.doesNotMatch(markup(linked, profiles), /Bringing the conversation back/);
+    assert.equal(cloudBarModel(linked, profiles)?.bringBack, false);
   }
 });
 
