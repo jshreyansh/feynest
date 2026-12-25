@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { Check, ChevronDown } from "lucide-react";
 import {
   isAccountHarnessId,
@@ -10,7 +10,11 @@ import type { HarnessProfile, ModelConnectionView } from "../../shared/harness-p
 import { useAccountsStore } from "../stores/accountsStore";
 import { useHarnessProfilesStore } from "../stores/harnessProfilesStore";
 import { useProjectStore } from "../stores/projectStore";
-import type { DockEntry, WorkerFolder } from "../toolbar/dockEntries";
+import { DOCK_ENTRIES, useDockAvailability, type DockEntry, type WorkerFolder } from "../toolbar/dockEntries";
+import { isCloudVendor, supportsVendorCloud, type CloudVendor } from "../../shared/execution-target";
+import { canOfferCloud, type CloudLaunchInput } from "../stores/cloudExecutionStore";
+import { Checkbox, Field, Segmented, TextInput } from "../components/ui/parts";
+import { useT } from "../i18n/useT";
 import { AgentOption, PickerHeading, compactConnectionName } from "./AgentPicker";
 
 export function FolderRowGlyph() {
@@ -83,6 +87,166 @@ export function shouldShowLaunchOptions(opts: {
   return opts.folders.length > 1 || opts.profiles.length > 0 || hasMultipleAccounts;
 }
 
+export type LaunchTarget = "local" | "worktree" | "cloud";
+
+/** The popover walks its rows with the arrow keys; inside this they pick a segment. */
+function OwnArrowKeys({ children, className }: { children: ReactNode; className?: string }) {
+  return (
+    <div
+      className={className}
+      onKeyDown={(e: KeyboardEvent) => {
+        if (e.key.startsWith("Arrow")) e.stopPropagation();
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** Local | Worktree | Cloud; Worktree only where the caller can make one. */
+export function LaunchTargetPicker({
+  value,
+  onChange,
+  worktree = false,
+  localLabel,
+  fill = true,
+}: {
+  value: LaunchTarget;
+  onChange: (next: LaunchTarget) => void;
+  worktree?: boolean;
+  localLabel?: string;
+  fill?: boolean;
+}) {
+  const t = useT();
+  return (
+    <OwnArrowKeys>
+      <Segmented<LaunchTarget>
+        as="radio"
+        fill={fill}
+        label={t.cloud_target}
+        value={value}
+        onChange={onChange}
+        options={[
+          { value: "local", label: <span className="block max-w-[130px] truncate">{localLabel ?? t.cloud_local}</span>, title: localLabel },
+          ...(worktree ? [{ value: "worktree" as const, label: t.cloud_worktree }] : []),
+          { value: "cloud", label: t.cloud_cloud },
+        ]}
+      />
+    </OwnArrowKeys>
+  );
+}
+
+/** The built-in agents whose vendor hosts Cloud sessions. */
+const cloudEntries = () => DOCK_ENTRIES.filter((e) => e.group === "agents" && supportsVendorCloud(e.terminalType));
+
+function CloudAgentRow({ entry, onPick }: { entry: DockEntry; onPick: (entry: DockEntry) => void }) {
+  const t = useT();
+  const { missing, title } = useDockAvailability(entry);
+  const name = entry.label(t);
+  return (
+    <AgentOption
+      role="menuitem"
+      type={entry.terminalType ?? entry.id}
+      name={name}
+      detail={missing ? t.agent_not_installed : undefined}
+      affordance="next"
+      disabled={missing}
+      title={missing ? (title ?? t.agent_not_installed) : t.cloud_start(name)}
+      onPick={() => onPick(entry)}
+    />
+  );
+}
+
+/** The agents to pick from once Cloud is chosen; the caller asks for the rest next. */
+export function CloudAgentList({ onPick }: { onPick: (entry: DockEntry) => void }) {
+  return (
+    <div className="tc-ap-list">
+      {cloudEntries().map((entry) => (
+        <CloudAgentRow key={entry.id} entry={entry} onPick={onPick} />
+      ))}
+    </div>
+  );
+}
+
+/** What one vendor takes before a Cloud launch, and the row that starts it. */
+export function CloudLaunchForm({ entry, onLaunch }: { entry: DockEntry; onLaunch: (provider: CloudVendor, input: CloudLaunchInput) => void }) {
+  const t = useT();
+  const { missing, title } = useDockAvailability(entry);
+  const [ref, setRef] = useState("");
+  const [bundle, setBundle] = useState(false);
+  const provider = entry.terminalType;
+  if (!isCloudVendor(provider)) return null;
+  const name = entry.label(t);
+  const refLabel = provider === "codex" ? t.cloud_environment : t.cloud_project;
+  const launch = () => {
+    if (missing) return;
+    onLaunch(
+      provider,
+      provider === "claude" ? { useLocalBundle: bundle } : provider === "codex" ? { environmentId: ref } : { projectRef: ref },
+    );
+  };
+  return (
+    <div className="flex flex-col gap-2">
+      <div className="px-1.5">
+        {provider === "claude" ? (
+          <Checkbox checked={bundle} onChange={setBundle} label={t.cloud_bundle} />
+        ) : (
+          <Field label={refLabel} htmlFor="cloud-launch-ref">
+            <TextInput
+              id="cloud-launch-ref"
+              size="sm"
+              value={ref}
+              placeholder={t.cloud_blank_default}
+              onChange={(e) => setRef(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  launch();
+                }
+              }}
+            />
+          </Field>
+        )}
+      </div>
+      <p className="px-1.5 text-[11px] leading-snug text-[var(--text-muted)]">{t.cloud_launch_note}</p>
+      <AgentOption
+        first
+        role="menuitem"
+        type={provider}
+        name={t.cloud_start(name)}
+        detail={missing ? t.agent_not_installed : undefined}
+        affordance="launch"
+        disabled={missing}
+        title={missing ? (title ?? t.agent_not_installed) : undefined}
+        onPick={launch}
+      />
+    </div>
+  );
+}
+
+/** Cloud from one folder, where no agent is picked yet: which vendor, then its form. */
+export function CloudLaunchPanel({ onLaunch }: { onLaunch: (provider: CloudVendor, input: CloudLaunchInput) => void }) {
+  const t = useT();
+  const entries = cloudEntries();
+  const [id, setId] = useState(entries[0].id);
+  const entry = entries.find((e) => e.id === id) ?? entries[0];
+  return (
+    <div className="flex flex-col gap-2">
+      <OwnArrowKeys className="px-1.5">
+        <Segmented
+          as="radio"
+          fill
+          label={t.cloud_agent}
+          value={entry.id}
+          onChange={setId}
+          options={entries.map((e) => ({ value: e.id, label: e.label(t) }))}
+        />
+      </OwnArrowKeys>
+      <CloudLaunchForm key={entry.id} entry={entry} onLaunch={onLaunch} />
+    </div>
+  );
+}
+
 /**
  * Shared Folder × Profile launch chooser used consistently across:
  * - Left Rail pinned agents (`LeftRail.tsx`)
@@ -99,6 +263,8 @@ export function AgentLaunchOptions({
   pickingFolder: controlledPickingFolder,
   onPickingFolderChange,
   onLaunch,
+  initialTarget = "local",
+  onLaunchCloud,
 }: {
   label: string;
   entry: DockEntry;
@@ -109,7 +275,20 @@ export function AgentLaunchOptions({
   pickingFolder?: boolean;
   onPickingFolderChange?: (open: boolean) => void;
   onLaunch: (folder: WorkerFolder, profile?: HarnessProfile, accountId?: string) => void;
+  /** Which side the chooser opens on, where Cloud is offered. */
+  initialTarget?: "local" | "cloud";
+  /** Offers Cloud for the agents that have it; without it the chooser is local only. */
+  onLaunchCloud?: (folder: WorkerFolder, provider: CloudVendor, input: CloudLaunchInput, accountId?: string) => void;
 }) {
+  const [target, setTarget] = useState<LaunchTarget>(initialTarget);
+  const offersCloud =
+    !!onLaunchCloud && canOfferCloud({ type: entry.terminalType, hasCustomAgent: !!customAgent, hasProfile: !!pinnedProfile });
+  const inCloud = offersCloud && target === "cloud";
+  const targetPicker = offersCloud ? (
+    <div className="px-1.5 pb-2">
+      <LaunchTargetPicker value={target} onChange={setTarget} />
+    </div>
+  ) : null;
   const connections = useHarnessProfilesStore((s) => s.connections);
   const allAccounts = useAccountsStore((s) => s.accounts);
   const folderDefaults = useAccountsStore((s) => s.folderDefaults);
@@ -159,9 +338,21 @@ export function AgentLaunchOptions({
   const activeKey = activeFolder ? workerFolderKey(activeFolder) : "";
   const showProfileChooser = !pinnedProfile && !customAgent && (profiles.length > 0 || showAccountChooser);
 
-  if (showProfileChooser && selectedFolder) {
+  // Antigravity has one sign-in at a time, so a different one is switched to first.
+  const withAccount = (launch: (accountId?: string) => void) => {
+    if (entry.terminalType === "antigravity" && effectiveAccount && !effectiveAccount.isDefault) {
+      void setDefaultAccount(effectiveAccount.id, "Launcher").then((res) => {
+        if (res.ok) launch(effectiveAccount.id);
+      });
+      return;
+    }
+    launch(effectiveAccount?.id);
+  };
+
+  if ((showProfileChooser || inCloud) && selectedFolder) {
     return (
       <div className="flex flex-col">
+        {targetPicker}
         <PickerHeading>Workspace</PickerHeading>
         {folders.length > 1 ? (
           <>
@@ -322,7 +513,12 @@ export function AgentLaunchOptions({
 
         <div className="mt-2.5">
           <PickerHeading>Launch</PickerHeading>
-          <AgentOption
+          {inCloud ? (
+            <CloudLaunchForm
+              entry={entry}
+              onLaunch={(provider, input) => withAccount((accountId) => onLaunchCloud?.(selectedFolder, provider, input, accountId))}
+            />
+          ) : <AgentOption
             first
             role="menuitem"
             type={entry.terminalType ?? entry.id}
@@ -334,19 +530,11 @@ export function AgentLaunchOptions({
                 : "Built-in CLI"
             }
             affordance="launch"
-            onPick={() => {
-              if (entry.terminalType === "antigravity" && effectiveAccount && !effectiveAccount.isDefault) {
-                void setDefaultAccount(effectiveAccount.id, "Launcher").then((res) => {
-                  if (res.ok) onLaunch(selectedFolder, undefined, effectiveAccount.id);
-                });
-                return;
-              }
-              onLaunch(selectedFolder, undefined, effectiveAccount?.id);
-            }}
-          />
+            onPick={() => withAccount((accountId) => onLaunch(selectedFolder, undefined, accountId))}
+          />}
         </div>
 
-        {profiles.length > 0 && (
+        {!inCloud && profiles.length > 0 && (
           <div className="mt-2">
             <PickerHeading>Profiles</PickerHeading>
             <div className="tc-ap-list">
@@ -382,6 +570,7 @@ export function AgentLaunchOptions({
 
   return (
     <div className="flex flex-col">
+      {targetPicker}
       <PickerHeading>Choose workspace</PickerHeading>
       <div className="tc-ap-list">
         {folders.map((folder, index) => {

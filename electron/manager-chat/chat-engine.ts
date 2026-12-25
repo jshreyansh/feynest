@@ -1,3 +1,5 @@
+import { startCodexCloudDriver } from "../cloud-sessions/codex-cloud-driver";
+import type { CloudRegistry } from "../cloud-sessions/cloud-registry";
 import { DEFAULT_CONTEXT_POLICY, contextPolicy, type ContextPolicy } from "../../shared/chat-context";
 import type { ChatTurn } from "../../shared/agent-activity";
 import { EMPTY_TRANSCRIPT, reduceChat, type ChatTranscript, type OpenAsk } from "../../shared/chat-transcript";
@@ -74,6 +76,7 @@ export interface ChatLaunch {
 }
 
 export interface ChatEngineDeps {
+  cloudRegistry?: Pick<CloudRegistry, "get" | "update"> & Partial<Pick<CloudRegistry, "claimCreate">>;
   spawn: SpawnFn;
   /** The command, Feynest's bridge wiring and environment for this manager. */
   prepare: (request: ChatStartRequest) => Promise<ChatLaunch>;
@@ -476,6 +479,9 @@ export class ChatEngine {
   }
 
   private async launch(request: ChatStartRequest): Promise<void> {
+    const cloud = this.deps.cloudRegistry?.get(request.terminalId);
+    const cloudLocation = cloud?.location.kind === "vendor_cloud" ? cloud.location : null;
+    if (cloudLocation && (cloudLocation.provider !== "codex" || request.agent !== "codex")) throw new Error("This cloud provider requires its PTY surface");
     const existing = this.sessions.get(request.terminalId);
     const session: ChatSession = existing ?? {
       agent: request.agent,
@@ -498,15 +504,15 @@ export class ChatEngine {
     session.customAgentId = request.customAgentId;
     if (request.accountId) session.accountId = request.accountId;
     session.cwd = request.cwd;
-    session.sessionId = request.sessionId ?? session.sessionId;
+    session.sessionId = cloudLocation ? cloudLocation.cloudSessionId ?? null : request.sessionId ?? session.sessionId;
     this.sessions.set(request.terminalId, session);
     const generation = Symbol(request.terminalId);
     session.generation = generation;
     session.autoCompactFailed = false;
-    session.awaitingHistory = Boolean(session.sessionId && replaysHistory(request.agent));
+    session.awaitingHistory = Boolean(!cloudLocation && session.sessionId && replaysHistory(request.agent));
     session.preHistoryUserMessages = undefined;
     const ownsSession = () => this.sessions.get(request.terminalId) === session && session.generation === generation;
-    if (session.sessionId && this.deps.loadHistory && !replaysHistory(request.agent)) {
+    if (!cloudLocation && session.sessionId && this.deps.loadHistory && !replaysHistory(request.agent)) {
       try {
         const history = await this.deps.loadHistory(request.agent, session.sessionId, request.profileId, session.accountId);
         if (!ownsSession()) return;
@@ -554,7 +560,22 @@ export class ChatEngine {
       log: this.deps.log,
     };
     const driver =
-      request.agent === "codex" ? startCodexDriver(driverOptions)
+      cloudLocation ? startCodexCloudDriver({
+        ...driverOptions,
+        bridgeArgs: [],
+        environmentId: cloudLocation.environmentId,
+        onCreateAttempt: () => { this.deps.cloudRegistry?.claimCreate?.(request.terminalId); },
+        onObservation: (remoteState, reason) => {
+          if (ownsSession()) this.deps.cloudRegistry?.update(request.terminalId, {
+            lifeV1: remoteState === "starting" ? "starting" : remoteState === "unknown" ? "unknown" : "live",
+            observation: {
+              remoteState, attachment: "attached", certainty: remoteState === "unknown" ? "unknown" : "authoritative",
+              lastConfirmedAt: Date.now(), reason: reason ?? "Cloud state observed by the vendor CLI.",
+            },
+          });
+        },
+      })
+      : request.agent === "codex" ? startCodexDriver(driverOptions)
       : request.agent === "opencode" ? startOpenCodeDriver(driverOptions)
       : request.agent === "antigravity" ? startAntigravityDriver(driverOptions, { fetchQuota: this.deps.fetchAntigravityQuota, answers: this.deps.antigravityAnswers })
       : request.agent === "custom" ? startGenericAcpDriver(driverOptions, {
@@ -617,6 +638,13 @@ export class ChatEngine {
   private record(terminalId: string, event: ChatEvent, disconnectReason: "agent" | "restart" = "agent"): void {
     const session = this.sessions.get(terminalId);
     if (!session) return;
+    const cloud = this.deps.cloudRegistry?.get(terminalId);
+    if (cloud?.location.kind === "vendor_cloud") {
+      if (event.kind === "session") this.deps.cloudRegistry?.update(terminalId, { cloudSessionId: event.sessionId });
+      if (event.kind === "exited") this.deps.cloudRegistry?.update(terminalId, {
+        observation: { attachment: "detached", certainty: "last_known", ...(event.error ? { remoteState: "unknown", reason: event.error } : {}) },
+      });
+    }
     // Ask ledger gate: runs BEFORE reducing, recording, or broadcasting so a
     // settled request can never reopen or leak to any surface.
     if (event.kind === "question_request" || event.kind === "approval_request") {
@@ -1217,6 +1245,11 @@ export class ChatEngine {
    * yet is sent again: what it did would otherwise be done twice.
    */
   private recover(terminalId: string, session: ChatSession, event: Extract<ChatEvent, { kind: "turn_ended" }>): void {
+    // A cloud create can have succeeded remotely even when the client failed.
+    if (this.deps.cloudRegistry?.get(terminalId)?.location.kind === "vendor_cloud") {
+      session.retry = undefined;
+      return;
+    }
     const failure = event.failure ?? classifyFailure(event.error);
     const turn = session.lastTurn;
     const prompt = session.lastPrompt;

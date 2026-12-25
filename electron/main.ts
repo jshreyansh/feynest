@@ -1,3 +1,7 @@
+import { CloudRegistry, validateCloudTerminalId, validateCloudLaunchRequest, validateCloudPatch, type CloudExecutionPatch } from "./cloud-sessions/cloud-registry";
+import { getAllVendorCloudProfiles } from "../shared/execution-target";
+import { buildClaudeCloudPtyLaunch, parseClaudeCloudOutput, sendClaudeCloudFollowUp, teleportClaudeCloudSession } from "./cloud-sessions/claude-cloud-service";
+import { buildAgyCloudPtyLaunch } from "./cloud-sessions/agy-cloud-launch";
 import { FsThumbnails, registerThumbnailIpc } from "./fs-thumbnail";
 import { HistoryPolicy } from './history-policy';
 import { HistoryService } from './history-service';
@@ -1237,7 +1241,40 @@ let mobileService: MobileService | null = null;
  * under the manager terminal's id, with the same tools, hooks and
  * environment the terminal would give it.
  */
+const cloudRegistry = new CloudRegistry(path.join(FEYNEST_DIR, "cloud-executions.json"));
+cloudRegistry.onChange((terminalId, execution) => {
+  if (execution) sendToWindow(mainWindow, "cloud:executionChanged", { terminalId, execution });
+});
+const cloudPtyBuffers = new Map<string, string>();
+function observeCloudPtyOutput(terminalId: string, data: string): void {
+  const execution = cloudRegistry.get(terminalId);
+  if (execution?.location.kind !== "vendor_cloud" || execution.location.provider !== "claude") return;
+  const buffer = ((cloudPtyBuffers.get(terminalId) ?? "") + data).slice(-32_768);
+  const lineEnd = buffer.lastIndexOf("\n");
+  cloudPtyBuffers.set(terminalId, lineEnd < 0 ? buffer : buffer.slice(lineEnd + 1));
+  if (lineEnd < 0) return;
+  const parsed = parseClaudeCloudOutput(buffer.slice(0, lineEnd + 1));
+  const patch: CloudExecutionPatch = {};
+  if (parsed.sessionId && parsed.sessionId !== execution.location.cloudSessionId) patch.cloudSessionId = parsed.sessionId;
+  if (parsed.url && parsed.url !== execution.location.cloudUrl) patch.cloudUrl = parsed.url;
+  if (parsed.authExpired && execution.observation.remoteState !== "waiting_human") patch.observation = {
+    remoteState: "waiting_human", certainty: "last_known", reason: "Claude authentication needs attention in the terminal.", lastConfirmedAt: Date.now(),
+  };
+  else if ((patch.cloudSessionId || patch.cloudUrl) && !parsed.authExpired) patch.observation = {
+    remoteState: "unknown", certainty: "last_known", reason: "Cloud session created. Open the vendor to check progress.", lastConfirmedAt: Date.now(),
+  };
+  if (Object.keys(patch).length) cloudRegistry.update(terminalId, { ...patch, lifeV1: "live" });
+}
+function cloudPtyExited(terminalId: string): void {
+  if (cloudPtyBuffers.has(terminalId)) observeCloudPtyOutput(terminalId, "\n");
+  cloudPtyBuffers.delete(terminalId);
+  if (cloudRegistry.get(terminalId)) cloudRegistry.update(terminalId, { observation: {
+    attachment: "detached", certainty: "last_known", remoteState: "unknown", reason: "Local terminal exited. The remote session may still be running.",
+  } });
+}
+
 const chatEngine = new ChatEngine({
+  cloudRegistry,
   spawn: (command, args, options) => spawnChild(command, [...args], { ...options, stdio: "pipe" }),
   jobState: chatJobStore(path.join(FEYNEST_DIR, "chat-jobs.json"), (line) => console.warn(line)),
   // A background job's output file, as its agent named it (T-3): only its end, only a plain file.
@@ -1330,6 +1367,17 @@ const chatEngine = new ChatEngine({
       if (v === undefined) delete mergedAgentEnv[k];
       else mergedAgentEnv[k] = v;
     }
+    const execution = cloudRegistry.get(terminalId);
+    if (execution?.location.kind === "vendor_cloud") {
+      if (agent !== "codex" || execution.location.provider !== "codex") throw new Error("This cloud provider requires a PTY terminal");
+      if (resolvedProfile?.connection) throw new Error("Cloud sessions require a vendor subscription sign-in");
+      if (accountId) cloudRegistry.bindAccount(terminalId, accountId);
+      const request = cloudRegistry.getLaunchRequest(terminalId)!;
+      if (fs.realpathSync(cwd) !== fs.realpathSync(request.cwd)) throw new Error("Cloud folder does not match its registered target");
+      const spec = await buildLaunchSpec({ cwd, shell: chatAgentCommand(agent), args: [], terminalType: agent,
+        extraPathEntries: getTerminalExtraPathEntries(getCliDir(), agent), envOverrides: accountEnvOverrides });
+      return { command: spec.file, bridgeArgs: [], env: spec.env };
+    }
     const memoryBrief = await memoryBriefText(terminalId, agent, cwd);
     const plan = prepareBridgeLaunch({
       terminalType: agent,
@@ -1388,7 +1436,7 @@ const chatEngine = new ChatEngine({
       telemetryService.attachSessionSource({ terminalId, provider: "antigravity", sessionId: event.sessionId, confidence: "strong", sessionFile: sessionFile ?? undefined });
     }
     // The others say it themselves: an answer asked over a wire is read from the session telemetry names.
-    if (event.kind === "session" && event.sessionId) {
+    if (event.kind === "session" && event.sessionId && !cloudRegistry.get(terminalId)) {
       const provider = chatEngine.agentOf(terminalId);
       if ((provider === "claude" || provider === "codex") && telemetryService.getTerminalSnapshot(terminalId)?.session_id !== event.sessionId) {
         telemetryService.recordSessionAttached({ terminalId, provider, sessionId: event.sessionId, confidence: "strong" });
@@ -3904,12 +3952,36 @@ async function prepareTerminalLaunch(options: TerminalCreateRequest): Promise<Pt
       else Object.assign(accountEnv, codexDefault.env);
       Object.assign(accountEnv, accountRegistry.antigravityLaunchEnv());
     }
+    if (options.terminalId && options.accountId && cloudRegistry.get(options.terminalId)) cloudRegistry.bindAccount(options.terminalId, options.accountId);
     delete options.accountId;
 
     const mergedInheritedEnv: Record<string, string | undefined> = { ...loginEnv, ...profileEnv };
     for (const [k, v] of Object.entries(accountEnv)) {
       if (v === undefined) delete mergedInheritedEnv[k];
       else mergedInheritedEnv[k] = v;
+    }
+
+    const execution = options.terminalId ? cloudRegistry.get(options.terminalId) : null;
+    if (execution?.location.kind === "vendor_cloud") {
+      const provider = execution.location.provider;
+      if (provider === "codex") throw new Error("Codex Cloud requires native Chat mode");
+      if (options.terminalType !== provider || resolvedProfile?.connection) throw new Error("Cloud launch requires its matching vendor subscription");
+      const request = cloudRegistry.getLaunchRequest(options.terminalId!)!;
+      if (fs.realpathSync(options.cwd) !== fs.realpathSync(request.cwd)) throw new Error("Cloud folder does not match its registered target");
+      if (execution.location.cloudSessionId || execution.observation.attachment === "detached" || execution.observation.reason === "Cloud launch requested. Do not retry automatically.") {
+        throw new Error("This cloud launch was already attempted. Check the vendor before explicitly creating a new terminal.");
+      }
+      const launch = provider === "claude"
+        ? buildClaudeCloudPtyLaunch({ prompt: request.prompt, useLocalBundle: request.useLocalBundle, selfHostedPool: request.environmentId?.startsWith("ccpool_") ? request.environmentId : undefined })
+        : buildAgyCloudPtyLaunch({ prompt: request.prompt, projectRef: request.projectRef });
+      // Persist the attempt before spawning, including the ambiguous failure case.
+      cloudRegistry.claimCreate(options.terminalId!);
+      cloudRegistry.update(options.terminalId!, { observation: { reason: "Cloud launch requested. Do not retry automatically.", lastConfirmedAt: Date.now() } });
+      const cleanEnv: Record<string, string | undefined> = { ...accountEnv, ...launch.env };
+      for (const key of Object.keys(mergedInheritedEnv)) if (/^(FEYNEST_|TACIT_|CONDUCTOR_)/.test(key)) cleanEnv[key] = undefined;
+      for (const key of ["FEYNEST_TERMINAL_ID", "FEYNEST_TERMINAL_TOKEN", "FEYNEST_TERMINAL_TYPE", "FEYNEST_SOCKET", "FEYNEST_PORT_FILE", "FEYNEST_INSTANCE"]) cleanEnv[key] = undefined;
+      return { ...options, shell: chatAgentCommand(provider), args: launch.args,
+        extraPathEntries: getTerminalExtraPathEntries(cliDir, provider), envOverrides: cleanEnv };
     }
 
     // Every agent terminal — manager, canvas worker, spawned worker — gets
@@ -4138,6 +4210,7 @@ async function findSurvivingWorkers(): Promise<void> {
     agentActivity.ptyCreated(terminalId);
     ptyManager.onData(ptyId, (data: string) => {
       ptyManager.captureOutput(ptyId, data);
+      observeCloudPtyOutput(terminalId, data);
       telemetryService.recordPtyOutputByPtyId(ptyId, data);
       if (data.length > 0) nodeWatches.noteProcessOutput(terminalId);
       outputBatcher.push(ptyId, data);
@@ -4145,6 +4218,7 @@ async function findSurvivingWorkers(): Promise<void> {
     ptyManager.onExit(ptyId, (exitCode: number) => {
       const current = ptyManager.findByTerminal(terminalId);
       if (current === ptyId || current === undefined) terminalToolPacks.delete(terminalId);
+      cloudPtyExited(terminalId);
       delegationLifecycle.exited(terminalId, exitCode);
       telemetryService.recordPtyExitByPtyId(ptyId, exitCode);
       sendToWindow(mainWindow, "terminal:exit", ptyId, exitCode);
@@ -4164,6 +4238,64 @@ async function findSurvivingWorkers(): Promise<void> {
 }
 
 function setupIpc() {
+  const cloudSender = (event: Electron.IpcMainInvokeEvent) => {
+    if (!mainWindow || mainWindow.isDestroyed() || event.sender !== mainWindow.webContents || event.senderFrame !== mainWindow.webContents.mainFrame) throw new Error("Cloud actions require the app window");
+  };
+  const cloudFolder = async (cwd: unknown): Promise<string> => {
+    if (typeof cwd !== "string" || cwd.length > 4096 || !path.isAbsolute(cwd) || !fs.statSync(cwd).isDirectory()) throw new Error("Invalid cloud folder");
+    const canonical = fs.realpathSync(cwd);
+    for (const root of statePersistence.workdeskFolders()) {
+      if (!fs.existsSync(root)) continue;
+      if (fs.realpathSync(root) === canonical || (await resolveRegisteredWorktree(root, canonical)).ok) return canonical;
+    }
+    throw new Error("Select a folder already registered with a workdesk");
+  };
+  const claudeOperation = async (terminalId: unknown) => {
+    validateCloudTerminalId(terminalId);
+    const execution = cloudRegistry.get(terminalId);
+    if (execution?.location.kind !== "vendor_cloud" || execution.location.provider !== "claude" || !execution.location.cloudSessionId) throw new Error("No Claude cloud session is registered");
+    const request = cloudRegistry.getLaunchRequest(terminalId)!;
+    const cwd = await cloudFolder(request.cwd);
+    const account = accountRegistry.resolveLaunchAccount({ harness: "claude", explicitAccountId: execution.location.providerAccountRef ?? terminalBoundAccounts.get(terminalId), cwd });
+    const spec = await buildLaunchSpec({ cwd, shell: "claude", args: [], terminalType: "claude",
+      extraPathEntries: getTerminalExtraPathEntries(getCliDir(), "claude"),
+      envOverrides: account.isSystemDefault ? { CLAUDE_CONFIG_DIR: undefined } : account.env });
+    for (const key of Object.keys(spec.env)) if (/^(FEYNEST_|TACIT_|CONDUCTOR_)/.test(key)) delete spec.env[key];
+    return { sessionId: execution.location.cloudSessionId, cwd, command: spec.file, env: spec.env };
+  };
+  ipcMain.handle("cloud:getProfiles", (event) => { cloudSender(event); return getAllVendorCloudProfiles(); });
+  ipcMain.handle("cloud:getExecution", (event, id: unknown) => { cloudSender(event); validateCloudTerminalId(id); return cloudRegistry.get(id); });
+  ipcMain.handle("cloud:listExecutions", (event) => { cloudSender(event); return cloudRegistry.list(); });
+  ipcMain.handle("cloud:registerExecution", async (event, id: unknown, value: unknown) => {
+    cloudSender(event); validateCloudTerminalId(id); validateCloudLaunchRequest(value);
+    const cwd = await cloudFolder(value.cwd);
+    const live = ptyManager.findByTerminal(id) !== undefined || chatEngine.isRunning(id);
+    if (live && !cloudRegistry.get(id)) throw new Error("Use a new terminal for cloud execution");
+    return cloudRegistry.register(id, { ...value, cwd });
+  });
+  ipcMain.handle("cloud:updateExecution", (event, id: unknown, patch: unknown) => {
+    cloudSender(event); validateCloudTerminalId(id); validateCloudPatch(patch); return cloudRegistry.update(id, patch);
+  });
+  ipcMain.handle("cloud:sendClaudeFollowUp", async (event, id: unknown, text: unknown) => {
+    cloudSender(event);
+    if (typeof text !== "string" || !text.trim() || text.length > 100_000 || text.includes("\0")) throw new Error("Invalid follow-up text");
+    const result = await sendClaudeCloudFollowUp({ ...await claudeOperation(id), text });
+    if (result.ok && typeof id === "string") cloudRegistry.update(id, { ...(result.url ? { cloudUrl: result.url } : {}), observation: {
+      remoteState: "unknown", certainty: "last_known", reason: "Follow-up queued. Completion must be checked at the vendor.", lastConfirmedAt: Date.now(),
+    } });
+    return result;
+  });
+  ipcMain.handle("cloud:teleportClaude", async (event, id: unknown, cwd: unknown) => {
+    cloudSender(event);
+    const operation = await claudeOperation(id);
+    if (await cloudFolder(cwd) !== operation.cwd) throw new Error("Bring to Mac must use the registered session folder");
+    return teleportClaudeCloudSession(operation);
+  });
+  ipcMain.handle("cloud:openVendorUrl", async (event, url: unknown) => {
+    cloudSender(event);
+    try { await cloudRegistry.openVendorUrl(url as string, (target) => shell.openExternal(target)); return { ok: true }; }
+    catch (error) { return { ok: false, error: error instanceof Error ? error.message : String(error) }; }
+  });
   ipcMain.handle(
     "terminal:create",
     async (
@@ -4297,6 +4429,7 @@ function setupIpc() {
       agentActivity.ptyCreated(terminalId);
       ptyManager.onData(ptyId, (data: string) => {
         ptyManager.captureOutput(ptyId, data);
+        observeCloudPtyOutput(terminalId, data);
         telemetryService.recordPtyOutputByPtyId(ptyId, data);
         if (data.length > 0) nodeWatches.noteProcessOutput(terminalId);
         outputBatcher.push(ptyId, data);
@@ -4309,6 +4442,7 @@ function setupIpc() {
           terminalBoundAccounts.delete(terminalId);
           terminalToolPacks.delete(terminalId);
         }
+        cloudPtyExited(terminalId);
         delegationLifecycle.exited(terminalId, exitCode);
         telemetryService.recordPtyExitByPtyId(ptyId, exitCode);
         sendToWindow(mainWindow, "terminal:exit", ptyId, exitCode);
@@ -5918,7 +6052,7 @@ function setupIpc() {
           };
         }
       }
-      if (resume && (agent === "claude" || agent === "codex") && !findSessionFile(agent, resume, os.homedir(), effectiveConfigDir)) resume = null;
+      if (!cloudRegistry.get(terminalId) && resume && (agent === "claude" || agent === "codex") && !findSessionFile(agent, resume, os.homedir(), effectiveConfigDir)) resume = null;
       await chatEngine.start({
         terminalId,
         agent: agent as ChatAgent,

@@ -1,10 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { GitBranch, Settings2 } from "lucide-react";
+import { Settings2 } from "lucide-react";
 import { useT } from "../i18n/useT";
 import type { ProjectData } from "../types";
 import type { CustomAgentRecord } from "../../shared/custom-agents";
 import type { HarnessProfile } from "../../shared/harness-profiles";
 import { AgentOption, NewAgentTiles, PickerHeading, PickerPopover } from "../agents/AgentPicker";
+import { CloudLaunchPanel, LaunchTargetPicker, type LaunchTarget } from "../agents/AgentLaunchOptions";
+import { addCloudTerminal } from "../actions/dockActions";
+import type { CloudVendor } from "../../shared/execution-target";
+import type { CloudLaunchInput } from "../stores/cloudExecutionStore";
+import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
+import { CLOUD_LABEL } from "./chat/CloudSessionBar";
+import { useNotificationStore } from "../stores/notificationStore";
 import { DockIcon, dockEntry, startWorker, type DockEntry, type WorkerFolder } from "./dockEntries";
 import { useFolderConfigStore } from "../stores/folderConfigStore";
 import { useHarnessProfilesStore } from "../stores/harnessProfilesStore";
@@ -30,7 +37,7 @@ export function FolderAddMenu({
 }) {
   const t = useT();
   const [open, setOpen] = useState(false);
-  const [mode, setMode] = useState<"local" | "worktree">("local");
+  const [mode, setMode] = useState<LaunchTarget>("local");
   const [branch, setBranch] = useState("");
   const [busy, setBusy] = useState(false);
   const buttonRef = useRef<HTMLButtonElement>(null);
@@ -104,6 +111,17 @@ export function FolderAddMenu({
     startWorker(entry, where, profile, customAgent);
   };
 
+  const launchCloud = (provider: CloudVendor, input: CloudLaunchInput) => {
+    if (!where) return;
+    close();
+    void addCloudTerminal(provider, where, { input }).then((id) => {
+      if (!id) return;
+      useNotificationStore.getState().notify("info", t.worker_started(CLOUD_LABEL[provider], where.label));
+      const view = useWorkdeskViewStore.getState();
+      if (view.mode === "grid") view.setOpenNode({ kind: "terminal", id });
+    });
+  };
+
   const createWorktreeOnly = async () => {
     const name = branch.trim();
     if (!name || busy) return;
@@ -139,7 +157,7 @@ export function FolderAddMenu({
       {open && where && buttonRef.current && (
         <PickerPopover
           anchor={buttonRef.current}
-          role={mode === "worktree" ? "dialog" : "menu"}
+          role={mode === "local" ? "menu" : "dialog"}
           label={t.nav_folder_add(project.name)}
           width={344}
           onClose={(refocus) => {
@@ -169,79 +187,61 @@ export function FolderAddMenu({
             {t.nav_start_in(project.name)}
           </PickerHeading>
 
-          {/* Inline Local vs Worktree mode selector for git repos */}
-          {git && (
-            <div className="px-1.5 pb-2">
-              <div className="grid grid-cols-2 gap-1 rounded-lg border border-[var(--border)] bg-[color-mix(in_srgb,var(--bg)_65%,transparent)] p-0.5 text-[11.5px]">
-                <button
-                  type="button"
-                  onClick={() => setMode("local")}
-                  className={`truncate rounded-md px-2 py-1 text-center font-medium transition-colors ${
-                    mode === "local"
-                      ? "bg-[var(--surface-hover)] text-[var(--text-primary)]"
-                      : "text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
-                  }`}
-                >
-                  Local{primary?.name ? ` (${primary.name})` : ""}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode("worktree");
-                    requestAnimationFrame(() => branchInputRef.current?.focus());
+          {/* Where it runs. A worktree needs a git repo; Cloud doesn't. */}
+          <div className="px-1.5 pb-2">
+            <LaunchTargetPicker
+              value={mode}
+              worktree={git}
+              localLabel={git && primary?.name ? `${t.cloud_local} (${primary.name})` : undefined}
+              onChange={(next) => {
+                setMode(next);
+                if (next === "worktree") requestAnimationFrame(() => branchInputRef.current?.focus());
+              }}
+            />
+
+            {mode === "worktree" && (
+              <div className="mt-2 flex items-center gap-1.5">
+                <input
+                  ref={branchInputRef}
+                  autoFocus
+                  value={branch}
+                  disabled={busy}
+                  placeholder={t.panel_branch_name_placeholder}
+                  onChange={(e) => setBranch(e.target.value)}
+                  onKeyDown={(e) => {
+                    e.stopPropagation();
+                    if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                      e.preventDefault();
+                      void createWorktreeOnly();
+                    } else if (e.key === "Escape") {
+                      setMode("local");
+                    }
                   }}
-                  className={`inline-flex items-center justify-center gap-1 rounded-md px-2 py-1 font-medium transition-colors ${
-                    mode === "worktree"
-                      ? "bg-[var(--surface-hover)] text-[var(--amber)]"
-                      : "text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
-                  }`}
+                  className="tc-mono tc-sq-ctl h-8 min-w-0 flex-1 bg-[color-mix(in_srgb,var(--bg)_70%,transparent)] px-2.5 text-[12px] text-[var(--text-primary)] outline-none"
+                  style={{ boxShadow: "inset 0 0 0 1px var(--border-hover)" }}
+                />
+                <button
+                  type="button"
+                  disabled={!branch.trim() || busy}
+                  onClick={() => void createWorktreeOnly()}
+                  className="tc-sq-ctl h-8 shrink-0 px-2.5 text-[12px] font-medium disabled:opacity-45"
+                  style={{ background: "var(--amber)", color: "var(--bg)" }}
+                  title={
+                    defaultLaunch
+                      ? `Create worktree & start ${defaultLaunch.label}`
+                      : "Create worktree"
+                  }
                 >
-                  <GitBranch size={11} /> Worktree
+                  {busy ? "…" : t.nav_create}
                 </button>
               </div>
+            )}
+          </div>
 
-              {mode === "worktree" && (
-                <div className="mt-2 flex items-center gap-1.5">
-                  <input
-                    ref={branchInputRef}
-                    autoFocus
-                    value={branch}
-                    disabled={busy}
-                    placeholder={t.panel_branch_name_placeholder}
-                    onChange={(e) => setBranch(e.target.value)}
-                    onKeyDown={(e) => {
-                      e.stopPropagation();
-                      if (e.key === "Enter" && !e.nativeEvent.isComposing) {
-                        e.preventDefault();
-                        void createWorktreeOnly();
-                      } else if (e.key === "Escape") {
-                        setMode("local");
-                      }
-                    }}
-                    className="tc-mono tc-sq-ctl h-8 min-w-0 flex-1 bg-[color-mix(in_srgb,var(--bg)_70%,transparent)] px-2.5 text-[12px] text-[var(--text-primary)] outline-none"
-                    style={{ boxShadow: "inset 0 0 0 1px var(--border-hover)" }}
-                  />
-                  <button
-                    type="button"
-                    disabled={!branch.trim() || busy}
-                    onClick={() => void createWorktreeOnly()}
-                    className="tc-sq-ctl h-8 shrink-0 px-2.5 text-[12px] font-medium disabled:opacity-45"
-                    style={{ background: "var(--amber)", color: "var(--bg)" }}
-                    title={
-                      defaultLaunch
-                        ? `Create worktree & start ${defaultLaunch.label}`
-                        : "Create worktree"
-                    }
-                  >
-                    {busy ? "…" : t.nav_create}
-                  </button>
-                </div>
-              )}
-            </div>
-          )}
+          {mode === "cloud" && <CloudLaunchPanel onLaunch={launchCloud} />}
 
           {/* Folder Default 1-Click Card */}
-          {defaultLaunch && (
+          {mode !== "cloud" && defaultLaunch && (
             <div className="mb-1.5 px-1">
               <div
                 className="rounded-lg border p-0.5"
@@ -282,29 +282,33 @@ export function FolderAddMenu({
             </div>
           )}
 
-          <NewAgentTiles
-            role="menuitem"
-            actionLabel={t.nav_new_chat_with}
-            onPick={(entry, profile, customAgent) =>
-              void launchPicked(entry, profile, customAgent)
-            }
-          />
-          <div className="tc-ap-rule" />
-          <button
-            type="button"
-            role="menuitem"
-            data-pick=""
-            disabled={busy}
-            className="tc-ap-row"
-            onClick={() => void launchPicked(dockEntry("shell"))}
-          >
-            <span className="tc-ap-mark">
-              <DockIcon art={dockEntry("shell").art} scale={0.62} />
-            </span>
-            <span className="flex-1">
-              {mode === "worktree" ? "New Terminal in worktree" : t.nav_new_terminal}
-            </span>
-          </button>
+          {mode !== "cloud" && (
+            <>
+              <NewAgentTiles
+                role="menuitem"
+                actionLabel={t.nav_new_chat_with}
+                onPick={(entry, profile, customAgent) =>
+                  void launchPicked(entry, profile, customAgent)
+                }
+              />
+              <div className="tc-ap-rule" />
+              <button
+                type="button"
+                role="menuitem"
+                data-pick=""
+                disabled={busy}
+                className="tc-ap-row"
+                onClick={() => void launchPicked(dockEntry("shell"))}
+              >
+                <span className="tc-ap-mark">
+                  <DockIcon art={dockEntry("shell").art} scale={0.62} />
+                </span>
+                <span className="flex-1">
+                  {mode === "worktree" ? "New Terminal in worktree" : t.nav_new_terminal}
+                </span>
+              </button>
+            </>
+          )}
         </PickerPopover>
       )}
     </>

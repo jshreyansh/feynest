@@ -21,6 +21,8 @@ import { removeConnectionsInvolving } from "../stores/connectionStore";
 import { forgetAgentBrowserLevel } from "../browser/browserLevels";
 import { forgetAgentApprovals } from "../browser/browserApprovals";
 import { withAgentName } from "../tasks/stableAgentNames";
+import type { CloudLaunchRequest } from "../../shared/execution-target";
+import { cloudOpensInChat, useCloudExecutionStore } from "../stores/cloudExecutionStore";
 
 interface CreateTerminalInSceneOptions {
   projectId: string;
@@ -255,6 +257,36 @@ export function createTerminalInScene({
   });
 
   return created;
+}
+
+/**
+ * A terminal for a session in a vendor's Cloud. Main has the record before
+ * the terminal exists: its process or chat starts as soon as it's on the
+ * workdesk, and one main didn't know of would run on this Mac instead.
+ * Throws, adding nothing, when main refuses it.
+ */
+export async function createCloudTerminalInScene({
+  cloud,
+  ...options
+}: Omit<CreateTerminalInSceneOptions, "terminal" | "terminalId" | "type" | "profileId" | "customAgentId" | "folderScript"> & {
+  cloud: CloudLaunchRequest;
+}): Promise<TerminalData> {
+  const made = createProjectTerminal(
+    cloud.provider,
+    options.title,
+    options.initialPrompt,
+    options.autoApprove,
+    options.origin ?? "user",
+    options.parentTerminalId,
+    undefined,
+    undefined,
+    options.accountId,
+  );
+  const execution = await useCloudExecutionStore.getState().registerExecution(made.id, cloud);
+  return createTerminalInScene({
+    ...options,
+    terminal: { ...made, execution, chatMode: cloudOpensInChat(cloud.provider) },
+  });
 }
 
 export function focusTerminalInScene(

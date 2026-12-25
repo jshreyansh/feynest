@@ -7,7 +7,8 @@ import { useProjectStore } from "../stores/projectStore";
 import { useNotificationStore } from "../stores/notificationStore";
 import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import { useT } from "../i18n/useT";
-import { addTerminal } from "../actions/dockActions";
+import { addCloudTerminal, addTerminal } from "../actions/dockActions";
+import { CLOUD_LABEL } from "./chat/CloudSessionBar";
 import { AgentLaunchOptions, shouldShowLaunchOptions } from "../agents/AgentLaunchOptions";
 import { arrowKeys } from "../agents/AgentPicker";
 import { buildCommands, SECTION_LABEL_KEYS, SECTION_ORDER, type PaletteCommand } from "../components/CommandPalette/commandRegistry";
@@ -642,6 +643,15 @@ export function NodeTray() {
                   pickingFolder={pickingFolder}
                   onPickingFolderChange={setPickingFolder}
                   onLaunch={confirmTrayLaunch}
+                  onLaunchCloud={(folder, provider, input, accountId) => {
+                    close();
+                    void addCloudTerminal(provider, folder, { input, accountId }).then((id) => {
+                      if (!id) return;
+                      useNotificationStore.getState().notify("info", t.worker_started(CLOUD_LABEL[provider], folder.label));
+                      const view = useWorkdeskViewStore.getState();
+                      if (view.mode === "grid") view.setOpenNode({ kind: "terminal", id });
+                    });
+                  }}
                 />
               </div>
             </div>

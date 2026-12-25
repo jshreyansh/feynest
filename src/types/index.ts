@@ -282,6 +282,8 @@ export interface TerminalData {
     branch?: string;
     isPrimary?: boolean;
   };
+  /** Optional orthogonal execution target (Local / Worktree / Vendor Cloud / Paired Host). */
+  execution?: import("../../shared/execution-target").ExecutionTargetV1;
 }
 
 export interface TerminalRuntimeState {
@@ -2267,6 +2269,49 @@ export interface FeynestAPI {
       import("../../shared/worker-daemon").WorkerDaemonStatus
     >;
     shutdown: () => Promise<{ ok: boolean }>;
+  };
+  cloud: {
+    getProfiles: () => Promise<
+      Record<
+        import("../../shared/execution-target").CloudVendor,
+        import("../../shared/execution-target").VendorCloudProfile
+      >
+    >;
+    getExecution: (
+      terminalId: string,
+    ) => Promise<import("../../shared/execution-target").ExecutionTargetV1 | null>;
+    listExecutions: () => Promise<
+      Record<string, import("../../shared/execution-target").ExecutionTargetV1>
+    >;
+    registerExecution: (
+      terminalId: string,
+      request: import("../../shared/execution-target").CloudLaunchRequest,
+    ) => Promise<import("../../shared/execution-target").ExecutionTargetV1>;
+    updateExecution: (
+      terminalId: string,
+      patch: {
+        cloudSessionId?: string;
+        cloudUrl?: string;
+        handoffBranch?: string;
+        observation?: Partial<import("../../shared/execution-target").ObservationV1>;
+        lifeV1?: import("../../shared/execution-target").AgentLifeV1;
+      },
+    ) => Promise<import("../../shared/execution-target").ExecutionTargetV1 | null>;
+    sendClaudeFollowUp: (
+      terminalId: string,
+      text: string,
+    ) => Promise<import("../../shared/execution-target").CloudFollowUpResult>;
+    teleportClaude: (
+      terminalId: string,
+      cwd: string,
+    ) => Promise<import("../../shared/execution-target").CloudTeleportResult>;
+    openVendorUrl: (url: string) => Promise<{ ok: boolean; error?: string }>;
+    onExecutionChanged: (
+      callback: (event: {
+        terminalId: string;
+        execution: import("../../shared/execution-target").ExecutionTargetV1;
+      }) => void,
+    ) => () => void;
   };
 }
 

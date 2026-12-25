@@ -1,3 +1,4 @@
+import type { FeynestAPI } from "../src/types";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type {
   DeliverHeldWakesResult,
@@ -2308,6 +2309,21 @@ contextBridge.exposeInMainWorld("feynest", {
       return () => ipcRenderer.removeListener("delegations:changed", listener);
     },
   },
+  cloud: {
+    getProfiles: () => ipcRenderer.invoke("cloud:getProfiles"),
+    getExecution: (id: string) => ipcRenderer.invoke("cloud:getExecution", id),
+    listExecutions: () => ipcRenderer.invoke("cloud:listExecutions"),
+    registerExecution: (id: string, request: Parameters<FeynestAPI["cloud"]["registerExecution"]>[1]) => ipcRenderer.invoke("cloud:registerExecution", id, request),
+    updateExecution: (id: string, patch: Parameters<FeynestAPI["cloud"]["updateExecution"]>[1]) => ipcRenderer.invoke("cloud:updateExecution", id, patch),
+    sendClaudeFollowUp: (id: string, text: string) => ipcRenderer.invoke("cloud:sendClaudeFollowUp", id, text),
+    teleportClaude: (id: string, cwd: string) => ipcRenderer.invoke("cloud:teleportClaude", id, cwd),
+    openVendorUrl: (url: string) => ipcRenderer.invoke("cloud:openVendorUrl", url),
+    onExecutionChanged: (callback: Parameters<FeynestAPI["cloud"]["onExecutionChanged"]>[0]) => {
+      const listener = (_event: Electron.IpcRendererEvent, event: Parameters<typeof callback>[0]) => callback(event);
+      ipcRenderer.on("cloud:executionChanged", listener);
+      return () => ipcRenderer.removeListener("cloud:executionChanged", listener);
+    },
+  } satisfies FeynestAPI["cloud"],
   daemon: {
     status: () =>
       ipcRenderer.invoke("daemon:status") as Promise<import("../shared/worker-daemon").WorkerDaemonStatus>,

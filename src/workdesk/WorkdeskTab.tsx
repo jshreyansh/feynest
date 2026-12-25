@@ -46,6 +46,9 @@ import { useTurnUndo } from "../terminal/useTurnUndo";
 import { TerminalNameBox } from "../terminal/TerminalNameBox";
 import { useProjectStore } from "../stores/projectStore";
 import { useAgentName } from "../tasks/useAgents";
+import { CloudMark } from "../components/CloudGlyph";
+import { CloudSessionBar, useHidesTokenUsage } from "../toolbar/chat/CloudSessionBar";
+import { useCloudExecution } from "../stores/cloudExecutionStore";
 
 /**
  * One node full size in the workdesk view's tabs (T7, G2). A terminal's
@@ -513,6 +516,7 @@ function TabNameRow({
             </span>
           )}
           <div className="flex min-w-0 items-center gap-1 text-[11px] leading-[1.3] text-[var(--text-muted)]">
+            <CloudMark terminalId={card.id} />
             <span className="min-w-0 truncate" title={metaLine}>{metaLine}</span>
             {showBypassMeta && (
               <span
@@ -569,7 +573,10 @@ function TerminalTab({ card, t, onClose }: { card: TerminalCard; t: Dict; onClos
   const [borrowed, setBorrowed] = useState(true);
   const openChat = useChatDockStore((s) => s.setOpen);
   const transcript = useManagerTranscript(card.chatMode ? card.id : null);
-  const switchable = canSwitchAgentMode(card.type, card.launch.customAgentId);
+  // A Cloud session has one surface: switching would start the agent on this Mac.
+  const inCloud = useCloudExecution(card.id) !== null;
+  const hidesTokenUsage = useHidesTokenUsage(card.id);
+  const switchable = !inCloud && canSwitchAgentMode(card.type, card.launch.customAgentId);
   const largeContext = useLargeContext(card.id, card.chatMode);
   const busy = card.chatMode ? transcript.running : card.state === "active";
   // Undo, as on the tile (T10).
@@ -653,7 +660,7 @@ function TerminalTab({ card, t, onClose }: { card: TerminalCard; t: Dict; onClos
         />
       ) : (
         <TabNameRow card={card} busy={busy} onClose={onClose}>
-          {(findAgentAdapter(card.type) || largeContext) && (
+          {!hidesTokenUsage && (findAgentAdapter(card.type) || largeContext) && (
             <span className="shrink-0 @max-[580px]:hidden">
               <TerminalContextChip terminal={{ id: card.id, type: card.launch.type, chatMode: card.chatMode, customTitle: card.label }} projectId={card.projectId} worktreeId={card.worktreeId} responsive="tile" />
             </span>
@@ -668,6 +675,7 @@ function TerminalTab({ card, t, onClose }: { card: TerminalCard; t: Dict; onClos
       )}
       {turnUndo.dialog}
       {!card.chatMode && <CanvasAskStrip terminalId={card.id} />}
+      {!card.chatMode && <CloudSessionBar terminalId={card.id} />}
       {card.jobSource ? (
         <JobOutputTile source={card.jobSource} />
       ) : card.chatMode ? (

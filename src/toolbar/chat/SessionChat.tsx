@@ -26,6 +26,7 @@ import { usePreferencesStore } from "../../stores/preferencesStore";
 import { chatFontStyle } from "./ChatTextSize";
 import { FailureCard } from "./FailureCard";
 import { RetryLine } from "./RecoveryControls";
+import { CloudSessionBar, useHidesTokenUsage } from "./CloudSessionBar";
 
 /**
  * A chat with one session that isn't the manager: a past session continued
@@ -138,6 +139,7 @@ export function SessionChatBody({ terminalId, agent, compact = false }: { termin
     void ensureManagerChat(terminalId);
   }, [terminalId]);
   const agentName = findAgentAdapter(agent)?.displayName ?? agent;
+  const hidesTokenUsage = useHidesTokenUsage(terminalId);
   const [typing, setTyping] = useState(false);
   const [scrolledUp, setScrolledUp] = useState(false);
   const { asks } = useDockAsks(terminalId);
@@ -164,6 +166,7 @@ export function SessionChatBody({ terminalId, agent, compact = false }: { termin
   useQueueSender(terminalId, transcript, sendNow);
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-chat-body="" data-chat-surface="" style={chatFontStyle(chatFontScale)}>
+      <CloudSessionBar terminalId={terminalId} />
       <div className="flex shrink-0 justify-end px-3 pt-1.5 empty:hidden">
         <StartedWithMemory terminalId={terminalId} variant="chat" />
       </div>
@@ -193,7 +196,7 @@ export function SessionChatBody({ terminalId, agent, compact = false }: { termin
         agent={agent}
         onTypingChange={setTyping}
         settings={<ComposerSettings terminalId={terminalId} transcript={transcript} agent={agent} />}
-        meter={<UsageMeter transcript={transcript} agent={agent} terminalId={terminalId} />}
+        meter={hidesTokenUsage ? undefined : <UsageMeter transcript={transcript} agent={agent} terminalId={terminalId} />}
         behind={
           <ComposerDock
             terminalId={terminalId}

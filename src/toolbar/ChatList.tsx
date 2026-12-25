@@ -45,6 +45,8 @@ import { chatTitle, duration, stamp, type ChatHistoryEntry } from "./chatHistory
 import { groupContentMatches, searchFiles, type ContentFileGroup, type FileSearchFolder, type FileSearchHit } from "./fileSearchModel";
 import { useFileRevealStore } from "../stores/fileRevealStore";
 import { useWorktreeFilesStore } from "../stores/worktreeFilesStore";
+import { CloudMark } from "../components/CloudGlyph";
+import { useCloudHydration } from "../stores/cloudExecutionStore";
 import { buildChatList, folderDot, liveDot, liveStatus, loadChatOpened, saveChatOpened, matchRanges, partitionStarredLive, searchChats, threadAge, threadLastActivityAt, threadLastSnippet, threadModelLabel, type ChatListFolder, type ChatListSource, type ChatSearchHit } from "./chatListModel";
 import { WorkdeskMenu } from "./WorkdeskMenu";
 import { useCanvasStore } from "../stores/canvasStore";
@@ -193,6 +195,7 @@ function saveFolderOpenOverrides(workdeskId: string, overrides: Record<string, b
 }
 
 export function ChatList() {
+  useCloudHydration();
   const t = useT();
   const projects = useProjectStore((s) => s.projects);
   const workdeskId = useCanvasRegistryStore((s) => s.activeCanvasId ?? s.canvases[0]?.id ?? "");
@@ -662,6 +665,7 @@ export function ChatList() {
                                 : null;
                       const secondLine = (
                         <>
+                          <CloudMark terminalId={item.terminalId} />
                           <span className="inline-flex h-3 w-3 shrink-0 items-center justify-center [&>*]:!h-3 [&>*]:!w-3">
                             {renderAgentMark(type, item.terminalId, item.title)}
                           </span>

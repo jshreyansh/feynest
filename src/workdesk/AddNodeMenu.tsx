@@ -1,8 +1,8 @@
 import { useRef, useState } from "react";
 import { useT } from "../i18n/useT";
-import { addBrowser, addNote, addTask, addTerminal } from "../actions/dockActions";
+import { addBrowser, addCloudTerminal, addNote, addTask, addTerminal } from "../actions/dockActions";
 import { NewAgentTiles, PickerHeading, PickerPopover } from "../agents/AgentPicker";
-import { AgentLaunchOptions, shouldShowLaunchOptions } from "../agents/AgentLaunchOptions";
+import { AgentLaunchOptions, CloudAgentList, LaunchTargetPicker, shouldShowLaunchOptions } from "../agents/AgentLaunchOptions";
 import { DockIcon, dockEntry, workerFolders, type DockEntry, type WorkerFolder } from "../toolbar/dockEntries";
 import { selectEnabledProfiles, useHarnessProfilesStore } from "../stores/harnessProfilesStore";
 import { isProfileHarnessId, type HarnessProfile } from "../../shared/harness-profiles";
@@ -81,6 +81,8 @@ export function AddNodeMenu({ onAdded, vertical = false, onOpenChange }: { onAdd
   const [step, setStep] = useState<Step>("root");
   const [pendingAgent, setPendingAgent] = useState<PendingAgentLaunch | null>(null);
   const [pickingFolder, setPickingFolder] = useState(false);
+  /** Where the next agent runs; opening the menu starts at Local. */
+  const [target, setTarget] = useState<"local" | "cloud">("local");
   const ref = useRef<HTMLDivElement>(null);
   const allHarnessProfiles = useHarnessProfilesStore((s) => s.profiles);
   const identities = useIdentityStore((s) => s.identities);
@@ -149,6 +151,19 @@ export function AddNodeMenu({ onAdded, vertical = false, onOpenChange }: { onAdd
       terminal(entry.terminalType ?? "custom", profile, customAgent);
     }
   };
+  // Its folder and what its vendor takes are asked for before it starts.
+  const pickCloudAgent = (entry: DockEntry) => {
+    const folders = workerFolders();
+    if (folders.length === 0) return done(null);
+    setPendingAgent({
+      entry,
+      label: entry.label(t),
+      folders,
+      profiles: isProfileHarnessId(entry.terminalType) ? selectEnabledProfiles(allHarnessProfiles, entry.terminalType) : [],
+    });
+    setPickingFolder(false);
+    setStep("agent");
+  };
   const shell = dockEntry("shell");
   const browser = dockEntry("browser");
   const task = dockEntry("task");
@@ -182,6 +197,7 @@ export function AddNodeMenu({ onAdded, vertical = false, onOpenChange }: { onAdd
         title={t.workdesk_add}
         onClick={() => {
           setStep("root");
+          setTarget("local");
           setPendingAgent(null);
           setPickingFolder(false);
           setProfileName("");
@@ -261,8 +277,14 @@ export function AddNodeMenu({ onAdded, vertical = false, onOpenChange }: { onAdd
           )}
           {step === "root" && (
             <>
-              <PickerHeading>{t.workdesk_add_agent}</PickerHeading>
-              <NewAgentTiles role="menuitem" actionLabel={t.nav_new_chat_with} onPick={(entry, profile, customAgent) => pickAgentOrTerminal(entry, profile, customAgent)} />
+              <PickerHeading
+                trailing={
+                  <LaunchTargetPicker fill={false} value={target} onChange={(next) => setTarget(next === "cloud" ? "cloud" : "local")} />
+                }
+              >
+                {t.workdesk_add_agent}
+              </PickerHeading>
+              {target === "cloud" ? <CloudAgentList onPick={pickCloudAgent} /> : <NewAgentTiles role="menuitem" actionLabel={t.nav_new_chat_with} onPick={(entry, profile, customAgent) => pickAgentOrTerminal(entry, profile, customAgent)} />}
               <div className="tc-ap-rule" />
               {profiles.length > 1 ? <>
                 <PickerHeading trailing={allProfiles}>{t.dock_browser}</PickerHeading>
@@ -330,6 +352,15 @@ export function AddNodeMenu({ onAdded, vertical = false, onOpenChange }: { onAdd
               customAgent={pendingAgent.customAgent}
               pickingFolder={pickingFolder}
               onPickingFolderChange={setPickingFolder}
+              initialTarget={target}
+              onLaunchCloud={(folder, provider, input, accountId) => {
+                setOpen(false);
+                setPendingAgent(null);
+                // It says why itself when it doesn't start.
+                void addCloudTerminal(provider, folder, { input, accountId }).then((id) => {
+                  if (id) onAdded({ kind: "terminal", id });
+                });
+              }}
               onLaunch={(folder, chosenProfile, accountId) =>
                 terminal(
                   pendingAgent.customAgent ? "custom" : (pendingAgent.entry.terminalType ?? "shell"),

@@ -81,6 +81,9 @@ import { AgentModeSwitch, PendingSwitchLine, useAgentBusy, usePendingSwitch } fr
 import { canSwitchAgentMode, requestManagerMove } from "../actions/managerChatMode";
 import { openChatHandoff } from "../actions/chatHandoff";
 import { reclaimTerminalView, useTerminalViewHolder } from "./terminalRuntimeStore";
+import { CloudMark } from "../components/CloudGlyph";
+import { CloudSessionBar, useHidesTokenUsage } from "../toolbar/chat/CloudSessionBar";
+import { useCloudExecution } from "../stores/cloudExecutionStore";
 
 // Only a manager in chat mode needs this; loaded on demand, it keeps the
 // tile's own module free of image imports (and testable in Node).
@@ -236,8 +239,10 @@ export function TerminalTile({
   // Undoing this agent's turns (T10).
   const turnUndo = useTurnUndo(terminal.id, !!terminal.chatMode);
   // Terminal or Chat: the agent's own, switched here, in its Grid tab or
-  // in the manager panel.
-  const switchable = canSwitchAgentMode(terminal.type, terminal.customAgentId);
+  // in the manager panel. Cloud sessions stay on their vendor surface.
+  const inCloud = useCloudExecution(terminal.id) !== null;
+  const hidesTokenUsage = useHidesTokenUsage(terminal.id);
+  const switchable = !inCloud && canSwitchAgentMode(terminal.type, terminal.customAgentId);
   const agentBusy = useAgentBusy(terminal.id, !!terminal.chatMode);
   const pendingSwitch = usePendingSwitch(terminal.id, !!terminal.chatMode, agentBusy);
   // The manager's terminal, shown in the manager panel for now.
@@ -951,9 +956,10 @@ export function TerminalTile({
         >
           {config.label}
         </span>
+        <CloudMark terminalId={terminal.id} />
         <HierarchyBadges terminal={terminal} />
         <BypassBadge terminal={terminal} />
-        <TerminalContextChip terminal={terminal} projectId={projectId} worktreeId={worktreeId} responsive="tile" />
+        {!hidesTokenUsage && <TerminalContextChip terminal={terminal} projectId={projectId} worktreeId={worktreeId} responsive="tile" />}
         {showHeaderContextLabel && (
           <span
             className="min-w-0 max-w-[140px] truncate text-[11px] text-[var(--text-muted)] hover:text-[var(--text-secondary)] hover:bg-[var(--border)] rounded px-1 py-0.5 transition-colors duration-quick cursor-pointer @max-[480px]:hidden"
@@ -1119,6 +1125,7 @@ export function TerminalTile({
 
       {/* In a chat it's a card above the message box. */}
       {!terminal.chatMode && !terminal.minimized && <CanvasAskStrip terminalId={terminal.id} />}
+      {!terminal.chatMode && !terminal.minimized && <CloudSessionBar terminalId={terminal.id} />}
 
       {pendingSwitch && !terminal.minimized && (
         <PendingSwitchLine terminalId={terminal.id} className="shrink-0 border-b border-[var(--border)] px-2.5 py-1 nopan" />

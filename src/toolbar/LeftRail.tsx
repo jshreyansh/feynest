@@ -28,6 +28,10 @@ import { DOCK_ENTRIES, DockIcon, createFromDock, dockEntry, startWorker, useDock
 import { ContextMenu } from "../components/ContextMenu";
 import { PickerPopover } from "../agents/AgentPicker";
 import { AgentLaunchOptions, shouldShowLaunchOptions } from "../agents/AgentLaunchOptions";
+import { addCloudTerminal } from "../actions/dockActions";
+import { CLOUD_LABEL } from "./chat/CloudSessionBar";
+import { useNotificationStore } from "../stores/notificationStore";
+import { getTranslations } from "../i18n/useT";
 import { selectEnabledProfiles, useHarnessProfilesStore } from "../stores/harnessProfilesStore";
 import { useCustomAgentsStore } from "../stores/customAgentsStore";
 import { isProfileHarnessId, type HarnessProfile } from "../../shared/harness-profiles";
@@ -115,6 +119,15 @@ function RailLaunchPopover({
         onLaunch={(folder, profile, accountId) => {
           onClose(false);
           startWorker(entry, folder, profile ?? pinnedProfile, customAgent, accountId);
+        }}
+        onLaunchCloud={(folder, provider, input, accountId) => {
+          onClose(false);
+          void addCloudTerminal(provider, folder, { input, accountId }).then((id) => {
+            if (!id) return;
+            useNotificationStore.getState().notify("info", getTranslations().worker_started(CLOUD_LABEL[provider], folder.label));
+            const view = useWorkdeskViewStore.getState();
+            if (view.mode === "grid") view.setOpenNode({ kind: "terminal", id });
+          });
         }}
       />
     </PickerPopover>

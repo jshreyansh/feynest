@@ -1,12 +1,16 @@
 import { useCanvasStore } from "../stores/canvasStore";
 import { useProjectStore } from "../stores/projectStore";
 import { getVisibleCanvasWorldRect } from "../canvas/viewportBounds";
-import { createTerminalInScene } from "./terminalSceneActions";
+import { createCloudTerminalInScene, createTerminalInScene } from "./terminalSceneActions";
 import { addBrowserCardToScene } from "./sceneCardActions";
 import { addNote as createNote, openNote } from "../board/notes";
 import { newTask } from "../tasks/taskActions";
 import type { TerminalType } from "../types";
 import { openNewAgentAsSet } from "./managerChatMode";
+import type { CloudVendor } from "../../shared/execution-target";
+import { buildCloudRequest, cloudApi, type CloudLaunchInput } from "../stores/cloudExecutionStore";
+import { useNotificationStore } from "../stores/notificationStore";
+import { getTranslations } from "../i18n/useT";
 
 /**
  * The "add something to the canvas" actions, separated from the control that
@@ -34,26 +38,27 @@ export function visibleCanvasCenter(): { x: number; y: number } {
   return { x: rect.x + rect.w / 2, y: rect.y + rect.h / 2 };
 }
 
+/** The folder asked for, else the focused one, else the first; null with no project open. */
+function placeFor(where?: { projectId: string; worktreeId: string }): { projectId: string; worktreeId: string } | null {
+  const { focusedProjectId, focusedWorktreeId, projects } = useProjectStore.getState();
+  const projectId = where?.projectId ?? focusedProjectId;
+  const worktreeId = where?.worktreeId ?? focusedWorktreeId;
+  if (projectId && worktreeId) return { projectId, worktreeId };
+  const project = projects[0];
+  const worktree = project?.worktrees[0];
+  return project && worktree ? { projectId: project.id, worktreeId: worktree.id } : null;
+}
+
 /** Adds a terminal (or an agent's) to the canvas; its id, or null with no project open. */
 export function addTerminal(
   type: TerminalType,
   where?: { projectId: string; worktreeId: string },
   options?: { profileId?: string; customAgentId?: string; accountId?: string; title?: string; role?: string },
 ): string | null {
-  const { focusedProjectId, focusedWorktreeId, projects } =
-    useProjectStore.getState();
-  let projectId = where?.projectId ?? focusedProjectId;
-  let worktreeId = where?.worktreeId ?? focusedWorktreeId;
-  if (!projectId || !worktreeId) {
-    const fallbackProject = projects[0];
-    const fallbackWorktree = fallbackProject?.worktrees[0];
-    if (!fallbackProject || !fallbackWorktree) return null;
-    projectId = fallbackProject.id;
-    worktreeId = fallbackWorktree.id;
-  }
+  const place = placeFor(where);
+  if (!place) return null;
   const id = createTerminalInScene({
-    projectId,
-    worktreeId,
+    ...place,
     type,
     ...(options?.title ? { title: options.title } : {}),
     ...(options?.role ? { role: options.role } : {}),
@@ -64,6 +69,47 @@ export function addTerminal(
   }).id;
   openNewAgentAsSet(id);
   return id;
+}
+
+/**
+ * Starts a vendor's agent in its Cloud, from the given folder; its terminal's
+ * id, or null when it didn't start (the person is told why). It doesn't
+ * follow the "new agents open in" setting: Codex is a chat, and Claude and
+ * Antigravity ask for consent in their own terminal.
+ */
+export async function addCloudTerminal(
+  provider: CloudVendor,
+  where?: { projectId: string; worktreeId: string },
+  options?: { input?: CloudLaunchInput; accountId?: string },
+): Promise<string | null> {
+  const t = getTranslations();
+  const { notify } = useNotificationStore.getState();
+  const place = placeFor(where);
+  const folder = useProjectStore
+    .getState()
+    .projects.find((p) => p.id === place?.projectId)
+    ?.worktrees.find((w) => w.id === place?.worktreeId);
+  if (!place || !folder) {
+    notify("warn", t.workdesk_add_no_project);
+    return null;
+  }
+  // Without main to record it, it would run on this Mac.
+  if (!cloudApi()) {
+    notify("warn", t.cloud_unavailable);
+    return null;
+  }
+  try {
+    const created = await createCloudTerminalInScene({
+      ...place,
+      cloud: buildCloudRequest(provider, folder.path, options?.input, place.projectId),
+      ...(options?.accountId ? { accountId: options.accountId } : {}),
+      position: visibleCanvasCenter(),
+    });
+    return created.id;
+  } catch (error) {
+    notify("error", t.cloud_launch_failed(error instanceof Error ? error.message : String(error)));
+    return null;
+  }
 }
 
 /** Adds a browser, in the given profile or the default one; its id. */
