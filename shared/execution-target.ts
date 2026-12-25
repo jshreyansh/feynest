@@ -327,6 +327,18 @@ export function getAllVendorCloudProfiles(): Record<CloudVendor, VendorCloudProf
   };
 }
 
+/** Cloud providers whose `create` operation is marked "proven" in the shared capability table. */
+export function provenCloudCreateProviders(): CloudVendor[] {
+  return (Object.keys(VENDOR_PROFILES) as CloudVendor[]).filter(
+    (provider) => VENDOR_PROFILES[provider].ops.create.support === "proven",
+  );
+}
+
+/** True only when `provider` is a known vendor Cloud target with a proven `create` operation. */
+export function isCloudCreateProven(provider: string | null | undefined): provider is CloudVendor {
+  return isCloudVendor(provider) && VENDOR_PROFILES[provider].ops.create.support === "proven";
+}
+
 export function createInitialCloudExecution(
   terminalId: string,
   req: CloudLaunchRequest,

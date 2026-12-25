@@ -9,7 +9,7 @@
 
 import { CHAT_ANSWER_LIMITS, type ApprovalDecision, type ChatAttachment, type ChatAnswers, type ChatEvent, type ChatQuestion, type SettleAskResult } from "../../shared/chat-events";
 import type { ChatTranscript, OpenAsk } from "../../shared/chat-transcript";
-import { getVendorCloudProfile, isAllowedVendorCloudUrl, type ExecutionTargetV1 } from "../../shared/execution-target";
+import { getVendorCloudProfile, isAllowedVendorCloudUrl, isCloudCreateProven, type CloudVendor, type ExecutionTargetV1 } from "../../shared/execution-target";
 import {
   MOBILE_LIMITS,
   MOBILE_PROTOCOL_VERSION,
@@ -135,6 +135,17 @@ export interface MobileBridgeDeps {
     agent: MobileSpawnableAgent;
     name?: string;
     prompt?: string;
+  }) => Promise<SpawnAgentResult>;
+  /** Scoped spawn of a vendor Cloud session on a registered workdesk folder, using the same path desktop uses. */
+  spawnCloudAgent?: (req: {
+    workdeskId: string;
+    folderId: string;
+    provider: CloudVendor;
+    name?: string;
+    prompt?: string;
+    environmentId?: string;
+    projectRef?: string;
+    useLocalBundle?: boolean;
   }) => Promise<SpawnAgentResult>;
   /** Wakes an unstarted chat-mode agent, or moves a chat-capable PTY worker into Chat mode. */
   startChat?: (terminalId: string) => Promise<{ ok: true } | { ok: false; refusal?: MobileRefusal; detail?: string }>;
@@ -687,6 +698,44 @@ export class MobileBridge {
           agent: cmd.agent as MobileSpawnableAgent,
           ...(cmd.name?.trim() ? { name: cmd.name.trim().slice(0, 60) } : {}),
           ...(cmd.prompt?.trim() ? { prompt: cmd.prompt } : {}),
+        });
+        if (!created.ok) return this.refuse(device, seq, created.refusal, created.detail);
+        this.managerCache.set(created.thread.terminalId, created.thread);
+        const thread = this.toMobileThread(created.thread, this.deps.chat.openAsks());
+        this.tellAll({ type: "agent_spawned", workdeskId: cmd.workdeskId, thread });
+        this.tellAll({ type: "workdesks", workdesks: await this.workdeskList() });
+        return this.ok(device, seq);
+      }
+      case "spawn_cloud_agent": {
+        if (!this.deps.spawnCloudAgent) return this.refuse(device, seq, "unsupported");
+        if (typeof cmd.workdeskId !== "string" || cmd.workdeskId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.folderId !== "string" || cmd.folderId.length > MOBILE_LIMITS.maxIdChars) return this.refuse(device, seq, "malformed");
+        if (typeof cmd.provider !== "string") return this.refuse(device, seq, "malformed");
+        if (!isCloudCreateProven(cmd.provider)) return this.refuse(device, seq, "unsupported", "This provider does not have a proven Cloud launch.");
+        if (cmd.prompt !== undefined && (typeof cmd.prompt !== "string" || cmd.prompt.length > MOBILE_LIMITS.maxTextChars)) {
+          return this.refuse(device, seq, typeof cmd.prompt === "string" ? "too_long" : "malformed");
+        }
+        if (cmd.name !== undefined && (typeof cmd.name !== "string" || cmd.name.length > 80)) return this.refuse(device, seq, "malformed");
+        if (cmd.environmentId !== undefined && (typeof cmd.environmentId !== "string" || cmd.environmentId.length > 512 || cmd.environmentId.includes("\0"))) {
+          return this.refuse(device, seq, "malformed");
+        }
+        if (cmd.projectRef !== undefined && (typeof cmd.projectRef !== "string" || cmd.projectRef.length > 512 || cmd.projectRef.includes("\0"))) {
+          return this.refuse(device, seq, "malformed");
+        }
+        if (cmd.useLocalBundle !== undefined && typeof cmd.useLocalBundle !== "boolean") return this.refuse(device, seq, "malformed");
+        await this.refreshManagers();
+        const wd = this.workdeskCache.get(cmd.workdeskId);
+        if (!wd) return this.refuse(device, seq, "unknown_workdesk");
+        if (!wd.folders.some((f) => f.folderId === cmd.folderId)) return this.refuse(device, seq, "unknown_folder");
+        const created = await this.deps.spawnCloudAgent({
+          workdeskId: cmd.workdeskId,
+          folderId: cmd.folderId,
+          provider: cmd.provider,
+          ...(cmd.name?.trim() ? { name: cmd.name.trim().slice(0, 60) } : {}),
+          ...(cmd.prompt?.trim() ? { prompt: cmd.prompt } : {}),
+          ...(cmd.provider === "codex" && cmd.environmentId?.trim() ? { environmentId: cmd.environmentId.trim() } : {}),
+          ...(cmd.provider === "antigravity" && cmd.projectRef?.trim() ? { projectRef: cmd.projectRef.trim() } : {}),
+          ...(cmd.provider === "claude" && cmd.useLocalBundle ? { useLocalBundle: true } : {}),
         });
         if (!created.ok) return this.refuse(device, seq, created.refusal, created.detail);
         this.managerCache.set(created.thread.terminalId, created.thread);

@@ -1,6 +1,6 @@
 import * as Haptics from "expo-haptics";
-import { Check, Folder, GitBranch, X } from "lucide-react-native";
-import { useEffect, useState } from "react";
+import { Check, Cloud, Folder, GitBranch, Laptop, X } from "lucide-react-native";
+import { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -10,6 +10,12 @@ import {
   TextInput,
   View,
 } from "react-native";
+import {
+  getVendorCloudProfile,
+  isCloudCreateProven,
+  provenCloudCreateProviders,
+  type CloudVendor,
+} from "../../../../../shared/execution-target";
 import type { MobileSpawnableAgent, MobileThread } from "../../../../../shared/mobile-protocol";
 import { macLink, useLink } from "../../link/app";
 import { AgentLogo } from "../AgentLogo";
@@ -23,6 +29,8 @@ const AGENTS: Array<{ id: MobileSpawnableAgent; label: string; tagline: string }
   { id: "antigravity", label: "Antigravity", tagline: "Full-stack & QA" },
   { id: "opencode", label: "OpenCode", tagline: "Open model workflows" },
 ];
+
+const PROVEN_CLOUD_PROVIDERS = new Set<string>(provenCloudCreateProviders());
 
 /**
  * Apple-native continuous-squircle sheet to spawn a new chat agent directly in
@@ -42,15 +50,36 @@ export function SpawnAgentSheet({
   const { c, dark } = useTheme();
   const workdesk = useLink((s) => s.workdesks.find((w) => w.workdeskId === workdeskId));
   const macSupportsV2 = useLink((s) => s.macSupportsV2);
+  const macCanCloud = useLink((s) => s.macFeatures?.includes("cloud_sessions") ?? false);
   const macOnline = useLink((s) => s.macOnline);
   const glassTile = alpha(c.accent, dark ? 0.07 : 0.05);
 
+  const [target, setTarget] = useState<"local" | "cloud">("local");
   const [agent, setAgent] = useState<MobileSpawnableAgent>("claude");
   const [folderId, setFolderId] = useState<string>("");
   const [name, setName] = useState("");
   const [prompt, setPrompt] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const availableAgents = useMemo(
+    () => (target === "cloud" ? AGENTS.filter((a) => PROVEN_CLOUD_PROVIDERS.has(a.id)) : AGENTS),
+    [target],
+  );
+  const cloudProfile = target === "cloud" && isCloudCreateProven(agent) ? getVendorCloudProfile(agent) : null;
+
+  useEffect(() => {
+    if (target === "cloud" && !PROVEN_CLOUD_PROVIDERS.has(agent)) {
+      const fallback = provenCloudCreateProviders()[0] ?? "codex";
+      setAgent(fallback);
+    }
+  }, [target, agent]);
+
+  useEffect(() => {
+    if (visible && !macCanCloud && target === "cloud") {
+      setTarget("local");
+    }
+  }, [visible, macCanCloud, target]);
 
   useEffect(() => {
     if (visible && workdesk?.folders.length) {
@@ -65,7 +94,12 @@ export function SpawnAgentSheet({
 
   if (!visible || !workdesk) return null;
 
-  const canSpawn = macOnline && macSupportsV2 && !!folderId && !busy;
+  const canSpawn =
+    macOnline &&
+    macSupportsV2 &&
+    !!folderId &&
+    !busy &&
+    (target === "local" || (macCanCloud && isCloudCreateProven(agent)));
 
   const submit = async () => {
     if (!canSpawn) return;
@@ -73,13 +107,22 @@ export function SpawnAgentSheet({
     setError(null);
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
     try {
-      const thread = await macLink().spawnAgent({
-        workdeskId: workdesk.workdeskId,
-        folderId,
-        agent,
-        ...(name.trim() ? { name: name.trim() } : {}),
-        ...(prompt.trim() ? { prompt: prompt.trim() } : {}),
-      });
+      const thread =
+        target === "cloud"
+          ? await macLink().spawnCloudAgent({
+              workdeskId: workdesk.workdeskId,
+              folderId,
+              provider: agent as CloudVendor,
+              ...(name.trim() ? { name: name.trim() } : {}),
+              ...(prompt.trim() ? { prompt: prompt.trim() } : {}),
+            })
+          : await macLink().spawnAgent({
+              workdeskId: workdesk.workdeskId,
+              folderId,
+              agent,
+              ...(name.trim() ? { name: name.trim() } : {}),
+              ...(prompt.trim() ? { prompt: prompt.trim() } : {}),
+            });
       setName("");
       setPrompt("");
       onSpawned(thread);
@@ -124,11 +167,69 @@ export function SpawnAgentSheet({
               </View>
             )}
 
+            {/* Where to run: only shown when the connected Mac supports Cloud sessions */}
+            {macCanCloud && PROVEN_CLOUD_PROVIDERS.size > 0 && (
+              <View style={{ gap: 7 }}>
+                <Text style={[styles.label, { color: c.textMuted }]}>WHERE</Text>
+                <View style={styles.targetRow}>
+                  <Pressable
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      setTarget("local");
+                      setError(null);
+                    }}
+                    style={[
+                      styles.targetPill,
+                      squircle(14),
+                      {
+                        backgroundColor: target === "local" ? c.accentSoft : glassTile,
+                        borderColor: target === "local" ? c.text : c.borderSubtle,
+                      },
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: target === "local" }}
+                  >
+                    <Laptop size={14} color={target === "local" ? c.text : c.textMuted} />
+                    <Text style={[styles.targetText, { color: target === "local" ? c.text : c.textSecondary }]}>
+                      On this Mac
+                    </Text>
+                  </Pressable>
+                  <Pressable
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      setTarget("cloud");
+                      setError(null);
+                    }}
+                    style={[
+                      styles.targetPill,
+                      squircle(14),
+                      {
+                        backgroundColor: target === "cloud" ? c.accentSoft : glassTile,
+                        borderColor: target === "cloud" ? c.text : c.borderSubtle,
+                      },
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: target === "cloud" }}
+                  >
+                    <Cloud size={14} color={target === "cloud" ? c.text : c.textMuted} />
+                    <Text style={[styles.targetText, { color: target === "cloud" ? c.text : c.textSecondary }]}>
+                      In Cloud
+                    </Text>
+                  </Pressable>
+                </View>
+                {target === "cloud" && !macOnline && (
+                  <Text style={[styles.cloudHint, { color: c.textMuted }]}>
+                    Your Mac must be awake to start a Cloud session.
+                  </Text>
+                )}
+              </View>
+            )}
+
             {/* Agent 2×2 squircle grid */}
             <View style={{ gap: 7 }}>
               <Text style={[styles.label, { color: c.textMuted }]}>AGENT</Text>
               <View style={styles.agentGrid}>
-                {AGENTS.map((a) => {
+                {availableAgents.map((a) => {
                   const selected = agent === a.id;
                   return (
                     <Pressable
@@ -159,6 +260,18 @@ export function SpawnAgentSheet({
                   );
                 })}
               </View>
+              {cloudProfile && (
+                <View style={[styles.banner, squircle(14), { backgroundColor: glassTile, borderColor: c.borderSubtle }]}>
+                  <Text style={[styles.cloudHint, { color: c.textSecondary }]}>
+                    {cloudProfile.startupHint}
+                  </Text>
+                  {cloudProfile.disclosesHostname && (
+                    <Text style={[styles.cloudHint, { color: c.textMuted, marginTop: 4 }]}>
+                      Your Mac hostname is used as the default remote project name.
+                    </Text>
+                  )}
+                </View>
+              )}
             </View>
 
             {/* Scoped Folder picker */}
@@ -247,7 +360,9 @@ export function SpawnAgentSheet({
               <ActivityIndicator color={c.accentForeground} size="small" />
             ) : (
               <Text style={[styles.submitText, { color: canSpawn ? c.accentForeground : c.textMuted }]}>
-                Start with {AGENTS.find((a) => a.id === agent)?.label}
+                {target === "cloud"
+                  ? `Start ${AGENTS.find((a) => a.id === agent)?.label} in Cloud`
+                  : `Start with ${AGENTS.find((a) => a.id === agent)?.label}`}
               </Text>
             )}
           </Pressable>
@@ -264,6 +379,19 @@ const styles = StyleSheet.create({
   banner: { padding: 12, borderWidth: StyleSheet.hairlineWidth },
   bannerText: { fontSize: 12.5, lineHeight: 17, fontWeight: "600" },
   label: { fontSize: 11, fontWeight: "700", letterSpacing: 0.7, paddingHorizontal: 2 },
+  targetRow: { flexDirection: "row", gap: 8 },
+  targetPill: {
+    flex: 1,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 7,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    borderWidth: 1,
+  },
+  targetText: { fontSize: 13.5, fontWeight: "600" },
+  cloudHint: { fontSize: 12, lineHeight: 17 },
   agentGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   agentTile: { width: "48.5%", padding: 12, gap: 5, borderWidth: 1 },
   agentTileTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 2 },

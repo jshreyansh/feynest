@@ -145,6 +145,9 @@ import {
   sendToManagerChat,
   configureChatFromPhone,
 } from "./actions/managerChatMode";
+import { launchCloudTerminal } from "./actions/cloudLaunch";
+import { cloudOpensInChat } from "./stores/cloudExecutionStore";
+import { isCloudCreateProven } from "../shared/execution-target";
 import { seatManager, workdeskHasWork } from "./actions/managerSeat";
 import { useManagerChatStore } from "./stores/managerChatStore";
 import { findAgentAdapter } from "../shared/agent-adapters";
@@ -1382,6 +1385,88 @@ export function App() {
             agent: created.type,
             chat: true,
             canChat: true,
+            isManager: false,
+            folderId: opts.folderId,
+            folderName: matched.folderName,
+          },
+        };
+      },
+
+      // Scoped launch of a vendor Cloud session from the paired phone, through the
+      // exact same launchCloudTerminal path desktop uses. Only proven Cloud providers are accepted.
+      mobileSpawnCloudAgent: async (opts: {
+        workdeskId: string;
+        folderId: string;
+        provider: string;
+        name?: string;
+        prompt?: string;
+        environmentId?: string;
+        projectRef?: string;
+        useLocalBundle?: boolean;
+      }) => {
+        if (!isCloudCreateProven(opts.provider)) {
+          return { ok: false, refusal: "unsupported", detail: "This provider does not have a proven Cloud launch." };
+        }
+        const registry = useCanvasRegistryStore.getState();
+        const canvas = registry.canvases.find((c) => c.id === opts.workdeskId);
+        if (!canvas) return { ok: false, refusal: "unknown_workdesk" };
+        if (registry.activeCanvasId !== opts.workdeskId) {
+          registry.switchCanvas(opts.workdeskId);
+        }
+        const projects = useProjectStore.getState().projects;
+        let matched: { projectId: string; worktreeId: string; folderName: string } | null = null;
+        for (const project of projects) {
+          for (const worktree of project.worktrees) {
+            if (`${project.id}:${worktree.id}` === opts.folderId) {
+              const isPrimary = worktree.isPrimary === true || project.worktrees.length === 1;
+              matched = {
+                projectId: project.id,
+                worktreeId: worktree.id,
+                folderName: worktree.name && !isPrimary ? `${project.name} · ${worktree.name}` : project.name,
+              };
+              break;
+            }
+          }
+          if (matched) break;
+        }
+        if (!matched) return { ok: false, refusal: "unknown_folder" };
+        const created = await launchCloudTerminal(
+          opts.provider,
+          { projectId: matched.projectId, worktreeId: matched.worktreeId },
+          {
+            input: {
+              ...(opts.prompt?.trim() ? { prompt: opts.prompt.trim() } : {}),
+              ...(opts.environmentId?.trim() ? { environmentId: opts.environmentId.trim() } : {}),
+              ...(opts.projectRef?.trim() ? { projectRef: opts.projectRef.trim() } : {}),
+              ...(opts.useLocalBundle ? { useLocalBundle: true } : {}),
+            },
+          },
+        );
+        if (!created) {
+          return { ok: false, refusal: "failed", detail: "Couldn't start that Cloud session on your Mac." };
+        }
+        const customTitle = cleanRoleName(opts.name) ?? (opts.name?.trim() ? opts.name.trim().slice(0, 60) : null);
+        if (customTitle) {
+          updateTerminalCustomTitleInScene(matched.projectId, matched.worktreeId, created.id, customTitle);
+        }
+        const opensInChat = cloudOpensInChat(opts.provider);
+        if (opensInChat) {
+          await ensureManagerChat(created.id);
+          if (opts.prompt?.trim()) {
+            void sendToManagerChat(created.id, opts.prompt.trim());
+          }
+        }
+        window.feynest?.mobile?.notifyWorkdesksChanged?.();
+        return {
+          ok: true,
+          thread: {
+            terminalId: created.id,
+            workdeskId: canvas.id,
+            workdeskName: canvas.name,
+            name: customTitle || created.customTitle?.trim() || created.agentName || created.title,
+            agent: created.type,
+            chat: opensInChat,
+            canChat: opensInChat,
             isManager: false,
             folderId: opts.folderId,
             folderName: matched.folderName,

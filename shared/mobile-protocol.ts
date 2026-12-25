@@ -546,6 +546,18 @@ export type MobileCommand =
       name?: string;
       prompt?: string;
     }
+  | {
+      /** Start a vendor Cloud session while the Mac is awake. Only providers marked proven for `create` in shared/execution-target.ts are accepted. */
+      type: "spawn_cloud_agent";
+      workdeskId: string;
+      folderId: string;
+      provider: CloudVendor;
+      name?: string;
+      prompt?: string;
+      environmentId?: string;
+      projectRef?: string;
+      useLocalBundle?: boolean;
+    }
   | { type: "start_chat"; terminalId: string }
   | {
       /** Change what a running chat works with. Only what `MobileActivity.settings` offers; null is the agent's default. */
@@ -688,9 +700,10 @@ export type MobileRefusal =
 /**
  * task_checks: words sent about finished work accept it or send it back.
  * chat_settings: a chat's model, effort and mode can be seen and changed.
+ * cloud_sessions: vendor Cloud sessions can be started from the phone while the Mac is awake.
  */
-export type MobileFeature = "task_checks" | "chat_settings";
-export const MOBILE_FEATURES: readonly MobileFeature[] = ["task_checks", "chat_settings"];
+export type MobileFeature = "task_checks" | "chat_settings" | "cloud_sessions";
+export const MOBILE_FEATURES: readonly MobileFeature[] = ["task_checks", "chat_settings", "cloud_sessions"];
 
 /** The one choice a finished task takes; anything typed instead sends it back. */
 export const LOOKS_GOOD = "Looks good";

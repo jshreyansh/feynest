@@ -1,3 +1,4 @@
+import type { CloudVendor } from "../../../../shared/execution-target";
 import type {
   MobileApprovalAsk,
   MobileArtifactSummary,
@@ -978,6 +979,21 @@ export class MultiHostManager {
     const link = this.activeLink();
     if (!link) return Promise.reject(new Error("No paired Mac is active."));
     return link.spawnAgent(opts);
+  }
+
+  spawnCloudAgent(opts: {
+    workdeskId: string;
+    folderId: string;
+    provider: CloudVendor;
+    name?: string;
+    prompt?: string;
+    environmentId?: string;
+    projectRef?: string;
+    useLocalBundle?: boolean;
+  }): Promise<MobileThread> {
+    const link = this.activeLink();
+    if (!link) return Promise.reject(new Error("No paired Mac is active."));
+    return link.spawnCloudAgent(opts);
   }
 
   startChat(terminalId: string): Promise<void> {

@@ -1,3 +1,4 @@
+import { isCloudCreateProven, type CloudVendor } from "../../../../shared/execution-target";
 import {
   approvalChallenge,
   kindUnknown,
@@ -896,6 +897,50 @@ export class MacLink {
           reject(new Error("Your Mac didn't respond in time."));
         }
       }, 20_000);
+      this.lastSpawnSeq = seq;
+      this.spawnWaiters.set(seq, {
+        resolve: (t) => {
+          this.clearTimer(timer);
+          resolve(t);
+        },
+        reject: (e) => {
+          this.clearTimer(timer);
+          reject(e);
+        },
+      });
+    });
+  }
+
+  /**
+   * Starts a vendor Cloud session while the Mac is awake. Never falls back to a
+   * local spawn on older Macs, and refuses providers whose `create` isn't proven.
+   */
+  spawnCloudAgent(opts: {
+    workdeskId: string;
+    folderId: string;
+    provider: CloudVendor;
+    name?: string;
+    prompt?: string;
+    environmentId?: string;
+    projectRef?: string;
+    useLocalBundle?: boolean;
+  }): Promise<MobileThread> {
+    if (!this.state.paired) return Promise.reject(new Error("Your Mac isn't connected."));
+    if (!this.can("cloud_sessions")) return Promise.reject(new Error(refusalWords("unsupported")));
+    if (!this.state.macOnline) return Promise.reject(new Error("Your Mac must be awake to start a Cloud session."));
+    if (!isCloudCreateProven(opts.provider)) return Promise.reject(new Error("This provider does not have a proven Cloud launch."));
+    return new Promise((resolve, reject) => {
+      const seq = this.send({ type: "spawn_cloud_agent", ...opts });
+      if (seq === null) {
+        reject(new Error("Your Mac isn't connected."));
+        return;
+      }
+      const timer = this.setTimer(() => {
+        if (this.spawnWaiters.has(seq)) {
+          this.spawnWaiters.delete(seq);
+          reject(new Error("Your Mac didn't respond in time."));
+        }
+      }, 25_000);
       this.lastSpawnSeq = seq;
       this.spawnWaiters.set(seq, {
         resolve: (t) => {

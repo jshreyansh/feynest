@@ -9721,6 +9721,14 @@ app.whenReady().then(async () => {
         );
         return res ?? { ok: false, refusal: "failed" };
       },
+      spawnCloudAgent: async (req) => {
+        const win = mainWindow;
+        if (!win || win.isDestroyed() || win.webContents.isCrashed()) return { ok: false, refusal: "failed", detail: "Window unavailable" };
+        const res = await win.webContents.executeJavaScript(
+          `window.__tcApi?.mobileSpawnCloudAgent?.(${JSON.stringify(req)}) ?? { ok: false, refusal: "unsupported" }`,
+        );
+        return res ?? { ok: false, refusal: "failed" };
+      },
       startChat: async (terminalId) => {
         const win = mainWindow;
         if (!win || win.isDestroyed() || win.webContents.isCrashed()) return { ok: false, refusal: "failed", detail: "Window unavailable" };
