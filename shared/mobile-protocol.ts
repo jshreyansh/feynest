@@ -188,6 +188,34 @@ export interface MobilePullIntent {
   needsConfirmation?: "already_resumed";
 }
 
+export interface MobileAwaySummaryItem {
+  id: string;
+  terminalId: string;
+  workdeskId?: string;
+  title: string;
+  provider: CloudVendor;
+  bucket: "finished" | "needs_review" | "failed";
+  detail: string;
+  at: number | null;
+  intentId?: string;
+  resultBranch?: string;
+  worktreeLabel?: string;
+  /** Safe HTTPS vendor URL validated with isAllowedVendorCloudUrl. */
+  browserUrl?: string;
+  /** Plain button label for opening the provider's own page in the system browser. */
+  browserLabel?: string;
+  /** True when the session cannot be shown directly in the phone app (e.g. Claude/Antigravity Cloud). */
+  openInBrowserRecommended?: boolean;
+}
+
+/** Short return summary grouped into what finished, what needs review, and what failed. */
+export interface MobileAwaySummary {
+  generatedAt: number;
+  finished: MobileAwaySummaryItem[];
+  needsReview: MobileAwaySummaryItem[];
+  failed: MobileAwaySummaryItem[];
+}
+
 export interface MobileWorkdesk {
   workdeskId: string;
   name: string;
@@ -616,6 +644,7 @@ export type MobileCommand =
       faceIdSignature: string;
     }
   | { type: "list_pull_intents" }
+  | { type: "get_away_summary" }
   | { type: "start_chat"; terminalId: string }
   | {
       /** Change what a running chat works with. Only what `MobileActivity.settings` offers; null is the agent's default. */
@@ -763,9 +792,10 @@ export type MobileRefusal =
  * chat_settings: a chat's model, effort and mode can be seen and changed.
  * cloud_sessions: vendor Cloud sessions can be started from the phone while the Mac is awake.
  * pull_on_wake: signed, single-use, expiring pull requests into a separate worktree on Mac wake.
+ * away_summary: short summary on return of what finished, what needs review, and what failed.
  */
-export type MobileFeature = "task_checks" | "chat_settings" | "cloud_sessions" | "pull_on_wake";
-export const MOBILE_FEATURES: readonly MobileFeature[] = ["task_checks", "chat_settings", "cloud_sessions", "pull_on_wake"];
+export type MobileFeature = "task_checks" | "chat_settings" | "cloud_sessions" | "pull_on_wake" | "away_summary";
+export const MOBILE_FEATURES: readonly MobileFeature[] = ["task_checks", "chat_settings", "cloud_sessions", "pull_on_wake", "away_summary"];
 
 /** The one choice a finished task takes; anything typed instead sends it back. */
 export const LOOKS_GOOD = "Looks good";
@@ -817,6 +847,7 @@ export type MobileEvent =
   | { type: "image"; terminalId: string; ref: MobileImageRef; mime: string; data: string; width?: number; height?: number }
   | { type: "image_missing"; terminalId: string; ref: MobileImageRef }
   | { type: "pull_intents"; intents: MobilePullIntent[] }
+  | { type: "away_summary"; summary: MobileAwaySummary }
   | { type: "result"; seq: number; ok: true }
   | { type: "result"; seq: number; ok: false; refusal: MobileRefusal; detail?: string };
 

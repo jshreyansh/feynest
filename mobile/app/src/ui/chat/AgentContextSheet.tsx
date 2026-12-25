@@ -1,7 +1,8 @@
 import * as Haptics from "expo-haptics";
-import { Activity, Check, ChevronRight, Circle, Cloud, Crown, Download, Layers, ListChecks, Square, Terminal, X } from "lucide-react-native";
+import { Activity, Check, ChevronRight, Circle, Cloud, Crown, Download, ExternalLink, Layers, ListChecks, Square, Terminal, X } from "lucide-react-native";
 import { useState } from "react";
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
+import { isAllowedVendorCloudUrl, vendorCloudPageInfo } from "../../../../../shared/execution-target";
 import type { MobileActivity, MobileAgent, MobileThreadExecution } from "../../../../../shared/mobile-protocol";
 import { describeMobileCloudExecution } from "../../chat/cloudExecutionModel";
 import type { WorkSummary } from "../../chat/phoneThread";
@@ -71,7 +72,16 @@ export function AgentContextSheet({
   if (!visible) return null;
 
   const glassTile = alpha(c.accent, dark ? 0.07 : 0.05);
-  const cloud = describeMobileCloudExecution(execution ?? activity?.execution, { macOnline });
+  const resolvedExecution = execution ?? activity?.execution;
+  const cloud = describeMobileCloudExecution(resolvedExecution, { macOnline });
+  const cloudPage = cloud?.provider ? vendorCloudPageInfo(cloud.provider, resolvedExecution?.cloudUrl) : null;
+  const onOpenCloudPage = () => {
+    if (!cloudPage || !isAllowedVendorCloudUrl(cloudPage.url)) return;
+    void Haptics.selectionAsync();
+    void Linking.openURL(cloudPage.url).catch(() => {
+      macLink().showNotice("Couldn't open that page in the browser.");
+    });
+  };
   const latestPull = [...pullIntents].reverse().find((i) => i.terminalId === terminalId && i.status !== "cancelled") ?? null;
   const pullActive =
     latestPull && ["pending", "waiting_host", "accepted", "running"].includes(latestPull.status);
@@ -285,10 +295,25 @@ export function AgentContextSheet({
                   <Text style={[styles.meta, { color: c.textMuted }]}>Confirmed</Text>
                   <Text style={[styles.meta, { color: c.textSecondary }]}>{cloud.confirmedLabel}</Text>
                 </View>
-                {!!(execution ?? activity?.execution)?.reason && (
+                {!!resolvedExecution?.reason && (
                   <Text style={[styles.meta, { color: c.textSecondary }]}>
-                    {(execution ?? activity?.execution)?.reason}
+                    {resolvedExecution.reason}
                   </Text>
+                )}
+                {cloudPage && isAllowedVendorCloudUrl(cloudPage.url) && (
+                  <Pressable
+                    onPress={onOpenCloudPage}
+                    style={({ pressed }) => [
+                      styles.pullBtn,
+                      squircle(12),
+                      { backgroundColor: c.accentSoft, borderColor: c.borderSubtle, opacity: pressed ? 0.78 : 1 },
+                    ]}
+                    accessibilityRole="link"
+                    accessibilityLabel={cloudPage.label}
+                  >
+                    <ExternalLink size={13} color={c.text} />
+                    <Text style={[styles.pullBtnText, { color: c.text }]}>{cloudPage.label}</Text>
+                  </Pressable>
                 )}
                 {canPullOnWake && (
                   <View style={styles.pullBlock}>

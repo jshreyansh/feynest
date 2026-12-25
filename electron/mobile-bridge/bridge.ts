@@ -9,6 +9,7 @@
 
 import { CHAT_ANSWER_LIMITS, type ApprovalDecision, type ChatAttachment, type ChatAnswers, type ChatEvent, type ChatQuestion, type SettleAskResult } from "../../shared/chat-events";
 import type { ChatTranscript, OpenAsk } from "../../shared/chat-transcript";
+import { buildAwaySummary } from "../../shared/away-summary";
 import { getVendorCloudProfile, isAllowedVendorCloudUrl, isCloudCreateProven, type CloudVendor, type ExecutionTargetV1 } from "../../shared/execution-target";
 import {
   MOBILE_LIMITS,
@@ -25,6 +26,7 @@ import {
   type MobileAgent,
   type MobileArtifactSummary,
   type MobileAsk,
+  type MobileAwaySummary,
   type MobileChatMessage,
   type MobileCommand,
   type MobileCommandEnvelope,
@@ -687,6 +689,7 @@ export class MobileBridge {
         if (this.deps.listPullIntents) {
           this.tell(device, { type: "pull_intents", intents: this.deps.listPullIntents().slice(-60) });
         }
+        this.tell(device, { type: "away_summary", summary: this.buildCurrentAwaySummary() });
         return this.ok(device, seq);
       }
       case "unpair": {
@@ -770,6 +773,11 @@ export class MobileBridge {
       case "list_pull_intents": {
         if (!this.deps.listPullIntents) return this.refuse(device, seq, "unsupported");
         this.tell(device, { type: "pull_intents", intents: this.deps.listPullIntents().slice(-60) });
+        return this.ok(device, seq);
+      }
+      case "get_away_summary": {
+        await this.refreshManagers();
+        this.tell(device, { type: "away_summary", summary: this.buildCurrentAwaySummary() });
         return this.ok(device, seq);
       }
       case "request_pull_on_wake": {
@@ -1649,14 +1657,28 @@ export class MobileBridge {
     else this.broadcastAllWorkdeskLinks();
   }
 
-  /** Push updated pull-on-wake intents to every paired phone. */
+  /** Push updated pull-on-wake intents and away summary to every paired phone. */
   onPullIntentsChanged(): void {
     this.broadcastPullIntents();
+  }
+
+  /** Push updated away summary to every paired phone. */
+  onAwaySummaryChanged(): void {
+    if (this.deps.devices.list().length === 0) return;
+    this.tellAll({ type: "away_summary", summary: this.buildCurrentAwaySummary() }, true);
+  }
+
+  private buildCurrentAwaySummary(): MobileAwaySummary {
+    const asks = this.deps.chat.openAsks();
+    const threads = [...this.managerCache.values()].map((m) => this.toMobileThread(m, asks));
+    const pullIntents = this.deps.listPullIntents?.() ?? [];
+    return buildAwaySummary({ threads, pullIntents, now: this.now() });
   }
 
   private broadcastPullIntents(): void {
     if (this.deps.devices.list().length === 0 || !this.deps.listPullIntents) return;
     this.tellAll({ type: "pull_intents", intents: this.deps.listPullIntents().slice(-60) }, true);
+    this.tellAll({ type: "away_summary", summary: this.buildCurrentAwaySummary() }, true);
   }
 
   /** Push updated schedules whenever schedules or runs change on the Mac. */

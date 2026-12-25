@@ -18,6 +18,7 @@ import {
   type MobileArtifactSummary,
   type MobileAsk,
   type MobileAttachmentIn,
+  type MobileAwaySummary,
   type MobileChatMessage,
   type MobileCommand,
   type MobileEvent,
@@ -165,6 +166,8 @@ export interface LinkState {
   images: Readonly<Record<string, ImageState>>;
   /** Signed pull-on-wake requests (both persisted on Mac and held on phone while Mac is asleep). */
   pullIntents: readonly MobilePullIntent[];
+  /** Short return summary of what finished, what needs review, and what failed. */
+  awaySummary: MobileAwaySummary | null;
   /** A short line for the person when something went wrong, cleared once seen. */
   notice: string | null;
 }
@@ -299,6 +302,7 @@ export class MacLink {
       scheduleLogs: {},
       images: {},
       pullIntents: [],
+      awaySummary: null,
       notice: null,
     };
   }
@@ -1169,6 +1173,11 @@ export class MacLink {
     if (seq !== null) this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true });
   }
 
+  loadAwaySummary(): void {
+    const seq = this.send({ type: "get_away_summary" });
+    if (seq !== null) this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true });
+  }
+
   /**
    * Requests a signed, single-use, expiring pull of Cloud work into a separate worktree
    * when the Mac wakes. Always requires Face ID; if the Mac is asleep, holds locally on
@@ -1559,6 +1568,7 @@ export class MacLink {
         cmd.type !== "get_schedule_log" &&
         cmd.type !== "list_asks" &&
         cmd.type !== "list_pull_intents" &&
+        cmd.type !== "get_away_summary" &&
         cmd.type !== "open_chat" &&
         cmd.type !== "get_image"
       ) {
@@ -1788,6 +1798,9 @@ export class MacLink {
         this.serverPullIntents = event.intents;
         this.heldPulls = this.heldPulls.filter((h) => !event.intents.some((i) => i.requestId === h.cmd.requestId));
         this.set({ pullIntents: this.mergePullIntents() });
+        break;
+      case "away_summary":
+        this.set({ awaySummary: event.summary });
         break;
       // An older Mac sends only these. A newer one sends them too, alongside the thread.
       case "chat":

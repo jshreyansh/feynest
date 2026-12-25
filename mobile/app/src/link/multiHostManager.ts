@@ -47,6 +47,7 @@ export interface DeviceSummary {
   scheduleDetails: LinkState["scheduleDetails"];
   scheduleLogs: LinkState["scheduleLogs"];
   pullIntents: LinkState["pullIntents"];
+  awaySummary: LinkState["awaySummary"];
 }
 
 export interface MultiLinkState extends LinkState {
@@ -98,6 +99,7 @@ const EMPTY_LINK_STATE: LinkState = {
   scheduleLogs: {},
   images: {},
   pullIntents: [],
+  awaySummary: null,
   notice: null,
 };
 
@@ -277,6 +279,7 @@ export class MultiHostManager {
         scheduleDetails: s.scheduleDetails,
         scheduleLogs: s.scheduleLogs,
         pullIntents: s.pullIntents,
+        awaySummary: s.awaySummary,
       };
       const state: MultiLinkState = {
         ...s,
@@ -320,6 +323,7 @@ export class MultiHostManager {
         scheduleDetails: s.scheduleDetails,
         scheduleLogs: s.scheduleLogs,
         pullIntents: s.pullIntents,
+        awaySummary: s.awaySummary,
       };
     });
 
@@ -1003,6 +1007,10 @@ export class MultiHostManager {
 
   loadPullIntents(): void {
     this.activeLink()?.loadPullIntents();
+  }
+
+  loadAwaySummary(): void {
+    this.activeLink()?.loadAwaySummary();
   }
 
   requestPullOnWake(opts: {

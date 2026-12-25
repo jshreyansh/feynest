@@ -1,7 +1,9 @@
-import { Cloud, MessageSquare, SquareTerminal } from "lucide-react-native";
-import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
+import { Cloud, ExternalLink, MessageSquare, SquareTerminal } from "lucide-react-native";
+import { ActivityIndicator, Linking, Pressable, StyleSheet, Text, View } from "react-native";
+import { isAllowedVendorCloudUrl, vendorCloudPageInfo } from "../../../../../shared/execution-target";
 import type { MobileAgent, MobileThreadExecution } from "../../../../../shared/mobile-protocol";
 import { describeMobileCloudExecution } from "../../chat/cloudExecutionModel";
+import { macLink } from "../../link/app";
 import { AgentLogo } from "../AgentLogo";
 import { squircle } from "../Glass";
 import { agentLabel, alpha, type, useTheme } from "../theme";
@@ -55,6 +57,13 @@ export function TerminalModeHero({
   const onWallpaper = useOnWallpaper();
   const panel = onWallpaper ? alpha(c.bg, 0.72) : c.surface;
   const cloud = describeMobileCloudExecution(execution, { macOnline });
+  const cloudPage = cloud?.provider ? vendorCloudPageInfo(cloud.provider, execution?.cloudUrl) : null;
+  const openCloudPage = () => {
+    if (!cloudPage || !isAllowedVendorCloudUrl(cloudPage.url)) return;
+    void Linking.openURL(cloudPage.url).catch(() => {
+      macLink().showNotice("Couldn't open that page in the browser.");
+    });
+  };
   const where = [cloud ? cloud.providerLabel : agentLabel(agent), folderName ?? workdeskName].filter(Boolean).join(" · ");
   const statusLine = cloud
     ? cloud.detailLine
@@ -157,6 +166,24 @@ export function TerminalModeHero({
             </Text>
           )}
         </View>
+
+        {cloud && cloudPage && isAllowedVendorCloudUrl(cloudPage.url) && (
+          <Pressable
+            onPress={openCloudPage}
+            style={({ pressed }) => [
+              styles.cta,
+              squircle(15),
+              { backgroundColor: c.accent, opacity: pressed ? 0.82 : 1 },
+            ]}
+            accessibilityRole="link"
+            accessibilityLabel={cloudPage.label}
+          >
+            <ExternalLink size={15} color={c.accentForeground} />
+            <Text style={[styles.ctaText, { color: c.accentForeground }]}>
+              {cloudPage.label}
+            </Text>
+          </Pressable>
+        )}
 
         {canChat && !cloud && (
           <Pressable

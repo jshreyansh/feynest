@@ -1273,6 +1273,14 @@ const cloudRegistry = new CloudRegistry(path.join(FEYNEST_DIR, "cloud-executions
 cloudRegistry.onChange((terminalId, execution) => {
   if (execution) sendToWindow(mainWindow, "cloud:executionChanged", { terminalId, execution });
   mobileService?.onWorkdesksChanged();
+  if (
+    execution?.location.kind === "vendor_cloud" &&
+    (execution.observation.remoteState === "finished" ||
+      execution.observation.remoteState === "waiting_human" ||
+      execution.observation.remoteState === "failed")
+  ) {
+    mobileService?.onAwaySummaryChanged();
+  }
 });
 const agentCapabilitiesCache = new AgentCapabilitiesCache(path.join(FEYNEST_DIR, "agent-capabilities.json"));
 agentCapabilitiesCache.onChange((snapshot) => {

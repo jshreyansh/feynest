@@ -2,15 +2,19 @@ import * as Haptics from "expo-haptics";
 import {
   ChevronDown,
   ChevronRight,
+  Cloud,
   Crown,
+  ExternalLink,
   Layers,
   MoreHorizontal,
   Plus,
   Search,
+  X,
 } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Keyboard,
+  Linking,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -31,7 +35,9 @@ import Animated, {
   withSpring,
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
-import type { MobileThread, MobileWorkdesk } from "../../../../../shared/mobile-protocol";
+import { awaySummaryTotal, buildAwaySummary, formatAwaySummaryHeadline } from "../../../../../shared/away-summary";
+import { isAllowedVendorCloudUrl } from "../../../../../shared/execution-target";
+import type { MobileAwaySummaryItem, MobileThread, MobileWorkdesk } from "../../../../../shared/mobile-protocol";
 import { describeMobileCloudExecution } from "../../chat/cloudExecutionModel";
 import { reconcileThreads, useThreadInbox } from "../../chat/threadInbox";
 import { isSettled, isWorking, sortThreads, threadAge, threadStatus, type ThreadStatus } from "../../chat/threadInboxModel";
@@ -300,6 +306,8 @@ function WorkdeskSidebar({
   const activeWorkdeskId = useLink((s) => s.activeWorkdeskId);
   const macOnline = useLink((s) => s.macOnline);
   const paired = useLink((s) => s.paired);
+  const pullIntents = useLink((s) => s.pullIntents);
+  const serverAwaySummary = useLink((s) => s.awaySummary);
   const artifactCount = useLink((s) => artifactsInScope(s.devices, s.hubScope));
   const inbox = useThreadInbox();
   const now = useNow(visible);
@@ -307,8 +315,29 @@ function WorkdeskSidebar({
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [query, setQuery] = useState("");
   const [needsExpanded, setNeedsExpanded] = useState(false);
+  const [awayExpanded, setAwayExpanded] = useState(false);
+  const [dismissedAwayKey, setDismissedAwayKey] = useState<string | null>(null);
   const [settledExpanded, setSettledExpanded] = useState(false);
   const [actions, setActions] = useState<ThreadActionsTarget | null>(null);
+
+  const awaySummary = useMemo(() => {
+    if (serverAwaySummary && awaySummaryTotal(serverAwaySummary) > 0) return serverAwaySummary;
+    const allThreads = workdesks.flatMap((w) => w.threads);
+    return buildAwaySummary({ threads: allThreads, pullIntents, now });
+  }, [serverAwaySummary, workdesks, pullIntents, now]);
+  const awayHeadline = formatAwaySummaryHeadline(awaySummary);
+  const awayKey = awayHeadline
+    ? `${awaySummary.finished.map((i) => i.id).join(",")}|${awaySummary.needsReview.map((i) => i.id).join(",")}|${awaySummary.failed.map((i) => i.id).join(",")}`
+    : null;
+  const showAwaySummary = Boolean(awayHeadline && awayKey && awayKey !== dismissedAwayKey);
+
+  const openVendorUrl = useCallback((url: string | undefined) => {
+    if (!url || !isAllowedVendorCloudUrl(url)) return;
+    void Haptics.selectionAsync();
+    void Linking.openURL(url).catch(() => {
+      macLink().showNotice("Couldn't open that page in the browser.");
+    });
+  }, []);
 
   // A settled thread that woke up is no longer settled, even once it's quiet again.
   useEffect(() => reconcileThreads(workdesks.flatMap((w) => w.threads)), [workdesks]);
@@ -699,6 +728,138 @@ function WorkdeskSidebar({
                           <ChevronRight size={14} color={c.textMuted} />
                         </Pressable>
                       ))}
+                    </Animated.View>
+                  )}
+                </View>
+              )}
+
+              {/* ── #2b AWAY SUMMARY (what finished, what needs review, what failed) ── */}
+              {showAwaySummary && awayHeadline && (
+                <View style={styles.needsWrap}>
+                  <Pressable
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      setAwayExpanded((v) => !v);
+                    }}
+                    style={({ pressed }) => [
+                      styles.needsStrip,
+                      squircle(15),
+                      {
+                        backgroundColor: dark ? "#18181c" : "#ffffff",
+                        opacity: pressed ? 0.78 : 1,
+                      },
+                      !dark && styles.lightCardShadow,
+                    ]}
+                    accessibilityRole="button"
+                    accessibilityLabel={`Cloud summary: ${awayHeadline}`}
+                  >
+                    <Cloud size={15} color={c.textSecondary} strokeWidth={2} />
+                    <View style={{ flex: 1, gap: 1 }}>
+                      <Text style={[styles.needsTitle, { color: c.text }]} numberOfLines={1}>
+                        While you were away
+                      </Text>
+                      <Text style={[styles.needsRowSub, { color: c.textMuted }]} numberOfLines={1}>
+                        {awayHeadline}
+                      </Text>
+                    </View>
+                    <Pressable
+                      onPress={(e) => {
+                        e.stopPropagation();
+                        void Haptics.selectionAsync();
+                        setDismissedAwayKey(awayKey);
+                        setAwayExpanded(false);
+                      }}
+                      hitSlop={8}
+                      accessibilityRole="button"
+                      accessibilityLabel="Dismiss summary"
+                    >
+                      <X size={14} color={c.textMuted} />
+                    </Pressable>
+                    <ChevronDown
+                      size={14}
+                      color={c.textMuted}
+                      style={{ transform: [{ rotate: awayExpanded ? "180deg" : "0deg" }] }}
+                    />
+                  </Pressable>
+
+                  {awayExpanded && (
+                    <Animated.View
+                      entering={FadeIn.duration(150)}
+                      style={[
+                        styles.needsList,
+                        squircle(16),
+                        { backgroundColor: dark ? "#131316" : "#ffffff" },
+                        !dark && styles.lightCardShadow,
+                      ]}
+                    >
+                      {[
+                        ...awaySummary.needsReview,
+                        ...awaySummary.failed,
+                        ...awaySummary.finished,
+                      ].map((item: MobileAwaySummaryItem, idx: number) => {
+                        const bucketLabel =
+                          item.bucket === "finished"
+                            ? "Finished"
+                            : item.bucket === "needs_review"
+                              ? "Needs review"
+                              : "Failed";
+                        const bucketColor =
+                          item.bucket === "finished"
+                            ? c.greenInk
+                            : item.bucket === "needs_review"
+                              ? c.amberInk
+                              : c.red;
+                        return (
+                          <Pressable
+                            key={item.id}
+                            onPress={() => {
+                              void Haptics.selectionAsync();
+                              onSelectThread(item.terminalId);
+                              onClose();
+                            }}
+                            style={({ pressed }) => [
+                              styles.needsRow,
+                              idx > 0 && {
+                                borderTopWidth: StyleSheet.hairlineWidth,
+                                borderTopColor: c.borderSubtle,
+                              },
+                              { opacity: pressed ? 0.72 : 1 },
+                            ]}
+                          >
+                            <AgentLogo agent={item.provider} size={18} />
+                            <View style={{ flex: 1, gap: 2 }}>
+                              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                                <Text style={[styles.needsRowName, { color: c.text, flex: 1 }]} numberOfLines={1}>
+                                  {cleanManagerName(item.title)}
+                                </Text>
+                                <Text style={{ fontSize: 11, fontWeight: "600", color: bucketColor }}>
+                                  {bucketLabel}
+                                </Text>
+                              </View>
+                              <Text style={[styles.needsRowSub, { color: c.textMuted }]} numberOfLines={2}>
+                                {item.detail}
+                              </Text>
+                              {item.browserUrl && item.openInBrowserRecommended && (
+                                <Pressable
+                                  onPress={(e) => {
+                                    e.stopPropagation();
+                                    openVendorUrl(item.browserUrl);
+                                  }}
+                                  hitSlop={6}
+                                  style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 3 }}
+                                  accessibilityRole="link"
+                                  accessibilityLabel={item.browserLabel ?? "Open in browser"}
+                                >
+                                  <ExternalLink size={11.5} color={c.textSecondary} />
+                                  <Text style={{ fontSize: 11.5, fontWeight: "600", color: c.textSecondary }}>
+                                    {item.browserLabel ?? "Open in browser"}
+                                  </Text>
+                                </Pressable>
+                              )}
+                            </View>
+                          </Pressable>
+                        );
+                      })}
                     </Animated.View>
                   )}
                 </View>

@@ -501,6 +501,11 @@ export class MobileService {
     if (this.persistence.enabled()) this.bridge.onPullIntentsChanged();
   }
 
+  /** Cloud state changed in a way that affects the return summary: push away_summary to paired phones. */
+  onAwaySummaryChanged(): void {
+    if (this.persistence.enabled()) this.bridge.onAwaySummaryChanged();
+  }
+
   /** Terminals, spawned workers, or manager seat changed on the Mac: push fresh workdesks to phones. */
   onWorkdesksChanged(): void {
     if (!this.persistence.enabled()) return;

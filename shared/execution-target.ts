@@ -339,6 +339,27 @@ export function isCloudCreateProven(provider: string | null | undefined): provid
   return isCloudVendor(provider) && VENDOR_PROFILES[provider].ops.create.support === "proven";
 }
 
+const DEFAULT_VENDOR_CLOUD_PAGE: Record<CloudVendor, { url: string; label: string }> = {
+  claude: { url: "https://claude.ai/code", label: "Open on claude.ai" },
+  codex: { url: "https://chatgpt.com/codex", label: "Open in Codex Web" },
+  antigravity: { url: "https://antigravity.google", label: "Open in Antigravity" },
+};
+
+/**
+ * Returns a validated HTTPS page for a vendor Cloud session (falling back to the
+ * vendor's own Cloud page when no specific session URL is known), plus whether
+ * opening in the system browser is recommended because replies don't stream in-app.
+ */
+export function vendorCloudPageInfo(
+  provider: CloudVendor,
+  cloudUrl?: string | null,
+): { url: string; label: string; externalOnly: boolean } {
+  const fallback = DEFAULT_VENDOR_CLOUD_PAGE[provider];
+  const url = cloudUrl && isAllowedVendorCloudUrl(cloudUrl) ? cloudUrl.trim() : fallback.url;
+  const externalOnly = VENDOR_PROFILES[provider].ops.streamReply.support !== "proven";
+  return { url, label: fallback.label, externalOnly };
+}
+
 export function createInitialCloudExecution(
   terminalId: string,
   req: CloudLaunchRequest,
