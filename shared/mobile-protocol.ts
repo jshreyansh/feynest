@@ -18,6 +18,7 @@
 import type { ChatJobKind, ChatJobState } from "./chat-jobs";
 import type { PlanStep } from "./chat-events";
 import type { ChatMessage } from "./chat-transcript";
+import type { CloudSurfaceMode, CloudVendor, ObservationV1 } from "./execution-target";
 
 export const MOBILE_PROTOCOL_VERSION = 1;
 
@@ -96,6 +97,27 @@ export interface MobileFolder {
   isPrimary: boolean;
 }
 
+/** Optional execution details for a thread running in Cloud or another host. Absent for local Mac threads and older Macs. */
+export interface MobileThreadExecution {
+  kind: "local" | "paired_host" | "vendor_cloud" | "unknown";
+  provider?: CloudVendor;
+  remoteState: ObservationV1["remoteState"];
+  attachment: ObservationV1["attachment"];
+  certainty: ObservationV1["certainty"];
+  /** Epoch ms when the Mac last confirmed the state, or null when never confirmed. */
+  lastConfirmedAt: number | null;
+  /** Safe vendor HTTPS page, validated against the allowlist on the Mac. */
+  cloudUrl?: string;
+  cloudSessionId?: string;
+  handoffBranch?: string;
+  /** Short honest note (e.g. consent prompt or auth needed). */
+  reason?: string;
+  /** Ownership epoch for pull-on-wake conflict checks. */
+  ownershipEpoch?: number;
+  /** Vendor surface mode so the phone knows whether live chat works or the browser is needed. */
+  surface?: CloudSurfaceMode;
+}
+
 export interface MobileThread {
   agentState?: "needs_you" | "working" | "starting" | "background" | "finished" | "idle" | "failed" | "closed" | "unknown";
   stateSince?: string;
@@ -127,6 +149,8 @@ export interface MobileThread {
   openAsks: number;
   lastReply?: string;
   lastAt?: string;
+  /** Optional Cloud / remote execution details; omitted for local Mac threads and older Macs. */
+  execution?: MobileThreadExecution;
 }
 
 export interface MobileWorkdesk {
@@ -359,6 +383,8 @@ export interface MobileManager {
   /** The last thing it said, for the list row. */
   lastReply?: string;
   lastAt?: string;
+  /** Optional Cloud / remote execution details; omitted for local Mac managers and older Macs. */
+  execution?: MobileThreadExecution;
 }
 
 /** Why a permission may need more than a spoken word. */
@@ -445,6 +471,8 @@ export interface MobileActivity {
   tasks: Array<{ id: string; n: number; title: string; column: string; partsDone: number; partsTotal: number }>;
   /** What the agent runs with, and what it offers. Absent from an older Mac, or while the agent hasn't said. */
   settings?: MobileChatSettings;
+  /** Optional Cloud / remote execution details for this chat. */
+  execution?: MobileThreadExecution;
 }
 
 export interface MobileChatSettings {

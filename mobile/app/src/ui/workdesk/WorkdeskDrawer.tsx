@@ -32,6 +32,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import type { MobileThread, MobileWorkdesk } from "../../../../../shared/mobile-protocol";
+import { describeMobileCloudExecution } from "../../chat/cloudExecutionModel";
 import { reconcileThreads, useThreadInbox } from "../../chat/threadInbox";
 import { isSettled, isWorking, sortThreads, threadAge, threadStatus, type ThreadStatus } from "../../chat/threadInboxModel";
 import { macLink, useLink } from "../../link/app";
@@ -542,6 +543,7 @@ function WorkdeskSidebar({
                   status={threadStatus(managerThread, inbox)}
                   now={now}
                   animate={visible}
+                  macOnline={macOnline}
                   selected={managerThread.terminalId === currentTerminalId}
                   onPress={() => {
                     void Haptics.selectionAsync();
@@ -780,6 +782,7 @@ function WorkdeskSidebar({
                           status={threadStatus(t, inbox)}
                           now={now}
                           animate={visible}
+                          macOnline={macOnline}
                           selected={t.terminalId === currentTerminalId}
                           onPress={() => openThread(t.terminalId)}
                           onLongPress={() => openActions(t, false)}
@@ -820,6 +823,7 @@ function WorkdeskSidebar({
                               status={threadStatus(t, inbox)}
                               now={now}
                               animate={visible}
+                              macOnline={macOnline}
                               selected={t.terminalId === currentTerminalId}
                               dim
                               onPress={() => openThread(t.terminalId)}
@@ -864,6 +868,7 @@ function ManagerCard({
   status,
   now,
   animate,
+  macOnline,
   selected,
   onPress,
   onManage,
@@ -872,6 +877,7 @@ function ManagerCard({
   status: ThreadStatus;
   now: number;
   animate: boolean;
+  macOnline: boolean;
   selected: boolean;
   onPress: () => void;
   onManage?: () => void;
@@ -879,9 +885,14 @@ function ManagerCard({
   const { c, dark } = useTheme();
   const surface = dark ? (selected ? "#1a1a1e" : "#121215") : selected ? "#ffffff" : "rgba(255,255,255,0.74)";
   const age = threadAge(thread.lastAt, now);
+  const cloud = describeMobileCloudExecution(thread.execution, { macOnline, now });
   const reply = thread.lastReply ? stripMarkdown(thread.lastReply) : "";
-  const preview =
-    reply || (status === "need" ? "Waiting for your reply" : thread.running ? "Ready when you are" : "Tap to start this workdesk's manager");
+  const preview = cloud
+    ? reply
+      ? `${cloud.confirmedLabel} · ${reply}`
+      : cloud.confirmedLabel
+    : reply || (status === "need" ? "Waiting for your reply" : thread.running ? "Ready when you are" : "Tap to start this workdesk's manager");
+  const managerWorking = cloud ? cloud.isConfirmedLiveWorking : isWorking(thread);
 
   return (
     <Pressable
@@ -902,7 +913,7 @@ function ManagerCard({
     >
       <View style={styles.managerTop}>
         <View style={styles.managerMarkWrap}>
-          {isWorking(thread) ? (
+          {managerWorking ? (
             <AgentOrbit agent={thread.agent} size={36} active={animate} still={status === "need"} tileColor={c.text} />
           ) : (
             <ManagerMark agent={thread.agent} size={32} ringColor={dark ? surface : "#ffffff"} />
@@ -919,12 +930,14 @@ function ManagerCard({
           </View>
           <View style={styles.managerMetaRow}>
             <Text style={[styles.managerSub, { color: c.textSecondary }]} numberOfLines={1}>
-              {agentLabel(thread.agent)}
+              {cloud ? cloud.providerLabel : agentLabel(thread.agent)}
             </Text>
             <Text style={[styles.managerSub, { color: c.textMuted }]}>·</Text>
             <ThreadPill
               thread={thread}
               status={status}
+              macOnline={macOnline}
+              now={now}
               idle={<Pill label="Manager" color={c.textSecondary} background={c.accentSoft} />}
             />
           </View>

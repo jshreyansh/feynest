@@ -1,4 +1,4 @@
-import { Check, SquareTerminal } from "lucide-react-native";
+import { Check, Cloud, SquareTerminal } from "lucide-react-native";
 import { useEffect, type ReactNode } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import Animated, {
@@ -11,6 +11,7 @@ import Animated, {
 } from "react-native-reanimated";
 import Svg, { Circle } from "react-native-svg";
 import type { MobileThread } from "../../../../../shared/mobile-protocol";
+import { describeMobileCloudExecution } from "../../chat/cloudExecutionModel";
 import { isFinished, isTerminalThread, isWaiting, isWorking, threadAge, type ThreadStatus } from "../../chat/threadInboxModel";
 import { AgentLogo } from "../AgentLogo";
 import { squircle } from "../Glass";
@@ -27,8 +28,18 @@ const STATUS_WORDS: Record<ThreadStatus, string> = {
 };
 
 /** The last thing said, or the plainest true thing about a thread that hasn't spoken. */
-export function threadPreview(thread: MobileThread): string {
+export function threadPreview(thread: MobileThread, opts?: { macOnline?: boolean; now?: number }): string {
+  const cloud = describeMobileCloudExecution(thread.execution, {
+    macOnline: opts?.macOnline ?? true,
+    now: opts?.now,
+  });
   const reply = thread.lastReply ? stripMarkdown(thread.lastReply) : "";
+  if (cloud) {
+    if (cloud.stale || !cloud.isConfirmedLiveWorking) {
+      return reply ? `${cloud.confirmedLabel} · ${reply}` : cloud.confirmedLabel;
+    }
+    return reply || cloud.confirmedLabel;
+  }
   if (isTerminalThread(thread)) {
     if (!thread.running) return "Terminal closed";
     if (isWaiting(thread)) return "Waiting for input in terminal on your Mac";
@@ -54,6 +65,7 @@ export function ThreadRow({
   selected,
   now,
   animate,
+  macOnline = true,
   dim = false,
   onPress,
   onLongPress,
@@ -64,21 +76,33 @@ export function ThreadRow({
   now: number;
   /** False while the sidebar is closed: nothing should spin where nobody can see it. */
   animate: boolean;
+  macOnline?: boolean;
   dim?: boolean;
   onPress: () => void;
   onLongPress: () => void;
 }) {
   const { c } = useTheme();
   const name = cleanManagerName(thread.name);
-  const preview = threadPreview(thread);
+  const cloud = describeMobileCloudExecution(thread.execution, { macOnline, now });
+  const effectiveStatus: ThreadStatus = cloud
+    ? cloud.stateLabel === "Needs you"
+      ? "need"
+      : cloud.isConfirmedLiveWorking
+        ? "run"
+        : cloud.stateLabel === "Finished"
+          ? "done"
+          : "idle"
+    : status;
+  const preview = threadPreview(thread, { macOnline, now });
   const age = threadAge(thread.lastAt, now);
+  const agentText = cloud ? cloud.providerLabel : agentLabel(thread.agent);
   return (
     <Pressable
       onPress={onPress}
       onLongPress={onLongPress}
       delayLongPress={300}
       accessibilityRole="button"
-      accessibilityLabel={[name, STATUS_WORDS[status], agentLabel(thread.agent), age, preview].filter(Boolean).join(", ")}
+      accessibilityLabel={[name, cloud ? cloud.detailLine : STATUS_WORDS[status], agentText, age, preview].filter(Boolean).join(", ")}
       accessibilityActions={[{ name: "longpress", label: "Thread actions" }]}
       onAccessibilityAction={(e) => e.nativeEvent.actionName === "longpress" && onLongPress()}
       style={({ pressed }) => [
@@ -92,7 +116,11 @@ export function ThreadRow({
     >
       <View style={styles.line}>
         <View style={styles.lead}>
-          <StatusGlyph status={status} animate={animate} />
+          {cloud && !cloud.isConfirmedLiveWorking && effectiveStatus === "idle" ? (
+            <Cloud size={13} color={c.textMuted} strokeWidth={2} />
+          ) : (
+            <StatusGlyph status={effectiveStatus} animate={animate} />
+          )}
         </View>
         <Text style={[styles.name, { color: c.text }]} numberOfLines={1}>
           {name}
@@ -103,10 +131,10 @@ export function ThreadRow({
         <View style={styles.lead} />
         <AgentLogo agent={thread.agent} size={13} />
         <Text style={[styles.agent, { color: c.textSecondary }]} numberOfLines={1}>
-          {agentLabel(thread.agent)}
+          {agentText}
         </Text>
         <Text style={[styles.sep, { color: c.textMuted }]}>·</Text>
-        <ThreadPill thread={thread} status={status} />
+        <ThreadPill thread={thread} status={effectiveStatus} macOnline={macOnline} now={now} />
         <Text style={[styles.preview, { color: c.textMuted }]} numberOfLines={1}>
           {preview}
         </Text>
@@ -116,8 +144,27 @@ export function ThreadRow({
 }
 
 /** Done, Working or Needs you, as a small tinted pill. Nothing for a thread that hasn't said anything yet. */
-export function ThreadPill({ thread, status, idle }: { thread: MobileThread; status: ThreadStatus; idle?: ReactNode }) {
+export function ThreadPill({
+  thread,
+  status,
+  idle,
+  macOnline = true,
+  now,
+}: {
+  thread: MobileThread;
+  status: ThreadStatus;
+  idle?: ReactNode;
+  macOnline?: boolean;
+  now?: number;
+}) {
   const { c } = useTheme();
+  const cloud = describeMobileCloudExecution(thread.execution, { macOnline, now });
+  if (cloud) {
+    if (cloud.stateTone === "warn") return <Pill color={c.amberInk} background={c.amberSoft} label={cloud.stateLabel} />;
+    if (cloud.stateTone === "ok") return <Pill color={c.greenInk} background={c.greenSoft} label={cloud.stateLabel} />;
+    if (cloud.stateTone === "err") return <Pill color={c.red} background={c.accentSoft} label={cloud.stateLabel} />;
+    return <Pill color={c.textSecondary} background={c.accentSoft} label={cloud.stateLabel} />;
+  }
   if (status === "need") return <Pill color={c.amberInk} background={c.amberSoft} label="Needs you" />;
   if (status === "run") return <Pill color={c.textSecondary} background={c.accentSoft} label="Working" />;
   // A terminal agent says so in its glyph and preview; "Done" would claim a turn the phone can't see.

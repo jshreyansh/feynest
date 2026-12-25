@@ -1271,6 +1271,7 @@ let mobileService: MobileService | null = null;
 const cloudRegistry = new CloudRegistry(path.join(FEYNEST_DIR, "cloud-executions.json"));
 cloudRegistry.onChange((terminalId, execution) => {
   if (execution) sendToWindow(mainWindow, "cloud:executionChanged", { terminalId, execution });
+  mobileService?.onWorkdesksChanged();
 });
 const agentCapabilitiesCache = new AgentCapabilitiesCache(path.join(FEYNEST_DIR, "agent-capabilities.json"));
 agentCapabilitiesCache.onChange((snapshot) => {
@@ -9694,6 +9695,7 @@ app.whenReady().then(async () => {
   try {
     mobileService = new MobileService({
       activityOf: (id) => activityPublisher.snapshot().items.find(item => item.terminalId === id) ?? null,
+      executionOf: (id) => cloudRegistry.get(id),
       dir: FEYNEST_DIR,
       ...(!app.isPackaged ? { channel: "dev" as const } : {}),
       secrets: {

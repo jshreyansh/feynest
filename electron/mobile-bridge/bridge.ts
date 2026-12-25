@@ -9,6 +9,7 @@
 
 import { CHAT_ANSWER_LIMITS, type ApprovalDecision, type ChatAttachment, type ChatAnswers, type ChatEvent, type ChatQuestion, type SettleAskResult } from "../../shared/chat-events";
 import type { ChatTranscript, OpenAsk } from "../../shared/chat-transcript";
+import { getVendorCloudProfile, isAllowedVendorCloudUrl, type ExecutionTargetV1 } from "../../shared/execution-target";
 import {
   MOBILE_LIMITS,
   MOBILE_PROTOCOL_VERSION,
@@ -42,6 +43,7 @@ import {
   type MobileTaskSummary,
   type MobileTerminalActivity,
   type MobileThread,
+  type MobileThreadExecution,
   type MobileWire,
   type MobileWorkdesk,
   type MobileWorkdeskLink,
@@ -78,6 +80,8 @@ export interface ManagerRef {
   isManager?: boolean;
   folderId?: string;
   folderName?: string;
+  /** Optional Cloud / remote execution details attached by main or tests. */
+  execution?: MobileThreadExecution;
 }
 
 export interface WorkdeskRef {
@@ -267,6 +271,8 @@ export interface MobileBridgeDeps {
   shrinkImage?: (data: Buffer, mime: string) => Promise<ImageOut>;
   /** The board tasks a chat is on. */
   tasks?: (terminalId: string) => MobileActivity["tasks"];
+  /** Live Cloud / remote execution state for a terminal, owned by main's CloudRegistry. */
+  executionOf?: (terminalId: string) => ExecutionTargetV1 | null;
   /** A phone paired, or was removed: for the settings screen. */
   changed?: () => void;
   log?: (line: string) => void;
@@ -480,13 +486,27 @@ export class MobileBridge {
     return this.managerCache.get(terminalId) ?? null;
   }
 
+  private executionFor(m: Pick<ManagerRef, "terminalId" | "execution">): MobileThreadExecution | undefined {
+    const live = toMobileExecution(this.deps.executionOf?.(m.terminalId));
+    return live ?? m.execution;
+  }
+
   private toMobileThread(m: ManagerRef, asks: readonly OpenAsk[]): MobileThread {
+    const execution = this.executionFor(m);
+    const cloud = execution?.kind === "vendor_cloud";
+    const cloudConfirmedWorking =
+      cloud &&
+      execution.attachment === "attached" &&
+      execution.certainty === "authoritative" &&
+      (execution.remoteState === "working" || execution.remoteState === "starting");
     const running = m.chat ? this.deps.chat.running(m.terminalId) : m.ptyRunning === true;
-    const busy = m.chat
-      ? running && this.deps.chat.busy(m.terminalId)
-      : m.terminalActivity !== undefined
-        ? m.terminalActivity === "working"
-        : m.ptyBusy === true;
+    const busy = cloud
+      ? cloudConfirmedWorking
+      : m.chat
+        ? running && this.deps.chat.busy(m.terminalId)
+        : m.terminalActivity !== undefined
+          ? m.terminalActivity === "working"
+          : m.ptyBusy === true;
     const transcript = m.chat ? this.deps.chat.transcript(m.terminalId) : null;
     const last = transcript ? lastAssistantText(transcript) : null;
     const lastAt = transcript ? lastTranscriptAt(transcript) : null;
@@ -512,6 +532,7 @@ export class MobileBridge {
       openAsks: chatAskCount + taskAskCount,
       ...(last ? { lastReply: clip(last, 160) } : {}),
       ...(lastAt ? { lastAt } : {}),
+      ...(execution ? { execution } : {}),
     };
   }
 
@@ -543,6 +564,7 @@ export class MobileBridge {
         openAsks: t.openAsks,
         ...(t.lastReply ? { lastReply: t.lastReply } : {}),
         ...(t.lastAt ? { lastAt: t.lastAt } : {}),
+        ...(t.execution ? { execution: t.execution } : {}),
       };
     });
   }
@@ -1353,7 +1375,12 @@ export class MobileBridge {
     const transcript = this.deps.chat.transcript(terminalId);
     const activity = activityOf(transcript, this.deps.tasks?.(terminalId) ?? []);
     const settings = this.deps.configureChat && this.deps.chat.running(terminalId) ? chatSettingsOf(transcript) : null;
-    return settings ? { ...activity, settings } : activity;
+    const execution = this.executionFor({ terminalId, execution: this.managerCache.get(terminalId)?.execution });
+    return {
+      ...activity,
+      ...(settings ? { settings } : {}),
+      ...(execution ? { execution } : {}),
+    };
   }
 
   /**
@@ -1543,6 +1570,45 @@ export class MobileBridge {
 function clip(text: string, max: number): string {
   const flat = text.replace(/\s+/g, " ").trim();
   return flat.length <= max ? flat : `${flat.slice(0, max - 1)}…`;
+}
+
+/** Projects main's ExecutionTargetV1 into safe optional phone metadata. Omitted for local Mac threads. */
+export function toMobileExecution(execution: ExecutionTargetV1 | null | undefined): MobileThreadExecution | undefined {
+  if (!execution || execution.location.kind === "local") return undefined;
+  const obs = execution.observation;
+  const lastConfirmedAt =
+    typeof obs.lastConfirmedAt === "number" && Number.isFinite(obs.lastConfirmedAt) && obs.lastConfirmedAt >= 0
+      ? obs.lastConfirmedAt
+      : null;
+  if (execution.location.kind === "vendor_cloud") {
+    const provider = execution.location.provider;
+    const cloudUrl = execution.location.cloudUrl && isAllowedVendorCloudUrl(execution.location.cloudUrl)
+      ? execution.location.cloudUrl.trim()
+      : undefined;
+    return {
+      kind: "vendor_cloud",
+      provider,
+      remoteState: obs.remoteState,
+      attachment: obs.attachment,
+      certainty: obs.certainty,
+      lastConfirmedAt,
+      ...(cloudUrl ? { cloudUrl } : {}),
+      ...(execution.location.cloudSessionId ? { cloudSessionId: execution.location.cloudSessionId } : {}),
+      ...(execution.location.handoffBranch ? { handoffBranch: execution.location.handoffBranch } : {}),
+      ...(obs.reason ? { reason: clip(obs.reason, 240) } : {}),
+      ownershipEpoch: execution.ownership.epoch,
+      surface: getVendorCloudProfile(provider).surface,
+    };
+  }
+  return {
+    kind: execution.location.kind,
+    remoteState: obs.remoteState,
+    attachment: obs.attachment,
+    certainty: obs.certainty,
+    lastConfirmedAt,
+    ...(obs.reason ? { reason: clip(obs.reason, 240) } : {}),
+    ownershipEpoch: execution.ownership.epoch,
+  };
 }
 
 export function questionAsk(terminalId: string, requestId: string, questions: readonly ChatQuestion[], at: string): MobileQuestionAsk {

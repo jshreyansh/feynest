@@ -1,3 +1,5 @@
+import type { MobileThreadExecution } from "../../../../shared/mobile-protocol";
+
 /**
  * What this phone remembers about threads: when each was last opened, and
  * which are settled. The phone's version of the desktop's chatSettleModel.ts
@@ -32,6 +34,8 @@ export interface InboxThread {
   parentTerminalId?: string;
   /** Who started this terminal on the Mac ("agent" for spawned workers, "user" otherwise). */
   origin?: "agent" | "user";
+  /** Optional Cloud / remote execution details from newer Macs. */
+  execution?: MobileThreadExecution;
 }
 
 /**
@@ -58,13 +62,23 @@ export const isTerminalThread = (thread: Pick<InboxThread, "chat">): boolean => 
  * when the Mac also sends `terminalActivity` (its turn tracker) and that says so.
  */
 export function isWorking(thread: InboxThread): boolean {
+  if (thread.execution?.kind === "vendor_cloud") {
+    return (
+      thread.execution.attachment === "attached" &&
+      thread.execution.certainty === "authoritative" &&
+      (thread.execution.remoteState === "working" || thread.execution.remoteState === "starting")
+    );
+  }
   if (!isTerminalThread(thread)) return thread.busy;
   const activity = terminalActivityOf(thread);
   return activity === null ? false : activity === "working";
 }
 
-/** Whether a terminal-mode thread is actively waiting for human input on the Mac. */
+/** Whether a terminal-mode or Cloud thread is actively waiting for human input. */
 export function isWaiting(thread: InboxThread): boolean {
+  if (thread.execution?.kind === "vendor_cloud" && thread.execution.remoteState === "waiting_human") {
+    return true;
+  }
   return isTerminalThread(thread) && terminalActivityOf(thread) === "waiting";
 }
 

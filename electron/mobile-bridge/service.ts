@@ -11,6 +11,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type { ChatEvent } from "../../shared/chat-events";
+import type { ExecutionTargetV1 } from "../../shared/execution-target";
 import { pairInviteLink, type MobileAgent, type MobileStatus, type MobileTerminalActivity, type RelayConfig } from "../../shared/mobile-protocol";
 import { MobileBridge, type BridgeChat, type MobileBridgeDeps, type ManagerRef, type WorkdeskRef } from "./bridge";
 import { newMacKeyPair, type MacKeyPair } from "./device-crypto";
@@ -237,6 +238,7 @@ export interface MobileServiceDeps {
   /** For tests: how to open the relay WebSocket. */
   connect?: (url: string) => SocketLike;
   activityOf?: (id: string) => PublishedActivity | null;
+  executionOf?: (id: string) => ExecutionTargetV1 | null;
   managers: () => Promise<unknown>;
   workdesks?: () => Promise<unknown>;
   spawnAgent?: MobileBridgeDeps["spawnAgent"];
@@ -354,6 +356,7 @@ export class MobileService {
       ...(deps.readImage ? { readImage: deps.readImage } : {}),
       ...(deps.shrinkImage ? { shrinkImage: deps.shrinkImage } : {}),
       ...(deps.tasks ? { tasks: deps.tasks } : {}),
+      ...(deps.executionOf ? { executionOf: deps.executionOf } : {}),
       send: (wire, opts) => this.relay.send(wire, opts),
       push: (to, alert, meta) => this.relay.push(to, alert, meta),
       forget: (deviceId) => this.relay.removeDevice(deviceId),

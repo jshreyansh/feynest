@@ -1,6 +1,7 @@
-import { MessageSquare, SquareTerminal } from "lucide-react-native";
+import { Cloud, MessageSquare, SquareTerminal } from "lucide-react-native";
 import { ActivityIndicator, Pressable, StyleSheet, Text, View } from "react-native";
-import type { MobileAgent } from "../../../../../shared/mobile-protocol";
+import type { MobileAgent, MobileThreadExecution } from "../../../../../shared/mobile-protocol";
+import { describeMobileCloudExecution } from "../../chat/cloudExecutionModel";
 import { AgentLogo } from "../AgentLogo";
 import { squircle } from "../Glass";
 import { agentLabel, alpha, type, useTheme } from "../theme";
@@ -27,6 +28,7 @@ export function TerminalModeHero({
   macOnline,
   switching,
   screen,
+  execution,
   onContinueInChat,
 }: {
   agent: MobileAgent;
@@ -46,23 +48,27 @@ export function TerminalModeHero({
   switching: boolean;
   /** Plain text rows of the terminal's screen, newest last. Null: the Mac doesn't send them. */
   screen?: readonly string[] | null;
+  execution?: MobileThreadExecution | null;
   onContinueInChat: () => void;
 }) {
   const { c } = useTheme();
   const onWallpaper = useOnWallpaper();
   const panel = onWallpaper ? alpha(c.bg, 0.72) : c.surface;
-  const where = [agentLabel(agent), folderName ?? workdeskName].filter(Boolean).join(" · ");
-  const statusLine = !macOnline
-    ? "Your Mac is away"
-    : !running
-      ? "Terminal closed on your Mac"
-      : waiting
-        ? "Waiting for input in terminal on your Mac"
-        : working
-          ? currentTool
-            ? `Running ${currentTool} in terminal`
-            : "Working in the terminal on your Mac"
-          : "Open in the terminal on your Mac";
+  const cloud = describeMobileCloudExecution(execution, { macOnline });
+  const where = [cloud ? cloud.providerLabel : agentLabel(agent), folderName ?? workdeskName].filter(Boolean).join(" · ");
+  const statusLine = cloud
+    ? cloud.detailLine
+    : !macOnline
+      ? "Your Mac is away"
+      : !running
+        ? "Terminal closed on your Mac"
+        : waiting
+          ? "Waiting for input in terminal on your Mac"
+          : working
+            ? currentTool
+              ? `Running ${currentTool} in terminal`
+              : "Working in the terminal on your Mac"
+            : "Open in the terminal on your Mac";
 
   return (
     <View style={styles.wrap} accessibilityRole="summary">
@@ -86,8 +92,13 @@ export function TerminalModeHero({
             styles.statusRow,
             squircle(12),
             {
-              backgroundColor:
-                macOnline && running && waiting
+              backgroundColor: cloud
+                ? cloud.stateTone === "warn"
+                  ? c.amberSoft
+                  : cloud.stateTone === "ok"
+                    ? c.greenSoft
+                    : c.accentSoft
+                : macOnline && running && waiting
                   ? c.amberSoft
                   : macOnline && running && working
                     ? c.greenSoft
@@ -95,7 +106,9 @@ export function TerminalModeHero({
             },
           ]}
         >
-          {macOnline && running && (waiting || working) ? (
+          {cloud ? (
+            <Cloud size={13} color={cloud.stateTone === "warn" ? c.amberInk : cloud.stateTone === "ok" ? c.greenInk : c.textSecondary} strokeWidth={2} />
+          ) : macOnline && running && (waiting || working) ? (
             <View style={[styles.liveDot, { backgroundColor: waiting ? c.amber : c.green }]} />
           ) : (
             <SquareTerminal size={13} color={c.textSecondary} strokeWidth={2} />
@@ -104,8 +117,15 @@ export function TerminalModeHero({
             style={[
               styles.statusText,
               {
-                color:
-                  macOnline && running && waiting
+                color: cloud
+                  ? cloud.stateTone === "warn"
+                    ? c.amberInk
+                    : cloud.stateTone === "ok"
+                      ? c.greenInk
+                      : cloud.stateTone === "err"
+                        ? c.red
+                        : c.textSecondary
+                  : macOnline && running && waiting
                     ? c.amberInk
                     : macOnline && running && working
                       ? c.greenInk
@@ -124,6 +144,11 @@ export function TerminalModeHero({
             <Text style={[styles.screenText, { color: c.text }]} selectable numberOfLines={40}>
               {screen.join("\n")}
             </Text>
+          ) : cloud ? (
+            <Text style={[styles.screenEmpty, { color: c.textMuted }]}>
+              {execution?.reason ??
+                `Runs in ${cloud.providerLabel}. ${cloud.confirmedLabel}. Live replies aren't streamed into this chat.`}
+            </Text>
           ) : (
             <Text style={[styles.screenEmpty, { color: c.textMuted }]}>
               {canChat
@@ -133,7 +158,7 @@ export function TerminalModeHero({
           )}
         </View>
 
-        {canChat && (
+        {canChat && !cloud && (
           <Pressable
             onPress={onContinueInChat}
             disabled={!macOnline || switching}

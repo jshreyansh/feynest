@@ -1,7 +1,8 @@
 import * as Haptics from "expo-haptics";
-import { Activity, Check, ChevronRight, Circle, Crown, Layers, ListChecks, Square, Terminal, X } from "lucide-react-native";
+import { Activity, Check, ChevronRight, Circle, Cloud, Crown, Layers, ListChecks, Square, Terminal, X } from "lucide-react-native";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
-import type { MobileActivity, MobileAgent } from "../../../../../shared/mobile-protocol";
+import type { MobileActivity, MobileAgent, MobileThreadExecution } from "../../../../../shared/mobile-protocol";
+import { describeMobileCloudExecution } from "../../chat/cloudExecutionModel";
 import type { WorkSummary } from "../../chat/phoneThread";
 import { AgentLogo, AgentOrbit, ManagerMark } from "../AgentLogo";
 import { squircle } from "../Glass";
@@ -28,6 +29,7 @@ export function AgentContextSheet({
   waiting,
   macOnline,
   activity,
+  execution,
   work,
   onStop,
   onOpenDrawer,
@@ -50,6 +52,7 @@ export function AgentContextSheet({
   waiting: boolean;
   macOnline: boolean;
   activity: MobileActivity | null;
+  execution?: MobileThreadExecution | null;
   work: WorkSummary | null;
   onStop: () => void;
   onOpenDrawer: () => void;
@@ -62,14 +65,29 @@ export function AgentContextSheet({
   if (!visible) return null;
 
   const glassTile = alpha(c.accent, dark ? 0.07 : 0.05);
-  const liveStatus = !macOnline
-    ? "Mac is away"
-    : waiting
-      ? "Waiting for your reply"
-      : running
-        ? "Working on your request"
-        : "Idle · Ready for instructions";
-  const statusColor = !macOnline ? c.textMuted : waiting ? c.amber : c.green;
+  const cloud = describeMobileCloudExecution(execution ?? activity?.execution, { macOnline });
+  const liveStatus = cloud
+    ? cloud.detailLine
+    : !macOnline
+      ? "Mac is away"
+      : waiting
+        ? "Waiting for your reply"
+        : running
+          ? "Working on your request"
+          : "Idle · Ready for instructions";
+  const statusColor = cloud
+    ? cloud.stateTone === "ok"
+      ? c.green
+      : cloud.stateTone === "warn"
+        ? c.amber
+        : cloud.stateTone === "err"
+          ? c.red
+          : c.textMuted
+    : !macOnline
+      ? c.textMuted
+      : waiting
+        ? c.amber
+        : c.green;
 
   return (
     <LiquidBottomSheet visible={visible} onClose={onClose} maxHeightRatio={0.82} accessibilityLabel="Close agent details">
@@ -92,7 +110,9 @@ export function AgentContextSheet({
                   </View>
                 )}
                 <View style={[styles.tag, squircle(7), { backgroundColor: c.accentSoft }]}>
-                  <Text style={[styles.tagText, { color: c.textSecondary }]}>{agentLabel(agent as MobileAgent)}</Text>
+                  <Text style={[styles.tagText, { color: c.textSecondary }]}>
+                    {cloud ? cloud.providerLabel : agentLabel(agent as MobileAgent)}
+                  </Text>
                 </View>
               </View>
               <Text style={[styles.name, { color: c.text }]} numberOfLines={1}>
@@ -198,6 +218,30 @@ export function AgentContextSheet({
           )}
 
           <ScrollView style={{ maxHeight: 380 }} contentContainerStyle={{ gap: 12, paddingTop: 4 }} showsVerticalScrollIndicator={false}>
+            {cloud && (
+              <View style={[styles.sectionCard, squircle(18), { backgroundColor: glassTile, borderColor: c.borderSubtle }]}>
+                <View style={styles.sectionHead}>
+                  <View style={styles.cloudHead}>
+                    <Cloud size={13} color={c.textSecondary} strokeWidth={2} />
+                    <Text style={[styles.sectionTitle, { color: c.textMuted }]}>CLOUD SESSION</Text>
+                  </View>
+                  <Text style={[styles.meta, { color: c.textSecondary }]}>{cloud.providerLabel}</Text>
+                </View>
+                <View style={styles.cloudRow}>
+                  <Text style={[styles.meta, { color: c.textMuted }]}>Last known state</Text>
+                  <Text style={[styles.stepText, { color: c.text, flex: 0, fontWeight: "600" }]}>{cloud.stateLabel}</Text>
+                </View>
+                <View style={styles.cloudRow}>
+                  <Text style={[styles.meta, { color: c.textMuted }]}>Confirmed</Text>
+                  <Text style={[styles.meta, { color: c.textSecondary }]}>{cloud.confirmedLabel}</Text>
+                </View>
+                {!!(execution ?? activity?.execution)?.reason && (
+                  <Text style={[styles.meta, { color: c.textSecondary }]}>
+                    {(execution ?? activity?.execution)?.reason}
+                  </Text>
+                )}
+              </View>
+            )}
             {chat && <AgentSettingsCard terminalId={terminalId} settings={activity?.settings} macOnline={macOnline} />}
 
             {/* Plan steps */}
@@ -345,4 +389,6 @@ const styles = StyleSheet.create({
   stepRow: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
   stepText: { flex: 1, fontSize: type.small, lineHeight: 19 },
   meta: { fontSize: 11.5, lineHeight: 16 },
+  cloudHead: { flexDirection: "row", alignItems: "center", gap: 6 },
+  cloudRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", gap: 12 },
 });

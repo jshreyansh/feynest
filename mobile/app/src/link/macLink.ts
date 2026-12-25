@@ -1778,6 +1778,7 @@ function synthesizeWorkdesksFromManagers(managers: readonly MobileManager[], ask
       openAsks,
       ...(m.lastReply ? { lastReply: m.lastReply } : {}),
       ...(m.lastAt ? { lastAt: m.lastAt } : {}),
+      ...(m.execution ? { execution: m.execution } : {}),
     };
     const existing = byId.get(m.workdeskId);
     if (existing) {

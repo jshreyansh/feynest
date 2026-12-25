@@ -24,6 +24,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { MOBILE_LIMITS } from "../../../../../shared/mobile-protocol";
+import { describeMobileCloudExecution } from "../../chat/cloudExecutionModel";
 import { splitQuote } from "../../chat/quote";
 import { liveStatus, phoneMessages, type PhoneMessage, type WorkSummary } from "../../chat/phoneThread";
 import { markThreadOpened } from "../../chat/threadInbox";
@@ -185,6 +186,7 @@ export default function ChatScreen() {
           running: m.running,
           busy: m.busy,
           openAsks: m.openAsks,
+          ...(m.execution ? { execution: m.execution } : {}),
         },
         workdesk: null,
       };
@@ -694,12 +696,14 @@ export default function ChatScreen() {
   );
 
   const thread = threadInfo.thread;
+  const execution = thread?.execution ?? chat.activity?.execution ?? null;
+  const cloudSummary = describeMobileCloudExecution(execution, { macOnline });
   const name = thread ? cleanManagerName(thread.name) : "Manager";
-  const agent = thread?.chat === false ? "terminal" : (thread?.agent ?? "terminal");
+  const agent = thread?.chat === false && !cloudSummary ? "terminal" : (thread?.agent ?? "terminal");
   const isManager = thread ? thread.isManager : true;
   const canWrite = thread ? thread.chat : true;
-  const isWorking = chatRunning || (!!status && !status.waiting);
-  const isWaiting = !!status?.waiting || terminalWaiting;
+  const isWorking = cloudSummary ? cloudSummary.isConfirmedLiveWorking : chatRunning || (!!status && !status.waiting);
+  const isWaiting = cloudSummary ? cloudSummary.stateLabel === "Needs you" || !!status?.waiting : !!status?.waiting || terminalWaiting;
   // Terminal mode with nothing to read: one calm card instead of a skeleton that never resolves.
   // A terminal agent that has an earlier chat history still shows it, read-only.
   const terminalHero = terminalMode && entries.length === 0;
@@ -1148,6 +1152,7 @@ export default function ChatScreen() {
                   canChat={thread?.canChat !== false}
                   macOnline={macOnline}
                   switching={switchingToChat}
+                  execution={execution}
                   onContinueInChat={onSwitchToChatMode}
                 />
               </View>
@@ -1451,13 +1456,19 @@ export default function ChatScreen() {
             <AgentOrb
               agent={agent}
               name={name}
-              workdeskName={thread?.workdeskName}
+              workdeskName={cloudSummary ? cloudSummary.providerLabel : thread?.workdeskName}
               isManager={isManager}
               running={isWorking}
               waiting={isWaiting}
               macOnline={macOnline}
-              statusLabel={!macOnline ? "Mac away" : status?.label ?? (isWorking ? "Working on it" : null)}
-              showStatusBadge={!macOnline || (away && (isWorking || isWaiting))}
+              statusLabel={
+                cloudSummary
+                  ? cloudSummary.detailLine
+                  : !macOnline
+                    ? "Mac away"
+                    : status?.label ?? (isWorking ? "Working on it" : null)
+              }
+              showStatusBadge={Boolean(cloudSummary) || !macOnline || (away && (isWorking || isWaiting))}
               onPress={() => setContextOpen(true)}
               onStop={onStop}
               onSwitch={() => setDrawerOpen(true)}
@@ -1566,6 +1577,7 @@ export default function ChatScreen() {
         waiting={isWaiting}
         macOnline={macOnline}
         activity={chat.activity}
+        execution={execution}
         work={liveWork}
         onStop={onStop}
         onOpenSteps={() => {
