@@ -464,7 +464,10 @@ test("the prompt never claims code that wasn't sent", () => {
   const request = { terminalId: "t1", cwd: "/repo", provider: "claude" as const, goal: "g", summary: "s" };
   assert.match(buildCloudPrompt(request, record()), /newest local edits were not sent/);
   assert.match(buildCloudPrompt({ ...request, useLocalBundle: true }, record()), /uploaded with this session/);
-  assert.match(buildCloudPrompt(request, record({ remoteBranch: "wip" })), /remote branch wip/);
+  const pushedPrompt = buildCloudPrompt(request, record({ remoteBranch: "wip" }));
+  assert.match(pushedPrompt, /remote branch wip/);
+  assert.match(pushedPrompt, /manifest\.feynest\.json/);
+  assert.match(pushedPrompt, /feynest\/outbox\/v1/);
 });
 
 test("the first draft uses the chat's own words", () => {

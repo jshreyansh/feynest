@@ -140,3 +140,28 @@ test("WIP ref publication uses compare-and-swap and cannot replace a concurrent 
   assert.throws(() => snapshot({ ...options(repo), beforePublish: () => { winner = snapshot(options(repo)).commit; } }), /update-ref failed/);
   assert.equal(gitText(repo, ["rev-parse", "refs/feynest/wip/handoff-1"]), winner); assert.deepEqual(evidence(repo), before);
 });
+
+test("preflight keeps branch, untracked files, remote and all unapproved binaries when binary review blocks", (t) => {
+  const { repo } = fixture(t);
+  git(repo, ["remote", "add", "origin", "https://github.com/example/private-repo.git"]);
+  write(repo, "a.bin", Buffer.from([0, 1, 2, 3]));
+  write(repo, "b.bin", Buffer.from([0, 4, 5, 6]));
+  write(repo, "notes.txt", "keep me visible");
+  const report = preflightSnapshot({ terminalId: "t1", cwd: repo, provider: "codex", untrackedAllow: ["a.bin", "b.bin"] });
+  assert.equal(report.ok, false);
+  assert.equal(report.branch, "main");
+  assert.equal(report.remoteName, "origin");
+  assert.deepEqual(report.untrackedFiles.sort(), ["a.bin", "b.bin", "notes.txt"]);
+  assert.deepEqual(report.binaryFiles, ["a.bin", "b.bin"]);
+  assert.deepEqual(report.blockers.map((b) => b.path), ["a.bin", "b.bin"]);
+});
+
+test("preflight keeps branch and untracked files when an opted-in untracked file triggers secret_detected", (t) => {
+  const { repo } = fixture(t);
+  write(repo, "leak.txt", "ghp_AaBbCcDdEeFfGgHhIiJjKkLlMmNnOoPpQqRr1234\n");
+  const report = preflightSnapshot({ terminalId: "t1", cwd: repo, provider: "codex", untrackedAllow: ["leak.txt"] });
+  assert.equal(report.ok, false);
+  assert.equal(report.branch, "main");
+  assert.ok(report.untrackedFiles.includes("leak.txt"));
+  assert.equal(report.blockers[0]?.code, "secret_detected");
+});

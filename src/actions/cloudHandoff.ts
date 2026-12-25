@@ -83,7 +83,7 @@ export function buildCloudPrompt(request: MoveToCloudRequest, record: HandoffRec
     request.nextStep?.trim() ? `Next step:\n${request.nextStep.trim()}` : "",
     `Code:\n${code}`,
     "When you finish a piece of work, commit it and push it to its own branch so it can be brought back. Do not merge it into the default branch.",
-    "Put any deliverable in .feynest/outbox/<slug>/ with an index.html and a manifest.json, and commit it.",
+    'Put any deliverable in .feynest/outbox/<slug>/ with its entry file (such as index.html) and a manifest.feynest.json matching {"schema":"feynest/outbox/v1","slug":"<slug>","files":[{"path":"index.html","bytes":0,"sha256":"<64-hex>","mode":"100644"}]}, and commit it.',
   ]
     .filter(Boolean)
     .join("\n\n");

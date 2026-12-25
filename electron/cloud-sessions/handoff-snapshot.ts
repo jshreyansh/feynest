@@ -55,12 +55,15 @@ export function scanSecret(label: string, bytes: Buffer): void {
   if (/(?:api[_-]?key|secret|(?:access|refresh|auth)[_-]?token|password)\s*["']?\s*[:=]\s*["']?[A-Za-z0-9_+\/-]{16,}/i.test(s)) secret("credential_assignment");
   for (const token of s.match(/[A-Za-z0-9_+\/-]{32,}={0,2}/g) ?? []) if (!/^[a-f0-9]+$/i.test(token) && entropy(token) >= 4.3) secret("high_entropy");
 }
-export function checkBytes(label: string, bytes: Buffer, policy: SnapshotPolicy): boolean {
+export function checkBytes(label: string, bytes: Buffer, policy: SnapshotPolicy, unapprovedBinaries?: Set<string>): boolean {
   if (bytes.length > policy.maxFileBytes) refuse("file_too_large", "File exceeds the transfer limit", label);
   scanSecret(label, bytes);
   if (/^version https:\/\/git-lfs.github.com\/spec\/v1\r?\noid sha256:[a-f0-9]{64}\r?\nsize \d+/m.test(bytes.toString())) refuse("lfs_pointer_unsupported", "LFS objects require a separate transfer", label);
   const binary = !isUtf8(bytes) || bytes.includes(0);
-  if (binary && !policy.binaryAllow.includes(label)) refuse("binary_requires_review", "Binary file requires explicit approval", label);
+  if (binary && !policy.binaryAllow.includes(label)) {
+    if (unapprovedBinaries) unapprovedBinaries.add(label);
+    else refuse("binary_requires_review", "Binary file requires explicit approval", label);
+  }
   return binary;
 }
 export interface TreeEntry { path: string; mode: string; oid: string }
@@ -154,19 +157,21 @@ export function collectOutbox(repo: string, slug: string, policy = DEFAULT_POLIC
   return { prefix, files, manifest };
 }
 export interface SnapshotOptions { repo: string; handoffId: string; capsule: HandoffCapsuleV1; untrackedAllow?: string[]; binaryAllow?: string[]; outboxSlug?: string; policy?: Partial<SnapshotPolicy>; beforePublish?: () => void }
-function prepare(options: SnapshotOptions) {
-  const { repo } = options;
+interface PrepareInternalOptions extends SnapshotOptions { onStrictPassed?: () => void; unapprovedBinaries?: Set<string> }
+function prepare(options: PrepareInternalOptions) {
+  const { repo, unapprovedBinaries } = options;
   if (!isValidHandoffId(options.handoffId)) refuse("outbox_invalid", "Invalid handoff ID");
   const policy = { ...DEFAULT_POLICY, ...options.policy, binaryAllow: options.binaryAllow ?? options.policy?.binaryAllow ?? [] };
   const allowed = options.untrackedAllow ?? [];
   // Collecting plain bytes does not execute git filters. Include outbox paths in check-attr.
   const box = options.outboxSlug ? collectOutbox(repo, options.outboxSlug, policy) : undefined;
   strictPreflight(repo, [...allowed, ...(box?.files.map((f) => f.path) ?? []), `.feynest/handoff/${options.handoffId}.json`, `.feynest/handoff/${options.handoffId}.capsule.json`, ...(box ? [`${box.prefix}/manifest.feynest.json`] : [])]);
+  options.onStrictPassed?.();
   const indexPath = gitPath(repo, "index");
   const indexHash = fs.existsSync(indexPath) ? sha256(fs.readFileSync(indexPath)) : null;
   const realIndex = indexEntries(repo);
   for (const entry of realIndex) checkMode(entry);
-  const capsuleBytes = Buffer.from(JSON.stringify(options.capsule)); checkBytes("handoff-capsule.json", capsuleBytes, policy);
+  const capsuleBytes = Buffer.from(JSON.stringify(options.capsule)); checkBytes("handoff-capsule.json", capsuleBytes, policy, unapprovedBinaries);
   if (realIndex.length > policy.maxFiles) refuse("tree_limit_exceeded", "Index exceeds the file count limit");
   const binary = new Set<string>();
   const blobCache = new Map<string, Buffer>(); let cachedBytes = 0;
@@ -176,7 +181,7 @@ function prepare(options: SnapshotOptions) {
     if (cachedBytes > policy.maxHistoryBytes) refuse("tree_limit_exceeded", "Blob scan exceeds the bounded memory limit");
     blobCache.set(entry.oid, bytes); return bytes;
   };
-  for (const entry of realIndex) if (checkBytes(entry.path, readBlob(entry), policy)) binary.add(entry.path);
+  for (const entry of realIndex) if (checkBytes(entry.path, readBlob(entry), policy, unapprovedBinaries)) binary.add(entry.path);
   const before = fingerprint(repo);
   if (before.indexHash !== indexHash) refuse("dirty_target_checkout", "Index changed during preflight");
   const commits = gitText(repo, ["rev-list", `--max-count=${policy.maxHistoryCommits + 1}`, "HEAD"]).split("\n").filter(Boolean);
@@ -190,7 +195,7 @@ function prepare(options: SnapshotOptions) {
       if (scanned.has(`${entry.oid}:${entry.path}`)) continue;
       const bytes = readBlob(entry); historyBytes += bytes.length;
       if (historyBytes > policy.maxHistoryBytes) refuse("tree_limit_exceeded", "History exceeds the bounded secret scan byte limit");
-      if (checkBytes(entry.path, bytes, policy)) binary.add(entry.path);
+      if (checkBytes(entry.path, bytes, policy, unapprovedBinaries)) binary.add(entry.path);
       scanned.add(`${entry.oid}:${entry.path}`);
     }
   }
@@ -201,7 +206,7 @@ function prepare(options: SnapshotOptions) {
   const files = new Map<string, { bytes: Buffer; mode: string }>();
   for (const relative of [...realIndex.map((e) => e.path), ...allowed]) {
     const file = readRegular(repo, relative, policy.maxFileBytes); observed.set(relative, file);
-    if (file) { if (checkBytes(relative, file.bytes, policy)) binary.add(relative); files.set(relative, file); }
+    if (file) { if (checkBytes(relative, file.bytes, policy, unapprovedBinaries)) binary.add(relative); files.set(relative, file); }
   }
   if (box) {
     for (const file of box.files) { files.set(file.path, file); observed.set(file.path, file); }
@@ -212,24 +217,51 @@ function prepare(options: SnapshotOptions) {
 }
 export function preflightSnapshot(request: HandoffPreflightRequest, policy?: Partial<SnapshotPolicy>, capsule?: HandoffCapsuleV1): HandoffPreflightReport {
   const report: HandoffPreflightReport = { ok: false, cwd: request.cwd, branch: null, headOid: null, remoteName: null, remoteUrl: null, isPublicRemote: null, trackedModified: [], stagedFiles: [], untrackedFiles: [], binaryFiles: [], outboxSlugs: [], blockers: [], warnings: [], checkedAt: Date.now() };
-  try {
-    const data = prepare({ repo: request.cwd, handoffId: "preflight-check", capsule: capsule ?? { schema: "feynest/handoff-capsule/v1", handoffId: "preflight-check", sourceTerminalId: request.terminalId, provider: request.provider, goal: "", summary: "", createdAt: 0 }, ...request, policy });
-    report.headOid = data.before.head; report.branch = gitText(request.cwd, ["branch", "--show-current"]) || null;
+  const unapprovedBinaries = new Set<string>();
+  const populateRepoFacts = () => {
+    report.headOid = gitText(request.cwd, ["rev-parse", "HEAD"]);
+    report.branch = gitText(request.cwd, ["branch", "--show-current"]) || null;
     report.stagedFiles = nul(git(request.cwd, ["diff", "--cached", "--name-only", "-z", "--no-ext-diff"]));
-    report.trackedModified = nul(git(request.cwd, ["diff", "--name-only", "-z", "--no-ext-diff"])); report.untrackedFiles = data.untracked; report.binaryFiles = data.binary;
+    report.trackedModified = nul(git(request.cwd, ["diff", "--name-only", "-z", "--no-ext-diff"]));
+    report.untrackedFiles = nul(git(request.cwd, ["ls-files", "--others", "--exclude-standard", "-z"]));
+    try {
+      const raw = gitText(request.cwd, ["remote", "get-url", "origin"]);
+      report.remoteName = "origin";
+      report.remoteUrl = redactRemote(raw);
+    } catch { /* No origin is valid for a local bundle. */ }
+  };
+  try {
+    const data = prepare({
+      repo: request.cwd,
+      handoffId: "preflight-check",
+      capsule: capsule ?? { schema: "feynest/handoff-capsule/v1", handoffId: "preflight-check", sourceTerminalId: request.terminalId, provider: request.provider, goal: "", summary: "", createdAt: 0 },
+      ...request,
+      policy,
+      onStrictPassed: populateRepoFacts,
+      unapprovedBinaries,
+    });
+    report.headOid = data.before.head;
+    report.untrackedFiles = data.untracked;
+    report.binaryFiles = [...new Set([...data.binary, ...unapprovedBinaries])].sort();
     if (data.box) report.outboxSlugs = [data.box.manifest.slug];
     else {
       const root = path.join(request.cwd, ".feynest/outbox");
       if (fs.existsSync(root)) { noSymlinks(request.cwd, ".feynest/outbox"); for (const slug of fs.readdirSync(root)) if (isValidOutboxSlug(slug) && fs.lstatSync(path.join(root, slug)).isDirectory()) { collectOutbox(request.cwd, slug, data.policy); report.outboxSlugs.push(slug); } }
     }
-    try { const raw = gitText(request.cwd, ["remote", "get-url", "origin"]); report.remoteName = "origin"; report.remoteUrl = redactRemote(raw); report.warnings.push({ code: "public_remote", message: "Remote visibility is unknown. A push may publish all reachable history. Verify repository access before pushing." }); } catch { /* No origin is valid for a local bundle. */ }
+    if (report.remoteName) report.warnings.push({ code: "public_remote", message: "Remote visibility is unknown. A push may publish all reachable history. Verify repository access before pushing." });
     if (treeEntries(request.cwd, "HEAD").some((e) => e.path.startsWith(".github/workflows/")) || [...data.files.keys()].some((p) => p.startsWith(".github/workflows/"))) report.warnings.push({ code: "ci_workflows_present", message: "Pushing the WIP branch may run repository workflows." });
-    if (data.binary.length) report.warnings.push({ code: "binary_files_present", message: "Explicitly approved binary files are included." });
+    if (data.binary.some((p) => !unapprovedBinaries.has(p))) report.warnings.push({ code: "binary_files_present", message: "Explicitly approved binary files are included." });
     if (data.untracked.some((p) => !(request.untrackedAllow ?? []).includes(p))) report.warnings.push({ code: "untracked_excluded", message: "Untracked files are excluded unless explicitly selected." });
+    if (unapprovedBinaries.size > 0) {
+      report.blockers = [...unapprovedBinaries].sort().map((filePath) => ({ code: "binary_requires_review", message: "Binary file requires explicit approval", path: filePath }));
+      report.ok = false;
+      return report;
+    }
     report.ok = true;
   } catch (error) {
     report.blockers = [error instanceof HandoffRefusal ? error.blocker : { code: "outbox_invalid", message: "Snapshot inspection failed. Review the repository locally." }];
-    if (error instanceof HandoffRefusal && error.blocker.code === "binary_requires_review" && error.blocker.path) report.binaryFiles = [error.blocker.path];
+    if (unapprovedBinaries.size > 0) report.binaryFiles = [...unapprovedBinaries].sort();
+    else if (error instanceof HandoffRefusal && error.blocker.code === "binary_requires_review" && error.blocker.path) report.binaryFiles = [error.blocker.path];
   }
   return report;
 }
