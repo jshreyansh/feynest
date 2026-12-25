@@ -1,4 +1,5 @@
 import type { ChatMessage } from "../../../../shared/chat-transcript";
+import { LOOKS_GOOD, taskAskId } from "../../../../shared/mobile-protocol";
 import type {
   MobileActivity,
   MobileApprovalAsk,
@@ -171,6 +172,29 @@ export function buildDevPreviewState(opts: { skeleton?: boolean } = {}): Partial
       { id: "j2", kind: "agent", name: "Bridge Protocol QA", state: "done", summary: "64/64 unit tests green" },
     ],
     tasks: [{ id: "t125", n: 125, title: "Workdesks, Spawn & Tasks Sync", column: "working", partsDone: 4, partsTotal: 6 }],
+    settings: {
+      models: [
+        { id: "opus", label: "Opus", description: "For the hardest work", efforts: ["low", "medium", "high"], defaultEffort: "medium", isDefault: true },
+        { id: "sonnet", label: "Sonnet", description: "Fast, for everyday work", efforts: ["low", "medium", "high"] },
+      ],
+      modes: [
+        { id: "default", label: "Ask before edits", description: "Asks before changing files or running commands", needsFaceId: false },
+        { id: "acceptEdits", label: "Accept edits", description: "Edits files without asking; still asks for commands", needsFaceId: true },
+        { id: "plan", label: "Plan", description: "Reads and plans; changes nothing until you approve", needsFaceId: false },
+      ],
+      model: "opus",
+      effort: "medium",
+      mode: "default",
+    },
+  };
+
+  const reviewAsk: MobileQuestionAsk = {
+    kind: "question",
+    terminalId: "dev-review",
+    requestId: taskAskId("w1", "t120"),
+    at: new Date(now - 30_000).toISOString(),
+    secret: false,
+    questions: [{ id: "rc1", header: "T-120", question: "The index panel is redesigned: settled work folds away and the tool strip stays in reach.", options: [{ label: LOOKS_GOOD, recommended: true }], multiSelect: false, allowOther: true, kind: "check" }],
   };
 
   const tasks: MobileTaskSummary[] = [
@@ -552,6 +576,7 @@ export function buildDevPreviewState(opts: { skeleton?: boolean } = {}): Partial
     connection: { kind: "live" },
     macOnline: true,
     macSupportsV2: true,
+    macFeatures: ["task_checks", "chat_settings"],
     workdesksLoaded: true,
     workdesks,
     activeWorkdeskId: "w1",
@@ -559,7 +584,18 @@ export function buildDevPreviewState(opts: { skeleton?: boolean } = {}): Partial
     managers,
     asks: [ask, questionAsk],
     tasksByWorkdesk: { w1: { loaded: true, items: tasks } },
-    taskDetails: { "w1|t125": { loading: false, task: taskDetail } },
+    taskDetails: {
+      "w1|t125": { loading: false, task: taskDetail },
+      "w1|t120": {
+        loading: false,
+        task: {
+          ...taskDetail,
+          ...tasks.find((t) => t.id === "t120")!,
+          requests: [{ id: "rc1", kind: "check", byName: "Codex", text: reviewAsk.questions[0].question, at: reviewAsk.at }],
+          report: { summary: "Settled work folds away and the tool strip stays in reach.", left: "The Intel build hasn't been tried.", at: reviewAsk.at, byName: "Codex", reasons: ["One line wasn't checked", "Something is left"], files: [] },
+        },
+      },
+    },
     artifactsByWorkdesk: { w1: { loaded: true, items: artifacts } },
     notesByWorkdesk: { w1: { loaded: true, items: notes } },
     chats: {
@@ -606,6 +642,7 @@ export function buildDevPreviewState(opts: { skeleton?: boolean } = {}): Partial
       "dev-handoff": { messages: heavyMessages.slice(-6), running: false, asks: [], activity: null, pending: [], loaded: true },
       "dev-settled-1": { messages: heavyMessages.slice(-4), running: false, asks: [], activity: null, pending: [], loaded: true },
       "dev-r3": { messages: heavyMessages.slice(-4), running: false, asks: [], activity: null, pending: [], loaded: true },
+      "dev-review": { messages: heavyMessages.slice(-6), running: false, asks: [reviewAsk], activity, pending: [], loaded: true },
       "dev-question": { messages: heavyMessages.slice(-6), running: false, asks: [questionAsk], activity, pending: [], loaded: true },
     },
     notice: null,

@@ -35,6 +35,7 @@ import {
   type NativeSyntheticEvent,
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { LOOKS_GOOD } from "../../../../../shared/mobile-protocol";
 import type {
   MobileArtifactSummary,
   MobileScheduleSummary,
@@ -1867,6 +1868,7 @@ function DeckRequestCard({
   const [selected, setSelected] = useState<string[]>([]);
 
   const isApproval = req.kind === "approve" || req.kind === "allow";
+  const isCheck = req.kind === "check";
   const hasOptions = !!req.options && req.options.length > 0;
 
   const submit = (text: string) => {
@@ -1882,7 +1884,7 @@ function DeckRequestCard({
       <View style={styles.rowGap}>
         <View style={[styles.deckStatusDot, { backgroundColor: c.amber }]} />
         <Text style={[styles.reqBy, { color: c.textSecondary }]}>
-          {req.byName} · {isApproval ? "Approval needed" : "Question"}
+          {req.byName} · {isCheck ? "Finished, waiting for your look" : isApproval ? "Approval needed" : "Question"}
         </Text>
       </View>
 
@@ -1938,6 +1940,18 @@ function DeckRequestCard({
         </View>
       )}
 
+      {isCheck && (
+        <View style={styles.approvalRow}>
+          <Pressable
+            onPress={() => submit(LOOKS_GOOD)}
+            style={({ pressed }) => [styles.approvalBtn, squircle(14), { backgroundColor: c.accent, opacity: pressed ? 0.85 : 1 }]}
+            accessibilityRole="button"
+          >
+            <Text style={[styles.approvalBtnText, { color: c.accentForeground }]}>{LOOKS_GOOD}</Text>
+          </Pressable>
+        </View>
+      )}
+
       {!hasOptions && isApproval && (
         <View style={styles.approvalRow}>
           <Pressable
@@ -1959,7 +1973,7 @@ function DeckRequestCard({
         <TextInput
           value={custom}
           onChangeText={setCustom}
-          placeholder="Or write your answer..."
+          placeholder={isCheck ? "Or say what still needs doing" : "Or write your answer..."}
           placeholderTextColor={c.textMuted}
           style={[styles.reqInput, { color: c.text }]}
           returnKeyType="send"

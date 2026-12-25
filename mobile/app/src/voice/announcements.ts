@@ -10,7 +10,7 @@
  * Pure, tested in tests/mobile-glasses-voice.test.ts.
  */
 
-export type NewsKind = "approval" | "question" | "failure" | "finish";
+export type NewsKind = "approval" | "question" | "check" | "failure" | "finish";
 
 export interface News {
   /** The same thing twice is told once. */
@@ -24,8 +24,8 @@ export interface News {
 
 /** News is collected this long before it's told. */
 export const NEWS_BATCH_MS = 4_000;
-const RANK: Record<NewsKind, number> = { approval: 0, question: 1, failure: 2, finish: 3 };
-const SAID: Record<NewsKind, string> = { approval: "needs a permission", question: "asked a question", failure: "stopped without finishing", finish: "finished" };
+const RANK: Record<NewsKind, number> = { approval: 0, question: 1, check: 1, failure: 2, finish: 3 };
+const SAID: Record<NewsKind, string> = { approval: "needs a permission", question: "asked a question", check: "finished a task and wants their look at it", failure: "stopped without finishing", finish: "finished" };
 
 const listed = (names: string[]): string => (names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`);
 

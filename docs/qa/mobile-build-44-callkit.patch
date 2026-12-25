@@ -1,0 +1,28 @@
+--- a/mobile/app/modules/feynest-voice/ios/CallKitBridge.swift	2026-12-25 22:32:46
++++ b/mobile/app/modules/feynest-voice/ios/CallKitBridge.swift	2026-12-25 22:32:47
+@@ -338,7 +338,8 @@
+ 
+     lock.lock()
+     let cxProvider = provider
+-    activeCallUUID = uuid
++    // A call that's already up stays the active one until this one is answered.
++    if activeCallUUID == nil { activeCallUUID = uuid }
+     lock.unlock()
+ 
+     var event: [String: Any] = [
+@@ -417,11 +418,13 @@
+ 
+   func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
+     lock.lock()
+-    if activeCallUUID == action.callUUID { activeCallUUID = nil }
++    // Turning away a second call must not silence the one that's up.
++    let anotherIsUp = activeCallUUID != nil && activeCallUUID != action.callUUID
++    if !anotherIsUp { activeCallUUID = nil }
+     let engine = voiceEngine
+     lock.unlock()
+ 
+-    engine?.stop()
++    if !anotherIsUp { engine?.stop() }
+     sendOrQueue("onCallEnded", body: ["uuid": action.callUUID.uuidString])
+     action.fulfill()
+   }

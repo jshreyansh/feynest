@@ -83,6 +83,7 @@ export interface LiveCallDeps {
 }
 
 type Hold = "confirm" | "recognizer";
+const MIC_AGAIN_MS = [250, 700] as const;
 
 const id = (v: unknown): string => (typeof v === "string" ? v : "");
 
@@ -273,6 +274,15 @@ export class LiveCall {
     this.showHold();
     // Never after the call: that would leave the microphone open with nobody on the line.
     if (this.holds.size || this.over || !this.capturing) return;
+    // The phone's own recogniser, or a call that just ended, can hold on to it a moment longer.
+    for (const wait of MIC_AGAIN_MS) {
+      try {
+        return await this.audio.resume();
+      } catch {
+        await new Promise<void>((done) => setTimeout(done, wait));
+        if (this.holds.size || this.over) return;
+      }
+    }
     try {
       await this.audio.resume();
     } catch {
@@ -315,6 +325,8 @@ export interface PhoneLineDeps {
   onHangUp: () => void;
   /** Muted from there. */
   onMute: (muted: boolean) => void;
+  /** Another call ended while this conversation goes on: iOS has stopped its sound too. */
+  onOtherEnded?: () => void;
 }
 
 /** iOS can take a moment to place a call. Talk doesn't wait longer than this for it. */
@@ -418,7 +430,10 @@ export class PhoneLine {
   ended(uuid: string): void {
     this.ringing.delete(uuid);
     if (this.dialing && !this.uuid) this.endedEarly = uuid;
-    if (uuid !== this.uuid) return;
+    if (uuid !== this.uuid) {
+      if (this.deps.live()) this.deps.onOtherEnded?.();
+      return;
+    }
     this.uuid = null;
     this.gen++;
     this.reset();

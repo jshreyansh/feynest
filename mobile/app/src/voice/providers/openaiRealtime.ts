@@ -221,6 +221,12 @@ function errorWords(code: string, message: string): string {
   return message ? `OpenAI: ${message.slice(0, 160)}` : "OpenAI had a problem.";
 }
 
+/** The waits before a failed reply is asked for again. Then the call ends, and says why. */
+export const REPLY_AGAIN_MS = [600, 2_000, 5_000] as const;
+/** A reply that was asked for begins within this, or it isn't coming. */
+export const STALL_MS = 12_000;
+const unref = (t: unknown): void => (t as { unref?: () => void }).unref?.();
+
 export class OpenAIRealtimeClient {
   private socket: RealtimeSocket | null = null;
   private phaseNow: RealtimePhase = "idle";
@@ -273,6 +279,11 @@ export class OpenAIRealtimeClient {
   /** What was said while reconnecting is with the server, and hasn't become a turn yet. */
   private replaying: ReturnType<typeof setTimeout> | null = null;
   private probing: ReturnType<typeof setTimeout> | null = null;
+  /** A reply was asked for, and hasn't begun. */
+  private stall: ReturnType<typeof setTimeout> | null = null;
+  /** The last reply failed: the next waits a moment. */
+  private coolOff: ReturnType<typeof setTimeout> | null = null;
+  private failures = 0;
 
   constructor(private readonly o: OpenAIRealtimeOptions) {}
 
@@ -446,8 +457,8 @@ export class OpenAIRealtimeClient {
 
   private finish(error: string | null, reason: VoiceDropReason = "unknown"): void {
     if (this.phaseNow === "closed") return;
-    for (const t of [this.handshake, this.probing, this.selfAnswer, this.replaying]) if (t) clearTimeout(t);
-    this.handshake = this.probing = this.selfAnswer = this.replaying = null;
+    for (const t of [this.handshake, this.probing, this.selfAnswer, this.replaying, this.stall, this.coolOff]) if (t) clearTimeout(t);
+    this.handshake = this.probing = this.selfAnswer = this.replaying = this.stall = this.coolOff = null;
     if (this.capturing) this.o.audio.stopCapture();
     this.capturing = false;
     this.ready = false;
@@ -504,6 +515,7 @@ export class OpenAIRealtimeClient {
         return;
       }
       case "response.created":
+        this.stopStall();
         this.responding = true;
         this.spoke = false;
         this.moved = false;
@@ -528,7 +540,10 @@ export class OpenAIRealtimeClient {
         void this.call(e);
         return;
       case "response.done":
+        this.stopStall();
         this.responding = false;
+        if (asStr(asObj(e.response).status) === "failed") return this.replyFailed(asObj(asObj(asObj(e.response).status_details).error));
+        this.failures = 0;
         this.settlePhotos(asObj(e.response));
         if (this.moved && !this.spoke) this.wantsResponse = true;
         this.moved = false;
@@ -553,6 +568,31 @@ export class OpenAIRealtimeClient {
       this.unseen.delete(item);
       this.o.onPhotoSeen?.(p.id);
     }
+  }
+
+  /** A reply that never came, or broke off: asked for again, so the line doesn't just go quiet. */
+  private replyFailed(err: Record<string, unknown>): void {
+    const code = asStr(err.code);
+    this.moved = false;
+    this.settlePhotos({ status: "failed" });
+    this.failures += 1;
+    if (code === "insufficient_quota" || this.failures > REPLY_AGAIN_MS.length) {
+      return this.finish(code ? errorWords(code, asStr(err.message)) : "OpenAI stopped answering.", code ? errorReason(code) : "network");
+    }
+    this.wantsResponse = true;
+    if (this.coolOff) clearTimeout(this.coolOff);
+    this.coolOff = setTimeout(() => {
+      this.coolOff = null;
+      this.respond();
+      this.sayIt();
+    }, REPLY_AGAIN_MS[this.failures - 1]);
+    unref(this.coolOff);
+    this.rest();
+  }
+
+  private stopStall(): void {
+    if (this.stall) clearTimeout(this.stall);
+    this.stall = null;
   }
 
   private awaitSelfAnswer(): void {
@@ -758,10 +798,17 @@ export class OpenAIRealtimeClient {
   private respond(): void {
     if (!this.wantsResponse || this.openCalls || this.responding || this.userTalking || this.confirming || this.replaying || !this.ready || this.phaseNow === "closed") return;
     // Their turn just ended: the server is about to answer it.
-    if (this.selfAnswer) return;
+    if (this.selfAnswer || this.coolOff) return;
     this.wantsResponse = false;
     this.responding = this.asked = true;
     this.send({ type: "response.create" });
+    this.stopStall();
+    this.stall = setTimeout(() => {
+      this.stall = null;
+      this.responding = this.asked = false;
+      this.replyFailed({});
+    }, STALL_MS);
+    unref(this.stall);
     this.rest();
   }
 

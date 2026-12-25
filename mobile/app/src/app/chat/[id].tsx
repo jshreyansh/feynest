@@ -29,6 +29,7 @@ import { liveStatus, phoneMessages, type PhoneMessage, type WorkSummary } from "
 import { markThreadOpened } from "../../chat/threadInbox";
 import { chatWorkers, isTerminalThread, isWaiting as isThreadWaiting, isWorking as isThreadWorking } from "../../chat/threadInboxModel";
 import { macLink, useLink } from "../../link/app";
+import { askKeyOf } from "../../voice/signalPool";
 import type { ChatView, OutPicture } from "../../link/macLink";
 import { AgentLogo } from "../../ui/AgentLogo";
 import { AgentOrb, DeliveryReceipt, ExpandableContent, ExpandableUserText, LiveTurnRow, REPLY_PANEL_PAD, type ReceiptState } from "../../ui/ChatMotion";
@@ -280,7 +281,7 @@ export default function ChatScreen() {
     (!!chat.activity &&
       (chat.activity.jobs.length > 0 || (chat.activity.plan?.length ?? 0) > 0 || chat.activity.tasks.length > 0));
   const firstAsk = chat.asks[0];
-  const activeAskKey = firstAsk ? `${firstAsk.terminalId}:${firstAsk.requestId}` : null;
+  const activeAskKey = firstAsk ? askKeyOf("", firstAsk) : null;
 
   // Only reset drawer/modals/tray when navigating to a DIFFERENT thread — NEVER on workdesk refreshes.
   useEffect(() => {
@@ -1553,6 +1554,8 @@ export default function ChatScreen() {
       <AgentContextSheet
         visible={contextOpen}
         onClose={() => setContextOpen(false)}
+        terminalId={terminalId}
+        chat={!!thread?.chat}
         agent={agent}
         name={name}
         deviceName={activeDevice?.displayName}

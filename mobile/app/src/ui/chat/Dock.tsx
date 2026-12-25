@@ -31,13 +31,15 @@ import Animated, {
   withSpring,
   withTiming,
 } from "react-native-reanimated";
+import { kindUnknown, LOOKS_GOOD, parseTaskAskId } from "../../../../../shared/mobile-protocol";
 import type { MobileActivity, MobileAgent, MobileApprovalAsk, MobileAsk, MobileQuestionAsk, MobileThread } from "../../../../../shared/mobile-protocol";
 import { isFinished, isTerminalThread, isWaiting, isWorking, terminalActivityOf } from "../../chat/threadInboxModel";
-import { macLink } from "../../link/app";
+import { macLink, useLink } from "../../link/app";
 import { RISK_LABEL } from "../../link/words";
+import { askKeyOf } from "../../voice/signalPool";
 import { AgentLogo, AgentOrbit } from "../AgentLogo";
 import { GlassSurface, squircle } from "../Glass";
-import { cleanManagerName, type, useTheme } from "../theme";
+import { cleanManagerName, stripMarkdown, type, useTheme } from "../theme";
 import { useDictation } from "../useDictation";
 
 export type TrayMode = "closed" | "activity" | "ask";
@@ -107,7 +109,7 @@ export function Dock({
     return (
       <View style={styles.dock}>
         <SwipeToCollapse onCollapse={collapse}>
-          <View key={`${ask.terminalId}:${ask.requestId}`}>
+          <View key={askKeyOf("", ask)}>
             {ask.kind === "approval" ? (
               <ApprovalCard
                 ask={ask}
@@ -116,6 +118,18 @@ export function Dock({
                 onPrev={i > 0 ? () => setIndex(i - 1) : undefined}
                 onNext={i < asks.length - 1 ? () => setIndex(i + 1) : undefined}
                 onCollapse={collapse}
+              />
+            ) : ask.questions.every((q) => q.kind === "check") ? (
+              <ReviewCard
+                ask={ask}
+                asksCount={asks.length}
+                askIndex={i}
+                onPrev={i > 0 ? () => setIndex(i - 1) : undefined}
+                onNext={i < asks.length - 1 ? () => setIndex(i + 1) : undefined}
+                onCollapse={collapse}
+                onInputFocusChange={onAskInputFocusChange}
+                maxBodyHeight={Math.max(96, maxTrayHeight - 168)}
+                onOpenTask={onOpenTask}
               />
             ) : (
               <QuestionCard
@@ -318,6 +332,8 @@ function UnifiedLipAndActivity({
       ? asksCount > 1
         ? `${asksCount} approvals waiting · Tap to review`
         : "Approval needed · Tap to review"
+      : ask.questions.every((q) => q.kind === "check") && asksCount === 1
+        ? "Finished work · Tap to review"
       : asksCount > 1
         ? `${asksCount} questions waiting · Tap to answer`
         : "Question waiting · Tap to answer"
@@ -940,8 +956,135 @@ function useVoiceAllow(ask: MobileApprovalAsk): {
 
 // ── Questions ──────────────────────────────────────────────────
 
-function QuestionCard({
+/** Finished work: what was done and what wasn't checked, "Looks good" to close it, or words to send it back. */
+function ReviewCard({
   ask,
+  asksCount,
+  askIndex,
+  onPrev,
+  onNext,
+  onCollapse,
+  onInputFocusChange,
+  maxBodyHeight,
+  onOpenTask,
+}: {
+  ask: MobileQuestionAsk;
+  asksCount: number;
+  askIndex: number;
+  onPrev?: () => void;
+  onNext?: () => void;
+  onCollapse: () => void;
+  onInputFocusChange?: (focused: boolean) => void;
+  maxBodyHeight: number;
+  onOpenTask?: (taskId: string) => void;
+}) {
+  const { c, dark } = useTheme();
+  const task = parseTaskAskId(ask.requestId);
+  const detail = useLink((s) => (task ? s.taskDetails[`${task.workdeskId}|${task.taskId}`]?.task : null) ?? null);
+  const [back, setBack] = useState(false);
+  const [words, setWords] = useState("");
+  const taskId = task?.taskId;
+  const workdeskId = task?.workdeskId;
+  useEffect(() => {
+    if (workdeskId && taskId) macLink().loadTaskDetail(workdeskId, taskId);
+  }, [workdeskId, taskId]);
+  useEffect(() => () => onInputFocusChange?.(false), [onInputFocusChange]);
+
+  const settle = (text: string) => {
+    Keyboard.dismiss();
+    onInputFocusChange?.(false);
+    macLink().answer(ask, Object.fromEntries(ask.questions.map((q) => [q.id, [text]])), "tap");
+  };
+  const unchecked = detail?.doneWhen.filter((d) => !d.checked) ?? [];
+  const report = detail?.report;
+  return (
+    <Card>
+      <CardHeader
+        kicker={`${ask.questions[0].header.split(" ")[0]} · Finished`}
+        kickerColor={c.textMuted}
+        dot={c.green}
+        asksCount={asksCount}
+        askIndex={askIndex}
+        onPrev={onPrev}
+        onNext={onNext}
+        onCollapse={onCollapse}
+      />
+      <ScrollView style={{ maxHeight: maxBodyHeight }} contentContainerStyle={{ gap: 7 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+        {!!detail && <Text style={[styles.caption, { color: c.textSecondary }]}>{detail.title}</Text>}
+        {ask.questions.map((q) => (
+          <Text key={q.id} style={[styles.title, { color: c.text }]}>
+            {stripMarkdown(q.question)}
+          </Text>
+        ))}
+        {!!report?.reasons.length && <Text style={[styles.caption, { color: c.textSecondary }]}>{`Why it came to you: ${report.reasons.join(". ")}.`}</Text>}
+        {unchecked.map((d) => (
+          <Text key={d.id} style={[styles.caption, { color: c.textSecondary }]}>{`Not checked: ${d.text}`}</Text>
+        ))}
+        {!!report?.left && <Text style={[styles.caption, { color: c.textSecondary }]}>{`Left: ${stripMarkdown(report.left)}`}</Text>}
+      </ScrollView>
+      {back && (
+        <View style={[styles.otherBar, squircle(15), { backgroundColor: dark ? "rgba(255,255,255,0.08)" : "rgba(255,255,255,0.58)", borderColor: c.accent }]}>
+          <TextInput
+            value={words}
+            onChangeText={setWords}
+            autoFocus
+            onFocus={() => onInputFocusChange?.(true)}
+            onBlur={() => onInputFocusChange?.(false)}
+            placeholder="What still needs doing?"
+            placeholderTextColor={c.textMuted}
+            multiline
+            style={[styles.otherInput, { color: c.text }]}
+            accessibilityLabel="What still needs doing"
+          />
+        </View>
+      )}
+      <View style={styles.actions}>
+        {back ? (
+          <>
+            <Button
+              label="Cancel"
+              onPress={() => {
+                Keyboard.dismiss();
+                setBack(false);
+              }}
+            />
+            <View style={{ flex: 1 }} />
+            <Button
+              label="Send back"
+              primary
+              disabled={!words.trim()}
+              onPress={() => {
+                void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+                settle(words.trim());
+              }}
+            />
+          </>
+        ) : (
+          <>
+            {onOpenTask && taskId && <Button label="Open task" onPress={() => onOpenTask(taskId)} />}
+            <View style={{ flex: 1 }} />
+            <Button label="Send back" onPress={() => setBack(true)} />
+            <Button
+              label={LOOKS_GOOD}
+              primary
+              icon={<Check size={15} color={c.accentForeground} />}
+              onPress={() => {
+                void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+                settle(LOOKS_GOOD);
+              }}
+            />
+          </>
+        )}
+      </View>
+    </Card>
+  );
+}
+
+/** How long an older Mac's request may take to say what it is, before it's shown as a question. */
+const KIND_WAIT_MS = 3_000;
+
+function QuestionCard({
+  ask: whole,
   asksCount,
   askIndex,
   onPrev,
@@ -963,6 +1106,15 @@ function QuestionCard({
 }) {
   const { c, dark } = useTheme();
   const link = macLink();
+  // Finished work among questions waits its turn: it gets its own card once these are answered.
+  const ask = useMemo(() => ({ ...whole, questions: whole.questions.filter((q) => q.kind !== "check") }), [whole]);
+  const reading = kindUnknown(whole);
+  const [waited, setWaited] = useState(false);
+  useEffect(() => {
+    if (!reading) return;
+    const t = setTimeout(() => setWaited(true), KIND_WAIT_MS);
+    return () => clearTimeout(t);
+  }, [reading]);
   const [step, setStep] = useState(0);
   const [picked, setPicked] = useState<Record<string, string[]>>({});
   const [other, setOther] = useState<Record<string, string>>({});
@@ -993,6 +1145,18 @@ function QuestionCard({
         />
         <Text style={[styles.title, { color: c.text }]}>{ask.questions[0]?.question ?? "Your manager has a private question."}</Text>
         <Text style={[styles.caption, { color: c.textSecondary }]}>This one asks for a secret, so it's answered on your Mac.</Text>
+      </Card>
+    );
+  }
+
+  if (reading && !waited) {
+    return (
+      <Card>
+        <CardHeader kicker={ask.questions[0]?.header || "Task"} kickerColor={c.textMuted} asksCount={asksCount} askIndex={askIndex} onPrev={onPrev} onNext={onNext} onCollapse={onCollapse} />
+        <Text style={[styles.title, { color: c.text }]} numberOfLines={6}>
+          {ask.questions[0]?.question}
+        </Text>
+        <Text style={[styles.caption, { color: c.textSecondary }]}>Getting the details from your Mac</Text>
       </Card>
     );
   }

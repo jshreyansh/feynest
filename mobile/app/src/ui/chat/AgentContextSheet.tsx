@@ -7,6 +7,7 @@ import { AgentLogo, AgentOrbit, ManagerMark } from "../AgentLogo";
 import { squircle } from "../Glass";
 import { LiquidBottomSheet } from "../LiquidBottomSheet";
 import { agentLabel, alpha, type, useTheme } from "../theme";
+import { AgentSettingsCard } from "./AgentSettingsCard";
 
 /**
  * Rich Apple-native squircle context sheet opened when tapping the floating top AgentOrb.
@@ -15,6 +16,8 @@ import { agentLabel, alpha, type, useTheme } from "../theme";
 export function AgentContextSheet({
   visible,
   onClose,
+  terminalId,
+  chat,
   agent,
   name,
   deviceName,
@@ -34,6 +37,9 @@ export function AgentContextSheet({
 }: {
   visible: boolean;
   onClose: () => void;
+  terminalId: string;
+  /** Runs in chat, so its model and permissions can be changed from here. */
+  chat: boolean;
   agent: MobileAgent | string;
   name: string;
   deviceName?: string;
@@ -192,6 +198,8 @@ export function AgentContextSheet({
           )}
 
           <ScrollView style={{ maxHeight: 380 }} contentContainerStyle={{ gap: 12, paddingTop: 4 }} showsVerticalScrollIndicator={false}>
+            {chat && <AgentSettingsCard terminalId={terminalId} settings={activity?.settings} macOnline={macOnline} />}
+
             {/* Plan steps */}
             {activity?.plan && activity.plan.length > 0 && (
               <View style={[styles.sectionCard, squircle(18), { backgroundColor: glassTile, borderColor: c.borderSubtle }]}>

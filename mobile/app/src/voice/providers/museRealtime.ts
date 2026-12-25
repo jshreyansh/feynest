@@ -5,7 +5,7 @@ import { cleanCompanionName, DEFAULT_COMPANION_NAME } from "../companion";
 import { matchIntent } from "../intentMatcher";
 import { allThreads, buildWorldRadar, snippet, spokenRadar, threadNamedIn, type RadarAsk, type RadarThread } from "../signalPool";
 import { threadMeant, type VoiceToolResult } from "../tools";
-import { PCM_RATE, toolLabel, type ApprovalOutcome, type KeyTest, type RealtimeAudioBridge, type RealtimePhase, type RealtimeSocket, type RealtimeSocketFactory, type VoiceDropReason, type VoiceResume } from "./openaiRealtime";
+import { PCM_RATE, REPLY_AGAIN_MS, STALL_MS, toolLabel, type ApprovalOutcome, type KeyTest, type RealtimeAudioBridge, type RealtimePhase, type RealtimeSocket, type RealtimeSocketFactory, type VoiceDropReason, type VoiceResume } from "./openaiRealtime";
 
 /**
  * Live voice over Meta's Muse Realtime Voice: one WebSocket, speech up and
@@ -689,6 +689,9 @@ export class MuseRealtimeClient {
   private lastAudio = 0;
   private lastError: string | null = null;
   private eventNo = 0;
+  /** A reply was asked for, and hasn't begun. */
+  private stall: ReturnType<typeof setTimeout> | null = null;
+  private failures = 0;
 
   private confirming = 0;
   private responding = false;
@@ -848,9 +851,31 @@ export class MuseRealtimeClient {
     this.send("conversation.item.create", { item: { type: "instruction", role: "developer", content: [{ type: "input_text", text }] } });
   }
 
+  /** A reply that never came, or broke off: asked for again, so the line doesn't just go quiet. */
+  private replyFailed(): void {
+    this.failures += 1;
+    if (this.failures > REPLY_AGAIN_MS.length) return this.finish("Meta stopped answering.", "network");
+    this.owed = true;
+    this.owedFrom = Math.max(this.owedFrom, Date.now() + REPLY_AGAIN_MS[this.failures - 1]);
+    this.rest();
+    this.sayIt();
+  }
+
+  private stopStall(): void {
+    if (this.stall) clearTimeout(this.stall);
+    this.stall = null;
+  }
+
   private respond(): void {
     this.responding = true;
     this.send("response.create");
+    this.stopStall();
+    this.stall = setTimeout(() => {
+      this.stall = null;
+      this.responding = false;
+      this.replyFailed();
+    }, STALL_MS);
+    (this.stall as { unref?: () => void }).unref?.();
     this.rest();
   }
 
@@ -878,6 +903,7 @@ export class MuseRealtimeClient {
   private finish(error: string | null, reason: VoiceDropReason = "unknown"): void {
     if (this.phaseNow === "closed") return;
     if (this.handshake) clearTimeout(this.handshake);
+    this.stopStall();
     if (this.beat) clearInterval(this.beat);
     this.handshake = this.beat = null;
     if (this.capturing) this.o.audio.stopCapture();
@@ -935,6 +961,7 @@ export class MuseRealtimeClient {
         return;
       }
       case "response.created":
+        this.stopStall();
         this.responding = true;
         this.cut = false;
         this.owed = false;
@@ -949,7 +976,13 @@ export class MuseRealtimeClient {
         return;
       }
       case "response.done":
+        this.stopStall();
         this.responding = false;
+        if (asStr(asObj(e.response).status) === "failed") {
+          this.playing = !!this.o.audio.isPlaying?.();
+          return this.replyFailed();
+        }
+        this.failures = 0;
         if (!this.o.audio.isPlaying?.()) this.playing = false;
         if (this.offered?.saying && !this.cut) {
           const { id } = this.offered;
@@ -1031,6 +1064,7 @@ export class MuseRealtimeClient {
   // ── sound ───────────────────────────────────────────────────────────────
 
   private play(chunk: string): void {
+    if (chunk) this.stopStall();
     if (!chunk || this.confirming || this.cut) return;
     if (!this.playing) this.o.audio.beginReply?.();
     this.playing = true;

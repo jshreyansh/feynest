@@ -43,6 +43,10 @@ export interface RadarAsk {
   kind: "question" | "approval";
   text: string;
   options?: string[];
+  /** Which questions, for a board task's. */
+  questions?: ReadonlyArray<{ id: string }>;
+  /** Finished work waiting for a look, not a question. */
+  check?: boolean;
   /** Why it can't be allowed by voice ("Deletes files"). */
   risk?: string;
   /** Where it can be settled: by voice, with Face ID on the phone, or only on the Mac. */
@@ -110,7 +114,9 @@ export const deviceLabel = (d: Pick<RadarDevice, "name" | "channel">): string =>
 
 export const threadKey = (t: Pick<RadarThread, "macId" | "terminalId">): string => `${t.macId}|${t.terminalId}`;
 /** One ask on one Mac; request ids alone can repeat between Macs. */
-export const askKeyOf = (macId: string, a: Pick<MobileAsk, "terminalId" | "requestId">): string => `${macId}|${a.terminalId}:${a.requestId}`;
+/** A board task keeps one request id for everything it asks, so what it asks now is part of its key: the next one is news too. */
+export const askKeyOf = (macId: string, a: Pick<MobileAsk, "terminalId" | "requestId"> & { questions?: ReadonlyArray<{ id: string }> }): string =>
+  `${macId}|${a.terminalId}:${a.requestId}${a.requestId.startsWith("taskreq:") && a.questions ? `#${a.questions.map((q) => q.id).join(",")}` : ""}`;
 
 export const allThreads = (radar: WorldRadar): RadarThread[] => radar.devices.flatMap((d) => d.workdesks.flatMap((w) => w.threads));
 
@@ -147,7 +153,8 @@ function radarAsk(ask: MobileAsk, dev: DeviceSummary): RadarAsk | null {
   const first = ask.questions[0];
   const options = first?.options?.map((o) => snippet(o.label, 8));
   const more = ask.questions.length > 1 ? ` (and ${ask.questions.length - 1} more)` : "";
-  return { ...base, text: snippet(first?.question ?? "", 24) + more, ...(options?.length ? { options } : {}), settle: ask.secret ? "mac" : "voice" };
+  const check = ask.questions.length > 0 && ask.questions.every((q) => q.kind === "check");
+  return { ...base, questions: ask.questions.map(({ id }) => ({ id })), ...(check ? { check } : {}), text: snippet(first?.question ?? "", 24) + more, ...(options?.length ? { options } : {}), settle: ask.secret ? "mac" : "voice" };
 }
 
 /** Everything on every paired Mac, from what the phone already knows. Sends nothing. */
@@ -298,7 +305,7 @@ export function diffWorldRadar(prev: WorldRadar, next: WorldRadar): string[] {
   const newAsks = next.asks.filter((a) => !had.has(key(a)));
   const gone = prev.asks.filter((a) => !has.has(key(a)));
   for (const a of newAsks) {
-    const verb = a.kind === "question" ? "asks" : "needs permission";
+    const verb = a.check ? "finished a task and waits for the user's look" : a.kind === "question" ? "asks" : "needs permission";
     const how = a.settle === "face_id" ? " Needs Face ID on the phone." : a.settle === "mac" ? " Answer it on the Mac." : "";
     out.push(`${a.name} in ${a.workdesk} ${verb}: ${a.text}${a.options ? ` Options: ${a.options.join(", ")}.` : ""}${how} [${a.terminalId}] request [${a.requestId}]`);
   }

@@ -81,6 +81,7 @@ const EMPTY_LINK_STATE: LinkState = {
   activeWorkdeskId: null,
   lastChatId: null,
   macSupportsV2: false,
+  macFeatures: null,
   asks: [],
   chats: {},
   tasksByWorkdesk: {},
@@ -995,6 +996,22 @@ export class MultiHostManager {
     const link = this.activeLink();
     if (!link) return Promise.reject(new Error("No paired Mac is active."));
     return link.removeManager(workdeskId);
+  }
+
+  /** Changes a running chat's model, effort or permissions. Rejects with words for the person. */
+  configureChat(terminalId: string, change: { model?: string | null; effort?: string | null; mode?: string }, label?: string): Promise<void> {
+    if (this.demoState) {
+      const cur = this.demoState.chats[terminalId];
+      if (cur?.activity?.settings) {
+        const activity = { ...cur.activity, settings: { ...cur.activity.settings, ...change } };
+        this.demoState = { ...this.demoState, chats: { ...this.demoState.chats, [terminalId]: { ...cur, activity } } };
+        this.emit();
+      }
+      return Promise.resolve();
+    }
+    const link = this.activeLink();
+    if (!link) return Promise.reject(new Error("No paired Mac is active."));
+    return link.configureChat(terminalId, change, label);
   }
 
   openChat(terminalId: string): void {

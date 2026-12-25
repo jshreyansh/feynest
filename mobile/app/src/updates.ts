@@ -8,10 +8,10 @@ import { AppState } from "react-native";
  * Bump `number`, `tag`, `date`, and `summary` on every EAS OTA publish.
  */
 export const OTA_RELEASE = {
-  number: 62,
-  tag: "1.0.0-ota3",
+  number: 68,
+  tag: "1.0.0-ota9",
   date: "25 Dec 2026",
-  summary: "Fix launch crash in WorkdeskScene worklet (hoist alpha color outside UI-thread worklet & mark theme.alpha as worklet)",
+  summary: "Finished work has Looks good and Send back, voice calls keep going when a question comes in, and an agent's model and permissions are in its sheet",
 } as const;
 
 export type UpdatePhase = "idle" | "checking" | "downloading" | "ready" | "up-to-date" | "error" | "dev";

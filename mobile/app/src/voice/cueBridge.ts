@@ -138,6 +138,16 @@ export class CueBridge {
     await this.real.resume();
   }
 
+  /**
+   * iOS stops the audio when any phone call ends, even one that only tried to
+   * ring over this one. Starts it again; it does nothing when it's still running.
+   */
+  async revive(): Promise<boolean> {
+    if (!this.running) return false;
+    await this.real.resume();
+    return true;
+  }
+
   /** A connection's own bridge. The one before it has no say any more. */
   attach(callbacks: NativeAudioCallbacks): NativeAudioBridge {
     const view: View = { callbacks, onChunk: null };

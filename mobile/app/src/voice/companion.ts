@@ -1,5 +1,5 @@
 import type { AvatarCompanion, AvatarFraming, AvatarPhase, AvatarState, AvatarStatusEvent, AvatarVisemes } from "../../modules/feynest-avatar";
-import { deviceLabel, type RadarAsk, type WorldRadar } from "./signalPool";
+import { askKeyOf, deviceLabel, type RadarAsk, type WorldRadar } from "./signalPool";
 import type { OrbState } from "./stageState";
 import type { Detent } from "./transcript";
 
@@ -169,7 +169,7 @@ export function hubOf(radar: WorldRadar): Hub {
       total: asks.length,
       top: asks.slice(0, TOP).map((a) => {
         const workdeskId = threads.find((t) => t.macId === a.macId && t.terminalId === a.terminalId)?.workdeskId;
-        return { ...a, key: `${a.macId}|${a.terminalId}:${a.requestId}`, where: where(a.macId, a.workdesk), ...(workdeskId ? { workdeskId } : {}) };
+        return { ...a, key: askKeyOf(a.macId, a), where: where(a.macId, a.workdesk), ...(workdeskId ? { workdeskId } : {}) };
       }),
     },
   };

@@ -98,6 +98,7 @@ export default function Root() {
           else if (screen === "busy") router.replace({ pathname: "/chat/[id]", params: { id: "dev-live" } });
           else if (screen === "activity") router.replace({ pathname: "/chat/[id]", params: { id: "dev-heavy", openTray: "activity" } });
           else if (screen === "question") router.replace({ pathname: "/chat/[id]", params: { id: "dev-question", openTray: "ask" } });
+          else if (screen === "review") router.replace({ pathname: "/chat/[id]", params: { id: "dev-review", openTray: "ask" } });
           else if (screen === "question-closed") router.replace({ pathname: "/chat/[id]", params: { id: "dev-question", openTray: "closed" } });
           else if (screen === "settings") router.push("/settings");
           else router.replace("/");

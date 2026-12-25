@@ -3,7 +3,7 @@ import * as Haptics from "expo-haptics";
 import { AppState, type NativeEventSubscription } from "react-native";
 import { useSyncExternalStore } from "react";
 import { router } from "expo-router";
-import { MOBILE_LIMITS, type MobileApprovalAsk, type MobileAsk, type MobileQuestionAsk } from "../../../../shared/mobile-protocol";
+import { kindUnknown, MOBILE_LIMITS, type MobileApprovalAsk, type MobileAsk, type MobileQuestionAsk } from "../../../../shared/mobile-protocol";
 import { shrinkPhoto } from "../chat/photos";
 import { NewsQueue } from "./announcements";
 import { askOpening, holdingLine, incomingDirective, openRequest, resumeHistory, resumeNote } from "./briefs";
@@ -194,6 +194,10 @@ const MIC_TAKEN_MS = 500;
 /** On the level meter: someone is talking. */
 const TALKING = 0.4;
 /** Max automatic reconnect attempts on transient network switches (e.g. glasses Wi-Fi ↔ LTE). */
+/** When to start the sound again after another call ended: iOS stops it a moment before or after saying so. */
+const REVIVE_MS = [0, 400, 1_500] as const;
+/** How long a task's request waits to be read in full, so finished work isn't told as a question. */
+const KIND_WAIT_MS = 3_000;
 const MAX_RECONNECTS = 4;
 /** Settle delay after glasses capture finishes so iOS tears down the glasses Wi-Fi hotspot before reconnecting. */
 const GLASSES_SETTLE_MS = 1_400;
@@ -295,6 +299,8 @@ function openAsks(s: Pick<MultiLinkState, "devices">): OpenAsk[] {
 }
 
 const isQuestion = (o: OpenAsk): o is OpenAsk<MobileQuestionAsk> => o.ask.kind === "question";
+/** Finished work waiting for a look. */
+const isCheck = (o: OpenAsk): boolean => isQuestion(o) && o.ask.questions.every((q) => q.kind === "check");
 const isApproval = (o: OpenAsk): o is OpenAsk<MobileApprovalAsk> => o.ask.kind === "approval";
 
 class GlassesSession {
@@ -334,6 +340,8 @@ class GlassesSession {
   private phoneSubs: Array<{ remove(): void }> = [];
   private lastNetKind: NetworkPathKind | null = null;
   private ringSent = "";
+  /** Task requests whose kind isn't known yet, since when. */
+  private readonly unread = new Map<string, number>();
   private readonly line = new PhoneLine({
     available: isCallKitAvailable,
     start: startOutgoingCall,
@@ -344,6 +352,7 @@ class GlassesSession {
     onAnswer: (call) => this.openFromIncomingCall(call),
     onHangUp: () => this.end(),
     onMute: (muted) => this.muteFromPhone(muted),
+    onOtherEnded: () => this.reviveAudio(),
   });
   private lineIds = 0;
   /** When the person stopped talking, until their words arrive. */
@@ -513,10 +522,11 @@ class GlassesSession {
     this.syncRing();
   }
 
-  /** Tells every paired Mac where to ring, or to stop. */
+  /** Tells every paired Mac where to ring, or to stop. Never while you're already talking: what's new is said on the line. */
   private syncRing(): void {
-    const to = ringTarget(glassesConfig().ringMe, getVoipToken());
-    if (!to) return;
+    const at = ringTarget(glassesConfig().ringMe, getVoipToken());
+    if (!at) return;
+    const to = this.live ? { ...at, token: null } : at;
     const key = JSON.stringify(to);
     if (key === this.ringSent) return;
     this.ringSent = key;
@@ -560,6 +570,21 @@ class GlassesSession {
     }
   }
 
+  /** An agent's ring that slipped through was ended, and iOS stopped this conversation's sound with it. */
+  private reviveAudio(): void {
+    REVIVE_MS.forEach((ms, i) => {
+      setTimeout(() => {
+        const bridge = this.bridge;
+        if (!this.live || !bridge) return;
+        bridge.revive().then(
+          // Stopping also forgot that it was muted.
+          (on) => void (on && this.view.muted && setNativeMuted(true)),
+          () => void (i === REVIVE_MS.length - 1 && this.live && this.bridge === bridge && this.fallBack("The microphone didn't start again.")),
+        );
+      }, ms);
+    });
+  }
+
   private get live(): boolean {
     return this.view.live;
   }
@@ -587,6 +612,7 @@ class GlassesSession {
       ...(this.carrying ? { transcript: this.view.transcript } : {}),
       ...(keepStage ? { sheetOpen: true, detent } : {}),
     });
+    this.syncRing();
     this.showRoute(getAudioRoute());
     glassesVision.keepWarm(90);
     this.appliedVoiceId = undefined;
@@ -1275,6 +1301,12 @@ class GlassesSession {
     const fresh: OpenAsk[] = [];
     for (const o of open) {
       if (this.seen.has(o.key)) continue;
+      if (this.live && kindUnknown(o.ask)) {
+        const first = this.unread.get(o.key) ?? now;
+        this.unread.set(o.key, first);
+        if (now - first < KIND_WAIT_MS) continue;
+      }
+      this.unread.delete(o.key);
       const since = this.arrived.get(o.macId);
       const isOld = since === undefined || now - since < SETTLE_IN_MS;
       // It came in while Feynest was away: it's on the line if you're talking when you're back.
@@ -1284,7 +1316,9 @@ class GlassesSession {
       this.queue.push(o);
       fresh.push(o);
     }
-    const about = this.calledAbout(open);
+    // What it called about is told once it's known whether it's a question or finished work.
+    const reading = !!this.called && now - this.called.at < KIND_WAIT_MS;
+    const about = this.calledAbout(open).filter((o) => !reading || !kindUnknown(o.ask));
     if (about.length) {
       this.called = null;
       const first = new Set(about.map((o) => o.key));
@@ -1301,7 +1335,7 @@ class GlassesSession {
     if (this.view.mode === "realtime") {
       for (const o of fresh) {
         if (about.includes(o)) continue;
-        this.news.add({ key: o.key, kind: o.ask.kind, who: o.who, workdesk: o.workdesk, about: snippet(isQuestion(o) ? (o.ask.questions[0]?.question ?? "") : isApproval(o) ? o.ask.readBack : "", 20) });
+        this.news.add({ key: o.key, kind: isCheck(o) ? "check" : o.ask.kind, who: o.who, workdesk: o.workdesk, about: snippet(isQuestion(o) ? (o.ask.questions[0]?.question ?? "") : isApproval(o) ? o.ask.readBack : "", 20) });
       }
     }
     if (this.call) return this.showCard();
@@ -1886,10 +1920,13 @@ class GlassesSession {
     const n = f.open.ask.questions.length;
     const parts: string[] = [];
     if (lead) parts.push(lead);
-    else if (f.index === 0) parts.push(`${f.open.who} in ${f.open.workdesk} asks.`);
+    else if (f.index === 0) parts.push(`${f.open.who} in ${f.open.workdesk} ${isCheck(f.open) ? "finished a task" : "asks"}.`);
     if (n > 1) parts.push(`Question ${f.index + 1} of ${n}.`);
-    parts.push(speakable(q.question).replace(/([^.?!])$/, "$1?"));
-    if (q.options?.length) {
+    parts.push(speakable(q.question).replace(/([^.?!])$/, q.kind === "check" ? "$1." : "$1?"));
+    if (q.kind === "check") {
+      // Yes accepts it, like any recommended choice. Anything else is what still needs doing.
+      parts.push("Does it look good? Say yes, or say what's missing.");
+    } else if (q.options?.length) {
       parts.push(`${spokenChoices(q.options.map((o) => o.label))}.`);
       const rec = q.options.find((o) => o.recommended);
       if (rec) parts.push(`${speakable(rec.label)} is recommended; say yes for that.`);
@@ -1903,6 +1940,8 @@ class GlassesSession {
 
   private onQuestion(f: QuestionFocus, intent: Intent): void {
     const q = f.open.ask.questions[f.index];
+    // Beside "looks good", anything said about finished work is what's missing.
+    if (q.kind === "check" && intent.kind === "unmatched" && intent.transcript.trim()) intent = { kind: "text", text: intent.transcript.trim() };
     const listen: Listen = { ctx: this.questionContext(f), purpose: "answer" };
     if (f.picked) {
       // A multi-select pick waiting to be confirmed.
@@ -2210,6 +2249,7 @@ class GlassesSession {
     this.hush();
     glassesVision.rest();
     this.patch({ ...OFF, transcript: finishTools(this.view.transcript) });
+    this.syncRing();
     this.syncFeedback();
   }
 

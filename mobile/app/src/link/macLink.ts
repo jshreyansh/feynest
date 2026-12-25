@@ -1,5 +1,12 @@
 import {
   approvalChallenge,
+  kindUnknown,
+  LOOKS_GOOD,
+  modeChallenge,
+  modeNeedsFaceId,
+  parseTaskAskId,
+  saysLooksGood,
+  taskAskId,
   MOBILE_LIMITS,
   MOBILE_PROTOCOL_VERSION,
   pairingReplyTranscript,
@@ -12,6 +19,7 @@ import {
   type MobileChatMessage,
   type MobileCommand,
   type MobileEvent,
+  type MobileFeature,
   type MobileLinkCanSend,
   type MobileLinkWhenAsleep,
   type MobileLinkWhoCanStart,
@@ -117,6 +125,8 @@ export interface LinkState {
   lastChatId: string | null;
   /** Whether the connected Mac supports v2 workdesk/spawn/tasks/artifacts commands. */
   macSupportsV2: boolean;
+  /** What this Mac says it can do. Null until it has said hello; empty from an older one. */
+  macFeatures: readonly MobileFeature[] | null;
   /** Every open question and permission, across all threads. */
   asks: readonly MobileAsk[];
   chats: Readonly<Record<string, ChatView>>;
@@ -210,6 +220,13 @@ export class MacLink {
   private held: Array<{ terminalId: string; localId: string; cmd: MobileCommand }> = [];
   /** Which chats have had a `thread` event: their old `chat`/`delta` events are ignored. */
   private readonly threaded = new Set<string>();
+  /**
+   * What each board-task request is, by `${requestId}|${questionId}`, for Macs
+   * that send finished work as if it were a question. Read from the task itself.
+   */
+  private readonly requestKinds = new Map<string, "question" | "check">();
+  /** Tasks being read for that. */
+  private readonly kindsAsked = new Set<string>();
   /** Legacy streaming text for a Mac that doesn't send threads. */
   private readonly legacyStream = new Map<string, string>();
   private readonly now: () => number;
@@ -255,6 +272,7 @@ export class MacLink {
       workdesks: [],
       activeWorkdeskId: null,
       lastChatId: null,
+      macFeatures: null,
       macSupportsV2: false,
       asks: [],
       chats: {},
@@ -473,6 +491,7 @@ export class MacLink {
       workdesks: [],
       activeWorkdeskId: null,
       lastChatId: null,
+      macFeatures: null,
       macSupportsV2: false,
       asks: [],
       chats: {},
@@ -530,6 +549,7 @@ export class MacLink {
       workdesks: [],
       activeWorkdeskId: null,
       lastChatId: null,
+      macFeatures: null,
       macSupportsV2: false,
       asks: [],
       chats: {},
@@ -701,6 +721,15 @@ export class MacLink {
     if (!trimmed) return;
     const key = `${workdeskId}|${taskId}`;
     const prev = this.state.taskDetails[key];
+    const check = prev?.task?.requests.some((r) => r.id === requestId && r.kind === "check");
+    if (check && !this.can("task_checks")) {
+      // This Mac takes no answer about finished work: its agent hears it in its own chat.
+      const to = prev?.task?.ownerTerminalId;
+      if (saysLooksGood(trimmed)) this.completeTask(workdeskId, taskId, true);
+      else if (to) this.say(to, `T-${prev!.task!.n} isn't finished yet. ${trimmed}`, via);
+      else this.notify("Nobody is on that task to send it back to.");
+      return;
+    }
     if (prev?.task) {
       const nextRequests = prev.task.requests.filter((r) => r.id !== requestId);
       this.set({
@@ -1160,8 +1189,12 @@ export class MacLink {
 
   /** False when it couldn't leave the phone: the question is back on the list. */
   answer(ask: MobileQuestionAsk, answers: Record<string, string[]> | null, via: Via): boolean {
+    const checks = answers ? ask.questions.filter((q) => q.kind === "check" && answers[q.id]?.length) : [];
+    if (answers && checks.length && !this.can("task_checks")) return this.settleChecks(ask, checks, answers, via);
     this.dismissAskOptimistic(ask);
-    this.patchChat(ask.terminalId, (c) => ({ ...c, running: true }));
+    // Accepting finished work gives the agent nothing to do.
+    const working = !answers || Object.entries(answers).some(([id, words]) => !checks.some((q) => q.id === id) || !saysLooksGood(words.join(", ")));
+    if (working) this.patchChat(ask.terminalId, (c) => ({ ...c, running: true }));
     const seq = this.send({ type: "answer_question", terminalId: ask.terminalId, requestId: ask.requestId, answers, via });
     if (seq !== null) this.sendsBySeq.set(seq, { terminalId: ask.terminalId, askDismissed: true });
     else {
@@ -1169,6 +1202,107 @@ export class MacLink {
       this.notify("Your Mac isn't connected.");
     }
     return seq !== null;
+  }
+
+  can(feature: MobileFeature): boolean {
+    return this.state.macFeatures?.includes(feature) ?? false;
+  }
+
+  /**
+   * Finished work, on a Mac that takes no answer about it: accepting closes the
+   * task, and anything else is said to the agent in its chat, which is the only
+   * way it hears.
+   */
+  private settleChecks(ask: MobileQuestionAsk, checks: MobileQuestionAsk["questions"], answers: Record<string, string[]>, via: Via): boolean {
+    const task = parseTaskAskId(ask.requestId);
+    if (!task) return false;
+    const rest = Object.fromEntries(Object.entries(answers).filter(([id]) => !checks.some((q) => q.id === id)));
+    if (Object.keys(rest).length && this.send({ type: "answer_question", terminalId: ask.terminalId, requestId: ask.requestId, answers: rest, via }) === null) return false;
+    const back = checks.filter((q) => !saysLooksGood(answers[q.id].join(", ")));
+    if (back.length) {
+      const about = checks[0].header.split(" ")[0] || "That task";
+      const sent = this.say(ask.terminalId, `${about} isn't finished yet. ${back.map((q) => answers[q.id].join(", ")).join("\n")}`, via);
+      if (sent) this.dismissAskOptimistic(ask);
+      return sent;
+    }
+    this.dismissAskOptimistic(ask);
+    const seq = this.send({ type: "complete_task", workdeskId: task.workdeskId, taskId: task.taskId, done: true });
+    if (seq === null) {
+      this.restoreAskOnFailure(ask);
+      return false;
+    }
+    this.sendsBySeq.set(seq, { terminalId: ask.terminalId, askDismissed: true });
+    return true;
+  }
+
+  /** Fills in what an older Mac leaves out: which of a task's requests are finished work waiting for a look. */
+  private known(asks: readonly MobileAsk[]): MobileAsk[] {
+    return asks.map((ask) => {
+      if (!kindUnknown(ask)) return ask;
+      const questions = ask.questions.map((q) => {
+        const kind = q.kind ?? this.requestKinds.get(`${ask.requestId}|${q.id}`);
+        if (kind !== "check") return kind ? { ...q, kind } : q;
+        return { ...q, kind, options: q.options ?? [{ label: LOOKS_GOOD, recommended: true }] };
+      });
+      const next = { ...ask, questions };
+      const task = parseTaskAskId(ask.requestId);
+      if (task && kindUnknown(next) && !this.kindsAsked.has(ask.requestId)) {
+        const seq = this.send({ type: "get_task", workdeskId: task.workdeskId, taskId: task.taskId });
+        if (seq !== null) {
+          this.kindsAsked.add(ask.requestId);
+          this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true });
+        }
+      }
+      return next;
+    });
+  }
+
+  private learnKinds(workdeskId: string, task: MobileTaskDetail): void {
+    const requestId = taskAskId(workdeskId, task.id);
+    this.kindsAsked.delete(requestId);
+    for (const r of task.requests) this.requestKinds.set(`${requestId}|${r.id}`, r.kind === "check" ? "check" : "question");
+    const waiting = (asks: readonly MobileAsk[]) => asks.some((a) => a.requestId === requestId && kindUnknown(a));
+    // Its own requests only: one it doesn't list was settled meanwhile, and the Mac says so itself.
+    const fill = (asks: readonly MobileAsk[]) => asks.map((a) => (a.requestId === requestId ? this.known([a])[0] : a));
+    if (waiting(this.state.asks)) this.set({ asks: fill(this.state.asks) });
+    for (const [id, c] of Object.entries(this.state.chats)) if (waiting(c.asks)) this.patchChat(id, (chat) => ({ ...chat, asks: fill(chat.asks) }));
+  }
+
+  /**
+   * Changes what a running chat works with. A mode that lets it do more by
+   * itself needs Face ID, and the Mac checks the signature. Rejects with words
+   * for the person.
+   */
+  async configureChat(terminalId: string, change: { model?: string | null; effort?: string | null; mode?: string }, label = "Change permissions"): Promise<void> {
+    const paired = this.state.paired;
+    if (!paired) throw new Error("Your Mac isn't connected.");
+    if (!this.can("chat_settings")) throw new Error(refusalWords("unsupported"));
+    let seq: number | undefined;
+    let faceIdSignature: string | undefined;
+    if (change.mode && modeNeedsFaceId(change.mode)) {
+      seq = this.deps.keys.nextSeq(paired.macId);
+      try {
+        faceIdSignature = await this.deps.keys.signWithFaceId(modeChallenge({ macId: paired.macId, deviceId: this.deps.keys.deviceId(), terminalId, mode: change.mode, seq }), label);
+      } catch {
+        throw new Error("Face ID didn't go through, so nothing changed.");
+      }
+    }
+    await this.acted({ type: "configure_chat", terminalId, ...change, ...(faceIdSignature ? { faceIdSignature } : {}) }, seq);
+  }
+
+  /** Sends a command, and settles with the Mac's own answer to it. */
+  private acted(cmd: MobileCommand, seq?: number): Promise<void> {
+    return new Promise((resolve, reject) => {
+      const n = this.send(cmd, seq);
+      if (n === null) return reject(new Error("Your Mac isn't connected."));
+      const timer = this.setTimer(() => {
+        if (this.actionWaiters.delete(n)) reject(new Error("Your Mac didn't respond in time."));
+      }, 15_000);
+      this.actionWaiters.set(n, {
+        resolve: () => (this.clearTimer(timer), resolve()),
+        reject: (e) => (this.clearTimer(timer), reject(e)),
+      });
+    });
   }
 
   /** A picture the Mac named in the thread. Fetched once; the screen shows it when it comes. */
@@ -1257,6 +1391,7 @@ export class MacLink {
     switch (event.type) {
       case "hello": {
         const paired = this.state.paired;
+        this.set({ macFeatures: event.features ?? [] });
         const nextChannel = event.channel === "dev" ? ("dev" as const) : this.state.channel;
         if (paired) {
           const nameChanged = !!(event.macName && paired.macName !== event.macName);
@@ -1336,6 +1471,7 @@ export class MacLink {
             [key]: { loading: false, task: event.task },
           },
         });
+        this.learnKinds(event.workdeskId, event.task);
         break;
       }
       case "artifacts": {
@@ -1414,7 +1550,7 @@ export class MacLink {
       }
       case "thread":
         this.threaded.add(event.terminalId);
-        this.patchChat(event.terminalId, (c) => settle({ ...c, messages: event.messages, running: event.running, asks: event.asks, activity: event.activity, loaded: true }));
+        this.patchChat(event.terminalId, (c) => settle({ ...c, messages: event.messages, running: event.running, asks: this.known(event.asks), activity: event.activity, loaded: true }));
         break;
       case "thread_live":
         this.patchChat(event.terminalId, (c) => {
@@ -1434,7 +1570,7 @@ export class MacLink {
       // An older Mac sends only these. A newer one sends them too, alongside the thread.
       case "chat":
         if (this.threaded.has(event.terminalId)) break;
-        this.patchChat(event.terminalId, (c) => settle({ ...c, messages: event.messages.map(legacyMessage), running: event.running, asks: event.asks, loaded: true }));
+        this.patchChat(event.terminalId, (c) => settle({ ...c, messages: event.messages.map(legacyMessage), running: event.running, asks: this.known(event.asks), loaded: true }));
         if (!event.running) this.legacyStream.delete(event.terminalId);
         break;
       case "delta": {
@@ -1459,7 +1595,7 @@ export class MacLink {
         break;
       }
       case "ask": {
-        const ask = event.ask;
+        const [ask] = this.known([event.ask]);
         this.set({ asks: [...this.state.asks.filter((a) => !sameAsk(a, ask)), ask] });
         this.patchChat(ask.terminalId, (c) => ({ ...c, asks: [...c.asks.filter((a) => !sameAsk(a, ask)), ask] }));
         this.askArrived?.(ask);
@@ -1472,9 +1608,10 @@ export class MacLink {
         break;
       }
       case "asks": {
+        const asks = this.known(event.asks);
         const chats: Record<string, ChatView> = {};
-        for (const [id, c] of Object.entries(this.state.chats)) chats[id] = { ...c, asks: event.asks.filter((a) => a.terminalId === id) };
-        this.set({ asks: event.asks, chats });
+        for (const [id, c] of Object.entries(this.state.chats)) chats[id] = { ...c, asks: asks.filter((a) => a.terminalId === id) };
+        this.set({ asks, chats });
         break;
       }
       case "voice_approval": {
