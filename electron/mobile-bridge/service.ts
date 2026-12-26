@@ -382,6 +382,10 @@ export class MobileService {
     return this.persistence.customMacName() || macName();
   }
 
+  get roomId(): string {
+    return this.devices.roomId;
+  }
+
   status(): MobileStatus {
     if (this.pairing && Date.parse(this.pairing.expiresAt) <= Date.now()) this.pairing = null;
     return {

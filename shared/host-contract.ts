@@ -7,6 +7,22 @@ export const HOST_SCHEMA_V1 = "feynest/host/v1" as const;
 
 export type HostPlatform = "darwin" | "linux" | "win32" | "unknown";
 export type HostHealthState = "running" | "stopped" | "unreachable" | "unauthorized" | "unknown";
+export type HostAgentType = "claude" | "codex" | "antigravity" | "opencode";
+export const HOST_AGENT_TYPES: readonly HostAgentType[] = ["claude", "codex", "antigravity", "opencode"];
+export const HOST_AGENT_SAFE_MODES: Record<HostAgentType, string> = {
+  claude: "default",
+  codex: "auto",
+  antigravity: "auto",
+  opencode: "default",
+};
+export const HOST_AGENT_ALLOWED_SAFE_MODES: readonly string[] = [
+  "default",
+  "auto",
+  "auto-accept-edits",
+  "accept-edits",
+  "plan",
+];
+export type HostAgentStatus = "starting" | "running" | "waiting" | "idle" | "stopped" | "error";
 
 export interface HostIdentityV1 {
   schema: typeof HOST_SCHEMA_V1;
@@ -39,10 +55,102 @@ export interface HostStatusV1 {
   pid: number | null;
   uptimeMs: number | null;
   activeTerminals: number;
+  activeAgents?: number;
   activeHandoffs: number;
   pendingPullIntents: number;
+  mobileEnabled?: boolean;
+  mobileRelayState?: string;
+  pairedDevices?: number;
   checkedAt: number;
   error?: string;
+}
+
+export interface HostAgentOpenAskV1 {
+  kind: "approval" | "question";
+  requestId: string;
+  toolName?: string;
+  summary?: string;
+  questions?: Array<{
+    header?: string;
+    question: string;
+    options?: Array<{ label: string; description?: string }>;
+    multiSelect?: boolean;
+  }>;
+}
+
+export interface HostAgentSessionV1 {
+  schema: typeof HOST_SCHEMA_V1;
+  sessionKey: string;
+  agent: HostAgentType;
+  cwd: string;
+  name: string;
+  status: HostAgentStatus;
+  running: boolean;
+  busy: boolean;
+  mode: string;
+  model: string | null;
+  providerSessionId: string | null;
+  openAsksCount: number;
+  lastReplyPreview: string | null;
+  lastError: string | null;
+  createdAt: number;
+  updatedAt: number;
+}
+
+export interface HostAgentMessageSummaryV1 {
+  id: string;
+  role: "user" | "assistant" | "note";
+  text: string;
+  at?: string;
+  outcome?: "success" | "error" | "interrupted";
+}
+
+export interface HostAgentDetailV1 {
+  session: HostAgentSessionV1;
+  openAsks: HostAgentOpenAskV1[];
+  messages: HostAgentMessageSummaryV1[];
+}
+
+export interface HostStartAgentRequest {
+  agent: HostAgentType;
+  cwd: string;
+  name?: string;
+  prompt?: string;
+  model?: string;
+  effort?: string;
+  mode?: string;
+  allowFullAccess?: boolean;
+  sessionId?: string | null;
+}
+
+export interface HostSendAgentMessageRequest {
+  text: string;
+}
+
+export interface HostAnswerAgentRequest {
+  requestId: string;
+  kind: "approval" | "question";
+  decision?: "allow_once" | "allow_always" | "deny";
+  note?: string;
+  answers?: Record<string, string | string[]> | null;
+}
+
+export interface HostMobileDeviceV1 {
+  deviceId: string;
+  name: string;
+  pairedAt: string;
+  lastSeenAt?: string;
+  online: boolean;
+}
+
+export interface HostMobileStatusV1 {
+  enabled: boolean;
+  relay: string;
+  hostName: string;
+  roomId: string | null;
+  pairedDevices: number;
+  devices: HostMobileDeviceV1[];
+  pairing: { code: string; expiresAt: string; link: string } | null;
 }
 
 export type PullIntentStatus =
@@ -92,7 +200,7 @@ export interface HostConfigureRemoteRequest {
 }
 
 export const HOST_HONEST_COPY =
-  "Runs free on hardware you own (this Mac, a Mac mini, or your own Linux VPS). Pull-on-wake imports into an isolated worktree and never merges into main.";
+  "Runs free on hardware you own (this Mac, a Mac mini, or your own Linux VPS). Runs coding agents directly, supports optional 24/7 iPhone pairing, and pulls into an isolated worktree without merging into main.";
 
 /**
  * Only loopback HTTP (127.0.0.1 / [::1] / localhost) or HTTPS URLs without
@@ -121,6 +229,14 @@ export function isValidHostId(value: unknown): value is string {
 }
 
 export function isValidPullIntentId(value: unknown): value is string {
+  return typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_-]{3,127}$/.test(value);
+}
+
+export function isHostAgentType(value: unknown): value is HostAgentType {
+  return typeof value === "string" && (HOST_AGENT_TYPES as readonly string[]).includes(value);
+}
+
+export function isValidHostAgentId(value: unknown): value is string {
   return typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9_-]{3,127}$/.test(value);
 }
 

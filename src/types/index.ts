@@ -2382,6 +2382,33 @@ export interface FeynestAPI {
     getServiceTemplate: (
       platform?: "darwin" | "linux",
     ) => Promise<import("../../shared/host-contract").HostServiceTemplateV1>;
+    listAgents: () => Promise<{
+      agents: import("../../shared/host-contract").HostAgentSessionV1[];
+      folders: string[];
+    }>;
+    startAgent: (
+      request: import("../../shared/host-contract").HostStartAgentRequest,
+    ) => Promise<{ ok: boolean; agent?: import("../../shared/host-contract").HostAgentSessionV1; error?: string }>;
+    getAgentDetail: (
+      sessionKey: string,
+    ) => Promise<{ ok: boolean; detail?: import("../../shared/host-contract").HostAgentDetailV1; error?: string }>;
+    sendAgentMessage: (
+      sessionKey: string,
+      text: string,
+    ) => Promise<{ ok: boolean; agent?: import("../../shared/host-contract").HostAgentSessionV1; error?: string }>;
+    stopAgent: (
+      sessionKey: string,
+    ) => Promise<{ ok: boolean; agent?: import("../../shared/host-contract").HostAgentSessionV1; error?: string }>;
+    answerAgent: (
+      sessionKey: string,
+      request: import("../../shared/host-contract").HostAnswerAgentRequest,
+    ) => Promise<{ ok: boolean; agent?: import("../../shared/host-contract").HostAgentSessionV1; error?: string }>;
+    getMobileStatus: () => Promise<import("../../shared/host-contract").HostMobileStatusV1 | null>;
+    setMobileEnabled: (
+      enabled: boolean,
+    ) => Promise<{ ok: boolean; mobile?: import("../../shared/host-contract").HostMobileStatusV1; error?: string }>;
+    startMobilePairing: () => Promise<{ ok: boolean; mobile?: import("../../shared/host-contract").HostMobileStatusV1; error?: string }>;
+    cancelMobilePairing: () => Promise<{ ok: boolean; mobile?: import("../../shared/host-contract").HostMobileStatusV1; error?: string }>;
   };
 }
 

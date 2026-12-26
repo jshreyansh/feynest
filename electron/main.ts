@@ -4725,6 +4725,27 @@ function setupIpc() {
   });
   ipcMain.handle("alwaysOnHost:cancelPullIntent", async (event, id: unknown) => { cloudSender(event); return alwaysOnHostClient.cancelPullIntent(id); });
   ipcMain.handle("alwaysOnHost:getServiceTemplate", async (event, platform: unknown) => { cloudSender(event); return alwaysOnHostClient.getServiceTemplate(platform); });
+  ipcMain.handle("alwaysOnHost:listAgents", async (event) => { cloudSender(event); return alwaysOnHostClient.listAgents(); });
+  ipcMain.handle("alwaysOnHost:startAgent", async (event, request: { cwd?: unknown } | null | undefined) => {
+    cloudSender(event);
+    const config = await alwaysOnHostClient.getConfig();
+    if (config?.isLocal !== false) {
+      const cwd = await cloudFolder(request?.cwd);
+      return alwaysOnHostClient.startAgent({ ...request, cwd });
+    }
+    if (!request || typeof request.cwd !== "string" || !path.isAbsolute(request.cwd) || request.cwd.length > 4096 || /[\x00-\x1f\x7f]/.test(request.cwd)) {
+      throw new Error("Invalid cloud folder");
+    }
+    return alwaysOnHostClient.startAgent(request);
+  });
+  ipcMain.handle("alwaysOnHost:getAgentDetail", async (event, sessionKey: unknown) => { cloudSender(event); return alwaysOnHostClient.getAgentDetail(sessionKey); });
+  ipcMain.handle("alwaysOnHost:sendAgentMessage", async (event, sessionKey: unknown, text: unknown) => { cloudSender(event); return alwaysOnHostClient.sendAgentMessage(sessionKey, text); });
+  ipcMain.handle("alwaysOnHost:stopAgent", async (event, sessionKey: unknown) => { cloudSender(event); return alwaysOnHostClient.stopAgent(sessionKey); });
+  ipcMain.handle("alwaysOnHost:answerAgent", async (event, sessionKey: unknown, request: unknown) => { cloudSender(event); return alwaysOnHostClient.answerAgent(sessionKey, request); });
+  ipcMain.handle("alwaysOnHost:getMobileStatus", async (event) => { cloudSender(event); return alwaysOnHostClient.getMobileStatus(); });
+  ipcMain.handle("alwaysOnHost:setMobileEnabled", async (event, enabled: unknown) => { cloudSender(event); return alwaysOnHostClient.setMobileEnabled(enabled); });
+  ipcMain.handle("alwaysOnHost:startMobilePairing", async (event) => { cloudSender(event); return alwaysOnHostClient.startMobilePairing(); });
+  ipcMain.handle("alwaysOnHost:cancelMobilePairing", async (event) => { cloudSender(event); return alwaysOnHostClient.cancelMobilePairing(); });
   // Always-on host IPC registration ends here.
 
   // Stagger redraw nudges across concurrent terminal attaches (e.g. returning

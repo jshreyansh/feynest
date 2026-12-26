@@ -5,7 +5,6 @@
  * moments it's offline. The relay only ever sees sealed boxes.
  */
 
-import WebSocket from "ws";
 import type { MobileWire, RelayConfig, RelayState } from "../../shared/mobile-protocol";
 import {
   RELAY_CLOSE,
@@ -20,6 +19,56 @@ import {
 import { inviteHash, relayIdFor, signHello, type RelayKeyPair } from "./relay-identity";
 
 export type { RelayState };
+
+/** Adapts Node 22+ / WHATWG global WebSocket to SocketLike without bundling CJS `ws` into ESM CLI builds. */
+function defaultConnect(url: string): SocketLike {
+  const WS = globalThis.WebSocket;
+  if (typeof WS !== "function") {
+    throw new Error("WebSocket is not available in this Node.js runtime");
+  }
+  const ws = new WS(url);
+  const handshakeTimer = setTimeout(() => {
+    if (ws.readyState === 0) {
+      try {
+        ws.close();
+      } catch {
+        // Ignore close errors while still connecting.
+      }
+    }
+  }, 15_000);
+  handshakeTimer.unref?.();
+  ws.addEventListener("open", () => clearTimeout(handshakeTimer), { once: true });
+  ws.addEventListener("close", () => clearTimeout(handshakeTimer), { once: true });
+  ws.addEventListener("error", () => clearTimeout(handshakeTimer), { once: true });
+  const adapter: SocketLike = {
+    get readyState() {
+      return ws.readyState;
+    },
+    send(data: string) {
+      ws.send(data);
+    },
+    close(code?: number, reason?: string) {
+      clearTimeout(handshakeTimer);
+      ws.close(code, reason);
+    },
+    on(event: string, fn: (...args: any[]) => void) {
+      if (event === "open") {
+        ws.addEventListener("open", () => fn());
+      } else if (event === "message") {
+        ws.addEventListener("message", (ev) => fn(ev.data));
+      } else if (event === "close") {
+        ws.addEventListener("close", (ev) => fn(ev.code));
+      } else if (event === "error") {
+        ws.addEventListener("error", (ev) => {
+          const err = (ev as { error?: unknown }).error;
+          fn(err instanceof Error ? err : new Error(typeof err === "string" ? err : "WebSocket error"));
+        });
+      }
+      return adapter;
+    },
+  };
+  return adapter;
+}
 
 /** The bits of a WebSocket the client uses, so tests can pass a fake. */
 export interface SocketLike {
@@ -140,7 +189,7 @@ export class RelayClient {
     const roomId = this.roomId;
     let socket: SocketLike;
     try {
-      socket = (this.deps.connect ?? ((url) => new WebSocket(url, { handshakeTimeout: 15_000 }) as unknown as SocketLike))(relayConnectUrl(config.url, roomId));
+      socket = (this.deps.connect ?? defaultConnect)(relayConnectUrl(config.url, roomId));
     } catch (err) {
       this.deps.log?.(`[mobile] relay connect failed: ${err instanceof Error ? err.message : String(err)}`);
       return this.retry();

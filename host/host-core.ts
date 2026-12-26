@@ -2,13 +2,44 @@ import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 import { randomBytes, randomUUID } from "node:crypto";
-import { HOST_SCHEMA_V1, isValidHostId, type HostIdentityV1, type HostStatusV1, type PullOnWakeIntentV1 } from "../shared/host-contract";
+import {
+  HOST_SCHEMA_V1,
+  isValidHostId,
+  type HostAgentDetailV1,
+  type HostAgentSessionV1,
+  type HostIdentityV1,
+  type HostMobileStatusV1,
+  type HostStatusV1,
+  type PullOnWakeIntentV1,
+} from "../shared/host-contract";
+import type { SettleAskResult } from "../shared/chat-events";
+import type { RelayConfig } from "../shared/mobile-protocol";
+import type { ChatLaunch, ChatStartRequest } from "../electron/manager-chat/chat-engine";
+import type { SpawnFn } from "../electron/manager-chat/drivers";
+import type { SocketLike } from "../electron/mobile-bridge/relay-client";
+import type { SecretBox } from "../electron/mobile-bridge/service";
 import { ProjectStore } from "../headless-runtime/project-store";
 import { CloudRegistry } from "../electron/cloud-sessions/cloud-registry";
 import { HandoffService } from "../electron/cloud-sessions/handoff-service";
+import { HostAgentManager } from "./host-agents";
+import { HostMobileController } from "./host-mobile";
 import { PullOnWakeQueue, validatePullIntentInput, type PullIntentInput } from "./pull-queue";
 
-export interface HostCoreOptions { dataDir: string; folders?: string[]; projectStore?: ProjectStore; cloudRegistry?: CloudRegistry; label?: string }
+export interface HostCoreOptions {
+  dataDir: string;
+  folders?: string[];
+  projectStore?: ProjectStore;
+  cloudRegistry?: CloudRegistry;
+  label?: string;
+  spawn?: SpawnFn;
+  prepare?: (request: ChatStartRequest) => Promise<ChatLaunch>;
+  agentStopTimeoutMs?: number;
+  enableMobile?: boolean;
+  mobileRelay?: () => RelayConfig | null;
+  mobileConnect?: (url: string) => SocketLike;
+  mobileSecrets?: SecretBox | null;
+  log?: (line: string) => void;
+}
 export function atomicHostJson(file: string, value: unknown): void {
   const temporary = `${file}.${randomUUID()}.tmp`;
   try {
@@ -37,6 +68,8 @@ export class HostCore {
   get cloudRegistry(): CloudRegistry { return this.registry; }
   readonly handoffs: HandoffService;
   readonly pullQueue: PullOnWakeQueue;
+  readonly agents: HostAgentManager;
+  readonly mobile: HostMobileController;
   private readonly folders = new Map<string, string>();
   private readonly pinnedFolders = new Map<string, string>();
   private drain: Promise<void> | null = null;
@@ -66,6 +99,35 @@ export class HostCore {
     this.handoffs = new HandoffService({ journalFile: path.join(this.hostDir, "handoffs.sqlite"), worktreeRoot: path.join(this.hostDir, "worktrees"), getExecution: (id) => this.cloudRegistry.get(id), quiesce: async () => { throw new Error("Host imports do not launch or interrupt agents"); } });
     this.pullQueue = new PullOnWakeQueue(this.hostDir);
     this.pullQueue.recoverInterrupted();
+    this.agents = new HostAgentManager({
+      hostDir: this.hostDir,
+      hostId: this.identity.hostId,
+      authorizeFolder: (cwd) => this.authorizeFolder(cwd),
+      refreshFolders: () => this.refreshRegistrations(),
+      spawn: options.spawn,
+      prepare: options.prepare,
+      stopTimeoutMs: options.agentStopTimeoutMs,
+      onEvent: (sessionKey, event) => this.mobile?.onAgentEvent(sessionKey, event),
+      onChanged: () => this.mobile?.onAgentsChanged(),
+      log: options.log,
+    });
+    this.mobile = new HostMobileController({
+      hostDir: this.hostDir,
+      hostId: this.identity.hostId,
+      hostLabel: this.identity.label,
+      agents: this.agents,
+      listAuthorizedFolders: () => this.listAuthorizedFolders(),
+      listPullIntents: () => this.pullQueue.list(),
+      cancelPullIntent: (intentId) => {
+        const existing = this.pullQueue.get(intentId);
+        if (!existing) return null;
+        return this.pullQueue.cancel(intentId);
+      },
+      relay: options.mobileRelay,
+      connect: options.mobileConnect,
+      secrets: options.mobileSecrets,
+      log: options.log,
+    });
   }
   /** Desktop may save folders and executions while the daemon remains running. */
   private refreshRegistrations(): void {
@@ -124,9 +186,61 @@ export class HostCore {
   }
   authorizeFolder(cwd: string): string {
     if (typeof cwd !== "string" || !path.isAbsolute(cwd)) throw new Error("Folder is not authorized");
-    const registered = this.folders.get(path.resolve(cwd));
-    if (!registered || fs.realpathSync(cwd) !== registered) throw new Error("Folder is not authorized");
-    return registered;
+    const resolvedInput = path.resolve(cwd);
+    const registered = this.folders.get(resolvedInput);
+    if (registered) {
+      if (fs.realpathSync(cwd) !== registered) throw new Error("Folder is not authorized");
+      return registered;
+    }
+    const realInput = fs.realpathSync(cwd);
+    for (const [key, real] of this.folders) {
+      if (real === realInput && fs.realpathSync(key) === real) {
+        return real;
+      }
+    }
+    throw new Error("Folder is not authorized");
+  }
+  listAuthorizedFolders(): string[] {
+    this.refreshRegistrations();
+    return [...new Set(this.folders.values())];
+  }
+  listAgents(): HostAgentSessionV1[] {
+    return this.agents.listAgents();
+  }
+  startAgent(input: unknown): Promise<HostAgentSessionV1> {
+    if (this.closing) throw new Error("Host is stopping");
+    return this.agents.startAgent(input);
+  }
+  getAgentDetail(sessionKey: string): HostAgentDetailV1 | null {
+    return this.agents.getAgentDetail(sessionKey);
+  }
+  sendAgentMessage(sessionKey: string, input: unknown): Promise<HostAgentSessionV1> {
+    if (this.closing) throw new Error("Host is stopping");
+    return this.agents.sendMessage(sessionKey, input);
+  }
+  stopAgent(sessionKey: string): Promise<HostAgentSessionV1 | null> {
+    return this.agents.stopAgent(sessionKey);
+  }
+  answerAgent(sessionKey: string, input: unknown): { result: SettleAskResult; session: HostAgentSessionV1 } {
+    if (this.closing) throw new Error("Host is stopping");
+    return this.agents.answerAgent(sessionKey, input);
+  }
+  initMobile(enableOnStart?: boolean): Promise<void> {
+    return this.mobile.init(enableOnStart ?? this.options.enableMobile === true);
+  }
+  getMobileStatus(): HostMobileStatusV1 {
+    return this.mobile.status();
+  }
+  setMobileEnabled(enabled: boolean): Promise<HostMobileStatusV1> {
+    if (this.closing) throw new Error("Host is stopping");
+    return this.mobile.setEnabled(enabled);
+  }
+  startMobilePairing(): Promise<HostMobileStatusV1> {
+    if (this.closing) throw new Error("Host is stopping");
+    return this.mobile.startPairing();
+  }
+  cancelMobilePairing(): HostMobileStatusV1 {
+    return this.mobile.cancelPairing();
   }
   validateIntent(input: unknown): asserts input is PullIntentInput {
     validatePullIntentInput(input);
@@ -139,7 +253,10 @@ export class HostCore {
   }
   enqueue(input: unknown): PullOnWakeIntentV1 {
     if (this.closing) throw new Error("Host is stopping");
-    this.validateIntent(input); return this.pullQueue.enqueue({ ...input, cwd: path.resolve(input.cwd) });
+    this.validateIntent(input);
+    const intent = this.pullQueue.enqueue({ ...input, cwd: path.resolve(input.cwd) });
+    this.mobile.onPullIntentsChanged();
+    return intent;
   }
   drainPullIntents(): Promise<void> {
     if (this.closing) return Promise.resolve();
@@ -170,19 +287,49 @@ export class HostCore {
           ...(result.worktreePath ? { resultWorktreePath: result.worktreePath } : {}), ...(result.branch ? { resultBranch: result.branch } : {}),
           reason: result.ok ? "Imported in isolation. Remote work was not cancelled." : "Import needs review. Inspect the repository and handoff journal before retrying.",
         }, "running");
+        this.mobile.onPullIntentsChanged();
       } catch {
         const persisted = this.pullQueue.get(current.intentId);
-        if (persisted && ["pending", "waiting_host", "accepted", "running"].includes(persisted.status)) this.pullQueue.markState(current.intentId, "needs_review", { reason: "Import held for review. Check folder access, ownership epoch, remote availability, and partial imports." }, persisted.status);
+        if (persisted && ["pending", "waiting_host", "accepted", "running"].includes(persisted.status)) {
+          this.pullQueue.markState(current.intentId, "needs_review", { reason: "Import held for review. Check folder access, ownership epoch, remote availability, and partial imports." }, persisted.status);
+          this.mobile.onPullIntentsChanged();
+        }
       }
     }
   }
   status(baseUrl: string, startedAt: number): HostStatusV1 {
     const now = Date.now();
-    return { schema: HOST_SCHEMA_V1, state: "running", hostId: this.identity.hostId, label: this.identity.label, baseUrl, isLocal: ["127.0.0.1", "localhost", "[::1]"].includes(new URL(baseUrl).hostname), version: "1.0.0", platform: this.identity.platform, pid: process.pid, uptimeMs: Math.max(0, now - startedAt), activeTerminals: this.projectStore.listTerminals().filter((t) => t.ptyId !== null).length, activeHandoffs: this.pullQueue.list().filter((intent) => intent.status === "running").length, pendingPullIntents: this.pullQueue.list().filter((i) => ["pending", "waiting_host", "accepted", "running"].includes(i.status)).length, checkedAt: now };
+    const liveAgents = this.agents.activeCount();
+    const liveTerminals = this.projectStore.listTerminals().filter((t) => t.ptyId !== null).length + liveAgents;
+    const mobileStatus = this.mobile.status();
+    return {
+      schema: HOST_SCHEMA_V1,
+      state: "running",
+      hostId: this.identity.hostId,
+      label: this.identity.label,
+      baseUrl,
+      isLocal: ["127.0.0.1", "localhost", "[::1]"].includes(new URL(baseUrl).hostname),
+      version: "1.0.0",
+      platform: this.identity.platform,
+      pid: process.pid,
+      uptimeMs: Math.max(0, now - startedAt),
+      activeTerminals: liveTerminals,
+      activeAgents: liveAgents,
+      activeHandoffs: this.pullQueue.list().filter((intent) => intent.status === "running").length,
+      pendingPullIntents: this.pullQueue.list().filter((i) => ["pending", "waiting_host", "accepted", "running"].includes(i.status)).length,
+      mobileEnabled: mobileStatus.enabled,
+      mobileRelayState: mobileStatus.relay,
+      pairedDevices: mobileStatus.pairedDevices,
+      checkedAt: now,
+    };
   }
   async close(): Promise<void> {
     if (this.closing) return;
-    this.closing = true; if (this.drain) await this.drain;
-    this.pullQueue.close(); this.handoffs.machine.close();
+    this.closing = true;
+    if (this.drain) await this.drain;
+    await this.mobile.close();
+    await this.agents.close();
+    this.pullQueue.close();
+    this.handoffs.machine.close();
   }
 }

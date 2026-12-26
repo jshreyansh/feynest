@@ -12,8 +12,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import ts from "typescript";
 import {
   HOST_HONEST_COPY,
+  HOST_SCHEMA_V1,
   buildHostServiceTemplate,
+  type HostAgentSessionV1,
   type HostEndpointConfigV1,
+  type HostMobileStatusV1,
   type HostStatusV1,
   type PullOnWakeIntentV1,
 } from "../shared/host-contract";
@@ -28,7 +31,36 @@ const DASHES = /[\u2013\u2014]/;
 
 const status = (over: Partial<HostStatusV1> = {}): HostStatusV1 => ({
   schema: "feynest/host/v1", state: "running", hostId: "host-1234", label: "daemon", baseUrl: "http://127.0.0.1:7080", isLocal: true,
-  version: "1.0.0", platform: "darwin", pid: process.pid, uptimeMs: 7_500_000, activeTerminals: 2, activeHandoffs: 1, pendingPullIntents: 1, checkedAt: 1, ...over,
+  version: "1.0.0", platform: "darwin", pid: process.pid, uptimeMs: 7_500_000, activeTerminals: 2, activeAgents: 1, activeHandoffs: 1, pendingPullIntents: 1, mobileEnabled: false, pairedDevices: 0, checkedAt: 1, ...over,
+});
+const agentSession = (over: Partial<HostAgentSessionV1> = {}): HostAgentSessionV1 => ({
+  schema: HOST_SCHEMA_V1,
+  sessionKey: "host-agent-1",
+  agent: "claude",
+  cwd: "/repo",
+  name: "Nightly Claude",
+  status: "running",
+  running: true,
+  busy: true,
+  mode: "default",
+  model: "claude-sonnet-4-6",
+  providerSessionId: "sess-1",
+  openAsksCount: 0,
+  lastReplyPreview: "Running tests",
+  lastError: null,
+  createdAt: 1,
+  updatedAt: 2,
+  ...over,
+});
+const mobileStatus = (over: Partial<HostMobileStatusV1> = {}): HostMobileStatusV1 => ({
+  enabled: false,
+  relay: "off",
+  hostName: "Studio Mac",
+  roomId: null,
+  pairedDevices: 0,
+  devices: [],
+  pairing: null,
+  ...over,
 });
 const intent = (over: Partial<PullOnWakeIntentV1> = {}): PullOnWakeIntentV1 => ({
   schema: "feynest/pull-on-wake/v1", intentId: "intent-1", terminalId: "t1", cwd: "/repo", remoteBranch: "claude/fix-login", commitOid: "b".repeat(40),
@@ -38,6 +70,8 @@ const intent = (over: Partial<PullOnWakeIntentV1> = {}): PullOnWakeIntentV1 => (
 /** A loopback server that answers like `feyn host`. */
 async function daemon(t: TestContext, token = TOKEN) {
   const intents: PullOnWakeIntentV1[] = [];
+  const agents: HostAgentSessionV1[] = [];
+  let mobile: HostMobileStatusV1 = mobileStatus();
   const seen: Array<{ route: string; auth?: string; body?: any }> = [];
   const hooks: { override?: (route: string, res: http.ServerResponse) => boolean; onShutdown?: () => void } = {};
   const server = http.createServer(async (req, res) => {
@@ -49,7 +83,7 @@ async function daemon(t: TestContext, token = TOKEN) {
     const send = (code: number, value: unknown) => { res.writeHead(code, { "content-type": "application/json" }); res.end(JSON.stringify(value)); };
     if (hooks.override?.(route, res)) return;
     if (req.headers.authorization !== `Bearer ${token}`) return send(401, { error: "unauthorized" });
-    if (route === "GET /v1/host/status") return send(200, status({ pendingPullIntents: intents.length }));
+    if (route === "GET /v1/host/status") return send(200, status({ pendingPullIntents: intents.length, activeAgents: agents.filter((a) => a.running).length }));
     if (route === "GET /v1/host/pull-intents") return send(200, { intents });
     if (route === "POST /v1/host/pull-intents") { const made = intent({ ...body, intentId: `intent-${intents.length + 1}` }); intents.push(made); return send(200, { ok: true, intent: made }); }
     const cancel = /^POST \/v1\/host\/pull-intents\/([^/]+)\/cancel$/.exec(route);
@@ -59,12 +93,58 @@ async function daemon(t: TestContext, token = TOKEN) {
       found.status = "cancelled";
       return send(200, { ok: true, intent: found });
     }
+    if (route === "GET /v1/host/agents") return send(200, { ok: true, agents, folders: ["/repo"] });
+    if (route === "POST /v1/host/agents") {
+      const made = agentSession({ sessionKey: `host-agent-${agents.length + 1}`, agent: body.agent, cwd: body.cwd, name: body.name || "Host Agent", mode: body.mode || "default" });
+      agents.push(made);
+      return send(201, { ok: true, agent: made });
+    }
+    const detail = /^GET \/v1\/host\/agents\/([^/]+)$/.exec(route);
+    if (detail) {
+      const found = agents.find((a) => a.sessionKey === detail[1]);
+      if (!found) return send(404, { error: "Unknown agent session" });
+      return send(200, { ok: true, detail: { session: found, openAsks: [], messages: [{ id: "u1", role: "user", text: "hi" }] } });
+    }
+    const msg = /^POST \/v1\/host\/agents\/([^/]+)\/message$/.exec(route);
+    if (msg) {
+      const found = agents.find((a) => a.sessionKey === msg[1]);
+      if (!found) return send(404, { error: "Unknown agent session" });
+      return send(200, { ok: true, agent: found });
+    }
+    const stop = /^POST \/v1\/host\/agents\/([^/]+)\/stop$/.exec(route);
+    if (stop) {
+      const found = agents.find((a) => a.sessionKey === stop[1]);
+      if (!found) return send(404, { error: "Unknown agent session" });
+      found.running = false;
+      found.busy = false;
+      found.status = "stopped";
+      return send(200, { ok: true, agent: found });
+    }
+    const answer = /^POST \/v1\/host\/agents\/([^/]+)\/answer$/.exec(route);
+    if (answer) {
+      const found = agents.find((a) => a.sessionKey === answer[1]);
+      if (!found) return send(404, { error: "Unknown agent session" });
+      return send(200, { ok: true, result: { status: "sent" }, agent: found });
+    }
+    if (route === "GET /v1/host/mobile/status") return send(200, { ok: true, mobile });
+    if (route === "POST /v1/host/mobile/enable") {
+      mobile = mobileStatus({ enabled: Boolean(body?.enabled), relay: body?.enabled ? "live" : "off", roomId: body?.enabled ? "room-1" : null });
+      return send(200, { ok: true, mobile });
+    }
+    if (route === "POST /v1/host/mobile/pair") {
+      mobile = mobileStatus({ enabled: true, relay: "live", roomId: "room-1", pairing: { code: "123-456", expiresAt: "2026-12-27T00:00:00.000Z", link: "feynest://pair?code=123456" } });
+      return send(200, { ok: true, mobile });
+    }
+    if (route === "POST /v1/host/mobile/pair/cancel") {
+      mobile = { ...mobile, pairing: null };
+      return send(200, { ok: true, mobile });
+    }
     if (route === "POST /v1/host/shutdown") { send(200, { ok: true }); hooks.onShutdown?.(); return; }
     send(404, { error: "not found" });
   });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   t.after(() => { server.closeAllConnections(); server.close(); });
-  return { baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, intents, seen, hooks, server };
+  return { baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, intents, agents, seen, hooks, server };
 }
 
 /** An address nothing listens on: a port that was just given back. */
@@ -249,26 +329,74 @@ test("the service file shown is the one `feyn host init-service` writes", async 
   await assert.rejects(s.client.getServiceTemplate("win32"), /macOS or Linux/);
 });
 
+test("host client: start, list, detail, message, answer, stop agents and toggle mobile pairing", async (t) => {
+  const d = await daemon(t); const s = setup(t);
+  assert.deepEqual(await s.client.listAgents(), { agents: [], folders: [] });
+  assert.equal(await s.client.getMobileStatus(), null);
+  s.writeRuntime(d.baseUrl);
+
+  // Refuses full-access mode and unknown fields before calling the daemon.
+  assert.equal((await s.client.startAgent({ agent: "claude", cwd: "/repo", mode: "full-access" })).ok, false);
+  assert.equal((await s.client.startAgent({ agent: "claude", cwd: "/repo", extra: 1 })).ok, false);
+  assert.equal(d.seen.length, 0);
+
+  const started = await s.client.startAgent({ agent: "claude", cwd: "/repo", name: "Builder", prompt: "Fix bug" });
+  assert.equal(started.ok, true);
+  assert.equal(started.agent?.sessionKey, "host-agent-1");
+  const listed = await s.client.listAgents();
+  assert.equal(listed.agents.length, 1);
+  assert.deepEqual(listed.folders, ["/repo"]);
+  const detail = await s.client.getAgentDetail("host-agent-1");
+  assert.equal(detail.ok, true);
+  assert.equal(detail.detail?.messages.length, 1);
+  assert.equal((await s.client.sendAgentMessage("host-agent-1", "Continue")).ok, true);
+  assert.equal((await s.client.answerAgent("host-agent-1", { requestId: "r1", kind: "approval", decision: "allow_once" })).ok, true);
+  const stopped = await s.client.stopAgent("host-agent-1");
+  assert.equal(stopped.ok, true);
+  assert.equal(stopped.agent?.running, false);
+
+  const enabled = await s.client.setMobileEnabled(true);
+  assert.equal(enabled.ok, true);
+  assert.equal(enabled.mobile?.enabled, true);
+  const paired = await s.client.startMobilePairing();
+  assert.equal(paired.ok, true);
+  assert.equal(paired.mobile?.pairing?.code, "123-456");
+  const cancelled = await s.client.cancelMobilePairing();
+  assert.equal(cancelled.ok, true);
+  assert.equal(cancelled.mobile?.pairing, null);
+});
+
 // The real IPC registrations in main.ts
 
-test("all ten IPC handlers reject other senders, and a pull must name a workdesk folder", async () => {
+test("all twenty IPC handlers reject other senders, and local pulls and agent starts must name a workdesk folder", async () => {
   const source = fs.readFileSync(new URL("../electron/main.ts", import.meta.url), "utf8");
   const slice = (from: string, to: string) => { const a = source.indexOf(from), b = source.indexOf(to); assert.ok(a > 0 && b > a, from); return source.slice(a, b); };
   const block = slice("  const cloudSender =", "  const claudeOperation =") + slice("  // Cloud handoff IPC registration ends here.", "  // Always-on host IPC registration ends here.");
   const handlers = new Map<string, (...args: any[]) => any>(); const calls: Array<[string, unknown]> = [];
   const frame = {}, contents = { mainFrame: frame }; const dir = fs.realpathSync(os.tmpdir());
-  const alwaysOnHostClient = new Proxy({}, { get: (_t, name) => async (arg: unknown) => { calls.push([String(name), arg]); return { ok: true }; } });
+  const alwaysOnHostClient = new Proxy({}, { get: (_t, name) => async (arg: unknown) => { calls.push([String(name), arg]); return name === "getConfig" ? { isLocal: true } : { ok: true }; } });
   vm.runInNewContext(ts.transpile(block, { target: ts.ScriptTarget.ES2022 }), {
     mainWindow: { isDestroyed: () => false, webContents: contents }, ipcMain: { handle: (name: string, fn: (...args: any[]) => any) => handlers.set(name, fn) },
     fs, path, statePersistence: { workdeskFolders: () => [dir] }, resolveRegisteredWorktree: async () => ({ ok: false }), alwaysOnHostClient,
   });
-  const names = ["getConfig", "getStatus", "startLocal", "stopLocal", "configureRemote", "resetToLocal", "listPullIntents", "enqueuePullIntent", "cancelPullIntent", "getServiceTemplate"];
+  const names = [
+    "getConfig", "getStatus", "startLocal", "stopLocal", "configureRemote", "resetToLocal",
+    "listPullIntents", "enqueuePullIntent", "cancelPullIntent", "getServiceTemplate",
+    "listAgents", "startAgent", "getAgentDetail", "sendAgentMessage", "stopAgent", "answerAgent",
+    "getMobileStatus", "setMobileEnabled", "startMobilePairing", "cancelMobilePairing",
+  ];
   assert.deepEqual([...handlers.keys()], names.map((name) => `alwaysOnHost:${name}`));
   for (const [name, handler] of handlers) for (const event of [{ sender: {}, senderFrame: frame }, { sender: contents, senderFrame: {} }]) await assert.rejects(handler(event, { cwd: dir }), /app window/, name);
-  const event = { sender: contents, senderFrame: frame }; const enqueue = handlers.get("alwaysOnHost:enqueuePullIntent")!;
+  const event = { sender: contents, senderFrame: frame };
+  const enqueue = handlers.get("alwaysOnHost:enqueuePullIntent")!;
   await assert.rejects(enqueue(event, { cwd: path.dirname(dir) }), /registered with a workdesk/); await assert.rejects(enqueue(event, null), /Invalid cloud folder/);
-  assert.equal(calls.length, 0);
+  const startAgent = handlers.get("alwaysOnHost:startAgent")!;
+  await assert.rejects(startAgent(event, { agent: "claude", cwd: path.dirname(dir) }), /registered with a workdesk/);
+  await assert.rejects(startAgent(event, null), /Invalid cloud folder/);
+  calls.length = 0;
   await enqueue(event, { terminalId: "t1", cwd: dir }); assert.equal(calls[0][0], "enqueuePullIntent"); assert.equal((calls[0][1] as { cwd: string }).cwd, dir);
+  await startAgent(event, { agent: "claude", cwd: dir });
+  assert.ok(calls.some(([fn, arg]) => fn === "startAgent" && (arg as { cwd: string }).cwd === dir));
   const preload = fs.readFileSync(new URL("../electron/preload.ts", import.meta.url), "utf8");
   for (const name of names) assert.ok(preload.includes(`ipcRenderer.invoke("alwaysOnHost:${name}"`), name);
 });
@@ -281,7 +409,7 @@ const REMOTE: HostEndpointConfigV1 = { baseUrl: "https://mini.example", isLocal:
 function withApi(t: TestContext, api: Record<string, unknown>) {
   const before = (globalThis as any).window;
   (globalThis as any).window = { feynest: { alwaysOnHost: api } };
-  useAlwaysOnHostStore.setState({ config: null, status: null, intents: [], intentsError: null, template: null, loading: false, busy: null, error: null, errorFrom: null });
+  useAlwaysOnHostStore.setState({ config: null, status: null, intents: [], intentsError: null, agents: [], agentFolders: [], agentsError: null, mobile: null, template: null, loading: false, busy: null, error: null, errorFrom: null });
   t.after(() => { (globalThis as any).window = before; });
   return useAlwaysOnHostStore;
 }
@@ -331,6 +459,53 @@ test("store: an answer from before an action doesn't undo it", async (t) => {
   assert.equal(store.getState().status?.state, "running"); assert.equal(store.getState().loading, false);
 });
 
+test("store: host agents and mobile pairing actions update state", async (t) => {
+  let agents: HostAgentSessionV1[] = [];
+  let mobile: HostMobileStatusV1 = mobileStatus();
+  const store = withApi(t, {
+    getConfig: async () => LOCAL,
+    getStatus: async () => status({ activeAgents: agents.filter((a) => a.running).length, mobileEnabled: mobile.enabled }),
+    listPullIntents: async () => [],
+    listAgents: async () => ({ agents, folders: ["/repo"] }),
+    getMobileStatus: async () => mobile,
+    startAgent: async (req: any) => {
+      const created = agentSession({ sessionKey: "host-agent-9", agent: req.agent, cwd: req.cwd, name: req.name || "Agent" });
+      agents = [created];
+      return { ok: true, agent: created };
+    },
+    stopAgent: async (key: string) => {
+      agents = agents.map((a) => (a.sessionKey === key ? { ...a, running: false, status: "stopped" as const } : a));
+      return { ok: true, agent: agents[0] };
+    },
+    setMobileEnabled: async (enabled: boolean) => {
+      mobile = mobileStatus({ enabled, relay: enabled ? "live" : "off" });
+      return { ok: true, mobile };
+    },
+    startMobilePairing: async () => {
+      mobile = mobileStatus({ enabled: true, relay: "live", pairing: { code: "777-888", expiresAt: "2026-12-27T00:00:00.000Z", link: "feynest://pair?code=777888" } });
+      return { ok: true, mobile };
+    },
+    cancelMobilePairing: async () => {
+      mobile = { ...mobile, pairing: null };
+      return { ok: true, mobile };
+    },
+  });
+  const s = store.getState;
+  await s().refresh();
+  assert.deepEqual(s().agentFolders, ["/repo"]);
+  assert.equal(await s().startAgent({ agent: "codex", cwd: "/repo", name: "Nightly" }), true);
+  assert.equal(s().agents.length, 1);
+  assert.equal(s().agents[0]?.running, true);
+  assert.equal(await s().stopAgent("host-agent-9"), true);
+  assert.equal(s().agents[0]?.running, false);
+  assert.equal(await s().setMobileEnabled(true), true);
+  assert.equal(s().mobile?.enabled, true);
+  assert.equal(await s().startMobilePairing(), true);
+  assert.equal(s().mobile?.pairing?.code, "777-888");
+  assert.equal(await s().cancelMobilePairing(), true);
+  assert.equal(s().mobile?.pairing, null);
+});
+
 // Copy
 
 function strings(value: unknown): string[] {
@@ -340,13 +515,16 @@ function strings(value: unknown): string[] {
 }
 const shape = (value: unknown): unknown => (typeof value === "object" ? Object.fromEntries(Object.entries(value as object).map(([k, v]) => [k, shape(v)])) : typeof value);
 
-test("copy is honest, matches in both languages and has no em or en dashes", () => {
+test("copy is honest, matches in both languages and has no em or en dashes or sparkle icons", () => {
   assert.equal(en.host.subtitle, HOST_HONEST_COPY); assert.match(zh.host.subtitle, /免费/); assert.match(zh.host.subtitle, /绝不会合并到 main/);
   assert.deepEqual(shape(zh.host), shape(en.host)); assert.notEqual(zh.settings_host, en.settings_host);
   for (const line of [...strings(en.host), ...strings(zh.host), en.settings_host, zh.settings_host]) assert.doesNotMatch(line, DASHES);
   for (const file of ["electron/cloud-sessions/host-client.ts", "src/stores/alwaysOnHostStore.ts", "src/components/AlwaysOnHostSettings.tsx", "tests/always-on-host-ui.test.ts"]) {
     const source = fs.readFileSync(new URL(`../${file}`, import.meta.url), "utf8");
-    assert.doesNotMatch(source, DASHES, file); if (file.startsWith("src/")) assert.doesNotMatch(source, /#[0-9a-f]{3,8}\b|<select|type="checkbox"|window\.confirm/i, file);
+    assert.doesNotMatch(source, DASHES, file);
+    if (file.startsWith("src/")) {
+      assert.doesNotMatch(source, /#[0-9a-f]{3,8}\b|<select|type="checkbox"|window\.confirm|Sparkles|Sparkle|\u2726|\u2728/i, file);
+    }
   }
 });
 
@@ -355,8 +533,8 @@ test("copy is honest, matches in both languages and has no em or en dashes", () 
 const noop = async () => true;
 const render = (over: Partial<AlwaysOnHostViewProps>) =>
   renderToStaticMarkup(React.createElement(AlwaysOnHostView, {
-    config: LOCAL, status: status({ state: "stopped", hostId: null, pid: null, uptimeMs: null, version: null }), intents: [], intentsError: null, template: null, loading: false, busy: null, error: null, errorFrom: null,
-    refresh: async () => {}, startLocal: noop, stopLocal: noop, configureRemote: noop, resetToLocal: noop, cancelPullIntent: noop, loadServiceTemplate: async () => {}, ...over,
+    config: LOCAL, status: status({ state: "stopped", hostId: null, pid: null, uptimeMs: null, version: null }), intents: [], intentsError: null, agents: [], agentFolders: [], agentsError: null, mobile: null, template: null, loading: false, busy: null, error: null, errorFrom: null,
+    refresh: async () => {}, startLocal: noop, stopLocal: noop, configureRemote: noop, resetToLocal: noop, cancelPullIntent: noop, startAgent: noop, stopAgent: noop, setMobileEnabled: noop, startMobilePairing: noop, cancelMobilePairing: noop, loadServiceTemplate: async () => {}, ...over,
   }));
 
 test("view: this Mac, stopped and running", () => {
@@ -391,6 +569,33 @@ test("view: the queue offers Cancel only while a pull is waiting, and says when 
 test("view: service setup shows the chosen system's file and command", () => {
   const mac = render({ template: buildHostServiceTemplate("darwin") }); assert.match(mac, /macOS launchd/); assert.match(mac, /launchctl bootstrap/); assert.match(mac, /si\.feynest\.host\.plist/); assert.match(mac, /Copy install command/);
   const linux = render({ template: buildHostServiceTemplate("linux") }); assert.match(linux, /systemctl --user enable/); assert.match(linux, /ExecStart=feyn host start/); assert.doesNotMatch(linux, /launchctl/);
+});
+
+test("view: host agents section shows live agents with Start/Stop controls and 24/7 iPhone pairing", () => {
+  const html = render({
+    status: status(),
+    agents: [
+      agentSession({ sessionKey: "host-agent-1", name: "Nightly Claude", agent: "claude", status: "running", running: true, mode: "default" }),
+      agentSession({ sessionKey: "host-agent-2", name: "Finished Codex", agent: "codex", status: "stopped", running: false, mode: "auto", lastReplyPreview: "Done" }),
+    ],
+    agentFolders: ["/repo"],
+    mobile: mobileStatus({
+      enabled: true,
+      relay: "live",
+      roomId: "room-1",
+      pairedDevices: 1,
+      pairing: { code: "654-321", expiresAt: "2026-12-27T00:00:00.000Z", link: "feynest://pair?code=654321" },
+    }),
+  });
+  assert.match(html, /Start agent/);
+  assert.match(html, /data-host-agent="host-agent-1"/);
+  assert.match(html, /data-host-agent="host-agent-2"/);
+  assert.match(html, /aria-label="Stop host agent Nightly Claude"/);
+  assert.doesNotMatch(html, /aria-label="Stop host agent Finished Codex"/);
+  assert.match(html, /Mode: default/);
+  assert.match(html, /24\/7 iPhone pairing/);
+  assert.match(html, /654-321/);
+  assert.match(html, /feynest:\/\/pair\?code=654321/);
 });
 
 test("settings: Always-on Host comes right after Phone and every other tab stays", () => {

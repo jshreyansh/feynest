@@ -2,16 +2,28 @@ import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import {
+  HOST_AGENT_ALLOWED_SAFE_MODES,
   HOST_SCHEMA_V1,
   buildHostServiceTemplate,
   isAllowedHostBaseUrl,
+  isHostAgentType,
+  isValidHostAgentId,
   isValidHostId,
   isValidPullIntentId,
+  type HostAgentDetailV1,
+  type HostAgentMessageSummaryV1,
+  type HostAgentOpenAskV1,
+  type HostAgentSessionV1,
+  type HostAgentStatus,
+  type HostAnswerAgentRequest,
   type HostConfigureRemoteRequest,
   type HostEndpointConfigV1,
   type HostHealthState,
+  type HostMobileDeviceV1,
+  type HostMobileStatusV1,
   type HostPlatform,
   type HostServiceTemplateV1,
+  type HostStartAgentRequest,
   type HostStatusV1,
   type PullIntentStatus,
   type PullOnWakeIntentV1,
@@ -97,6 +109,9 @@ export type EnqueuePullIntentRequest = {
 type HostActionResult = { ok: boolean; status?: HostStatusV1; error?: string };
 type HostConfigResult = { ok: boolean; config?: HostEndpointConfigV1; status?: HostStatusV1; error?: string };
 type HostIntentResult = { ok: boolean; intent?: PullOnWakeIntentV1; error?: string };
+type HostAgentResult = { ok: boolean; agent?: HostAgentSessionV1; error?: string };
+type HostAgentDetailResult = { ok: boolean; detail?: HostAgentDetailV1; error?: string };
+type HostMobileResult = { ok: boolean; mobile?: HostMobileStatusV1; error?: string };
 
 interface StoredRemote {
   baseUrl: string;
@@ -280,6 +295,168 @@ function parseIntent(value: unknown): PullOnWakeIntentV1 {
   };
 }
 
+const AGENT_STATUSES: readonly HostAgentStatus[] = ["starting", "running", "waiting", "idle", "stopped", "error"];
+const START_AGENT_KEYS = new Set(["agent", "cwd", "name", "prompt", "model", "effort", "mode", "sessionId"]);
+const ANSWER_AGENT_KEYS = new Set(["requestId", "kind", "decision", "note", "answers"]);
+
+function validateStartAgentRequest(value: unknown): HostStartAgentRequest {
+  if (!isObject(value)) throw new Error("Invalid start-agent request");
+  if (Object.keys(value).some((key) => !START_AGENT_KEYS.has(key))) throw new Error("Unknown start-agent field");
+  if (!isHostAgentType(value.agent)) throw new Error("Choose Claude, Codex, Antigravity, or OpenCode");
+  if (!isText(value.cwd, 4096) || !path.isAbsolute(value.cwd)) throw new Error("Choose an authorized folder");
+  let name: string | undefined;
+  if (value.name !== undefined) {
+    if (typeof value.name !== "string") throw new Error("Invalid agent name");
+    const trimmed = value.name.trim();
+    if (trimmed) {
+      if (!isText(trimmed, 80)) throw new Error("Use a name of 80 characters or fewer");
+      name = trimmed;
+    }
+  }
+  let prompt: string | undefined;
+  if (value.prompt !== undefined) {
+    if (typeof value.prompt !== "string" || value.prompt.includes("\0") || value.prompt.length > 32 * 1024) {
+      throw new Error("Prompt is invalid or too long");
+    }
+    const trimmed = value.prompt.trim();
+    if (trimmed) prompt = trimmed;
+  }
+  const settingOk = (field: unknown) => field === undefined || (isText(field, 120) && /^[A-Za-z0-9._:[\]/@ -]{1,120}$/.test(field));
+  if (!settingOk(value.model) || !settingOk(value.effort) || !settingOk(value.mode)) {
+    throw new Error("Invalid model, effort, or mode");
+  }
+  if (typeof value.mode === "string" && !HOST_AGENT_ALLOWED_SAFE_MODES.includes(value.mode)) {
+    throw new Error("Host agents start in a safe permission mode");
+  }
+  if (value.sessionId !== undefined && value.sessionId !== null && !isText(value.sessionId, 200)) {
+    throw new Error("Invalid session ID");
+  }
+  return {
+    agent: value.agent,
+    cwd: value.cwd,
+    ...(name ? { name } : {}),
+    ...(prompt ? { prompt } : {}),
+    ...(typeof value.model === "string" ? { model: value.model } : {}),
+    ...(typeof value.effort === "string" ? { effort: value.effort } : {}),
+    ...(typeof value.mode === "string" ? { mode: value.mode } : {}),
+    ...(value.sessionId !== undefined ? { sessionId: value.sessionId as string | null } : {}),
+  };
+}
+
+function validateAnswerRequest(value: unknown): HostAnswerAgentRequest {
+  if (!isObject(value)) throw new Error("Invalid answer request");
+  if (Object.keys(value).some((key) => !ANSWER_AGENT_KEYS.has(key))) throw new Error("Unknown answer field");
+  if (!isText(value.requestId, 200)) throw new Error("Invalid request ID");
+  if (value.kind !== "approval" && value.kind !== "question") throw new Error("Choose approval or question");
+  if (value.kind === "approval") {
+    if (value.decision !== "allow_once" && value.decision !== "allow_always" && value.decision !== "deny") {
+      throw new Error("Invalid approval decision");
+    }
+    if (value.note !== undefined && (typeof value.note !== "string" || value.note.includes("\0") || value.note.length > 2000)) {
+      throw new Error("Invalid note");
+    }
+    return { requestId: value.requestId, kind: "approval", decision: value.decision, ...(typeof value.note === "string" ? { note: value.note } : {}) };
+  }
+  if (value.answers !== null && !isObject(value.answers)) throw new Error("Invalid answers");
+  return { requestId: value.requestId, kind: "question", answers: value.answers as Record<string, string | string[]> | null };
+}
+
+function parseAgentSession(value: unknown): HostAgentSessionV1 {
+  const bad = () => new HostRequestError("unknown", "The host sent an agent session Feynest can't read");
+  if (!isObject(value) || value.schema !== HOST_SCHEMA_V1) throw bad();
+  if (!isValidHostAgentId(value.sessionKey) || !isHostAgentType(value.agent) || !isText(value.cwd, 4096) || !isText(value.name, 200)) throw bad();
+  if (!AGENT_STATUSES.includes(value.status as HostAgentStatus)) throw bad();
+  if (typeof value.running !== "boolean" || typeof value.busy !== "boolean" || !isText(value.mode, 120)) throw bad();
+  if (!isCount(value.openAsksCount)) throw bad();
+  if (![value.createdAt, value.updatedAt].every((at) => typeof at === "number" && Number.isFinite(at))) throw bad();
+  const nullable = (field: unknown, max: number): string | null => {
+    if (field === null || field === undefined) return null;
+    if (typeof field !== "string" || field.length > max) throw bad();
+    return field;
+  };
+  return {
+    schema: HOST_SCHEMA_V1,
+    sessionKey: value.sessionKey,
+    agent: value.agent,
+    cwd: value.cwd,
+    name: value.name,
+    status: value.status as HostAgentStatus,
+    running: value.running,
+    busy: value.busy,
+    mode: value.mode,
+    model: nullable(value.model, 200),
+    providerSessionId: nullable(value.providerSessionId, 200),
+    openAsksCount: value.openAsksCount,
+    lastReplyPreview: nullable(value.lastReplyPreview, 1000),
+    lastError: nullable(value.lastError, 2000),
+    createdAt: value.createdAt as number,
+    updatedAt: value.updatedAt as number,
+  };
+}
+
+function parseAgentDetail(value: unknown): HostAgentDetailV1 {
+  const bad = () => new HostRequestError("unknown", "The host sent agent details Feynest can't read");
+  if (!isObject(value) || !Array.isArray(value.openAsks) || !Array.isArray(value.messages)) throw bad();
+  const session = parseAgentSession(value.session);
+  const openAsks: HostAgentOpenAskV1[] = value.openAsks.slice(0, 50).map((item) => {
+    if (!isObject(item) || (item.kind !== "approval" && item.kind !== "question") || !isText(item.requestId, 200)) throw bad();
+    return {
+      kind: item.kind,
+      requestId: item.requestId,
+      ...(typeof item.toolName === "string" ? { toolName: item.toolName.slice(0, 120) } : {}),
+      ...(typeof item.summary === "string" ? { summary: item.summary.slice(0, 400) } : {}),
+      ...(Array.isArray(item.questions) ? { questions: item.questions as HostAgentOpenAskV1["questions"] } : {}),
+    };
+  });
+  const messages: HostAgentMessageSummaryV1[] = value.messages.slice(-50).map((item) => {
+    if (!isObject(item) || !isText(item.id, 120) || (item.role !== "user" && item.role !== "assistant" && item.role !== "note") || typeof item.text !== "string") {
+      throw bad();
+    }
+    return {
+      id: item.id,
+      role: item.role,
+      text: item.text.slice(0, 8000),
+      ...(typeof item.at === "string" ? { at: item.at } : {}),
+      ...(item.outcome === "success" || item.outcome === "error" || item.outcome === "interrupted" ? { outcome: item.outcome } : {}),
+    };
+  });
+  return { session, openAsks, messages };
+}
+
+function parseMobileStatus(value: unknown): HostMobileStatusV1 {
+  const bad = () => new HostRequestError("unknown", "The host sent mobile pairing status Feynest can't read");
+  if (!isObject(value) || typeof value.enabled !== "boolean" || !isText(value.relay, 60) || !isText(value.hostName, 120)) throw bad();
+  if (!isCount(value.pairedDevices) || !Array.isArray(value.devices)) throw bad();
+  const devices: HostMobileDeviceV1[] = value.devices.slice(0, 50).map((item) => {
+    if (!isObject(item) || !isText(item.deviceId, 200) || !isText(item.name, 120) || !isText(item.pairedAt, 80) || typeof item.online !== "boolean") {
+      throw bad();
+    }
+    return {
+      deviceId: item.deviceId,
+      name: item.name,
+      pairedAt: item.pairedAt,
+      ...(isText(item.lastSeenAt, 80) ? { lastSeenAt: item.lastSeenAt } : {}),
+      online: item.online,
+    };
+  });
+  let pairing: HostMobileStatusV1["pairing"] = null;
+  if (value.pairing !== null && value.pairing !== undefined) {
+    if (!isObject(value.pairing) || !isText(value.pairing.code, 40) || !isText(value.pairing.expiresAt, 80) || !isText(value.pairing.link, 2048)) {
+      throw bad();
+    }
+    pairing = { code: value.pairing.code, expiresAt: value.pairing.expiresAt, link: value.pairing.link };
+  }
+  return {
+    enabled: value.enabled,
+    relay: value.relay,
+    hostName: value.hostName,
+    roomId: isText(value.roomId, 200) ? value.roomId : null,
+    pairedDevices: value.pairedDevices,
+    devices,
+    pairing,
+  };
+}
+
 export class AlwaysOnHostClient {
   private readonly hostDir: string;
   private readonly remoteFile: string;
@@ -435,6 +612,160 @@ export class AlwaysOnHostClient {
     return buildHostServiceTemplate(target);
   }
 
+  /** Rejects when the host can't be asked, so an outage never reads as zero agents. */
+  async listAgents(): Promise<{ agents: HostAgentSessionV1[]; folders: string[] }> {
+    const endpoint = this.endpoint();
+    if (this.isStopped(endpoint)) return { agents: [], folders: [] };
+    const body = await this.call(endpoint, "GET", "/v1/host/agents");
+    if (!isObject(body) || !Array.isArray(body.agents)) {
+      throw new HostRequestError("unknown", "The host sent an agent list Feynest can't read");
+    }
+    const folders = Array.isArray(body.folders)
+      ? body.folders.filter((item): item is string => isText(item, 4096) && path.isAbsolute(item)).slice(0, 200)
+      : [];
+    return { agents: body.agents.map(parseAgentSession), folders };
+  }
+
+  async startAgent(request: unknown): Promise<HostAgentResult> {
+    try {
+      const payload = validateStartAgentRequest(request);
+      const endpoint = this.endpoint();
+      if (this.isStopped(endpoint)) return { ok: false, error: "The host isn't running" };
+      const answer = await this.call(endpoint, "POST", "/v1/host/agents", payload);
+      if (!isObject(answer) || answer.ok !== true) {
+        const reason = isObject(answer) && isText(answer.error, 2000) ? answer.error : "The host couldn't start that agent";
+        return { ok: false, error: reason };
+      }
+      return { ok: true, agent: parseAgentSession(answer.agent) };
+    } catch (error) {
+      return { ok: false, error: messageOf(error) };
+    }
+  }
+
+  async getAgentDetail(sessionKey: unknown): Promise<HostAgentDetailResult> {
+    try {
+      if (!isValidHostAgentId(sessionKey)) throw new Error("Invalid agent ID");
+      const endpoint = this.endpoint();
+      if (this.isStopped(endpoint)) return { ok: false, error: "The host isn't running" };
+      const answer = await this.call(endpoint, "GET", `/v1/host/agents/${encodeURIComponent(sessionKey)}`);
+      if (!isObject(answer) || answer.ok !== true) {
+        const reason = isObject(answer) && isText(answer.error, 2000) ? answer.error : "The host couldn't read that agent";
+        return { ok: false, error: reason };
+      }
+      return { ok: true, detail: parseAgentDetail(answer.detail) };
+    } catch (error) {
+      return { ok: false, error: messageOf(error) };
+    }
+  }
+
+  async sendAgentMessage(sessionKey: unknown, text: unknown): Promise<HostAgentResult> {
+    try {
+      if (!isValidHostAgentId(sessionKey)) throw new Error("Invalid agent ID");
+      if (typeof text !== "string" || text.includes("\0") || text.length > 32 * 1024 || !text.trim()) {
+        throw new Error("Enter a message to send");
+      }
+      const endpoint = this.endpoint();
+      if (this.isStopped(endpoint)) return { ok: false, error: "The host isn't running" };
+      const answer = await this.call(endpoint, "POST", `/v1/host/agents/${encodeURIComponent(sessionKey)}/message`, { text: text.trim() });
+      if (!isObject(answer) || answer.ok !== true) {
+        const reason = isObject(answer) && isText(answer.error, 2000) ? answer.error : "The host didn't accept the message";
+        return { ok: false, error: reason };
+      }
+      return { ok: true, agent: parseAgentSession(answer.agent) };
+    } catch (error) {
+      return { ok: false, error: messageOf(error) };
+    }
+  }
+
+  async stopAgent(sessionKey: unknown): Promise<HostAgentResult> {
+    try {
+      if (!isValidHostAgentId(sessionKey)) throw new Error("Invalid agent ID");
+      const endpoint = this.endpoint();
+      if (this.isStopped(endpoint)) return { ok: false, error: "The host isn't running" };
+      const answer = await this.call(endpoint, "POST", `/v1/host/agents/${encodeURIComponent(sessionKey)}/stop`);
+      if (!isObject(answer) || answer.ok !== true) {
+        const reason = isObject(answer) && isText(answer.error, 2000) ? answer.error : "The host couldn't stop that agent";
+        return { ok: false, error: reason };
+      }
+      return { ok: true, agent: parseAgentSession(answer.agent) };
+    } catch (error) {
+      return { ok: false, error: messageOf(error) };
+    }
+  }
+
+  async answerAgent(sessionKey: unknown, request: unknown): Promise<HostAgentResult> {
+    try {
+      if (!isValidHostAgentId(sessionKey)) throw new Error("Invalid agent ID");
+      const payload = validateAnswerRequest(request);
+      const endpoint = this.endpoint();
+      if (this.isStopped(endpoint)) return { ok: false, error: "The host isn't running" };
+      const answer = await this.call(endpoint, "POST", `/v1/host/agents/${encodeURIComponent(sessionKey)}/answer`, payload);
+      if (!isObject(answer) || answer.ok !== true) {
+        const reason = isObject(answer) && isText(answer.error, 2000) ? answer.error : "The host didn't accept that answer";
+        return { ok: false, error: reason };
+      }
+      return { ok: true, agent: parseAgentSession(answer.agent) };
+    } catch (error) {
+      return { ok: false, error: messageOf(error) };
+    }
+  }
+
+  async getMobileStatus(): Promise<HostMobileStatusV1 | null> {
+    const endpoint = this.endpoint();
+    if (this.isStopped(endpoint)) return null;
+    const body = await this.call(endpoint, "GET", "/v1/host/mobile/status");
+    if (!isObject(body) || body.ok !== true) {
+      throw new HostRequestError("unknown", "The host sent mobile pairing status Feynest can't read");
+    }
+    return parseMobileStatus(body.mobile);
+  }
+
+  async setMobileEnabled(enabled: unknown): Promise<HostMobileResult> {
+    try {
+      if (typeof enabled !== "boolean") throw new Error("Invalid mobile toggle value");
+      const endpoint = this.endpoint();
+      if (this.isStopped(endpoint)) return { ok: false, error: "The host isn't running" };
+      const answer = await this.call(endpoint, "POST", "/v1/host/mobile/enable", { enabled });
+      if (!isObject(answer) || answer.ok !== true) {
+        const reason = isObject(answer) && isText(answer.error, 2000) ? answer.error : "Couldn't update mobile pairing";
+        return { ok: false, error: reason };
+      }
+      return { ok: true, mobile: parseMobileStatus(answer.mobile) };
+    } catch (error) {
+      return { ok: false, error: messageOf(error) };
+    }
+  }
+
+  async startMobilePairing(): Promise<HostMobileResult> {
+    try {
+      const endpoint = this.endpoint();
+      if (this.isStopped(endpoint)) return { ok: false, error: "The host isn't running" };
+      const answer = await this.call(endpoint, "POST", "/v1/host/mobile/pair");
+      if (!isObject(answer) || answer.ok !== true) {
+        const reason = isObject(answer) && isText(answer.error, 2000) ? answer.error : "Couldn't start phone pairing";
+        return { ok: false, error: reason };
+      }
+      return { ok: true, mobile: parseMobileStatus(answer.mobile) };
+    } catch (error) {
+      return { ok: false, error: messageOf(error) };
+    }
+  }
+
+  async cancelMobilePairing(): Promise<HostMobileResult> {
+    try {
+      const endpoint = this.endpoint();
+      if (this.isStopped(endpoint)) return { ok: false, error: "The host isn't running" };
+      const answer = await this.call(endpoint, "POST", "/v1/host/mobile/pair/cancel");
+      if (!isObject(answer) || answer.ok !== true) {
+        const reason = isObject(answer) && isText(answer.error, 2000) ? answer.error : "Couldn't cancel phone pairing";
+        return { ok: false, error: reason };
+      }
+      return { ok: true, mobile: parseMobileStatus(answer.mobile) };
+    } catch (error) {
+      return { ok: false, error: messageOf(error) };
+    }
+  }
+
   // Endpoint and its files
 
   private hasRemote(): boolean {
@@ -579,8 +910,12 @@ export class AlwaysOnHostClient {
       pid: isPid(body.pid) ? body.pid : null,
       uptimeMs: typeof body.uptimeMs === "number" && Number.isFinite(body.uptimeMs) && body.uptimeMs >= 0 ? body.uptimeMs : null,
       activeTerminals: body.activeTerminals as number,
+      ...(isCount(body.activeAgents) ? { activeAgents: body.activeAgents } : {}),
       activeHandoffs: body.activeHandoffs as number,
       pendingPullIntents: body.pendingPullIntents as number,
+      ...(typeof body.mobileEnabled === "boolean" ? { mobileEnabled: body.mobileEnabled } : {}),
+      ...(isText(body.mobileRelayState, 60) ? { mobileRelayState: body.mobileRelayState } : {}),
+      ...(isCount(body.pairedDevices) ? { pairedDevices: body.pairedDevices } : {}),
       checkedAt: this.now(),
       ...(isText(body.error, 2000) ? { error: body.error } : {}),
     };
