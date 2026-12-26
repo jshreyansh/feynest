@@ -1,12 +1,14 @@
 import { taskWords } from "./tasks.zh";
 import { memoryWords } from "./memory.zh";
 import { phoneWords } from "./phone.zh";
+import { remoteWords } from "./remote.zh";
 import { artifactWords } from "./artifacts.zh";
 
 export const zh = {
   tb: taskWords,
   mp: memoryWords,
   ph: phoneWords,
+  rh: remoteWords,
   art: artifactWords,
   // index panel: rows
   nav_row_settle: "归档",

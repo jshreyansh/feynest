@@ -53,6 +53,7 @@ import type { AgentDetection } from "../shared/agent-adapters";
 import type { ApprovalDecision, ChatAttachResult, ChatEvent, SettleAskResult } from "../shared/chat-events";
 import type { OpenAsk } from "../shared/chat-transcript";
 import type { MobileStatus } from "../shared/mobile-protocol";
+import type { HostGrant, RemoteCommand, RemoteEvent, RemoteHost, RemoteResult } from "../shared/host-protocol";
 import type { SessionHistoryChangedEvent } from "../shared/sessions";
 import type { TelemetryProvider } from "../shared/telemetry";
 import type { TurnChangeResult, TurnListResult, TurnPreviewResult } from "../shared/turns";
@@ -1482,11 +1483,28 @@ contextBridge.exposeInMainWorld("feynest", {
     startPairing: () => ipcRenderer.invoke("mobile:start-pairing") as Promise<MobileStatus | null>,
     cancelPairing: () => ipcRenderer.invoke("mobile:cancel-pairing") as Promise<MobileStatus | null>,
     removeDevice: (deviceId: string) => ipcRenderer.invoke("mobile:remove-device", deviceId) as Promise<MobileStatus | null>,
+    setGrants: (deviceId: string, grants: HostGrant[]) => ipcRenderer.invoke("mobile:set-grants", deviceId, grants) as Promise<MobileStatus | null>,
     notifyWorkdesksChanged: () => ipcRenderer.send("mobile:workdesks-changed"),
     onChange: (callback: (status: MobileStatus) => void) => {
       const listener = (_event: Electron.IpcRendererEvent, status: MobileStatus) => callback(status);
       ipcRenderer.on("mobile:changed", listener);
       return () => ipcRenderer.removeListener("mobile:changed", listener);
+    },
+  },
+  // Other Feynest hosts this one is connected to (electron/mobile-bridge/feynest-host-client.ts).
+  hosts: {
+    list: () => ipcRenderer.invoke("hosts:list") as Promise<RemoteHost[]>,
+    command: (hostId: string, cmd: RemoteCommand) => ipcRenderer.invoke("hosts:command", hostId, cmd) as Promise<RemoteResult>,
+    remove: (hostId: string) => ipcRenderer.invoke("hosts:remove", hostId) as Promise<MobileStatus | null>,
+    onChange: (callback: (hosts: RemoteHost[]) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, hosts: RemoteHost[]) => callback(hosts);
+      ipcRenderer.on("hosts:changed", listener);
+      return () => ipcRenderer.removeListener("hosts:changed", listener);
+    },
+    onEvent: (callback: (hostId: string, event: RemoteEvent) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, hostId: string, remote: RemoteEvent) => callback(hostId, remote);
+      ipcRenderer.on("hosts:event", listener);
+      return () => ipcRenderer.removeListener("hosts:event", listener);
     },
   },
   agentKey: {

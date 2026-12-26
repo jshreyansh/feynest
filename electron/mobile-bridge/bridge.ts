@@ -10,6 +10,18 @@
 import { CHAT_ANSWER_LIMITS, type ApprovalDecision, type ChatAttachment, type ChatAnswers, type ChatEvent, type ChatQuestion, type SettleAskResult } from "../../shared/chat-events";
 import type { ChatTranscript, OpenAsk } from "../../shared/chat-transcript";
 import { buildAwaySummary } from "../../shared/away-summary";
+import {
+  INTRODUCTION_LIMITS,
+  cleanGrants,
+  cleanHostCard,
+  commandGrant,
+  eventFor,
+  introductionChallenge,
+  isIntroductionId,
+  mayCommand,
+  type HostGrant,
+  type HostPeer,
+} from "../../shared/host-protocol";
 import { getVendorCloudProfile, isAllowedVendorCloudUrl, isCloudCreateProven, type CloudVendor, type ExecutionTargetV1 } from "../../shared/execution-target";
 import {
   MOBILE_LIMITS,
@@ -57,7 +69,7 @@ import {
 import type { PushAlert, PushMeta } from "../../shared/relay-protocol";
 import { approvalAsk, judgeApproval } from "./approval-policy";
 import { hmac, keyFromX963, newPairingCode, newToken, normalisePairingCode, open as openBox, sameMac, seal, sharedKey, verifyFaceId } from "./device-crypto";
-import type { DeviceStore, PairedDevice } from "./device-store";
+import { grantsOf, type DeviceStore, type PairedDevice } from "./device-store";
 import { activityOf, chatSettingsOf, cleanAttachments, fitSingleMessage, imageSource, offeredChange, threadMessages, trimMessage, type Shot } from "./thread";
 
 export interface ManagerRef {
@@ -277,6 +289,14 @@ export interface MobileBridgeDeps {
   push?: (to: string, alert: PushAlert, meta?: PushMeta) => void;
   /** Tell the relay to drop a device: removed here, or one that failed to pair. */
   forget?: (deviceId: string) => void;
+  /** Where this host's room is. Without it, a phone can't introduce hosts here. */
+  relayUrl?: () => string | null;
+  /** A one-time relay invite for another host, registered with the room. */
+  newInvite?: (expiresAt: number) => string;
+  /** The hosts introduced here changed: connect to them, or leave them. */
+  peersChanged?: () => void;
+  /** Whether this device is in the room now. */
+  online?: (deviceId: string) => boolean;
   now?: () => number;
   /** Keep a picture the phone sent as a file the agent can read. */
   saveAttachment?: (name: string, mime: string, data: Buffer) => Promise<ChatAttachment | null>;
@@ -368,12 +388,89 @@ export class MobileBridge {
   }
 
   removeDevice(deviceId: string): boolean {
+    const wasHost = this.deps.devices.get(deviceId)?.kind === "host";
     this.keys.delete(deviceId);
     for (const [token, v] of this.voiceTokens) if (v.deviceId === deviceId) this.voiceTokens.delete(token);
     const removed = this.deps.devices.remove(deviceId);
     this.deps.forget?.(deviceId);
+    if (removed && wasHost) this.peersUpdated();
     if (removed) this.deps.changed?.();
     return removed;
+  }
+
+  /** Change what a paired client may do, from this host's Settings. It's told at once. */
+  setGrants(deviceId: string, grants: readonly HostGrant[]): boolean {
+    if (!this.deps.devices.setGrants(deviceId, grants)) return false;
+    const device = this.deps.devices.get(deviceId);
+    if (device) this.tell(device, this.helloFor(device));
+    if (device?.kind === "host") this.peersUpdated();
+    this.deps.changed?.();
+    return true;
+  }
+
+  // ── Other hosts ─────────────────────────────────────────────────
+
+  private hostPeers(): HostPeer[] {
+    return this.deps.devices
+      .list()
+      .filter((d) => d.kind === "host" && d.hostId)
+      .map((d) => ({
+        hostId: d.hostId!,
+        name: d.name,
+        grants: grantsOf(d),
+        introducedAt: d.pairedAt,
+        ...(d.lastSeenAt ? { lastSeenAt: d.lastSeenAt } : {}),
+        ...(this.deps.online ? { online: this.deps.online(d.deviceId) } : {}),
+      }));
+  }
+
+  /** Phones only: one host never learns which others this one knows. */
+  private peersUpdated(): void {
+    this.deps.peersChanged?.();
+    const peers = this.hostPeers();
+    for (const d of this.deps.devices.list()) if (d.kind !== "host") this.tell(d, { type: "peers", peers });
+  }
+
+  /**
+   * A phone paired here introduces another host. Counts only with that
+   * phone's Face ID signature over both hosts' keys, once, and in time.
+   */
+  private introducePeer(device: PairedDevice, seq: number, cmd: Extract<MobileCommand, { type: "introduce_peer" }>): void {
+    const relayUrl = this.deps.relayUrl?.();
+    if (!relayUrl) return this.refuse(device, seq, "unsupported");
+    const { devices } = this.deps;
+    const peer = cleanHostCard(cmd.peer);
+    const grants = cleanGrants(cmd.grants);
+    if (!peer || !isIntroductionId(cmd.introductionId) || !Number.isSafeInteger(cmd.expiresAt) || typeof cmd.faceIdSignature !== "string") {
+      return this.refuse(device, seq, "malformed");
+    }
+    if (!grants.length || grants.length !== cmd.grants.length) return this.refuse(device, seq, "malformed");
+    if (peer.macId === devices.macId || peer.roomId === devices.roomId || devices.get(peer.roomId)?.kind === "phone") return this.refuse(device, seq, "malformed");
+    try {
+      keyFromX963(peer.agreeKey);
+    } catch {
+      return this.refuse(device, seq, "malformed");
+    }
+    const now = this.now();
+    if (cmd.expiresAt <= now || cmd.expiresAt > now + INTRODUCTION_LIMITS.maxMs + MOBILE_LIMITS.clockSkewMs) return this.refuse(device, seq, "introduction_expired");
+    const challenge = introductionChallenge({
+      deviceId: device.deviceId,
+      introductionId: cmd.introductionId,
+      hosts: [{ macId: devices.macId, roomId: devices.roomId, agreeKey: devices.macKey.publicKey, relayUrl }, peer],
+      grants,
+      expiresAt: cmd.expiresAt,
+    });
+    if (!verifyFaceId(device.faceIdKey, challenge, cmd.faceIdSignature)) return this.refuse(device, seq, "face_id_signature_bad");
+    if (devices.introductionUsed(cmd.introductionId)) return this.refuse(device, seq, "introduction_used");
+    const others = devices.peers().filter((p) => p.macId !== peer.macId);
+    if (others.length >= INTRODUCTION_LIMITS.maxPeers) return this.refuse(device, seq, "failed", `This host is already connected to ${INTRODUCTION_LIMITS.maxPeers} others.`);
+    const replaced = devices.introduce(peer, grants, { id: cmd.introductionId, expiresAt: cmd.expiresAt }, now);
+    for (const id of [peer.roomId, ...replaced]) this.keys.delete(id);
+    for (const id of replaced) this.deps.forget?.(id);
+    this.deps.log?.("[mobile] a phone introduced another host");
+    this.peersUpdated();
+    this.deps.changed?.();
+    this.ok(device, seq);
   }
 
   private handlePair(req: Extract<MobileWire, { kind: "pair_request" }>): void {
@@ -479,8 +576,23 @@ export class MobileBridge {
     return key;
   }
 
+  /** The one way out to a client, so what it isn't granted never leaves, whoever asked for it. */
   private tell(device: PairedDevice, event: MobileEvent, live = false): void {
-    this.deps.send({ kind: "evt", to: device.deviceId, box: seal(this.keyFor(device), JSON.stringify(event)) }, live ? { live: true } : undefined);
+    // Read again: it may have been removed, or held to less, while a command ran.
+    const current = this.deps.devices.get(device.deviceId);
+    const allowed = current && eventFor(grantsOf(current), event);
+    if (!allowed) return;
+    this.deps.send({ kind: "evt", to: current.deviceId, box: seal(this.keyFor(current), JSON.stringify(allowed)) }, live ? { live: true } : undefined);
+  }
+
+  /** Wake the phones that may see this. Hosts have no push. */
+  private pushAll(alert: PushAlert, meta: PushMeta): void {
+    if (!this.deps.push) return;
+    const phones = this.deps.devices.list().filter((d) => d.kind !== "host");
+    const needed: HostGrant = alert === "reply" ? "view" : "answer";
+    const allowed = phones.filter((d) => grantsOf(d).includes(needed));
+    if (allowed.length === phones.length) return this.deps.push("*", alert, meta);
+    for (const d of allowed) this.deps.push(d.deviceId, alert, meta);
   }
 
   private tellAll(event: MobileEvent, live = false): void {
@@ -661,27 +773,28 @@ export class MobileBridge {
 
   /** Broadcast updated Mac identity (e.g. after editing "This Mac's name" in Settings). */
   broadcastHello(): void {
+    for (const device of this.deps.devices.list()) this.tell(device, this.helloFor(device));
+  }
+
+  private helloFor(device: PairedDevice): Extract<MobileEvent, { type: "hello" }> {
     const channel = this.deps.channel?.();
-    this.tellAll({
+    return {
       type: "hello",
       macName: this.deps.macName(),
       version: MOBILE_PROTOCOL_VERSION,
       features: [...MOBILE_FEATURES],
+      grants: grantsOf(device),
       ...(channel === "dev" ? { channel: "dev" } : {}),
-    });
+    };
   }
 
   private async dispatch(device: PairedDevice, seq: number, cmd: MobileCommand): Promise<void> {
+    const grants = grantsOf(device);
+    if (commandGrant(cmd.type) === undefined) return this.refuse(device, seq, "malformed");
+    if (!mayCommand(grants, cmd.type)) return this.refuse(device, seq, "not_granted");
     switch (cmd.type) {
       case "hello": {
-        const channel = this.deps.channel?.();
-        this.tell(device, {
-          type: "hello",
-          macName: this.deps.macName(),
-          version: MOBILE_PROTOCOL_VERSION,
-          features: [...MOBILE_FEATURES],
-          ...(channel === "dev" ? { channel: "dev" } : {}),
-        });
+        this.tell(device, this.helloFor(device));
         this.tell(device, { type: "managers", managers: await this.managerList() });
         if (this.deps.workdesks) {
           this.tell(device, { type: "workdesks", workdesks: await this.workdeskList() });
@@ -1246,7 +1359,8 @@ export class MobileBridge {
         }
         // Auto-wake dormant chat agents (like an inactive workdesk's manager) on open,
         // matching desktop Feynest's ensureManagerChat behavior so history hydrates immediately.
-        if (!this.deps.chat.running(m.terminalId) && this.deps.startChat) {
+        // Starting an agent is work: a client that may only look reads what's there.
+        if (grants.includes("drive") && !this.deps.chat.running(m.terminalId) && this.deps.startChat) {
           const woke = await this.deps.startChat(m.terminalId).catch(() => ({ ok: false as const }));
           if (woke.ok) void this.broadcastWorkdesks().catch(() => {});
         }
@@ -1379,6 +1493,8 @@ export class MobileBridge {
           }
         }
         if (verdict.decision === "allow_once" && ask.risk) {
+          // Another host has no Face ID to answer with: that's for the phone, or this Mac.
+          if (device.kind === "host") return this.refuse(device, seq, "risky_needs_face_id", ask.risk);
           const challenge = approvalChallenge({ macId: this.deps.devices.macId, deviceId: device.deviceId, terminalId: m.terminalId, requestId: open.requestId, seq });
           if (!cmd.faceIdSignature || !verifyFaceId(device.faceIdKey, challenge, cmd.faceIdSignature)) {
             return this.refuse(device, seq, "face_id_signature_bad");
@@ -1446,8 +1562,52 @@ export class MobileBridge {
         this.broadcastTaskUpdate(cmd.workdeskId, cmd.taskId, res.task);
         return this.ok(device, seq);
       }
+      // Which hosts this one knows is between it and its phones, whatever a host is granted.
+      case "get_host_card":
+      case "introduce_peer":
+      case "list_peers":
+      case "revoke_peer": {
+        if (device.kind === "host") return this.refuse(device, seq, "not_granted");
+        return this.peerCommand(device, seq, cmd);
+      }
       default:
         return this.refuse(device, seq, "malformed");
+    }
+  }
+
+  private peerCommand(device: PairedDevice, seq: number, cmd: Extract<MobileCommand, { type: "get_host_card" | "introduce_peer" | "list_peers" | "revoke_peer" }>): void {
+    switch (cmd.type) {
+      case "get_host_card": {
+        const relayUrl = this.deps.relayUrl?.();
+        if (!relayUrl || !this.deps.newInvite) return this.refuse(device, seq, "unsupported");
+        const { devices } = this.deps;
+        const inviteExpiresAt = this.now() + INTRODUCTION_LIMITS.maxMs;
+        this.tell(device, {
+          type: "host_card",
+          card: {
+            macId: devices.macId,
+            macName: this.deps.macName(),
+            roomId: devices.roomId,
+            agreeKey: devices.macKey.publicKey,
+            relayUrl,
+            ...(this.deps.channel?.() === "dev" ? { channel: "dev" } : {}),
+            invite: this.deps.newInvite(inviteExpiresAt),
+            inviteExpiresAt,
+          },
+        });
+        return this.ok(device, seq);
+      }
+      case "introduce_peer":
+        return this.introducePeer(device, seq, cmd);
+      case "list_peers":
+        this.tell(device, { type: "peers", peers: this.hostPeers() });
+        return this.ok(device, seq);
+      case "revoke_peer": {
+        const peer = this.deps.devices.list().find((d) => d.kind === "host" && d.hostId === cmd.hostId);
+        if (!peer) return this.refuse(device, seq, "unknown_peer");
+        this.removeDevice(peer.deviceId);
+        return this.ok(device, seq);
+      }
     }
   }
 
@@ -1520,14 +1680,14 @@ export class MobileBridge {
         this.flush();
         const ask = approvalAsk(terminalId, event.requestId, event.toolName, event.input, event.ask?.at ?? new Date(this.now()).toISOString());
         this.tellAll({ type: "ask", ask });
-        this.deps.push?.("*", "approval", this.pushMetaFor(terminalId, "approval", { toolName: event.toolName }));
+        this.pushAll("approval", this.pushMetaFor(terminalId, "approval", { toolName: event.toolName }));
         return;
       }
       case "question_request": {
         this.flush();
         const ask = questionAsk(terminalId, event.requestId, event.questions, event.ask?.at ?? new Date(this.now()).toISOString());
         this.tellAll({ type: "ask", ask });
-        this.deps.push?.("*", "question", this.pushMetaFor(terminalId, "question", { count: event.questions.length }));
+        this.pushAll("question", this.pushMetaFor(terminalId, "question", { count: event.questions.length }));
         return;
       }
       case "approval_settled":
@@ -1543,7 +1703,7 @@ export class MobileBridge {
         const reply = this.deps.chat.lastReply(terminalId);
         if (reply && event.outcome === "success") {
           this.tellAll({ type: "reply_done", terminalId, text: reply });
-          this.deps.push?.("*", "reply", this.pushMetaFor(terminalId, "reply"));
+          this.pushAll("reply", this.pushMetaFor(terminalId, "reply"));
         }
         this.tellAll({ type: "turn_ended", terminalId, outcome: event.outcome, ...(event.error ? { error: clip(event.error, 300) } : {}) });
         return;
@@ -1639,7 +1799,7 @@ export class MobileBridge {
       const wdName = wd?.name ? clip(wd.name, 36) : "";
       const title = wdName ? `${mac} · ${wdName}` : mac;
       const body = detail ? `${detail.ownerName ? clip(detail.ownerName, 28) : "Task"} needs input · T-${detail.n}` : "A task needs your input";
-      this.deps.push?.("*", "question", {
+      this.pushAll("question", {
         title,
         body,
         collapseId: `task:${taskId}`.slice(0, 64),

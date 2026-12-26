@@ -65,6 +65,7 @@ import { useNotes, openNote } from "../board/notes";
 import { focusCanvasNode } from "../board/canvasGuide";
 import { searchCanvasNotes, type CanvasNoteSearchHit } from "../../shared/canvas-guide";
 import { NavNotes } from "./NavNotes";
+import { NavRemoteHosts } from "../remote/NavRemoteHosts";
 import { foldedFolderLiveCount, partitionQuietWorktrees } from "./worktreeQuietModel";
 
 import { useManagerChatStore } from "../stores/managerChatStore";
@@ -811,6 +812,7 @@ export function ChatList() {
           );
         })}
         <NavNotes />
+        <NavRemoteHosts />
           </>
         )}
       </div>

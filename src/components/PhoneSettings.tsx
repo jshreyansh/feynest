@@ -1,11 +1,17 @@
 import { useEffect, useState } from "react";
 import QRCode from "qrcode";
+import type { HostGrant } from "../../shared/host-protocol";
 import type { MobileStatus } from "../../shared/mobile-protocol";
 import { useT } from "../i18n/useT";
-import { Button, Field, StatusChip, Switch, TextInput } from "./ui/parts";
+import { Button, Dropdown, Field, StatusChip, Switch, TextInput } from "./ui/parts";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 
 const MONO_STYLE = { fontFamily: '"Geist Mono", monospace' } as const;
+
+/** What another host may do here, as whole choices rather than four switches. */
+type HostAccess = "look" | "answer" | "steer";
+const ACCESS_GRANTS: Record<HostAccess, HostGrant[]> = { look: ["view"], answer: ["view", "answer"], steer: ["view", "answer", "drive"] };
+const accessOf = (grants: readonly HostGrant[]): HostAccess => (grants.includes("drive") ? "steer" : grants.includes("answer") ? "answer" : "look");
 
 /** Feynest on the phone: turn it on, pair a phone by scanning a QR code, remove one. */
 export function PhoneSettings({ hideHeader = false }: { hideHeader?: boolean } = {}) {
@@ -13,7 +19,7 @@ export function PhoneSettings({ hideHeader = false }: { hideHeader?: boolean } =
   const words = t.ph;
   const api = window.feynest?.mobile;
   const [status, setStatus] = useState<MobileStatus | null>(null);
-  const [removing, setRemoving] = useState<{ deviceId: string; name: string } | null>(null);
+  const [removing, setRemoving] = useState<{ deviceId: string; name: string; host: boolean } | null>(null);
   const [now, setNow] = useState(() => Date.now());
   const [qr, setQr] = useState<string | null>(null);
   const [macNameDraft, setMacNameDraft] = useState("");
@@ -55,6 +61,8 @@ export function PhoneSettings({ hideHeader = false }: { hideHeader?: boolean } =
   const minutesLeft = status.pairing ? Math.max(0, Math.ceil((Date.parse(status.pairing.expiresAt) - now) / 60_000)) : 0;
   const pairing = status.pairing && minutesLeft > 0 ? status.pairing : null;
   const tone = status.relay === "live" ? "live" : status.relay === "error" ? "error" : status.relay === "not_configured" ? "ask" : "neutral";
+  const phones = status.devices.filter((d) => d.kind !== "host");
+  const hosts = status.devices.filter((d) => d.kind === "host");
   const date = (iso: string) => new Date(iso).toLocaleDateString(undefined, { month: "short", day: "numeric" });
   const trimmedName = macNameDraft.trim();
   const macNameDirty = trimmedName !== status.macName;
@@ -158,10 +166,10 @@ export function PhoneSettings({ hideHeader = false }: { hideHeader?: boolean } =
             <span className="tc-eyebrow" style={MONO_STYLE}>
               {words.devices}
             </span>
-            {status.devices.length === 0 ? (
+            {phones.length === 0 ? (
               <span className="tc-meta">{words.noDevices}</span>
             ) : (
-              status.devices.map((d) => (
+              phones.map((d) => (
                 <div key={d.deviceId} className="flex items-center justify-between gap-4">
                   <div className="flex min-w-0 flex-col">
                     <span className="tc-body-sm truncate text-[var(--text-primary)]">{d.name}</span>
@@ -173,7 +181,7 @@ export function PhoneSettings({ hideHeader = false }: { hideHeader?: boolean } =
                   <button
                     type="button"
                     className="text-[11px] text-[var(--red)] transition-colors hover:text-[var(--text-primary)]"
-                    onClick={() => setRemoving({ deviceId: d.deviceId, name: d.name })}
+                    onClick={() => setRemoving({ deviceId: d.deviceId, name: d.name, host: false })}
                   >
                     {words.remove}
                   </button>
@@ -181,6 +189,41 @@ export function PhoneSettings({ hideHeader = false }: { hideHeader?: boolean } =
               ))
             )}
           </div>
+
+          {hosts.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <span className="tc-eyebrow" style={MONO_STYLE}>
+                {words.hosts}
+              </span>
+              <span className="tc-meta">{words.hostsDesc}</span>
+              {hosts.map((d) => (
+                <div key={d.deviceId} className="flex items-center justify-between gap-4">
+                  <div className="flex min-w-0 flex-col">
+                    <span className="tc-body-sm truncate text-[var(--text-primary)]">{d.name}</span>
+                    <span className="tc-meta">
+                      {words.connectedOn(date(d.pairedAt))}
+                      {d.online ? `, ${words.onlineNow}` : d.lastSeenAt ? `, ${words.lastSeen(date(d.lastSeenAt))}` : ""}
+                    </span>
+                  </div>
+                  <div className="flex shrink-0 items-center gap-3">
+                    <Dropdown
+                      label={words.access(d.name)}
+                      value={accessOf(d.grants)}
+                      options={(["look", "answer", "steer"] as const).map((value) => ({ value, label: words.accessLevels[value] }))}
+                      onChange={(level) => void api.setGrants?.(d.deviceId, ACCESS_GRANTS[level]).then((s) => s && setStatus(s))}
+                    />
+                    <button
+                      type="button"
+                      className="text-[11px] text-[var(--red)] transition-colors hover:text-[var(--text-primary)]"
+                      onClick={() => setRemoving({ deviceId: d.deviceId, name: d.name, host: true })}
+                    >
+                      {words.remove}
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
 
           <span className="tc-meta">{words.rules}</span>
         </>
@@ -190,7 +233,7 @@ export function PhoneSettings({ hideHeader = false }: { hideHeader?: boolean } =
         <ConfirmDialog
           open
           title={words.remove}
-          body={words.removeConfirm(removing.name)}
+          body={removing.host ? words.removeHostConfirm(removing.name) : words.removeConfirm(removing.name)}
           confirmLabel={words.remove}
           confirmTone="danger"
           onConfirm={() => {

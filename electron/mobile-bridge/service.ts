@@ -12,10 +12,12 @@ import os from "node:os";
 import path from "node:path";
 import type { ChatEvent } from "../../shared/chat-events";
 import type { ExecutionTargetV1 } from "../../shared/execution-target";
+import type { HostGrant, RemoteCommand, RemoteEvent, RemoteHost, RemoteResult } from "../../shared/host-protocol";
 import { pairInviteLink, type MobileAgent, type MobileStatus, type MobileTerminalActivity, type RelayConfig } from "../../shared/mobile-protocol";
 import { MobileBridge, type BridgeChat, type MobileBridgeDeps, type ManagerRef, type WorkdeskRef } from "./bridge";
 import { newMacKeyPair, type MacKeyPair } from "./device-crypto";
-import { DeviceStore, type MobileState, type MobileStatePersistence } from "./device-store";
+import { DeviceStore, grantsOf, type MobileState, type MobileStatePersistence } from "./device-store";
+import { FeynestHostClient } from "./feynest-host-client";
 import { RelayClient, type SocketLike } from "./relay-client";
 import { relayConfig } from "./relay-config";
 import { newInviteToken, newRelayKey, type RelayKeyPair } from "./relay-identity";
@@ -39,6 +41,10 @@ interface OnDisk {
   /** base64 of the Mac's relay key, sealed the same way. */
   relayKey?: string;
   devices: MobileState["devices"];
+  /** Other hosts a phone introduced, and what keeps those introductions single-use. */
+  peers?: MobileState["peers"];
+  usedIntroductions?: MobileState["usedIntroductions"];
+  retiredSeqs?: MobileState["retiredSeqs"];
 }
 
 /** mobile.json in Feynest's folder, owner-only; the Mac's private key through the keychain where there is one. */
@@ -79,7 +85,7 @@ export function filePersistence(
         if (!json) return null;
         const relayJson = !disk.relayKey ? null : disk.macKeySealed ? secrets?.decrypt(Buffer.from(disk.relayKey, "base64")) : Buffer.from(disk.relayKey, "base64").toString("utf8");
         const relayKey = relayJson ? (JSON.parse(relayJson) as RelayKeyPair) : { privateKey: "", publicKey: "" };
-        return { macId: disk.macId, macKey: JSON.parse(json) as MacKeyPair, relayKey, devices: disk.devices ?? [] };
+        return { macId: disk.macId, macKey: JSON.parse(json) as MacKeyPair, relayKey, devices: disk.devices ?? [], peers: disk.peers ?? [], usedIntroductions: disk.usedIntroductions ?? [], retiredSeqs: disk.retiredSeqs ?? {} };
       } catch {
         return null;
       }
@@ -98,6 +104,9 @@ export function filePersistence(
         macKeySealed: sealed,
         relayKey: box(state.relayKey),
         devices: state.devices,
+        ...(state.peers?.length ? { peers: state.peers } : {}),
+        ...(state.usedIntroductions?.length ? { usedIntroductions: state.usedIntroductions } : {}),
+        ...(state.retiredSeqs && Object.keys(state.retiredSeqs).length ? { retiredSeqs: state.retiredSeqs } : {}),
       });
     },
     enabled: () => enabled,
@@ -284,6 +293,9 @@ export interface MobileServiceDeps {
   /** The board tasks a chat is working on. */
   tasks?: MobileBridgeDeps["tasks"];
   changed: (status: MobileStatus) => void;
+  /** Other hosts this one is introduced to, and what they say, for the window. */
+  remoteHostsChanged?: (hosts: RemoteHost[]) => void;
+  remoteEvent?: (hostId: string, event: RemoteEvent) => void;
   log?: (line: string) => void;
 }
 
@@ -292,6 +304,7 @@ export class MobileService {
   private readonly devices: DeviceStore;
   private readonly bridge: MobileBridge;
   private readonly relay: RelayClient;
+  private readonly remote: FeynestHostClient;
   private pairing: { code: string; expiresAt: string; link: string; invite: string; relayUrl: string } | null = null;
   private refresh: ReturnType<typeof setInterval> | null = null;
   private workdeskSyncTimer: ReturnType<typeof setTimeout> | null = null;
@@ -370,12 +383,59 @@ export class MobileService {
       send: (wire, opts) => this.relay.send(wire, opts),
       push: (to, alert, meta) => this.relay.push(to, alert, meta),
       forget: (deviceId) => this.relay.removeDevice(deviceId),
+      relayUrl: () => this.config()?.url ?? null,
+      newInvite: (expiresAt) => {
+        const token = newInviteToken();
+        this.relay.invite(token, expiresAt);
+        return token;
+      },
+      online: (deviceId) => this.relay.online(deviceId),
+      peersChanged: () => this.remote.sync(),
       changed: () => {
         if (!this.bridge.pairingOpen) this.pairing = null;
         this.emit();
       },
       log: deps.log,
     });
+    this.remote = new FeynestHostClient({
+      devices: this.devices,
+      name: resolvedMacName,
+      changed: (hosts) => deps.remoteHostsChanged?.(hosts),
+      event: (hostId, event) => deps.remoteEvent?.(hostId, event),
+      revoked: (hostId) => this.dropPeer(hostId),
+      log: deps.log,
+      ...(deps.connect ? { connect: deps.connect } : {}),
+    });
+  }
+
+  private config(): RelayConfig | null {
+    return (this.deps.relay ?? (() => relayConfig()))();
+  }
+
+  /** Both ways at once: its access here, and this host's connection to it. */
+  private dropPeer(hostId: string): void {
+    const peer = this.devices.peers().find((p) => p.macId === hostId);
+    const device = this.devices.list().find((d) => d.kind === "host" && d.hostId === hostId);
+    const id = device?.deviceId ?? peer?.roomId;
+    if (id) this.bridge.removeDevice(id);
+  }
+
+  remoteHosts(): RemoteHost[] {
+    return this.remote.hosts();
+  }
+
+  remoteCommand(hostId: string, cmd: RemoteCommand): Promise<RemoteResult> {
+    return this.remote.command(hostId, cmd);
+  }
+
+  removePeer(hostId: string): MobileStatus {
+    this.dropPeer(hostId);
+    return this.status();
+  }
+
+  setGrants(deviceId: string, grants: readonly HostGrant[]): MobileStatus {
+    this.bridge.setGrants(deviceId, grants);
+    return this.status();
   }
 
   private resolvedMacName(): string {
@@ -392,9 +452,11 @@ export class MobileService {
       enabled: this.persistence.enabled(),
       relay: this.relay.current,
       macName: this.resolvedMacName(),
-      devices: this.devices.list().map(({ deviceId, name, pairedAt, lastSeenAt }) => ({
+      devices: this.devices.list().map(({ deviceId, name, pairedAt, lastSeenAt, kind, grants }) => ({
         deviceId,
         name,
+        kind: kind ?? "phone",
+        grants: grantsOf({ kind, grants }),
         pairedAt,
         ...(lastSeenAt ? { lastSeenAt } : {}),
         online: this.relay.online(deviceId),
@@ -432,6 +494,7 @@ export class MobileService {
   async resume(): Promise<void> {
     if (!this.persistence.enabled()) return;
     await this.relay.start();
+    this.remote.start();
     void this.bridge.refreshManagers().catch(() => {});
     this.refresh ??= setInterval(() => void this.bridge.refreshManagers().catch(() => {}), 30_000);
   }
@@ -445,7 +508,7 @@ export class MobileService {
   }
 
   startPairing(): MobileStatus {
-    const config = (this.deps.relay ?? (() => relayConfig()))();
+    const config = this.config();
     if (!config) return this.status();
     const { code, expiresAt } = this.bridge.startPairing();
     const invite = newInviteToken();
@@ -528,6 +591,7 @@ export class MobileService {
     if (this.workdeskSyncTimer) clearTimeout(this.workdeskSyncTimer);
     this.workdeskSyncTimer = null;
     this.bridge.stop();
+    this.remote.stop();
     this.pairing = null;
     await this.relay.stop();
   }

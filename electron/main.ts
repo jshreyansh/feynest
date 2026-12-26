@@ -338,6 +338,7 @@ import { activeTries, isLive, reopen as reopenTask } from "../shared/task";
 import { saysLooksGood } from "../shared/mobile-protocol";
 import { resolveArtifactFile, thumbnailPath } from "./artifact-store";
 import { MOBILE_LIMITS } from "../shared/mobile-protocol";
+import { cleanGrants, type RemoteCommand, type RemoteResult } from "../shared/host-protocol";
 import { toFileUrl } from "./file-url";
 import {
   queryCloudUsage,
@@ -6268,6 +6269,21 @@ function setupIpc() {
     if (!isMainWindowSender(event) || typeof deviceId !== "string") return null;
     return mobileService?.removeDevice(deviceId) ?? null;
   });
+  ipcMain.handle("mobile:set-grants", (event, deviceId: unknown, grants: unknown) => {
+    if (!isMainWindowSender(event) || typeof deviceId !== "string" || !Array.isArray(grants)) return null;
+    return mobileService?.setGrants(deviceId, cleanGrants(grants)) ?? null;
+  });
+  // Other Feynest hosts a phone introduced (docs/architecture/multi-machine.md).
+  // Every call names its host; which commands may go is checked in FeynestHostClient.
+  ipcMain.handle("hosts:list", (event) => (isMainWindowSender(event) ? mobileService?.remoteHosts() ?? [] : []));
+  ipcMain.handle("hosts:command", async (event, hostId: unknown, cmd: unknown): Promise<RemoteResult> => {
+    if (!isMainWindowSender(event) || typeof hostId !== "string" || !cmd || typeof cmd !== "object") return { ok: false, refusal: "malformed" };
+    return (await mobileService?.remoteCommand(hostId, cmd as RemoteCommand)) ?? { ok: false, refusal: "unknown_host" };
+  });
+  ipcMain.handle("hosts:remove", (event, hostId: unknown) => {
+    if (!isMainWindowSender(event) || typeof hostId !== "string") return null;
+    return mobileService?.removePeer(hostId) ?? null;
+  });
   ipcMain.on("mobile:workdesks-changed", (event) => {
     if (mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents) {
       mobileService?.onWorkdesksChanged();
@@ -10091,6 +10107,8 @@ app.whenReady().then(async () => {
       shrinkImage: async (data) => phoneImage(nativeImage.createFromBuffer(data)),
       tasks: (id) => chatTasks(taskStore.all(), id),
       changed: (status: MobileStatus) => sendToWindow(mainWindow, "mobile:changed", status),
+      remoteHostsChanged: (hosts) => sendToWindow(mainWindow, "hosts:changed", hosts),
+      remoteEvent: (hostId, remote) => sendToWindow(mainWindow, "hosts:event", hostId, remote),
       log: (line) => console.log(line),
     });
     void mobileService.resume().catch((err) => console.error("[mobile] couldn't start:", err));

@@ -160,6 +160,8 @@ import { useSnapshotHistoryStore } from "./stores/snapshotHistoryStore";
 import { Hub } from "./components/Hub";
 import { CanvasManagerModal } from "./components/CanvasManagerModal";
 import { CanvasPage } from "./components/CanvasPage";
+import { RemoteWorkdeskPane } from "./remote/RemoteWorkdeskPane";
+import { startRemoteHosts } from "./remote/remoteStore";
 import { NewCanvasDialog } from "./components/NewCanvasDialog";
 import { IdentityManagerModal } from "./components/IdentityManagerModal";
 import { AgentProfilePromptModal } from "./components/AgentProfilePromptModal";
@@ -424,6 +426,8 @@ export function App() {
   }, []);
   // Tasks change in the main process: an agent's work, the CLI, what's seen of a terminal.
   useEffect(() => (window.feynest?.tasks ? startTasks() : undefined), []);
+  // Workdesks on your other hosts, as those hosts report them.
+  useEffect(() => startRemoteHosts(), []);
   // Each agent keeps one name; ones from before that are named once (T-22).
   useEffect(() => keepAgentNamesSettled(), []);
   useStatePersistence();
@@ -2230,6 +2234,8 @@ export function App() {
       {!gridMode && <SessionsOverlay />}
       {!gridMode && <FileEditorDrawer />}
       {!gridMode && <CanvasPage />}
+      {/* Another host's workdesk: over the canvas and the grid alike, since it is no node of this one. */}
+      <RemoteWorkdeskPane />
       <Hub />
       <CanvasManagerModal />
       <NewCanvasDialog />

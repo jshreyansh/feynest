@@ -53,6 +53,14 @@ export function refusalWords(code: MobileRefusal | string | undefined, detail?: 
       return "That signed pull request was already used.";
     case "pull_request_expired":
       return "That pull request expired before your Mac could run it.";
+    case "not_granted":
+      return "Your Mac doesn't let this iPhone do that.";
+    case "introduction_used":
+      return "That connection was already used. Try again.";
+    case "introduction_expired":
+      return "That took too long, or the clocks don't match. Try again.";
+    case "unknown_peer":
+      return "Those two aren't connected any more.";
     case "unsupported":
       return "Update Feynest on your Mac to use this feature.";
     case "too_old":

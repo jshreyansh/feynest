@@ -21,7 +21,7 @@ import { inviteHash, relayIdFor, signHello, type RelayKeyPair } from "./relay-id
 export type { RelayState };
 
 /** Adapts Node 22+ / WHATWG global WebSocket to SocketLike without bundling CJS `ws` into ESM CLI builds. */
-function defaultConnect(url: string): SocketLike {
+export function defaultConnect(url: string): SocketLike {
   const WS = globalThis.WebSocket;
   if (typeof WS !== "function") {
     throw new Error("WebSocket is not available in this Node.js runtime");

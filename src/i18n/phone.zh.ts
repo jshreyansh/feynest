@@ -31,5 +31,11 @@ export const phoneWords: PhoneWords = {
   lastSeen: (date) => `最近在线 ${date}`,
   remove: "移除",
   removeConfirm: (name) => `移除 ${name}？再次配对之前它连不上这台 Mac。`,
+  hosts: "已连接的主机",
+  hostsDesc: "这些主机由你的 iPhone 连接到这台 Mac。它们只能查看和操作你在这里允许的内容，它们的工作台会显示在索引里。",
+  connectedOn: (date) => `${date} 连接`,
+  access: (name) => `${name} 在这里可以做什么`,
+  accessLevels: { look: "仅查看", answer: "查看和回答", steer: "查看、回答和派活" },
+  removeHostConfirm: (name) => `断开 ${name}？在 iPhone 再次连接之前，双方都看不到对方的工作台。`,
   rules: "在手机上，权限只能允许一次，不能永久允许。删除、推送到 main、部署、付款、给别人发消息和密钥需要面容 ID。权限模式只能在这里改。",
 };

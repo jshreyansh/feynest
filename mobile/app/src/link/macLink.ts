@@ -45,6 +45,7 @@ import {
   type Via,
 } from "../../../../shared/mobile-protocol";
 import type { ChatMessage } from "../../../../shared/chat-transcript";
+import { cleanHostCard, type HostCard, type HostPeer } from "../../../../shared/host-protocol";
 import type { PhoneKeys } from "./keys";
 import { normaliseCode } from "./pairLink";
 import { Relay, type RelayState, type Socket } from "./relay";
@@ -168,6 +169,8 @@ export interface LinkState {
   pullIntents: readonly MobilePullIntent[];
   /** Short return summary of what finished, what needs review, and what failed. */
   awaySummary: MobileAwaySummary | null;
+  /** Other hosts this one is connected to, by an introduction from a phone. */
+  peers: readonly HostPeer[];
   /** A short line for the person when something went wrong, cleared once seen. */
   notice: string | null;
 }
@@ -221,6 +224,7 @@ export class MacLink {
   private readonly managerWaiters = new Map<number, { resolve(t: MobileThread): void; reject(e: Error): void }>();
   private lastManagerSeq: number | null = null;
   /** Waiters for void RPC commands (start_chat, remove_manager), resolved on `result`. */
+  private lastHostCard: HostCard | null = null;
   private readonly actionWaiters = new Map<number, { resolve(): void; reject(e: Error): void }>();
   /** The chat currently visible on screen, so reconnect/foreground resyncs it automatically. */
   private activeChatId: string | null = null;
@@ -303,6 +307,7 @@ export class MacLink {
       images: {},
       pullIntents: [],
       awaySummary: null,
+      peers: [],
       notice: null,
     };
   }
@@ -1515,6 +1520,32 @@ export class MacLink {
     await this.acted({ type: "configure_chat", terminalId, ...change, ...(faceIdSignature ? { faceIdSignature } : {}) }, seq);
   }
 
+  // ── Other hosts ──────────────────────────────────────────────
+
+  loadPeers(): void {
+    const seq = this.send({ type: "list_peers" });
+    if (seq !== null) this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true });
+  }
+
+  /** Who this Mac says it is, with a fresh relay invite for the host it's introduced to. */
+  async hostCard(): Promise<HostCard> {
+    this.lastHostCard = null;
+    // The card comes before the result that settles this.
+    await this.acted({ type: "get_host_card" });
+    const card = this.lastHostCard as HostCard | null;
+    this.lastHostCard = null;
+    if (!card) throw new Error("Your Mac sent something this app couldn't read.");
+    return card;
+  }
+
+  introducePeer(cmd: Omit<Extract<MobileCommand, { type: "introduce_peer" }>, "type">): Promise<void> {
+    return this.acted({ type: "introduce_peer", ...cmd });
+  }
+
+  revokePeer(hostId: string): Promise<void> {
+    return this.acted({ type: "revoke_peer", hostId });
+  }
+
   /** Sends a command, and settles with the Mac's own answer to it. */
   private acted(cmd: MobileCommand, seq?: number): Promise<void> {
     return new Promise((resolve, reject) => {
@@ -1569,6 +1600,7 @@ export class MacLink {
         cmd.type !== "list_asks" &&
         cmd.type !== "list_pull_intents" &&
         cmd.type !== "get_away_summary" &&
+        cmd.type !== "list_peers" &&
         cmd.type !== "open_chat" &&
         cmd.type !== "get_image"
       ) {
@@ -1619,6 +1651,8 @@ export class MacLink {
       case "hello": {
         const paired = this.state.paired;
         this.set({ macFeatures: event.features ?? [] });
+        // Changes while this phone was away were told to nobody.
+        if (this.can("introduce_peers")) this.loadPeers();
         const nextChannel = event.channel === "dev" ? ("dev" as const) : this.state.channel;
         if (paired) {
           const nameChanged = !!(event.macName && paired.macName !== event.macName);
@@ -1798,6 +1832,12 @@ export class MacLink {
         this.serverPullIntents = event.intents;
         this.heldPulls = this.heldPulls.filter((h) => !event.intents.some((i) => i.requestId === h.cmd.requestId));
         this.set({ pullIntents: this.mergePullIntents() });
+        break;
+      case "host_card":
+        this.lastHostCard = cleanHostCard(event.card);
+        break;
+      case "peers":
+        this.set({ peers: event.peers });
         break;
       case "away_summary":
         this.set({ awaySummary: event.summary });
