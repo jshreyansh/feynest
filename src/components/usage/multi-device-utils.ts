@@ -1,4 +1,10 @@
-import type { MergedDeviceUsageV1 } from "../../../shared/usage-relay";
+import {
+  formatAsOfLabel,
+  type MergedApiConnectionEntry,
+  type MergedDeviceAccountEntry,
+  type MergedDeviceUsageV1,
+  type MergedReadOnlyHarnessEntry,
+} from "../../../shared/usage-relay";
 import type { UsageRangeSummary, UsageSummary } from "../../types";
 import type { HeatmapEntry } from "../../stores/usageStore";
 
@@ -184,4 +190,92 @@ export function extractRelayHeatmap(
   if (!merged.isAllDevices || !base) return merged.heatmap;
   const older = Object.entries(base).filter(([date]) => date < first);
   return { ...Object.fromEntries(older), ...merged.heatmap };
+}
+
+/** What other devices last said is signed in there. Kept while the numbers for another day load. */
+export interface RemoteSignIns {
+  accounts: MergedDeviceAccountEntry[];
+  readOnlyHarnesses: MergedReadOnlyHarnessEntry[];
+  apiConnections: MergedApiConnectionEntry[];
+}
+
+export const NO_REMOTE_SIGN_INS: RemoteSignIns = { accounts: [], readOnlyHarnesses: [], apiConnections: [] };
+
+/** The sign-ins on every device but this one. A device from before accounts were sent gives its limits. */
+export function remoteSignInsFrom(merged: MergedDeviceUsageV1): RemoteSignIns {
+  const remote = new Set(merged.devices.filter((d) => !d.isLocal).map((d) => d.hostId));
+  const elsewhere = <T extends { hostId: string }>(list: readonly T[]) => list.filter((x) => remote.has(x.hostId));
+  const told = new Set(merged.accounts.map((a) => a.hostId));
+  const fromLimits = elsewhere(merged.quotas)
+    .filter((q) => !told.has(q.hostId))
+    .map((q): MergedDeviceAccountEntry => ({
+      id: `${q.provider}:${q.label ?? ""}`,
+      harness: q.provider,
+      label: q.label ?? "",
+      status: q.rateLimited ? "rate_limited" : "connected",
+      ...(q.fiveHourPct === undefined ? {} : { fiveHour: { usedPct: q.fiveHourPct, resetsAt: q.fiveHourResetsAt } }),
+      ...(q.sevenDayPct === undefined ? {} : { sevenDay: { usedPct: q.sevenDayPct, resetsAt: q.sevenDayResetsAt } }),
+      fetchedAt: q.fetchedAt,
+      ...(q.stale ? { stale: true } : {}),
+      hostId: q.hostId,
+      hostName: q.hostName,
+    }));
+  return {
+    accounts: [...elsewhere(merged.accounts), ...fromLimits],
+    readOnlyHarnesses: elsewhere(merged.readOnlyHarnesses),
+    apiConnections: elsewhere(merged.apiConnections),
+  };
+}
+
+export interface RemoteSignInRow {
+  key: string;
+  /** The device whose limits were read last. */
+  account: MergedDeviceAccountEntry;
+  hostNames: string[];
+  /** "As of …" when the limits aren't current. */
+  asOf: string | null;
+}
+
+type SignIn = { harness: string; email?: string; orgName?: string; status: string };
+
+/** The same subscription on two devices shares one set of limits, so it's one card. */
+function samePerson(a: SignIn): string | null {
+  if (!a.email || a.status === "signed_out" || a.status === "expired") return null;
+  return `${a.harness}|${a.email.toLowerCase()}|${a.orgName ?? ""}`;
+}
+
+/** Cards for the sign-ins only other devices have, and which devices share each of this Mac's own. */
+export function arrangeRemoteSignIns(
+  local: ReadonlyArray<SignIn & { id: string }>,
+  remote: readonly MergedDeviceAccountEntry[],
+  now: Date = new Date(),
+): { rows: RemoteSignInRow[]; alsoOn: Record<string, string[]> } {
+  const mine = new Map<string, string>();
+  for (const a of local) {
+    const key = samePerson(a);
+    if (key) mine.set(key, a.id);
+  }
+  const alsoOn: Record<string, string[]> = {};
+  const groups = new Map<string, MergedDeviceAccountEntry[]>();
+  for (const a of remote) {
+    const person = samePerson(a);
+    const localId = person ? mine.get(person) : undefined;
+    if (localId) {
+      if (!alsoOn[localId]?.includes(a.hostName)) alsoOn[localId] = [...(alsoOn[localId] ?? []), a.hostName];
+      continue;
+    }
+    const key = person ?? `${a.hostId}|${a.id}`;
+    groups.set(key, [...(groups.get(key) ?? []), a]);
+  }
+  const rows = [...groups].map(([key, list]): RemoteSignInRow => {
+    const account = [...list].sort((x, y) => (y.fetchedAt ?? 0) - (x.fetchedAt ?? 0))[0];
+    const read = account.fetchedAt ? new Date(account.fetchedAt).toISOString() : (account.asOf ?? null);
+    return {
+      key,
+      account,
+      hostNames: [...new Set(list.map((a) => a.hostName))],
+      asOf: account.stale && (account.fiveHour || account.sevenDay) ? formatAsOfLabel(read, { now }) : null,
+    };
+  });
+  return { rows, alsoOn };
 }

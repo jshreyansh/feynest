@@ -419,6 +419,7 @@ export function UsageView() {
     selectedHostIds,
     multiDeviceDay,
     multiDeviceRange,
+    remoteSignIns,
     multiDeviceDayLoading,
     multiDeviceRangeLoading,
     fetchRelayDevices,
@@ -757,6 +758,12 @@ export function UsageView() {
           {activeTab !== "history" && (
             <div className="mb-5">
               <AccountsHeadroomStrip
+                remote={remoteSignIns}
+                onRefreshDevices={() => {
+                  if (relayDevices.length < 2) return;
+                  if (activeRange) void fetchMultiDeviceRange(activeRange.startDate, activeRange.endDate, true);
+                  else void fetchMultiDeviceDay(date, true);
+                }}
                 onManageSignIns={() => {
                   useSettingsModalStore.getState().openSettings("agent");
                 }}
