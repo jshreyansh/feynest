@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import type { CanvasRequest } from "../shared/canvas-ops.ts";
 import type { OpenAsk } from "../shared/chat-transcript.ts";
 import type { Task } from "../shared/task.ts";
-import { activitySummary, askGroups, asksOnTask, chatTree, dockAsks, frontAsk, needsYouView, openAsksOf } from "../src/toolbar/chat/dockModel.ts";
+import { activitySummary, askGroups, asksOnTask, chatTree, dockAsks, frontAsk, needsYouView, openAsksOf, ownStuck, withoutOwnStuck } from "../src/toolbar/chat/dockModel.ts";
 import { belongsTo } from "../src/toolbar/chat/taskTrayModel.ts";
 import { answerProblem, stepAfter } from "../src/toolbar/chat/questionModel.ts";
 import { askedView, withoutAnswerEchoes } from "../src/toolbar/chat/askedModel.ts";
@@ -209,6 +209,22 @@ test("activitySummary counts tasks, toCheck, and deduplicated task workers", () 
   assert.equal(summary.counts.workers, 1);
   assert.equal(summary.counts.shells, 1);
   assert.deepEqual(summary.counts.workerTypes, ["claude"]);
+});
+
+test("a chat's own stuck task gives way to its failure card; a worker's, and every other ask, stays", () => {
+  const at = "2026-12-26T10:00:00.000Z";
+  const tryOn = (id: string, terminal: string, part: string | null = null) => ({ id, n: 1, part, terminal, name: terminal, state: "failed" as const, at, by: "user", worktree: "/repo", asked: false, going: false });
+  const req = (id: string, kind: "stuck" | "decide" | "approve", tryId: string, terminal: string) => ({ id, kind, try: tryId, part: null, by: kind === "stuck" ? "feynest" : `terminal:${terminal}`, byName: terminal, text: id, at });
+  const task = makeTask({
+    tries: [tryOn("t-me", "me", "p1"), tryOn("t-w", "w")],
+    requests: [req("mine", "stuck", "t-me", "me"), req("theirs", "stuck", "t-w", "w"), req("my-question", "decide", "t-me", "me"), req("my-approval", "approve", "t-me", "me")],
+  });
+  const asks = dockAsks({ chat: "me", tree: new Set(["w"]), tasks: [task], asksOf: () => [], canvas: [] });
+  assert.equal(asks.length, 4);
+  assert.deepEqual(ownStuck(asks, "me").map((s) => [s.key, s.task.id, s.part]), [["task:t-1:mine", "t-1", "p1"]]);
+  assert.deepEqual(withoutOwnStuck(asks, "me"), asks.filter((a) => a.key !== "task:t-1:mine"));
+  // From the worker's own chat it's the other way round.
+  assert.deepEqual(ownStuck(asks, "w").map((s) => s.key), ["task:t-1:theirs"]);
 });
 
 test("questionModel sends directly from last step and enforces CHAT_ANSWER_LIMITS", () => {

@@ -1,8 +1,9 @@
 import type { ChatAttachmentInfo } from "../../../shared/chat-events";
+import { useMemo } from "react";
 import { useT } from "../../i18n/useT";
 import { useAskStore } from "../../stores/askStore";
 import { Activity } from "./Activity";
-import { needsYouView, type DockAsk } from "./dockModel";
+import { frontAsk, needsYouView, withoutOwnStuck, type DockAsk } from "./dockModel";
 import { NeedsYou } from "./NeedsYou";
 import { QueuedStrip } from "./QueuedStrip";
 import { useDockAsks } from "./useDockAsks";
@@ -45,6 +46,7 @@ export function ComposerDock({
   typing = false,
   scrolledUp = false,
   interruptsOnSendNow = false,
+  failureShown = false,
   onSendNow,
 }: {
   terminalId: string;
@@ -53,9 +55,14 @@ export function ComposerDock({
   typing?: boolean;
   scrolledUp?: boolean;
   interruptsOnSendNow?: boolean;
+  /** The chat's failure or limit card is up, just above: its own "is stuck" isn't said again. */
+  failureShown?: boolean;
   onSendNow: (text: string, attachments?: ChatAttachmentInfo[]) => void;
 }) {
-  const { tray, asks, front, names, types } = useDockAsks(terminalId);
+  const { tray, asks: all, front: first, names, types } = useDockAsks(terminalId);
+  const reading = useAskStore((s) => s.reading[terminalId]);
+  const asks = useMemo(() => (failureShown ? withoutOwnStuck(all, terminalId) : all), [all, failureShown, terminalId]);
+  const front = asks === all ? first : frontAsk(asks, reading);
   const chosenView = useAskStore((s) => s.views[terminalId]);
   const activityOpen = useJobBarUi((s) => !!s.open[terminalId]);
 

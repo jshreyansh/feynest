@@ -25,6 +25,8 @@ import { useChatDraftStore, useChatDraftText } from "../../stores/chatDraftStore
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { chatFontStyle } from "./ChatTextSize";
 import { FailureCard } from "./FailureCard";
+import { failureSurface, repeatedFailureNote } from "./failureSurface";
+import { ownStuck } from "./dockModel";
 import { RetryLine } from "./RecoveryControls";
 import { CloudSessionBar, useHidesTokenUsage } from "./CloudSessionBar";
 
@@ -143,6 +145,8 @@ export function SessionChatBody({ terminalId, agent, compact = false }: { termin
   const [typing, setTyping] = useState(false);
   const [scrolledUp, setScrolledUp] = useState(false);
   const { asks } = useDockAsks(terminalId);
+  const surface = failureSurface(transcript);
+  const stuck = ownStuck(asks, terminalId);
   const queue = useQueue(terminalId);
   const sendNow = async (text: string, attachments: ChatAttachmentInfo[] = []) => {
     try {
@@ -192,13 +196,14 @@ export function SessionChatBody({ terminalId, agent, compact = false }: { termin
         onSend={async (text) => void (await send(text))}
         onCancel={() => interruptManagerChat(terminalId)}
         onScrolledUp={setScrolledUp}
+        repeatedNote={repeatedFailureNote(transcript)}
       />
-      {!transcript.running && (transcript.failure || transcript.problem) && (
-        <FailureCard terminalId={terminalId} agent={agent} transcript={transcript} compact={compact} />
+      {surface === "failure" && (
+        <FailureCard terminalId={terminalId} agent={agent} transcript={transcript} stuck={stuck} compact={compact} />
       )}
       <RetryLine terminalId={terminalId} transcript={transcript} compact={compact} />
       <PlanCard transcript={transcript} />
-      <LimitCard terminalId={terminalId} transcript={transcript} agentName={agentName} />
+      <LimitCard terminalId={terminalId} transcript={transcript} agent={agent} agentName={agentName} stuck={stuck} />
       <ChatComposer
         terminalId={terminalId}
         running={transcript.running}
@@ -218,6 +223,7 @@ export function SessionChatBody({ terminalId, agent, compact = false }: { termin
             typing={typing}
             scrolledUp={scrolledUp}
             interruptsOnSendNow={interruptsOnSendNow}
+            failureShown={surface !== null}
             onSendNow={(text, attachments) => void interruptAndSend(text, attachments).catch(notifyFailure)}
           />
         }

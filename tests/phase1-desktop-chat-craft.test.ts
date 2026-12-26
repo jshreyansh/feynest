@@ -319,6 +319,75 @@ test("in the thread: a turn's calls fold to one line across its thinking, open t
   assert.match(host.textContent!, /beta\.ts/);
 });
 
+// ── d) one card per failure (T-132) ─────────────────────────────────
+
+test("a failed session chat says it once, with every way out, and keeps other asks and older notes", async () => {
+  const { SessionChatBody } = await import("../src/toolbar/chat/SessionChat.tsx");
+  const { useTaskStore } = await import("../src/tasks/taskStore.ts");
+  const { useProjectStore } = await import("../src/stores/projectStore.ts");
+  const { unexpectedExit } = await import("../shared/chat-failure.ts");
+  const id = "t132";
+  const at = "2026-12-26T10:00:00.000Z";
+  let events: unknown[] = [];
+  // Every other call to the main process answers with nothing; a subscription, with its unsubscribe.
+  const nothing = () => Promise.resolve(undefined);
+  const quiet = new Proxy({}, { get: (_t, key) => (/^on[A-Z]/.test(String(key)) ? () => () => {} : nothing) });
+  const chat = new Proxy({}, { get: (_t, key) => (key === "snapshot" ? async () => ({ events, running: true }) : key === "openAsks" ? async () => [] : Reflect.get(quiet, key)) });
+  const links = new Proxy({}, { get: (_t, key) => (/^on[A-Z]/.test(String(key)) ? () => () => {} : async () => ({ ok: false, error: "not here" })) });
+  // Left in place: the chats drawn here still talk to it as they're unmounted.
+  (w as unknown as { feynest: unknown }).feynest = new Proxy({}, { get: (_t, key) => (key === "chat" ? chat : key === "wakes" ? wakes : /links/i.test(String(key)) ? links : quiet) });
+  const terminal = (tid: string, over = {}) => ({ id: tid, title: tid, type: "codex", chatMode: true, origin: "user", ...over });
+  const projects = useProjectStore.getState().projects;
+  useProjectStore.setState({ projects: [{ id: "p", name: "p", path: "/r", worktrees: [{ id: "wt", name: "main", path: "/r", terminals: [terminal(id), terminal("worker", { origin: "agent", parentTerminalId: id })] }] }] as never });
+  const tryOn = (tid: string, term: string) => ({ id: tid, n: 1, part: null, terminal: term, name: term, state: "failed", at, by: "user", worktree: "/r", asked: false, going: false });
+  const stuck = (rid: string, tid: string, text: string) => ({ id: rid, kind: "stuck", try: tid, part: null, by: "feynest", byName: tid, text, at });
+  const task = (requests: unknown[]) => ({
+    id: "k", n: 128, workdesk: "d", title: "Ship it", body: "", kind: "build", priority: "normal", folder: "/r", doneWhen: [], leaveAlone: "", startFrom: [], allowed: "", check: "reason", parts: [], wait: "next", closed: null, seen: true,
+    tries: [tryOn("mine", id), tryOn("theirs", "worker")], requests, decisions: [], report: null, messages: [], files: [], suggestion: null, landed: null, ledTo: [], created: at, updated: at, rev: 1,
+  });
+  const asked = (uid: string) => ({ kind: "user_message", id: uid, text: "go", at });
+  const show = async (next: unknown[], requests: unknown[]) => {
+    events = next;
+    useTaskStore.setState({ tasks: { k: task(requests) } as never });
+    const { host } = await draw(createElement(SessionChatBody, { key: String(next.length) + requests.length, terminalId: id, agent: "codex" }));
+    await act(async () => new Promise((r) => setTimeout(r, 20)));
+    return host;
+  };
+  const count = (host: Element, text: string) => host.textContent!.split(text).length - 1;
+  const buttons = (host: Element) => [...host.querySelectorAll("button")].map((b) => b.textContent!.trim());
+
+  // Crashed: one red card, no note, no "is stuck" of its own; the older turn keeps its note.
+  let host = await show([asked("u1"), { kind: "turn_ended", outcome: "error", error: "older boom" }, asked("u2"), unexpectedExit("Codex", 2, null, "")], [stuck("a", "mine", "It failed")]);
+  assert.equal(host.querySelectorAll("[data-failure-kind]").length, 1);
+  assert.equal(count(host, en.chat_failure_headline.crashed_exited("Codex")), 1);
+  assert.match(host.textContent!, /older boom/);
+  assert.equal(count(host, "It failed"), 0);
+  for (const label of [en.chat_failure_action.restart, en.chat_failure_action.open_terminal, en.chat_failure_action.copy_diagnostics, en.chat_failure_continue_in, `T-128 · ${en.tb.startOver}`]) assert.ok(buttons(host).includes(label), label);
+
+  // A worker's own trouble still shows under it.
+  host = await show([asked("u"), unexpectedExit("Codex", 2, null, "")], [stuck("a", "mine", "It failed"), stuck("b", "theirs", "Out of usage")]);
+  assert.equal(count(host, "It failed"), 0);
+  assert.equal(count(host, "Out of usage"), 1);
+
+  // Out of usage: the limit card alone, with the failure card's ways out.
+  host = await show([asked("u"), { kind: "rate_limit", status: "limited", resetsAt: "2099-01-01T10:00:00.000Z" }, { kind: "turn_ended", outcome: "error", error: "Usage limit reached" }], [stuck("a", "mine", "Out of usage")]);
+  assert.equal(host.querySelectorAll("[data-failure-kind]").length, 0);
+  assert.equal(count(host, en.chat_limit_title("Codex")), 1);
+  assert.equal(count(host, en.chat_failure_headline.out_of_quota("Codex")), 0);
+  assert.equal(count(host, "Usage limit reached"), 1, "only under What it said");
+  assert.equal(count(host, "Out of usage"), 0);
+  const labels = buttons(host);
+  for (const label of [en.chat_failure_action.sign_in, en.chat_failure_action.restart, en.chat_failure_action.copy_diagnostics, `T-128 · ${en.tb.startOver}`]) assert.ok(labels.includes(label), label);
+  assert.ok(labels.some((l) => l.startsWith("Wait until")) && labels.some((l) => l.startsWith("Continue in")));
+
+  // Nothing wrong with the chat itself: its stuck task is asked about as before.
+  host = await show([], [stuck("a", "mine", "It failed")]);
+  assert.equal(count(host, "It failed"), 1);
+
+  useTaskStore.setState({ tasks: {} });
+  useProjectStore.setState({ projects });
+});
+
 test("both languages have the same new words, with no em or en dashes", () => {
   const shape = (o: object): unknown => Object.fromEntries(Object.entries(o).map(([k, v]) => [k, typeof v === "object" ? shape(v) : typeof v]));
   assert.deepEqual(shape(en.orch), shape(zh.orch));

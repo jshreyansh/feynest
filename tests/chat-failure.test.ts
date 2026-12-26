@@ -14,7 +14,7 @@ import { EMPTY_TRANSCRIPT, reduceChat, replayChat } from "../shared/chat-transcr
 import type { ChatEvent, ChatModelOption } from "../shared/chat-events";
 import { isTurnActivity, silentStop } from "../electron/manager-chat/chat-engine";
 import { antigravityLogFile, antigravityTurnFailure } from "../electron/manager-chat/antigravity-driver";
-import { shownFailure } from "../src/toolbar/chat/FailureCard";
+import { failureSurface, repeatedFailureNote, shownFailure } from "../src/toolbar/chat/failureSurface";
 
 test("an agent's own words sort into the kinds every agent shares", () => {
   const cases: Array<[string, string]> = [
@@ -175,6 +175,39 @@ test("the card shows the chat's problem, or reads one from a bare process failur
   assert.equal(shownFailure({ problem: null, failure: "spawn claude ENOENT" })?.exited, true);
   const p = classifyFailure("429");
   assert.equal(shownFailure({ problem: p, failure: "x" }), p);
+});
+
+const limitedEvent: ChatEvent = { kind: "rate_limit", status: "limited", resetsAt: "2026-12-26T12:00:00.000Z" };
+const asked = (id: string): ChatEvent => ({ kind: "user_message", id, text: "go", at: "2026-12-26T10:00:00.000Z" }) as ChatEvent;
+const failed = (error: string): ChatEvent => ({ kind: "turn_ended", outcome: "error", error });
+
+test("one card speaks for a failure: the limit card for the limit, the failure card for anything else", () => {
+  const of = (...events: ChatEvent[]) => failureSurface(replayChat(events));
+  assert.equal(of(), null);
+  assert.equal(of(limitedEvent), "limit");
+  assert.equal(of(asked("u"), limitedEvent, failed("Usage limit reached")), "limit");
+  // Claude's words name no quota, and class as a crash.
+  assert.equal(of(asked("u"), limitedEvent, failed("You've hit your limit · resets 3pm")), "limit");
+  assert.equal(of(asked("u"), limitedEvent, unexpectedExit("Codex", 1, null, "429 Too Many Requests")), "limit");
+  // Out of quota with no reading of the account's limit, or something else wrong while out of usage.
+  assert.equal(of(asked("u"), failed("Usage limit reached")), "failure");
+  assert.equal(of(asked("u"), limitedEvent, unexpectedExit("Codex", 2, null, "")), "failure");
+  assert.equal(of({ ...limitedEvent, status: "warning" } as ChatEvent, asked("u"), failed("Usage limit reached")), "failure");
+  assert.equal(failureSurface({ ...replayChat([limitedEvent, failed("Usage limit reached")]), running: true }), null);
+});
+
+test("only the last failed turn's note gives way to the card, and only when it says the same", () => {
+  const twice = replayChat([asked("u1"), failed("boom one"), asked("u2"), unexpectedExit("Antigravity", 2, null, "")]);
+  const turns = twice.messages.filter((m) => m.role === "assistant");
+  assert.equal(turns.length, 2);
+  assert.equal(repeatedFailureNote(twice), turns[1].id);
+  const limit = replayChat([asked("u"), limitedEvent, failed("Usage limit reached")]);
+  assert.equal(repeatedFailureNote(limit), limit.messages.at(-1)!.id);
+  // No card, no message to repeat it, an answer since, or a different failure: the note stays.
+  assert.equal(repeatedFailureNote({ ...twice, problem: null, failure: null }), null);
+  assert.equal(repeatedFailureNote(replayChat([asked("u1"), failed("boom"), asked("u2")])), null);
+  assert.equal(repeatedFailureNote(replayChat([asked("u"), failed("401 Unauthorized"), unexpectedExit("Codex", 2, null, "")])), null);
+  assert.equal(repeatedFailureNote(replayChat([asked("u"), failed("boom"), limitedEvent, asked("u2"), { kind: "turn_ended", outcome: "interrupted" }])), null);
 });
 
 test("diagnostics and headlines are plain text a person can paste", () => {

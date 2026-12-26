@@ -919,14 +919,20 @@ function makeAssistantMessage(): FC {
   };
 }
 
+/** The failed turn the card under the thread already speaks for, by message id. */
+const RepeatedNoteContext = createContext<string | null>(null);
+
 /** The closing line of a turn that was stopped or failed. */
 const TurnNote: FC<{ data: unknown }> = ({ data }) => {
   const t = useT();
   const agent = useContext(ChatAgentContext);
+  const repeated = useContext(RepeatedNoteContext);
+  const messageId = useAuiState((s) => s.message.id);
   const note = (data ?? {}) as { kind?: string; error?: string; failure?: ChatFailureKind; exited?: boolean };
   if (note.kind === "interrupted") {
     return <div className="mt-0.5 text-[12px] text-[var(--text-muted)]">{t.chat_interrupted}</div>;
   }
+  if (messageId === repeated) return null;
   // Its kind in plain words first; the agent's own, under it.
   const headline = note.failure ? failureHeadlineText(t, { kind: note.failure, actions: [], ...(note.exited ? { exited: true } : {}) }, findAgentAdapter(agent)?.displayName ?? agent) : null;
   return (
@@ -1306,6 +1312,7 @@ export function ChatThread({
   reveal,
   emptyText,
   onScrolledUp,
+  repeatedNote = null,
 }: {
   /** The live chat this is (its terminal's id): what pictures an agent looked at are fetched by. Null for a past session. */
   chatId?: string | null;
@@ -1319,6 +1326,8 @@ export function ChatThread({
   reveal?: { id: string; seq: number } | null;
   /** Reports whether the person is scrolled up reading earlier messages (used to fold incoming asks). */
   onScrolledUp?: (scrolledUp: boolean) => void;
+  /** The failed turn (its message id) a card right under the thread already speaks for: its note isn't drawn. */
+  repeatedNote?: string | null;
 }) {
   const t = useT();
   const chatFontScale = usePreferencesStore((s) => s.chatFontScale);
@@ -1381,6 +1390,7 @@ export function ChatThread({
     <ChatAgentContext.Provider value={agent}>
     <ChatIdContext.Provider value={chatId}>
     <TurnTimesContext.Provider value={turnTimes}>
+    <RepeatedNoteContext.Provider value={repeatedNote}>
     <AssistantRuntimeProvider runtime={runtime}>
       <ThreadPrimitive.Root
         data-chat-surface=""
@@ -1421,6 +1431,7 @@ export function ChatThread({
         </ThreadPrimitive.Viewport>
       </ThreadPrimitive.Root>
     </AssistantRuntimeProvider>
+    </RepeatedNoteContext.Provider>
     </TurnTimesContext.Provider>
     </ChatIdContext.Provider>
     </ChatAgentContext.Provider>

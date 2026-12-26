@@ -179,6 +179,26 @@ export function dockAsks({ chat, tree, tasks, asksOf, canvas, browser = [], mana
   return out.sort((a, b) => Number(b.blocking) - Number(a.blocking) || a.at.localeCompare(b.at) || a.key.localeCompare(b.key));
 }
 
+/** A task this chat's own agent is stuck on, for the card that says why. */
+export interface StuckAsk {
+  key: string;
+  task: Task;
+  part: string | null;
+}
+
+const isOwnStuck = (ask: DockAsk, chat: string) =>
+  ask.kind === "task" && ask.terminal === chat && ask.requests.every((r) => r.kind === "stuck" && !r.answer);
+
+/** What this chat's own agent is stuck on. */
+export function ownStuck(asks: readonly DockAsk[], chat: string): StuckAsk[] {
+  return asks.flatMap((a) => (a.kind === "task" && isOwnStuck(a, chat) ? [{ key: a.key, task: a.task, part: tryOf(a.task, a.requests[0].try)?.part ?? null }] : []));
+}
+
+/** The asks without those: its failure or limit card, right above, says it already (T-132). */
+export function withoutOwnStuck(asks: readonly DockAsk[], chat: string): DockAsk[] {
+  return asks.filter((a) => !isOwnStuck(a, chat));
+}
+
 /** The ask to show: the one being read while it's still open, else the first. */
 export function frontAsk(asks: readonly DockAsk[], reading: string | undefined): DockAsk | null {
   return asks.find((a) => a.key === reading) ?? asks[0] ?? null;

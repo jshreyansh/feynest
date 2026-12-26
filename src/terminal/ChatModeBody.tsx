@@ -1,4 +1,5 @@
-import { failureHeadlineText, shownFailure } from "../toolbar/chat/FailureCard";
+import { failureHeadlineText } from "../toolbar/chat/FailureCard";
+import { shownFailure } from "../toolbar/chat/failureSurface";
 import { useT } from "../i18n/useT";
 import { useChatDockStore } from "../stores/chatDockStore";
 import { ManagerMark } from "../toolbar/ManagerMark";

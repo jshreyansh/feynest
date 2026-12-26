@@ -11,6 +11,8 @@ import { findTerminal } from "../actions/terminalLookup";
 import { removeManager, seatManager, startManager, useManagerSetupStore } from "../actions/managerSeat";
 import { openChatHandoff } from "../actions/chatHandoff";
 import { FailureCard } from "./chat/FailureCard";
+import { failureSurface, repeatedFailureNote } from "./chat/failureSurface";
+import { ownStuck } from "./chat/dockModel";
 import { RetryLine } from "./chat/RecoveryControls";
 import { confirmAsync } from "../components/ui/confirmAsync";
 import { useProjectStore } from "../stores/projectStore";
@@ -790,6 +792,10 @@ export function WorkspaceManagerPill() {
   // (questions/approvals) still surface so nothing is missed.
   const [scrolledUp, setScrolledUp] = useState(false);
   const managerDock = useDockAsks(managerTerminal?.id ?? "");
+  const surface = failureSurface(transcript);
+  // Reading a past holder, the limit card isn't up, so the failure card speaks for the limit too.
+  const failureCard = surface === "failure" || (surface === "limit" && !!viewing);
+  const stuck = managerTerminal ? ownStuck(managerDock.asks, managerTerminal.id) : [];
   const hasUrgentAsk = Boolean(
     managerTerminal && chatMode && managerDock.asks.length > 0,
   );
@@ -1321,11 +1327,12 @@ export function WorkspaceManagerPill() {
           }}
           onCancel={() => interruptManagerChat(managerTerminal.id)}
           onScrolledUp={setScrolledUp}
+          repeatedNote={repeatedFailureNote(transcript)}
         />
       )}
 
-      {view === "chat" && chatMode && managerTerminal && !transcript.running && (transcript.failure || transcript.problem) && (
-        <FailureCard terminalId={managerTerminal.id} agent={managerTerminal.type} transcript={transcript} />
+      {view === "chat" && chatMode && managerTerminal && failureCard && (
+        <FailureCard terminalId={managerTerminal.id} agent={managerTerminal.type} transcript={transcript} stuck={stuck} />
       )}
       {view === "chat" && chatMode && managerTerminal && <RetryLine terminalId={managerTerminal.id} transcript={transcript} />}
 
@@ -1435,6 +1442,8 @@ export function WorkspaceManagerPill() {
           <LimitCard
             terminalId={managerTerminal.id}
             transcript={transcript}
+            agent={managerTerminal.type}
+            stuck={stuck}
             agentName={agentName(managerTerminal.type)}
             handOver={
               managerTerminal.type === "claude" || managerTerminal.type === "codex"
@@ -1544,6 +1553,7 @@ export function WorkspaceManagerPill() {
                   typing={draft.trim().length > 0}
                   scrolledUp={scrolledUp}
                   interruptsOnSendNow={interruptsOnSendNow}
+                  failureShown={surface !== null}
                   onSendNow={(text, files) =>
                     void sendNowQueued(text, files).catch((error: unknown) =>
                       useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error)),

@@ -18,6 +18,9 @@ import { currentManagerId } from "../../actions/managerSeat";
 import { openChatHandoff } from "../../actions/chatHandoff";
 import { pickBestAccountForHarness } from "../../../shared/accounts";
 import { useAccountsStore } from "../../stores/accountsStore";
+import { FailureRaw, FailureWaysOut, HandOverStuck } from "./FailureCard";
+import { failureSurface, shownFailure } from "./failureSurface";
+import type { StuckAsk } from "./dockModel";
 
 /**
  * A chat that runs long (Phase L): messages written while the agent works
@@ -463,17 +466,24 @@ export function PlanCard({ transcript }: { transcript: ChatTranscript }) {
 
 /**
  * Out of usage: when it comes back, and what to do meanwhile. Waiting holds
- * the queue (with your last message in it again) until the limit lifts.
+ * the queue (with your last message in it again) until the limit lifts. It
+ * stands in for the failure card when the limit is what failed the turn, with
+ * that card's ways out.
  */
 export function LimitCard({
   terminalId,
   transcript,
+  agent,
   agentName,
   handOver,
+  stuck,
 }: {
   terminalId: string;
   transcript: ChatTranscript;
+  agent: string;
   agentName: string;
+  /** The tasks this chat's agent is stuck on because of it: handed over from here. */
+  stuck?: readonly StuckAsk[];
   /** Hand the manager's seat to another agent; only for the manager. */
   handOver?: { label: string; run: () => void };
 }) {
@@ -499,6 +509,9 @@ export function LimitCard({
       </div>
     );
   }
+  // Something other than the limit went wrong: the failure card says so.
+  if (failureSurface(transcript) !== "limit") return null;
+  const failure = shownFailure(transcript);
   const lastUser = [...transcript.messages].reverse().find((m) => m.role === "user");
   const wait = () => {
     if (!transcript.limit?.resetsAt) return;
@@ -509,6 +522,7 @@ export function LimitCard({
     <div className="mx-3 mb-2 flex flex-col gap-2 tc-sq-card border px-3 py-2.5" style={{ borderColor: "color-mix(in srgb, var(--amber) 40%, transparent)", background: "color-mix(in srgb, var(--amber) 6%, transparent)" }}>
       <div className="text-[length:var(--text-base)] font-medium text-[var(--text-primary)]">{t.chat_limit_title(agentName)}</div>
       <div className="text-[length:var(--text-sm)] leading-relaxed text-[var(--text-secondary)]">{resets ? t.chat_limit_body(resets) : t.chat_limit_body_unknown}</div>
+      {failure && <FailureRaw failure={failure} />}
       <div className="flex flex-wrap gap-1.5">
         <button
           type="button"
@@ -529,7 +543,9 @@ export function LimitCard({
             {t.chat_limit_wait(resets)}
           </button>
         )}
+        <HandOverStuck stuck={stuck} />
       </div>
+      {failure && <FailureWaysOut terminalId={terminalId} agent={agent} transcript={transcript} failure={failure} lead={false} />}
     </div>
   );
 }
