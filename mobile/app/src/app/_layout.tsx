@@ -101,6 +101,7 @@ export default function Root() {
           else if (screen === "review") router.replace({ pathname: "/chat/[id]", params: { id: "dev-review", openTray: "ask" } });
           else if (screen === "question-closed") router.replace({ pathname: "/chat/[id]", params: { id: "dev-question", openTray: "closed" } });
           else if (screen === "settings") router.push("/settings");
+          else if (screen === "usage") router.push("/usage");
           else router.replace("/");
         }, 60);
       } catch {
@@ -131,6 +132,7 @@ export default function Root() {
             <Stack.Screen name="index" options={{ gestureEnabled: false }} />
             <Stack.Screen name="pair" options={{ presentation: "modal" }} />
             <Stack.Screen name="settings" options={{ presentation: "modal" }} />
+            <Stack.Screen name="usage" options={{ presentation: "modal" }} />
             <Stack.Screen name="concierge" options={{ presentation: "modal" }} />
             <Stack.Screen name="chat/[id]" options={{ gestureEnabled: false }} />
           </Stack>

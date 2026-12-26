@@ -13,6 +13,14 @@ import { WorkdeskActivityCard } from "./usage/WorkdeskActivityCard";
 import { InsightsButton } from "./usage/InsightsButton";
 import { LoginButton } from "./LoginButton";
 import { DeviceBreakdown } from "./usage/DeviceBreakdown";
+import { DeviceScopeFilter } from "./usage/DeviceScopeFilter";
+import { RelayDeviceBreakdown } from "./usage/RelayDeviceBreakdown";
+import {
+  extractRelayHeatmap,
+  mergedUsageToDaySummary,
+  mergedUsageToRangeSummary,
+  shouldUseRelayMultiDevice,
+} from "./usage/multi-device-utils";
 import { useSettingsModalStore } from "../stores/settingsModalStore";
 import { useAccountsStore } from "../stores/accountsStore";
 import { MonthlyTrendChart } from "./usage/MonthlyTrendChart";
@@ -405,6 +413,17 @@ export function UsageView() {
     fetchCloud,
     fetchCloudRange,
     fetchCloudHeatmap,
+    relayDevices,
+    selectedHostIds,
+    multiDeviceDay,
+    multiDeviceRange,
+    fetchRelayDevices,
+    fetchMultiDeviceDay,
+    fetchMultiDeviceRange,
+    setSelectedHostIds,
+    toggleHostSelection,
+    selectAllHosts,
+    selectOnlyLocalHost,
   } = useUsageStore();
   const { user, deviceId } = useAuthStore();
   const quotaFetch = useQuotaStore((s) => s.fetch);
@@ -454,6 +473,7 @@ export function UsageView() {
   useEffect(() => {
     if (!activeRange) return;
     void fetchRange(activeRange.startDate, activeRange.endDate);
+    void fetchMultiDeviceRange(activeRange.startDate, activeRange.endDate);
     if (isLoggedIn) {
       void fetchCloudRange(activeRange.startDate, activeRange.endDate);
       void fetchCloudHeatmap();
@@ -461,10 +481,20 @@ export function UsageView() {
   }, [
     activeRange,
     isLoggedIn,
+    selectedHostIds,
     fetchRange,
+    fetchMultiDeviceRange,
     fetchCloudRange,
     fetchCloudHeatmap,
   ]);
+
+  useEffect(() => {
+    void fetchMultiDeviceDay(date);
+  }, [date, selectedHostIds, fetchMultiDeviceDay]);
+
+  useEffect(() => {
+    void fetchRelayDevices();
+  }, [fetchRelayDevices]);
 
   useEffect(() => {
     void useAuthStore.getState().init();
@@ -511,18 +541,40 @@ export function UsageView() {
   const handleDateChange = useCallback(
     (dateStr: string) => {
       fetchUsage(dateStr);
+      void fetchMultiDeviceDay(dateStr);
       if (isLoggedIn) fetchCloud(dateStr);
     },
-    [fetchUsage, fetchCloud, isLoggedIn],
+    [fetchUsage, fetchMultiDeviceDay, fetchCloud, isLoggedIn],
   );
 
-  const { activeSummary, activeHeatmap } = deriveActiveUsage({
+  const handleFocusHost = useCallback(
+    (hostId: string) => {
+      if (selectedHostIds.length === 1 && selectedHostIds[0] === hostId) {
+        selectAllHosts();
+      } else {
+        setSelectedHostIds([hostId]);
+      }
+    },
+    [selectedHostIds, selectAllHosts, setSelectedHostIds],
+  );
+
+  const { activeSummary: baseSummary, activeHeatmap: baseHeatmap } = deriveActiveUsage({
     isLoggedIn,
     summary,
     cloudSummary,
     heatmapData,
     cloudHeatmapData,
   });
+
+  const useRelayDay = shouldUseRelayMultiDevice(multiDeviceDay, selectedHostIds);
+  const activeSummary =
+    useRelayDay && multiDeviceDay
+      ? mergedUsageToDaySummary(multiDeviceDay, date, baseSummary)
+      : baseSummary;
+  const activeHeatmap =
+    useRelayDay
+      ? (extractRelayHeatmap(multiDeviceDay) ?? baseHeatmap)
+      : baseHeatmap;
 
   const monthStats = useMemo(() => {
     if (!activeHeatmap) {
@@ -564,12 +616,26 @@ export function UsageView() {
   const activeTotalTokens = activeSummary
     ? totalSummaryTokens(activeSummary)
     : 0;
-  const activeRangeSummary = chooseRangeSummary({
+  const baseRangeSummary = chooseRangeSummary({
     local: rangeSummary,
     cloud: isLoggedIn ? cloudRangeSummary : null,
     cloudHeatmap: isLoggedIn ? cloudHeatmapData : null,
     range: activeRange,
   });
+  const useRelayRange =
+    Boolean(activeRange) &&
+    shouldUseRelayMultiDevice(multiDeviceRange, selectedHostIds);
+  const activeRangeSummary =
+    useRelayRange && activeRange && multiDeviceRange
+      ? mergedUsageToRangeSummary(
+          multiDeviceRange,
+          activeRange.startDate,
+          activeRange.endDate,
+          baseRangeSummary,
+        )
+      : baseRangeSummary;
+  const activeMergedForDevices =
+    periodMode === "day" ? multiDeviceDay : multiDeviceRange;
   const periodLabel =
     periodMode === "day"
       ? labelPeriodDay
@@ -619,6 +685,14 @@ export function UsageView() {
                 </div>
               ) : null}
             </div>
+            <DeviceScopeFilter
+              devices={relayDevices}
+              selectedHostIds={selectedHostIds}
+              merged={activeMergedForDevices}
+              onToggleHost={toggleHostSelection}
+              onSelectAll={selectAllHosts}
+              onSelectOnlyLocal={selectOnlyLocalHost}
+            />
           </>
         )}
         <span className="flex-1" />
@@ -711,13 +785,26 @@ export function UsageView() {
               {t.loading}
             </div>
           ) : activeRangeSummary ? (
-            <UsageRangeDashboard
-              key={`${periodMode}:${activeRangeSummary.startDate}:${activeRangeSummary.endDate}`}
-              summary={activeRangeSummary}
-              periodLabel={periodLabel}
-              t={t}
-              animate={true}
-            />
+            <div className="flex flex-col gap-5">
+              <UsageRangeDashboard
+                key={`${periodMode}:${activeRangeSummary.startDate}:${activeRangeSummary.endDate}`}
+                summary={activeRangeSummary}
+                periodLabel={periodLabel}
+                t={t}
+                animate={true}
+              />
+              {multiDeviceRange && multiDeviceRange.devices.length > 0 && (
+                <SectionCard title={t.auth_devices}>
+                  <div className="px-4 py-3">
+                    <RelayDeviceBreakdown
+                      devices={multiDeviceRange.devices}
+                      selectedHostIds={selectedHostIds}
+                      onFocusHost={handleFocusHost}
+                    />
+                  </div>
+                </SectionCard>
+              )}
+            </div>
           ) : (
             <div className="px-4 py-8 text-center tc-caption tc-color-secondary font-medium">
               {t.usage_no_data}
@@ -874,9 +961,19 @@ export function UsageView() {
                 )}
               </div>
 
-              {isLoggedIn &&
+              {multiDeviceDay && multiDeviceDay.devices.length > 0 ? (
+                <SectionCard title={t.auth_devices}>
+                  <div className="px-4 py-3">
+                    <RelayDeviceBreakdown
+                      devices={multiDeviceDay.devices}
+                      selectedHostIds={selectedHostIds}
+                      onFocusHost={handleFocusHost}
+                    />
+                  </div>
+                </SectionCard>
+              ) : isLoggedIn &&
                 cloudSummary &&
-                cloudSummary.devices.length > 0 && (
+                cloudSummary.devices.length > 0 ? (
                   <SectionCard title={t.auth_devices}>
                     <div className="px-4 py-3">
                       <DeviceBreakdown
@@ -885,7 +982,7 @@ export function UsageView() {
                       />
                     </div>
                   </SectionCard>
-                )}
+                ) : null}
               {isLoggedIn && !cloudSummary && (
                 <div className="tc-caption tc-color-secondary font-medium px-2">{t.auth_cloud_error}</div>
               )}

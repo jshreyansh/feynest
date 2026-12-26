@@ -16,6 +16,13 @@ import { TokenHeatmap } from "./usage/TokenHeatmap";
 import { InsightsButton } from "./usage/InsightsButton";
 import { LoginButton } from "./LoginButton";
 import { DeviceBreakdown } from "./usage/DeviceBreakdown";
+import { DeviceScopeFilter } from "./usage/DeviceScopeFilter";
+import { RelayDeviceBreakdown } from "./usage/RelayDeviceBreakdown";
+import {
+  extractRelayHeatmap,
+  mergedUsageToDaySummary,
+  shouldUseRelayMultiDevice,
+} from "./usage/multi-device-utils";
 import { QuotaSection } from "./usage/QuotaSection";
 import { mergeUsageHeatmaps } from "./usage/heatmap-utils";
 import { useQuotaStore } from "../stores/quotaStore";
@@ -819,6 +826,15 @@ export function UsagePanel() {
     cloudHeatmapData,
     fetchCloud,
     fetchCloudHeatmap,
+    relayDevices,
+    selectedHostIds,
+    multiDeviceDay,
+    fetchRelayDevices,
+    fetchMultiDeviceDay,
+    setSelectedHostIds,
+    toggleHostSelection,
+    selectAllHosts,
+    selectOnlyLocalHost,
   } = useUsageStore();
   const { user, deviceId } = useAuthStore();
   const t = useT();
@@ -883,21 +899,51 @@ export function UsagePanel() {
     }
   }, [summary?.totalCost, quotaOnCostChanged]);
 
+  useEffect(() => {
+    void fetchRelayDevices();
+  }, [fetchRelayDevices]);
+
+  useEffect(() => {
+    void fetchMultiDeviceDay(date);
+  }, [date, selectedHostIds, fetchMultiDeviceDay]);
+
   const handleDateChange = useCallback(
     (dateStr: string) => {
       fetchUsage(dateStr);
+      void fetchMultiDeviceDay(dateStr);
       if (isLoggedIn) fetchCloud(dateStr);
     },
-    [fetchUsage, fetchCloud, isLoggedIn],
+    [fetchUsage, fetchMultiDeviceDay, fetchCloud, isLoggedIn],
   );
 
-  const { activeSummary, activeHeatmap } = deriveActiveUsage({
+  const handleFocusHost = useCallback(
+    (hostId: string) => {
+      if (selectedHostIds.length === 1 && selectedHostIds[0] === hostId) {
+        selectAllHosts();
+      } else {
+        setSelectedHostIds([hostId]);
+      }
+    },
+    [selectedHostIds, selectAllHosts, setSelectedHostIds],
+  );
+
+  const { activeSummary: baseSummary, activeHeatmap: baseHeatmap } = deriveActiveUsage({
     isLoggedIn,
     summary,
     cloudSummary,
     heatmapData,
     cloudHeatmapData,
   });
+
+  const useRelayDay = shouldUseRelayMultiDevice(multiDeviceDay, selectedHostIds);
+  const activeSummary =
+    useRelayDay && multiDeviceDay
+      ? mergedUsageToDaySummary(multiDeviceDay, date, baseSummary)
+      : baseSummary;
+  const activeHeatmap =
+    useRelayDay
+      ? (extractRelayHeatmap(multiDeviceDay) ?? baseHeatmap)
+      : baseHeatmap;
 
   let monthlyCost = 0;
   let monthlyTokens = 0;
@@ -936,7 +982,16 @@ export function UsagePanel() {
       <QuotaSection />
       <div className="mx-3 h-px bg-[var(--border)]" />
 
-      <div className="px-3 py-1.5 shrink-0 border-b border-[var(--border)] flex items-center gap-2">
+      <div className="px-3 py-1.5 shrink-0 border-b border-[var(--border)] flex flex-wrap items-center gap-2">
+        <DeviceScopeFilter
+          devices={relayDevices}
+          selectedHostIds={selectedHostIds}
+          merged={multiDeviceDay}
+          onToggleHost={toggleHostSelection}
+          onSelectAll={selectAllHosts}
+          onSelectOnlyLocal={selectOnlyLocalHost}
+          compact
+        />
         <InsightsButton compact />
         <div className="ml-auto">
           <LoginButton />
@@ -1025,7 +1080,24 @@ export function UsagePanel() {
                 </div>
               </>
             )}
-            {isLoggedIn && cloudSummary && cloudSummary.devices.length > 0 && (
+            {multiDeviceDay && multiDeviceDay.devices.length > 0 ? (
+              <>
+                <div className="mx-3 h-px bg-[var(--border)]" />
+                <div
+                  className="usage-section-enter"
+                  style={{ animationDelay: "200ms" }}
+                >
+                  <CollapsibleSection title={t.auth_devices} defaultOpen={multiDeviceDay.devices.length > 1}>
+                    <RelayDeviceBreakdown
+                      devices={multiDeviceDay.devices}
+                      selectedHostIds={selectedHostIds}
+                      onFocusHost={handleFocusHost}
+                      compact
+                    />
+                  </CollapsibleSection>
+                </div>
+              </>
+            ) : isLoggedIn && cloudSummary && cloudSummary.devices.length > 0 ? (
               <>
                 <div className="mx-3 h-px bg-[var(--border)]" />
                 <div
@@ -1040,7 +1112,7 @@ export function UsagePanel() {
                   </CollapsibleSection>
                 </div>
               </>
-            )}
+            ) : null}
             {isLoggedIn && !cloudSummary && (
               <>
                 <div className="mx-3 h-px bg-[var(--border)]" />

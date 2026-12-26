@@ -1,4 +1,5 @@
 import type { ChatMessage } from "../../../../shared/chat-transcript";
+import { formatLocalDateKey, usageRangeCacheKey } from "../../../../shared/usage-relay";
 import { LOOKS_GOOD, taskAskId } from "../../../../shared/mobile-protocol";
 import type {
   MobileActivity,
@@ -644,6 +645,50 @@ export function buildDevPreviewState(opts: { skeleton?: boolean } = {}): Partial
       "dev-r3": { messages: heavyMessages.slice(-4), running: false, asks: [], activity: null, pending: [], loaded: true },
       "dev-review": { messages: heavyMessages.slice(-6), running: false, asks: [reviewAsk], activity, pending: [], loaded: true },
       "dev-question": { messages: heavyMessages.slice(-6), running: false, asks: [questionAsk], activity, pending: [], loaded: true },
+    },
+    usageByRange: {
+      [usageRangeCacheKey({ period: "today", startDate: formatLocalDateKey(new Date(now)), endDate: formatLocalDateKey(new Date(now)) })]: {
+        loading: false,
+        fetchedAt: now,
+        snapshot: {
+          v: 1,
+          hostId: "demo-mac",
+          hostName: "Sample Mac Studio",
+          kind: "desktop",
+          capturedAt: new Date(now).toISOString(),
+          range: {
+            period: "today",
+            startDate: formatLocalDateKey(new Date(now)),
+            endDate: formatLocalDateKey(new Date(now)),
+          },
+          totals: {
+            sessions: 7,
+            input: 410_000,
+            output: 92_000,
+            cacheRead: 1_850_000,
+            cacheCreate5m: 120_000,
+            cacheCreate1h: 0,
+            totalTokens: 2_472_000,
+            cost: 4.86,
+          },
+          buckets: [
+            { key: "h:09", label: "09:00", hourStart: 9, input: 140_000, output: 30_000, cacheRead: 620_000, cacheCreate5m: 40_000, cacheCreate1h: 0, cost: 1.62, calls: 18 },
+            { key: "h:11", label: "11:00", hourStart: 11, input: 270_000, output: 62_000, cacheRead: 1_230_000, cacheCreate5m: 80_000, cacheCreate1h: 0, cost: 3.24, calls: 34 },
+          ],
+          models: [
+            { model: "claude-opus-4-6", input: 260_000, output: 58_000, cacheRead: 1_250_000, cacheCreate5m: 85_000, cacheCreate1h: 0, cost: 3.42, calls: 31 },
+            { model: "gpt-5.4", input: 150_000, output: 34_000, cacheRead: 600_000, cacheCreate5m: 35_000, cacheCreate1h: 0, cost: 1.44, calls: 21 },
+          ],
+          projects: [
+            { name: "feynest", key: "feynest", input: 310_000, output: 70_000, cacheRead: 1_400_000, cacheCreate5m: 90_000, cacheCreate1h: 0, cost: 3.74, calls: 40 },
+            { name: "relay", key: "relay", input: 100_000, output: 22_000, cacheRead: 450_000, cacheCreate5m: 30_000, cacheCreate1h: 0, cost: 1.12, calls: 12 },
+          ],
+          quotas: [
+            { provider: "claude", fiveHourPct: 34, sevenDayPct: 22, fetchedAt: now },
+            { provider: "codex", fiveHourPct: 18, sevenDayPct: 12, fetchedAt: now },
+          ],
+        },
+      },
     },
     notice: null,
   };

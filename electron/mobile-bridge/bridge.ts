@@ -11,6 +11,7 @@ import { CHAT_ANSWER_LIMITS, type ApprovalDecision, type ChatAttachment, type Ch
 import type { ChatTranscript, OpenAsk } from "../../shared/chat-transcript";
 import { buildAwaySummary } from "../../shared/away-summary";
 import { getVendorCloudProfile, isAllowedVendorCloudUrl, isCloudCreateProven, type CloudVendor, type ExecutionTargetV1 } from "../../shared/execution-target";
+import { clampUsageRelaySnapshot, normalizeUsageRelayRange, type NormalizedUsageRelayRangeV1, type UsageRelaySnapshotV1 } from "../../shared/usage-relay";
 import {
   MOBILE_LIMITS,
   MOBILE_PROTOCOL_VERSION,
@@ -300,12 +301,15 @@ export interface MobileBridgeDeps {
     expiresAt: number;
   }) => Promise<{ ok: true; intent: MobilePullIntent } | { ok: false; refusal: MobileRefusal; detail?: string }>;
   cancelPullOnWake?: (intentId: string) => Promise<{ ok: true; intent: MobilePullIntent } | { ok: false; refusal: MobileRefusal; detail?: string }>;
+  /** Pull-on-wake confirmation after local resume conflict. */
   confirmPullOnWake?: (req: {
     intentId: string;
     requestId: string;
     deviceId: string;
     expiresAt: number;
   }) => Promise<{ ok: true; intent: MobilePullIntent } | { ok: false; refusal: MobileRefusal; detail?: string }>;
+  /** Compact read-only usage & quota snapshot for this host (served over E2EE relay). */
+  getUsage?: (range: NormalizedUsageRelayRangeV1) => Promise<UsageRelaySnapshotV1 | null>;
   /** A phone paired, or was removed: for the settings screen. */
   changed?: () => void;
   log?: (line: string) => void;
@@ -778,6 +782,22 @@ export class MobileBridge {
       case "get_away_summary": {
         await this.refreshManagers();
         this.tell(device, { type: "away_summary", summary: this.buildCurrentAwaySummary() });
+        return this.ok(device, seq);
+      }
+      case "get_usage": {
+        if (!this.deps.getUsage) return this.refuse(device, seq, "unsupported");
+        if (cmd.requestId !== undefined && (typeof cmd.requestId !== "string" || cmd.requestId.length > MOBILE_LIMITS.maxRequestIdChars)) {
+          return this.refuse(device, seq, "malformed");
+        }
+        const normalizedRange = normalizeUsageRelayRange(cmd.range, new Date(this.now()));
+        if (!normalizedRange) return this.refuse(device, seq, "malformed");
+        const snapshot = await this.deps.getUsage(normalizedRange);
+        if (!snapshot) return this.refuse(device, seq, "failed", "Usage snapshot unavailable.");
+        this.tell(device, {
+          type: "usage_snapshot",
+          ...(cmd.requestId ? { requestId: cmd.requestId } : {}),
+          snapshot: clampUsageRelaySnapshot(snapshot),
+        });
         return this.ok(device, seq);
       }
       case "request_pull_on_wake": {

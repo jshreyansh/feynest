@@ -37,6 +37,11 @@ import type {
   WeekShareCardData,
   WorkdeskActivitySummary,
 } from "../../shared/workdesk-activity";
+import type {
+  MergedDeviceUsageV1,
+  UsageRelayHostKind,
+  UsageRelayRangeV1,
+} from "../../shared/usage-relay";
 
 export type { Task };
 export type { TaskResult } from "../../shared/task-ops";
@@ -1597,6 +1602,21 @@ export interface FeynestAPI {
     workdeskActivity?: () => Promise<WorkdeskActivitySummary>;
     weekShareCard?: (days?: number) => Promise<WeekShareCardData>;
     heatmapCloud?: () => Promise<Record<string, { tokens: number; cost: number }> | null>;
+    listDevices?: () => Promise<Array<{
+      hostId: string;
+      hostName: string;
+      channel?: "dev";
+      kind?: UsageRelayHostKind;
+      isLocal: boolean;
+      online: boolean;
+      lastSeenAt?: string;
+      hasCachedSnapshot: boolean;
+    }>>;
+    queryMultiDevice?: (input?: {
+      range?: UsageRelayRangeV1;
+      selectedHostIds?: string[];
+      forceRefresh?: boolean;
+    }) => Promise<MergedDeviceUsageV1>;
   };
   quota: {
     fetch: () => Promise<QuotaFetchResult>;

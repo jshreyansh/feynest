@@ -45,6 +45,13 @@ import {
   type Via,
 } from "../../../../shared/mobile-protocol";
 import type { ChatMessage } from "../../../../shared/chat-transcript";
+import {
+  normalizeUsageRelayRange,
+  usageRangeCacheKey,
+  validateUsageRelaySnapshot,
+  type UsageRelayRangeV1,
+  type UsageRelaySnapshotV1,
+} from "../../../../shared/usage-relay";
 import type { PhoneKeys } from "./keys";
 import { normaliseCode } from "./pairLink";
 import { Relay, type RelayState, type Socket } from "./relay";
@@ -168,6 +175,8 @@ export interface LinkState {
   pullIntents: readonly MobilePullIntent[];
   /** Short return summary of what finished, what needs review, and what failed. */
   awaySummary: MobileAwaySummary | null;
+  /** Read-only usage snapshots cached per rangeKey (`period:start:end`) for offline "As of ..." fallback. */
+  usageByRange: Readonly<Record<string, { loading: boolean; snapshot: UsageRelaySnapshotV1 | null; fetchedAt?: number }>>;
   /** A short line for the person when something went wrong, cleared once seen. */
   notice: string | null;
 }
@@ -213,7 +222,7 @@ export class MacLink {
   private pairing: { resolve(w: Extract<MobileWire, { kind: "pair_result" }>): void; reject(e: Error): void } | null = null;
   private readonly voiceWaiters = new Map<string, { resolve(v: { readBack: string; token: string }): void; reject(e: Error): void }>();
   /** Sends awaiting the Mac's `result`, by seq. */
-  private readonly sendsBySeq = new Map<number, { terminalId: string; localId?: string; askDismissed?: boolean; silentUnsupported?: boolean }>();
+  private readonly sendsBySeq = new Map<number, { terminalId: string; localId?: string; askDismissed?: boolean; silentUnsupported?: boolean; usageRangeKey?: string }>();
   /** Waiters for spawn_agent, resolved when `agent_spawned` or an error `result` arrives. */
   private readonly spawnWaiters = new Map<number, { resolve(t: MobileThread): void; reject(e: Error): void }>();
   private lastSpawnSeq: number | null = null;
@@ -303,6 +312,7 @@ export class MacLink {
       images: {},
       pullIntents: [],
       awaySummary: null,
+      usageByRange: {},
       notice: null,
     };
   }
@@ -1178,6 +1188,37 @@ export class MacLink {
     if (seq !== null) this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true });
   }
 
+  loadUsage(rawRange?: UsageRelayRangeV1): void {
+    const normalized = normalizeUsageRelayRange(rawRange, new Date(this.now()));
+    if (!normalized) return;
+    const rangeKey = usageRangeCacheKey(normalized);
+    const existing = this.state.usageByRange[rangeKey];
+    const seq = this.send({
+      type: "get_usage",
+      requestId: rangeKey,
+      range: {
+        period: normalized.period,
+        startDate: normalized.startDate,
+        endDate: normalized.endDate,
+        includeHeatmap: normalized.includeHeatmap,
+        includeQuotas: normalized.includeQuotas,
+      },
+    });
+    if (seq !== null) {
+      this.set({
+        usageByRange: {
+          ...this.state.usageByRange,
+          [rangeKey]: {
+            loading: true,
+            snapshot: existing?.snapshot ?? null,
+            ...(existing?.fetchedAt ? { fetchedAt: existing.fetchedAt } : {}),
+          },
+        },
+      });
+      this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true, usageRangeKey: rangeKey });
+    }
+  }
+
   /**
    * Requests a signed, single-use, expiring pull of Cloud work into a separate worktree
    * when the Mac wakes. Always requires Face ID; if the Mac is asleep, holds locally on
@@ -1569,6 +1610,7 @@ export class MacLink {
         cmd.type !== "list_asks" &&
         cmd.type !== "list_pull_intents" &&
         cmd.type !== "get_away_summary" &&
+        cmd.type !== "get_usage" &&
         cmd.type !== "open_chat" &&
         cmd.type !== "get_image"
       ) {
@@ -1802,6 +1844,22 @@ export class MacLink {
       case "away_summary":
         this.set({ awaySummary: event.summary });
         break;
+      case "usage_snapshot": {
+        const valid = validateUsageRelaySnapshot(event.snapshot);
+        if (!valid) break;
+        const rangeKey = usageRangeCacheKey(valid.range);
+        this.set({
+          usageByRange: {
+            ...this.state.usageByRange,
+            [rangeKey]: {
+              loading: false,
+              snapshot: valid,
+              fetchedAt: this.now(),
+            },
+          },
+        });
+        break;
+      }
       // An older Mac sends only these. A newer one sends them too, alongside the thread.
       case "chat":
         if (this.threaded.has(event.terminalId)) break;
@@ -1889,6 +1947,17 @@ export class MacLink {
           if (this.lastManagerSeq === event.seq) this.lastManagerSeq = null;
           managerWaiter.reject(new Error(words));
           break;
+        }
+        if (sent?.usageRangeKey) {
+          const prev = this.state.usageByRange[sent.usageRangeKey];
+          if (prev?.loading) {
+            this.set({
+              usageByRange: {
+                ...this.state.usageByRange,
+                [sent.usageRangeKey]: { ...prev, loading: false },
+              },
+            });
+          }
         }
         if (sent?.silentUnsupported && (event.refusal === "malformed" || event.refusal === "unsupported")) {
           // Older Mac build doesn't recognize v2 commands yet; degrade gracefully without spamming notices.
