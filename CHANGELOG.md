@@ -4,6 +4,15 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.62.2] - 2026-12-26
+
+### Added
+- **Always-on Host Runs Coding Agents & Optional 24/7 Phone Pairing**: `feyn host` and **Settings -> Always-on Host** can now start and run Claude Code, Codex, and Antigravity sessions on a Mac mini or your own server, keep pulling finished cloud work back for review, and pair directly with your iPhone (end-to-end encrypted, off by default) so you can start and check sessions while your laptop is asleep.
+- **Cloud Sessions from the Phone**: Start proven Claude Code, Codex, or Antigravity cloud sessions directly from your iPhone, see optional cloud execution details in the thread list and chat, view a concise away summary while your Mac is offline, open vendor links in the system browser, and pull finished cloud work automatically into an isolated worktree on wake.
+
+### Fixed
+- **Single Failure & Usage-Limit Card in Chat**: Fixed stacked red and yellow recovery banners in both Manager chat and session chats. Out-of-usage turns now show one unified limit card with recovery actions (Sign in / usage, model picker, Restart, Open in terminal, Copy diagnostics, What it said, and Hand over again), non-limit failures show one failure card, and redundant inline failed-turn notes and duplicate self-stuck task cards underneath are suppressed while preserving earlier failed turns, worker stuck asks, questions, and approvals.
+
 ## [0.62.1] - 2026-12-25
 
 ### Added

@@ -8,10 +8,10 @@ import { AppState } from "react-native";
  * Bump `number`, `tag`, `date`, and `summary` on every EAS OTA publish.
  */
 export const OTA_RELEASE = {
-  number: 68,
-  tag: "1.0.0-ota9",
-  date: "25 Dec 2026",
-  summary: "Finished work has Looks good and Send back, voice calls keep going when a question comes in, and an agent's model and permissions are in its sheet",
+  number: 69,
+  tag: "1.0.0-ota10",
+  date: "26 Dec 2026",
+  summary: "Start and follow Cloud sessions from your phone, get an away summary while your Mac sleeps, pull finished work into a worktree on wake, and pair with an Always-on Host",
 } as const;
 
 export type UpdatePhase = "idle" | "checking" | "downloading" | "ready" | "up-to-date" | "error" | "dev";
