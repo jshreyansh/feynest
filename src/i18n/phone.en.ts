@@ -29,6 +29,12 @@ export const phoneWords = {
   lastSeen: (date: string) => `last seen ${date}`,
   remove: "Remove",
   removeConfirm: (name: string) => `Remove ${name}? It won't reach this Mac until you pair it again.`,
+  hosts: "Connected hosts",
+  hostsDesc: "Your iPhone connected these to this Mac. Each sees and steers only what you choose here, and you see its workdesks in the index.",
+  connectedOn: (date: string) => `Connected ${date}`,
+  access: (name: string) => `What ${name} may do here`,
+  accessLevels: { look: "Look only", answer: "Look and answer", steer: "Look, answer and send work" },
+  removeHostConfirm: (name: string) => `Disconnect ${name}? Neither will see the other's workdesks until your iPhone connects them again.`,
   rules: "From the phone, a permission is allowed once, never always. Deletes, pushes to main, deploys, payments, messages to other people and secrets need Face ID. Permission modes change only here.",
 };
 

@@ -1,5 +1,6 @@
 import type { SceneDocument } from "./scene";
 import type { MobileStatus } from "../../shared/mobile-protocol";
+import type { HostGrant, RemoteCommand, RemoteEvent, RemoteHost, RemoteResult } from "../../shared/host-protocol";
 import type {
   TelemetryEventPage,
   TelemetryProvider,
@@ -2028,8 +2029,17 @@ export interface FeynestAPI {
     startPairing: () => Promise<MobileStatus | null>;
     cancelPairing: () => Promise<MobileStatus | null>;
     removeDevice: (deviceId: string) => Promise<MobileStatus | null>;
+    setGrants?: (deviceId: string, grants: HostGrant[]) => Promise<MobileStatus | null>;
     notifyWorkdesksChanged?: () => void;
     onChange: (callback: (status: MobileStatus) => void) => () => void;
+  };
+  /** Other Feynest hosts this one is connected to. Main keeps their keys and connections. */
+  hosts?: {
+    list: () => Promise<RemoteHost[]>;
+    command: (hostId: string, cmd: RemoteCommand) => Promise<RemoteResult>;
+    remove: (hostId: string) => Promise<MobileStatus | null>;
+    onChange: (callback: (hosts: RemoteHost[]) => void) => () => void;
+    onEvent: (callback: (hostId: string, event: RemoteEvent) => void) => () => void;
   };
   notch?: {
     configure: (

@@ -19,6 +19,7 @@ import type { ChatJobKind, ChatJobState } from "./chat-jobs";
 import type { PlanStep } from "./chat-events";
 import type { ChatMessage } from "./chat-transcript";
 import type { CloudSurfaceMode, CloudVendor, ObservationV1 } from "./execution-target";
+import type { HostCard, HostGrant, HostPeer } from "./host-protocol";
 
 export const MOBILE_PROTOCOL_VERSION = 1;
 
@@ -748,7 +749,23 @@ export type MobileCommand =
       requestId: string;
       text: string;
       via: Via;
-    };
+    }
+  /** Who this host is, with a one-time relay invite, so the phone can introduce it to another. */
+  | { type: "get_host_card" }
+  | {
+      /** Introduce another host to this one. Only a phone can: hosts have no Face ID key. */
+      type: "introduce_peer";
+      introductionId: string;
+      peer: HostCard;
+      /** What each host may do on the other. */
+      grants: HostGrant[];
+      expiresAt: number;
+      /** Signature over introductionChallenge(...) by the phone's Face ID key. */
+      faceIdSignature: string;
+    }
+  | { type: "list_peers" }
+  /** Take a host's access away, here and on it. */
+  | { type: "revoke_peer"; hostId: string };
 
 /** Every command is numbered, so a replayed one is dropped. */
 export interface MobileCommandEnvelope {
@@ -782,6 +799,10 @@ export type MobileRefusal =
   | "voice_confirm_word_missing"
   | "risky_needs_face_id"
   | "face_id_signature_bad"
+  | "not_granted"
+  | "introduction_used"
+  | "introduction_expired"
+  | "unknown_peer"
   | "too_old"
   | "too_long"
   | "malformed"
@@ -793,15 +814,16 @@ export type MobileRefusal =
  * cloud_sessions: vendor Cloud sessions can be started from the phone while the Mac is awake.
  * pull_on_wake: signed, single-use, expiring pull requests into a separate worktree on Mac wake.
  * away_summary: short summary on return of what finished, what needs review, and what failed.
+ * introduce_peers: a phone paired with two hosts can connect them to each other, and take that back.
  */
-export type MobileFeature = "task_checks" | "chat_settings" | "cloud_sessions" | "pull_on_wake" | "away_summary";
-export const MOBILE_FEATURES: readonly MobileFeature[] = ["task_checks", "chat_settings", "cloud_sessions", "pull_on_wake", "away_summary"];
+export type MobileFeature = "task_checks" | "chat_settings" | "cloud_sessions" | "pull_on_wake" | "away_summary" | "introduce_peers";
+export const MOBILE_FEATURES: readonly MobileFeature[] = ["task_checks", "chat_settings", "cloud_sessions", "pull_on_wake", "away_summary", "introduce_peers"];
 
 /** The one choice a finished task takes; anything typed instead sends it back. */
 export const LOOKS_GOOD = "Looks good";
 
 export type MobileEvent =
-  | { type: "hello"; macName: string; version: number; channel?: "dev"; /** What this Mac can do that older ones can't. */ features?: MobileFeature[] }
+  | { type: "hello"; macName: string; version: number; channel?: "dev"; /** What this Mac can do that older ones can't. */ features?: MobileFeature[]; /** What this client may do here. Older hosts don't say: everything. */ grants?: HostGrant[] }
   | { type: "managers"; managers: MobileManager[] }
   | { type: "workdesks"; workdesks: MobileWorkdesk[] }
   | { type: "agent_spawned"; workdeskId: string; thread: MobileThread }
@@ -848,6 +870,8 @@ export type MobileEvent =
   | { type: "image_missing"; terminalId: string; ref: MobileImageRef }
   | { type: "pull_intents"; intents: MobilePullIntent[] }
   | { type: "away_summary"; summary: MobileAwaySummary }
+  | { type: "host_card"; card: HostCard }
+  | { type: "peers"; peers: HostPeer[] }
   | { type: "result"; seq: number; ok: true }
   | { type: "result"; seq: number; ok: false; refusal: MobileRefusal; detail?: string };
 
@@ -963,7 +987,7 @@ export interface MobileStatus {
   enabled: boolean;
   relay: RelayState;
   macName: string;
-  devices: Array<{ deviceId: string; name: string; pairedAt: string; lastSeenAt?: string; online?: boolean }>;
+  devices: Array<{ deviceId: string; name: string; pairedAt: string; lastSeenAt?: string; online?: boolean; kind: "phone" | "host"; grants: HostGrant[] }>;
   /** The code, and the feynest://pair link the QR code shows. */
   pairing: { code: string; expiresAt: string; link: string } | null;
 }

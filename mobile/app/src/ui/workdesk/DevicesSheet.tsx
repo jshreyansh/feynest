@@ -1,6 +1,6 @@
 import * as Haptics from "expo-haptics";
 import { router } from "expo-router";
-import { Bell, Check, ChevronDown, Folder, Laptop, MoreHorizontal, Pencil, Plus, Trash2, X } from "lucide-react-native";
+import { Bell, Check, ChevronDown, Folder, Laptop, Link2, MoreHorizontal, Pencil, Plus, Trash2, Unlink2, X } from "lucide-react-native";
 import { useState } from "react";
 import {
   Alert,
@@ -12,6 +12,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { PEER_LOOK_GRANTS, PEER_STEER_GRANTS, type HostGrant, type HostPeer } from "../../../../../shared/host-protocol";
 import type { MobileWorkdesk } from "../../../../../shared/mobile-protocol";
 import { isWorking } from "../../chat/threadInboxModel";
 import { macLink, useLink } from "../../link/app";
@@ -47,6 +48,8 @@ export function DevicesSheet() {
   const [openWorkdesksByMac, setOpenWorkdesksByMac] = useState<Record<string, boolean>>({});
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
+  /** Two Macs being connected or disconnected now, as `${macId}:${other}`. */
+  const [linking, setLinking] = useState<string | null>(null);
 
   if (!visible) return null;
 
@@ -109,6 +112,41 @@ export function DevicesSheet() {
   const saveRename = (macId: string) => {
     macLink().renameDevice(macId, renameDraft);
     setRenamingId(null);
+  };
+
+  const runLink = (key: string, work: () => Promise<void>, failed: string) => {
+    setLinking(key);
+    void work()
+      .then(() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success))
+      .catch((e: unknown) => Alert.alert(failed, e instanceof Error ? e.message : "Try again."))
+      .finally(() => setLinking(null));
+  };
+
+  const confirmConnect = (dev: DeviceSummary, other: DeviceSummary) => {
+    void Haptics.selectionAsync();
+    const connect = (grants: readonly HostGrant[]) => () =>
+      runLink(`${dev.macId}:${other.macId}`, () => macLink().introducePeers(dev.macId, other.macId, grants), "Couldn't connect them");
+    Alert.alert(
+      `Connect ${dev.displayName} and ${other.displayName}?`,
+      "Each Mac will show the other's workdesks. Face ID confirms it, and you can disconnect them here or on either Mac.",
+      [
+        { text: "See and send work", onPress: connect(PEER_STEER_GRANTS) },
+        { text: "Look only", onPress: connect(PEER_LOOK_GRANTS) },
+        { text: "Cancel", style: "cancel" },
+      ],
+    );
+  };
+
+  const confirmUnlink = (dev: DeviceSummary, peer: HostPeer, name: string) => {
+    void Haptics.selectionAsync();
+    Alert.alert(`Disconnect ${dev.displayName} and ${name}?`, "Neither will see the other's workdesks. Both stay paired with this iPhone.", [
+      { text: "Cancel", style: "cancel" },
+      {
+        text: "Disconnect",
+        style: "destructive",
+        onPress: () => runLink(`${dev.macId}:${peer.hostId}`, () => macLink().revokePeers(dev.macId, peer.hostId), "Couldn't disconnect them"),
+      },
+    ]);
   };
 
   const confirmDisconnect = (dev: DeviceSummary) => {
@@ -359,6 +397,63 @@ export function DevicesSheet() {
                             }}
                           />
                         </View>
+
+                        {dev.peers.map((peer) => {
+                          const name = devices.find((d) => d.macId === peer.hostId)?.displayName ?? peer.name;
+                          const working = linking === `${dev.macId}:${peer.hostId}`;
+                          return (
+                            <View key={`peer:${peer.hostId}`}>
+                              <View style={[styles.divider, { backgroundColor: c.borderSubtle }]} />
+                              <Pressable
+                                onPress={() => confirmUnlink(dev, peer, name)}
+                                disabled={linking !== null}
+                                accessibilityRole="button"
+                                accessibilityLabel={`Connected to ${name}. Disconnect them`}
+                                style={({ pressed }) => [styles.manageRow, { opacity: pressed ? 0.72 : 1 }]}
+                              >
+                                <Link2 size={14} color={c.textSecondary} />
+                                <Text style={[styles.manageLabel, { color: c.text }]} numberOfLines={1}>
+                                  Connected to {name}
+                                </Text>
+                                <Text style={[styles.manageValue, { color: c.textMuted }]} numberOfLines={1}>
+                                  {working ? "Disconnecting..." : peer.grants.includes("drive") ? "Sends work" : "Looks only"}
+                                </Text>
+                                <Unlink2 size={14} color={c.textMuted} />
+                              </Pressable>
+                            </View>
+                          );
+                        })}
+
+                        {multiDevice &&
+                          devices
+                            .filter((other) => other.macId !== dev.macId && !dev.peers.some((p) => p.hostId === other.macId))
+                            .map((other) => {
+                              const working = linking === `${dev.macId}:${other.macId}`;
+                              const asleep = !dev.online ? dev : !other.online ? other : null;
+                              const old = dev.canIntroduce === false ? dev : other.canIntroduce === false ? other : null;
+                              const ready = !asleep && !old && linking === null;
+                              return (
+                                <View key={`connect:${other.macId}`}>
+                                  <View style={[styles.divider, { backgroundColor: c.borderSubtle }]} />
+                                  <Pressable
+                                    onPress={() => confirmConnect(dev, other)}
+                                    disabled={!ready}
+                                    accessibilityRole="button"
+                                    accessibilityState={{ disabled: !ready }}
+                                    accessibilityLabel={`Connect ${dev.displayName} to ${other.displayName}`}
+                                    style={({ pressed }) => [styles.manageRow, { opacity: pressed ? 0.72 : 1 }]}
+                                  >
+                                    <Link2 size={14} color={ready ? c.textSecondary : c.textMuted} />
+                                    <Text style={[styles.manageLabel, { color: ready || working ? c.text : c.textMuted }]} numberOfLines={1}>
+                                      Connect to {other.displayName}
+                                    </Text>
+                                    <Text style={[styles.manageValue, { color: c.textMuted }]} numberOfLines={1}>
+                                      {working ? "Connecting..." : asleep ? "Needs both awake" : old ? "Update Feynest" : "Face ID"}
+                                    </Text>
+                                  </Pressable>
+                                </View>
+                              );
+                            })}
 
                         <View style={[styles.divider, { backgroundColor: c.borderSubtle }]} />
 

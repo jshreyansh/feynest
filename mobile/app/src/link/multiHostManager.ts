@@ -16,6 +16,7 @@ import type {
   PairInvite,
   Via,
 } from "../../../../shared/mobile-protocol";
+import { introductionChallenge, PEER_STEER_GRANTS, type HostGrant, type HostPeer } from "../../../../shared/host-protocol";
 import { displayDeviceName, readDeviceRegistry, writeDeviceRegistry, type DeviceEntry, type DeviceRegistry } from "./hostRegistry";
 import { buildDevPreviewState } from "./devPreview";
 import { MacLink, type ChatView, type Connection, type LinkState, type MacLinkDeps, type OutPicture } from "./macLink";
@@ -48,6 +49,10 @@ export interface DeviceSummary {
   scheduleLogs: LinkState["scheduleLogs"];
   pullIntents: LinkState["pullIntents"];
   awaySummary: LinkState["awaySummary"];
+  /** Other hosts this one is connected to. */
+  peers: readonly HostPeer[];
+  /** Whether it can be connected to another host. Null until it has said what it can do. */
+  canIntroduce: boolean | null;
 }
 
 export interface MultiLinkState extends LinkState {
@@ -100,6 +105,7 @@ const EMPTY_LINK_STATE: LinkState = {
   images: {},
   pullIntents: [],
   awaySummary: null,
+  peers: [],
   notice: null,
 };
 
@@ -280,6 +286,8 @@ export class MultiHostManager {
         scheduleLogs: s.scheduleLogs,
         pullIntents: s.pullIntents,
         awaySummary: s.awaySummary,
+        peers: s.peers,
+        canIntroduce: s.macFeatures?.includes("introduce_peers") ?? null,
       };
       const state: MultiLinkState = {
         ...s,
@@ -324,6 +332,8 @@ export class MultiHostManager {
         scheduleLogs: s.scheduleLogs,
         pullIntents: s.pullIntents,
         awaySummary: s.awaySummary,
+        peers: s.peers,
+        canIntroduce: s.macFeatures?.includes("introduce_peers") ?? null,
       };
     });
 
@@ -595,6 +605,79 @@ export class MultiHostManager {
     if (this.registry.activeDeviceId) {
       await this.disconnectDevice(this.registry.activeDeviceId);
     }
+  }
+
+  // ── Connecting two hosts to each other ───────────────────────
+
+  private nameOf(macId: string): string {
+    return this.cachedState.devices.find((d) => d.macId === macId)?.displayName ?? "That Mac";
+  }
+
+  /** A paired host that can take part right now, or why it can't. */
+  private introducible(macId: string): { link: MacLink; entry: DeviceEntry } {
+    const link = this.sessions.get(macId)?.link;
+    const entry = this.registry.devices.find((d) => d.macId === macId);
+    if (!link || !entry) throw new Error("Both need to be paired with this iPhone.");
+    const s = link.getState();
+    if (s.connection.kind !== "live" || !s.macOnline) throw new Error(`${this.nameOf(macId)} isn't awake. Both need to be.`);
+    if (!link.can("introduce_peers")) throw new Error(`Update Feynest on ${this.nameOf(macId)} first.`);
+    return { link, entry };
+  }
+
+  /**
+   * Introduces two paired hosts, so each shows and steers the other's
+   * workdesks as far as `grants` go. One Face ID signature covers both
+   * hosts' identities; each gets it over its own sealed channel and checks
+   * it against itself. Nothing is left half connected if one says no.
+   */
+  async introducePeers(macIdA: string, macIdB: string, grants: readonly HostGrant[] = PEER_STEER_GRANTS): Promise<void> {
+    if (macIdA === macIdB) throw new Error("Pick two different Macs.");
+    const a = this.introducible(macIdA);
+    const b = this.introducible(macIdB);
+    const [cardA, cardB] = await Promise.all([a.link.hostCard(), b.link.hostCard()]);
+    // Signed only for the very hosts this phone paired with, whatever they say now.
+    for (const [card, entry] of [[cardA, a.entry], [cardB, b.entry]] as const) {
+      if (card.macId !== entry.macId || card.roomId !== entry.roomId || card.agreeKey !== entry.macAgreeKey) {
+        throw new Error(`${this.nameOf(entry.macId)} isn't the Mac this iPhone paired with. Pair it again first.`);
+      }
+    }
+    const { keys } = this.deps;
+    // The invites run out then too.
+    const expiresAt = Math.min(cardA.inviteExpiresAt, cardB.inviteExpiresAt);
+    // From the random invites both hosts just made, so no two introductions share one.
+    const introductionId = `intro_${keys.hmac(cardA.invite, `${cardB.invite}\n${this.now()}`).replace(/[^A-Za-z0-9]/g, "").slice(0, 40)}`;
+    let faceIdSignature: string;
+    try {
+      faceIdSignature = await keys.signWithFaceId(
+        introductionChallenge({ deviceId: keys.deviceId(), introductionId, hosts: [cardA, cardB], grants, expiresAt }),
+        `Connect ${this.nameOf(macIdA)} and ${this.nameOf(macIdB)}`,
+      );
+    } catch {
+      throw new Error("Face ID didn't go through, so nothing was connected.");
+    }
+    const signed = { introductionId, grants: [...grants], expiresAt, faceIdSignature };
+    try {
+      await a.link.introducePeer({ ...signed, peer: cardB });
+      await b.link.introducePeer({ ...signed, peer: cardA });
+    } catch (e) {
+      // Either may have taken it, even one that didn't answer in time.
+      await Promise.allSettled([a.link.revokePeer(macIdB), b.link.revokePeer(macIdA)]);
+      throw e;
+    }
+  }
+
+  /** Ends a connection between two hosts. Either can take it back; the other drops it when it next reaches the relay. */
+  async revokePeers(macId: string, hostId: string): Promise<void> {
+    const awake = (id: string) => {
+      const link = this.sessions.get(id)?.link;
+      const s = link?.getState();
+      return link && s?.connection.kind === "live" && s.macOnline ? link : null;
+    };
+    const here = awake(macId);
+    if (here) return here.revokePeer(hostId);
+    const there = awake(hostId);
+    if (there) return there.revokePeer(macId);
+    throw new Error("Wake either Mac to disconnect them.");
   }
 
   // ── Unified Hierarchical Scope (Device -> Workdesk) ──────────
