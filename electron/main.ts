@@ -289,6 +289,13 @@ import {
   setAccountUsageDirsResolver,
 } from "./usage-collector";
 import {
+  MultiDeviceUsageAggregator,
+  createRemoteHostsUsageAdapter,
+  toRelayQuotaProvider,
+  type MultiDeviceUsageQueryInput,
+} from "./usage-relay";
+import type { UsageRelayQuotaProviderV1 } from "../shared/usage-relay";
+import {
   ACCOUNT_CRIT_THRESHOLD,
   ACCOUNT_WARN_THRESHOLD,
   buildAccountUsageReport,
@@ -320,7 +327,7 @@ import {
   onAuthStateChange,
   isLoggedIn,
 } from "./auth";
-import { MobileService, type MobileStatus } from "./mobile-bridge/service";
+import { MobileService, macName as defaultMacName, type MobileStatus } from "./mobile-bridge/service";
 import { chatTasks } from "./mobile-bridge/thread";
 import {
   sortMobileTasks,
@@ -1264,6 +1271,46 @@ const activityPublisher: ActivityPublisher = new ActivityPublisher({
 
 /** Feynest on the phone (electron/mobile-bridge): made once the app is ready, off until turned on in Settings. */
 let mobileService: MobileService | null = null;
+
+function readCachedRelayQuotas(): UsageRelayQuotaProviderV1[] {
+  const out: UsageRelayQuotaProviderV1[] = [];
+  for (const harness of ["claude", "codex", "antigravity"] as const) {
+    const acct = accountRegistry.getAccount(accountRegistry.getDefaultAccountId(harness));
+    if (!acct) continue;
+    const cached = quotaHub.getCached(acct.id);
+    const converted = toRelayQuotaProvider(harness, cached, acct.label);
+    if (converted) out.push(converted);
+  }
+  return out;
+}
+
+const multiDeviceUsageAggregator = new MultiDeviceUsageAggregator({
+  dataDir: FEYNEST_DIR,
+  secrets: {
+    available: () => safeStorage.isEncryptionAvailable(),
+    encrypt: (text) => safeStorage.encryptString(text),
+    decrypt: (data) => safeStorage.decryptString(data),
+  },
+  local: {
+    identity: {
+      hostId: () => mobileService?.macId ?? "local-mac",
+      hostName: () => mobileService?.status().macName || defaultMacName(),
+      channel: () => (!app.isPackaged ? "dev" : undefined),
+      kind: "laptop",
+    },
+    readQuotas: readCachedRelayQuotas,
+  },
+});
+
+const remoteHostsUsageAdapter = createRemoteHostsUsageAdapter({
+  remoteHosts: () => mobileService?.remoteHosts() ?? [],
+  remoteCommand: (hostId, cmd) =>
+    mobileService ? mobileService.remoteCommand(hostId, cmd) : Promise.resolve({ ok: false, refusal: "unknown_host" }),
+  onSnapshot: (_hostId, snapshot) => {
+    multiDeviceUsageAggregator.ingestRemoteSnapshot(snapshot);
+  },
+});
+multiDeviceUsageAggregator.registerAdapter(remoteHostsUsageAdapter);
 
 /**
  * Managers in chat mode (T6.2): the agent runs in its structured protocol
@@ -6282,6 +6329,7 @@ function setupIpc() {
   });
   ipcMain.handle("hosts:remove", (event, hostId: unknown) => {
     if (!isMainWindowSender(event) || typeof hostId !== "string") return null;
+    multiDeviceUsageAggregator.clearCachedHost(hostId);
     return mobileService?.removePeer(hostId) ?? null;
   });
   ipcMain.on("mobile:workdesks-changed", (event) => {
@@ -8060,6 +8108,30 @@ function setupIpc() {
     return await queryCloudHeatmap();
   });
 
+  ipcMain.handle("usage:multi-device-list", async (event) => {
+    if (!isMainWindowSender(event)) {
+      throw new Error("usage:multi-device-list requires the app window");
+    }
+    return await multiDeviceUsageAggregator.listDevices();
+  });
+
+  ipcMain.handle("usage:multi-device-query", async (event, rawInput?: unknown) => {
+    if (!isMainWindowSender(event)) {
+      throw new Error("usage:multi-device-query requires the app window");
+    }
+    const input: MultiDeviceUsageQueryInput =
+      rawInput && typeof rawInput === "object" && !Array.isArray(rawInput)
+        ? {
+            range: (rawInput as MultiDeviceUsageQueryInput).range,
+            selectedHostIds: Array.isArray((rawInput as MultiDeviceUsageQueryInput).selectedHostIds)
+              ? (rawInput as MultiDeviceUsageQueryInput).selectedHostIds!.filter((id): id is string => typeof id === "string")
+              : undefined,
+            forceRefresh: (rawInput as MultiDeviceUsageQueryInput).forceRefresh === true,
+          }
+        : {};
+    return await multiDeviceUsageAggregator.queryUnified(input);
+  });
+
   ipcMain.handle("quota:fetch", async (event) => {
     if (!isMainWindowSender(event)) return { ok: false, rateLimited: false };
     const startedAt = Date.now();
@@ -9785,6 +9857,7 @@ app.whenReady().then(async () => {
         }
         return res;
       },
+      getUsage: (range) => multiDeviceUsageAggregator.getLocalSnapshot(range),
       dir: FEYNEST_DIR,
       ...(!app.isPackaged ? { channel: "dev" as const } : {}),
       secrets: {
@@ -10108,7 +10181,10 @@ app.whenReady().then(async () => {
       tasks: (id) => chatTasks(taskStore.all(), id),
       changed: (status: MobileStatus) => sendToWindow(mainWindow, "mobile:changed", status),
       remoteHostsChanged: (hosts) => sendToWindow(mainWindow, "hosts:changed", hosts),
-      remoteEvent: (hostId, remote) => sendToWindow(mainWindow, "hosts:event", hostId, remote),
+      remoteEvent: (hostId, remote) => {
+        remoteHostsUsageAdapter.handleRemoteEvent(hostId, remote);
+        sendToWindow(mainWindow, "hosts:event", hostId, remote);
+      },
       log: (line) => console.log(line),
     });
     void mobileService.resume().catch((err) => console.error("[mobile] couldn't start:", err));

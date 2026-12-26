@@ -1,5 +1,7 @@
 import * as Haptics from "expo-haptics";
+import { router, type Href } from "expo-router";
 import {
+  BarChart3,
   ChevronDown,
   ChevronRight,
   Cloud,
@@ -926,6 +928,28 @@ function WorkdeskSidebar({
                 </View>
                 <Text style={[styles.newThreadTitle, { color: c.text, flex: 1 }]}>Artifacts</Text>
                 {artifactCount > 0 && <Text style={[styles.managerAge, { color: c.textMuted }]}>{artifactCount}</Text>}
+                <ChevronRight size={15} color={c.textMuted} />
+              </Pressable>
+
+              {/* ── #4b USAGE: unified multi-device spend, tokens & quotas over E2EE relay ── */}
+              <Pressable
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  onClose();
+                  router.push("/usage" as Href);
+                }}
+                style={({ pressed }) => [
+                  styles.newThreadRow,
+                  squircle(15),
+                  { backgroundColor: pressed ? c.accentSoft : "transparent" },
+                ]}
+                accessibilityRole="button"
+                accessibilityLabel="Usage"
+              >
+                <View style={[styles.newThreadPlus, squircle(10), { backgroundColor: c.accentSoft }]}>
+                  <BarChart3 size={15} color={c.text} strokeWidth={2} />
+                </View>
+                <Text style={[styles.newThreadTitle, { color: c.text, flex: 1 }]}>Usage</Text>
                 <ChevronRight size={15} color={c.textMuted} />
               </Pressable>
 

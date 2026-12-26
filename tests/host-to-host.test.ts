@@ -12,7 +12,9 @@ import { MultiHostManager } from "../mobile/app/src/link/multiHostManager.ts";
 import { readPairLink } from "../mobile/app/src/link/pairLink.ts";
 import type { Socket } from "../mobile/app/src/link/relay.ts";
 import { RoomCore, type Attachment, type RoomSocket, type RoomStorage } from "../relay/src/core.ts";
+import { MultiDeviceUsageAggregator, createRemoteHostsUsageAdapter } from "../electron/usage-relay.ts";
 import { PEER_LOOK_GRANTS, type RemoteEvent, type RemoteHost } from "../shared/host-protocol.ts";
+import { USAGE_RELAY_VERSION, type UsageRelaySnapshotV1 } from "../shared/usage-relay.ts";
 
 /** Two real Feynest hosts and a real phone link, on the real relay room code. Only the sockets are in memory. */
 
@@ -167,8 +169,32 @@ async function until(what: string, ok: () => boolean, ms = 8_000) {
 function host(relay: Relay, dir: string, name: string) {
   const sent: string[] = [];
   const events: Array<{ hostId: string; event: RemoteEvent }> = [];
+  const eventListeners = new Set<(hostId: string, event: RemoteEvent) => void>();
   const workdeskId = "wd-1"; // The same id on both: only the host tells them apart.
-  const service = new MobileService({
+  let service!: MobileService;
+  const usageCost = name === "Work" ? 25.0 : 12.5;
+  const usageInput = name === "Work" ? 200_000 : 100_000;
+  const buildSnapshot = (range: { period: "today" | "7d" | "30d" | "custom"; startDate: string; endDate: string }): UsageRelaySnapshotV1 => ({
+    v: USAGE_RELAY_VERSION,
+    hostId: service.macId,
+    hostName: name,
+    capturedAt: "2026-12-26T12:00:00.000Z",
+    range,
+    totals: {
+      sessions: name === "Work" ? 4 : 2,
+      input: usageInput,
+      output: 10_000,
+      cacheRead: 0,
+      cacheCreate5m: 0,
+      cacheCreate1h: 0,
+      totalTokens: usageInput + 10_000,
+      cost: usageCost,
+    },
+    buckets: [{ key: "h:12", label: "12:00", hourStart: 12, input: usageInput, output: 10_000, cacheRead: 0, cacheCreate5m: 0, cacheCreate1h: 0, cost: usageCost, calls: 3 }],
+    models: [{ model: "claude-sonnet-4-6", input: usageInput, output: 10_000, cacheRead: 0, cacheCreate5m: 0, cacheCreate1h: 0, cost: usageCost, calls: 3 }],
+    projects: [{ name: `${name}App`, key: `${name.toLowerCase()}app`, input: usageInput, output: 10_000, cacheRead: 0, cacheCreate5m: 0, cacheCreate1h: 0, cost: usageCost, calls: 3 }],
+  });
+  service = new MobileService({
     dir,
     secrets: null,
     relay: () => ({ url: RELAY }),
@@ -176,6 +202,7 @@ function host(relay: Relay, dir: string, name: string) {
     managers: async () => [],
     workdesks: async () => [{ workdeskId, name: `${name} work`, active: true, managerId: "m1", folders: [], threads: [{ terminalId: "m1", name: "Manager", type: "claude", chat: true, isManager: true }] }],
     workdeskTasks: () => [{ id: "t1", n: 1, workdeskId, title: `${name} task` } as never],
+    getUsage: async (range) => buildSnapshot({ period: range.period, startDate: range.startDate, endDate: range.endDate }),
     chat: {
       running: () => true,
       busy: () => false,
@@ -188,10 +215,24 @@ function host(relay: Relay, dir: string, name: string) {
       lastReply: () => null,
     },
     changed: () => {},
-    remoteEvent: (hostId, event) => events.push({ hostId, event }),
+    remoteEvent: (hostId, event) => {
+      events.push({ hostId, event });
+      for (const fn of eventListeners) fn(hostId, event);
+    },
   });
   service.setMacName(name);
-  return { service, sent, events, name, workdeskId, remote: (): RemoteHost | undefined => service.remoteHosts()[0] };
+  return {
+    service,
+    sent,
+    events,
+    onRemoteEvent: (fn: (hostId: string, event: RemoteEvent) => void) => {
+      eventListeners.add(fn);
+      return () => eventListeners.delete(fn);
+    },
+    name,
+    workdeskId,
+    remote: (): RemoteHost | undefined => service.remoteHosts()[0],
+  };
 }
 type Host = ReturnType<typeof host>;
 
@@ -369,4 +410,80 @@ test("the phone signs only for the hosts it paired with", async (t) => {
   await assert.rejects(phone.introducePeers(homeId, workId), /isn't the Mac this iPhone paired with/);
   assert.deepEqual(keys.prompts, []);
   await apart();
+});
+
+test("introduced hosts aggregate live E2EE usage and fall back to cached offline snapshots", async (t) => {
+  const { phone, home, work, homeId, workId, connected } = await world(t);
+  await phone.introducePeers(homeId, workId);
+  await connected();
+
+  const cacheDir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-usage-host-e2e-"));
+  t.after(() => fs.rmSync(cacheDir, { recursive: true, force: true }));
+
+  const aggregator = new MultiDeviceUsageAggregator({
+    dataDir: cacheDir,
+    secrets: null,
+    now: () => new Date("2026-12-26T12:05:00.000Z"),
+    local: {
+      identity: { hostId: () => homeId, hostName: () => "Home", kind: "laptop" },
+      collectDay: async () => ({
+        date: "2026-12-26",
+        sessions: 2,
+        totalInput: 100_000,
+        totalOutput: 10_000,
+        totalCacheRead: 0,
+        totalCacheCreate5m: 0,
+        totalCacheCreate1h: 0,
+        totalCost: 12.5,
+        buckets: [{ label: "12:00", hourStart: 12, input: 100_000, output: 10_000, cacheRead: 0, cacheCreate5m: 0, cacheCreate1h: 0, cost: 12.5, calls: 3 }],
+        models: [{ model: "claude-sonnet-4-6", input: 100_000, output: 10_000, cacheRead: 0, cacheCreate5m: 0, cacheCreate1h: 0, cost: 12.5, calls: 3 }],
+        projects: [{ name: "HomeApp", path: "/tmp/HomeApp", input: 100_000, output: 10_000, cacheRead: 0, cacheCreate5m: 0, cacheCreate1h: 0, cost: 12.5, calls: 3 }],
+      }),
+      collectHeatmap: async () => ({}),
+      readQuotas: () => [],
+    },
+  });
+
+  const adapter = createRemoteHostsUsageAdapter({
+    remoteHosts: () => home.service.remoteHosts(),
+    remoteCommand: (hostId, cmd) => home.service.remoteCommand(hostId, cmd),
+    onSnapshot: (_hostId, snap) => {
+      aggregator.ingestRemoteSnapshot(snap);
+    },
+  });
+  aggregator.registerAdapter(adapter);
+  home.onRemoteEvent((hostId, ev) => adapter.handleRemoteEvent(hostId, ev));
+
+  // 1. Live combined usage across Home + Work over E2EE relay
+  const combined = await aggregator.queryUnified({
+    range: { period: "today", startDate: "2026-12-26", endDate: "2026-12-26", includeHeatmap: false, includeQuotas: false },
+  });
+  assert.equal(combined.totals.cost, 37.5);
+  assert.equal(combined.totals.sessions, 6);
+  assert.equal(combined.devices.length, 2);
+  const workDevice = combined.devices.find((d) => d.hostId === workId);
+  assert.ok(workDevice);
+  assert.equal(workDevice.online, true);
+  assert.equal(workDevice.cost, 25);
+
+  // 2. Single-device scope filter selects only Work
+  const workOnly = await aggregator.queryUnified({
+    range: { period: "today", startDate: "2026-12-26", endDate: "2026-12-26", includeHeatmap: false, includeQuotas: false },
+    selectedHostIds: [workId],
+  });
+  assert.equal(workOnly.totals.cost, 25);
+  assert.equal(workOnly.totals.sessions, 4);
+
+  // 3. Work goes offline: cached read-only snapshot serves honest "As of ..." fallback
+  await work.service.shutdown();
+  await until("work asleep", () => home.remote()?.state === "asleep");
+  const offlineFallback = await aggregator.queryUnified({
+    range: { period: "today", startDate: "2026-12-26", endDate: "2026-12-26", includeHeatmap: false, includeQuotas: false },
+  });
+  assert.equal(offlineFallback.totals.cost, 37.5);
+  const cachedWork = offlineFallback.devices.find((d) => d.hostId === workId);
+  assert.ok(cachedWork);
+  assert.equal(cachedWork.online, false);
+  assert.equal(cachedWork.status, "cached");
+  assert.match(cachedWork.asOfLabel ?? "", /As of/i);
 });

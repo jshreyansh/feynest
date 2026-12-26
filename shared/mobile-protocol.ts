@@ -20,6 +20,7 @@ import type { PlanStep } from "./chat-events";
 import type { ChatMessage } from "./chat-transcript";
 import type { CloudSurfaceMode, CloudVendor, ObservationV1 } from "./execution-target";
 import type { HostCard, HostGrant, HostPeer } from "./host-protocol";
+import type { UsageRelayRangeV1, UsageRelaySnapshotV1 } from "./usage-relay";
 
 export const MOBILE_PROTOCOL_VERSION = 1;
 
@@ -646,6 +647,7 @@ export type MobileCommand =
     }
   | { type: "list_pull_intents" }
   | { type: "get_away_summary" }
+  | { type: "get_usage"; requestId?: string; range?: UsageRelayRangeV1 }
   | { type: "start_chat"; terminalId: string }
   | {
       /** Change what a running chat works with. Only what `MobileActivity.settings` offers; null is the agent's default. */
@@ -815,9 +817,10 @@ export type MobileRefusal =
  * pull_on_wake: signed, single-use, expiring pull requests into a separate worktree on Mac wake.
  * away_summary: short summary on return of what finished, what needs review, and what failed.
  * introduce_peers: a phone paired with two hosts can connect them to each other, and take that back.
+ * usage_relay: compact read-only usage & quota snapshots served over the E2EE channel.
  */
-export type MobileFeature = "task_checks" | "chat_settings" | "cloud_sessions" | "pull_on_wake" | "away_summary" | "introduce_peers";
-export const MOBILE_FEATURES: readonly MobileFeature[] = ["task_checks", "chat_settings", "cloud_sessions", "pull_on_wake", "away_summary", "introduce_peers"];
+export type MobileFeature = "task_checks" | "chat_settings" | "cloud_sessions" | "pull_on_wake" | "away_summary" | "introduce_peers" | "usage_relay";
+export const MOBILE_FEATURES: readonly MobileFeature[] = ["task_checks", "chat_settings", "cloud_sessions", "pull_on_wake", "away_summary", "introduce_peers", "usage_relay"];
 
 /** The one choice a finished task takes; anything typed instead sends it back. */
 export const LOOKS_GOOD = "Looks good";
@@ -872,6 +875,7 @@ export type MobileEvent =
   | { type: "away_summary"; summary: MobileAwaySummary }
   | { type: "host_card"; card: HostCard }
   | { type: "peers"; peers: HostPeer[] }
+  | { type: "usage_snapshot"; requestId?: string; snapshot: UsageRelaySnapshotV1 }
   | { type: "result"; seq: number; ok: true }
   | { type: "result"; seq: number; ok: false; refusal: MobileRefusal; detail?: string };
 

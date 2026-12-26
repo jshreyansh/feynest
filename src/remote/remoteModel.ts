@@ -99,6 +99,7 @@ export function applyRemoteEvent(open: RemoteOpen | null, hostId: string, event:
         return open;
     }
   }
+  if (event.type === "usage_snapshot") return open;
   if (event.workdeskId !== open.ref.workdeskId) return open;
   switch (event.type) {
     case "tasks":

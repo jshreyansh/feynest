@@ -6,6 +6,23 @@ import type {
   CloudUsageRangeSummary,
 } from "../types";
 import type { WorkdeskActivitySummary } from "../../shared/workdesk-activity";
+import type {
+  MergedDeviceUsageV1,
+  UsageRelayHostKind,
+  UsageRelayRangeV1,
+} from "../../shared/usage-relay";
+import { toggleSelectedHostId } from "../components/usage/multi-device-utils";
+
+export interface MultiDeviceUsageHost {
+  hostId: string;
+  hostName: string;
+  channel?: "dev";
+  kind?: UsageRelayHostKind;
+  isLocal: boolean;
+  online: boolean;
+  lastSeenAt?: string;
+  hasCachedSnapshot: boolean;
+}
 
 export interface HeatmapEntry {
   tokens: number;
@@ -49,6 +66,21 @@ interface UsageStore {
   fetchCloud: (dateStr?: string) => Promise<void>;
   fetchCloudRange: (startDate: string, endDate: string) => Promise<void>;
   fetchCloudHeatmap: () => Promise<void>;
+
+  /** Unified multi-device E2EE relay usage state (zero Supabase required). */
+  relayDevices: MultiDeviceUsageHost[];
+  /** Empty array represents "All devices". */
+  selectedHostIds: string[];
+  multiDeviceDay: MergedDeviceUsageV1 | null;
+  multiDeviceRange: MergedDeviceUsageV1 | null;
+  multiDeviceLoading: boolean;
+  fetchRelayDevices: () => Promise<void>;
+  fetchMultiDeviceDay: (dateStr?: string, forceRefresh?: boolean) => Promise<void>;
+  fetchMultiDeviceRange: (startDate: string, endDate: string, forceRefresh?: boolean) => Promise<void>;
+  setSelectedHostIds: (hostIds: string[]) => void;
+  toggleHostSelection: (hostId: string) => void;
+  selectAllHosts: () => void;
+  selectOnlyLocalHost: () => void;
 }
 
 const TODAY_SUMMARY_STALE_MS = 30_000;
@@ -286,5 +318,88 @@ export const useUsageStore = create<UsageStore>((set, get) => ({
     } catch {
       set({ cloudHeatmapData: null });
     }
+  },
+
+  relayDevices: [],
+  selectedHostIds: [],
+  multiDeviceDay: null,
+  multiDeviceRange: null,
+  multiDeviceLoading: false,
+
+  fetchRelayDevices: async () => {
+    const api = window.feynest?.usage?.listDevices;
+    if (!api) return;
+    try {
+      const devices = await api();
+      set({ relayDevices: devices });
+    } catch {
+      // keep previous device list
+    }
+  },
+
+  fetchMultiDeviceDay: async (dateStr?: string, forceRefresh = false) => {
+    const api = window.feynest?.usage?.queryMultiDevice;
+    if (!api) return;
+    const target = dateStr ?? get().date;
+    const selectedHostIds = get().selectedHostIds;
+    set({ multiDeviceLoading: true });
+    try {
+      const range: UsageRelayRangeV1 =
+        target === todayStr()
+          ? { period: "today", date: target, includeHeatmap: true, includeQuotas: true }
+          : { period: "custom", date: target, startDate: target, endDate: target, includeHeatmap: true, includeQuotas: true };
+      const merged = await api({
+        range,
+        selectedHostIds: selectedHostIds.length > 0 ? selectedHostIds : undefined,
+        forceRefresh,
+      });
+      set({ multiDeviceDay: merged, multiDeviceLoading: false });
+      void get().fetchRelayDevices();
+    } catch {
+      set({ multiDeviceLoading: false });
+    }
+  },
+
+  fetchMultiDeviceRange: async (startDate: string, endDate: string, forceRefresh = false) => {
+    const api = window.feynest?.usage?.queryMultiDevice;
+    if (!api) return;
+    const selectedHostIds = get().selectedHostIds;
+    set({ multiDeviceLoading: true });
+    try {
+      const merged = await api({
+        range: {
+          period: "custom",
+          startDate,
+          endDate,
+          includeHeatmap: true,
+          includeQuotas: true,
+        },
+        selectedHostIds: selectedHostIds.length > 0 ? selectedHostIds : undefined,
+        forceRefresh,
+      });
+      set({ multiDeviceRange: merged, multiDeviceLoading: false });
+      void get().fetchRelayDevices();
+    } catch {
+      set({ multiDeviceLoading: false });
+    }
+  },
+
+  setSelectedHostIds: (hostIds: string[]) => {
+    set({ selectedHostIds: hostIds });
+  },
+
+  toggleHostSelection: (hostId: string) => {
+    const allIds = get().relayDevices.map((d) => d.hostId);
+    const next = toggleSelectedHostId(allIds, get().selectedHostIds, hostId);
+    set({ selectedHostIds: next });
+  },
+
+  selectAllHosts: () => {
+    set({ selectedHostIds: [] });
+  },
+
+  selectOnlyLocalHost: () => {
+    const local = get().relayDevices.find((d) => d.isLocal);
+    if (local) set({ selectedHostIds: [local.hostId] });
   },
 }));

@@ -47,6 +47,7 @@ const COMMAND_GRANT: Record<MobileCommand["type"], HostGrant | null> = {
   list_workdesks: "view",
   list_pull_intents: "view",
   get_away_summary: "view",
+  get_usage: "view",
   list_tasks: "view",
   get_task: "view",
   list_workdesk_links: "view",
@@ -279,6 +280,7 @@ export const REMOTE_COMMANDS = [
   "list_artifacts",
   "get_artifact_preview",
   "get_image",
+  "get_usage",
 ] as const satisfies readonly MobileCommand["type"][];
 
 export type RemoteCommand = Extract<MobileCommand, { type: (typeof REMOTE_COMMANDS)[number] }>;
@@ -295,6 +297,7 @@ export const REMOTE_EVENTS = [
   "artifact_preview",
   "image",
   "image_missing",
+  "usage_snapshot",
 ] as const satisfies readonly MobileEvent["type"][];
 
 export type RemoteEvent = Extract<MobileEvent, { type: (typeof REMOTE_EVENTS)[number] }>;

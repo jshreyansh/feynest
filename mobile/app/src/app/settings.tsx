@@ -1,7 +1,7 @@
 import * as Application from "expo-application";
 import * as Haptics from "expo-haptics";
 import { router, type Href } from "expo-router";
-import { Check, ChevronRight, Compass, ExternalLink, Laptop, RefreshCw, RotateCw, ShieldCheck, X } from "lucide-react-native";
+import { BarChart3, Check, ChevronRight, Compass, ExternalLink, Laptop, RefreshCw, RotateCw, ShieldCheck, X } from "lucide-react-native";
 import { useRef, useState } from "react";
 import { ActivityIndicator, Linking, Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
@@ -158,6 +158,36 @@ export default function SettingsScreen() {
                         : `${activeDevice.displayName} · ${macOnline ? "Online" : "Away"}`}
                     </Text>
                   </View>
+                </View>
+                <ChevronRight size={17} color={c.textMuted} />
+              </View>
+            </GlassSurface>
+          </Pressable>
+        </View>
+
+        <View style={{ gap: 6 }}>
+          <Text style={[styles.section, { color: c.textMuted }]}>Usage</Text>
+          <Pressable
+            onPress={() => {
+              void Haptics.selectionAsync();
+              router.push("/usage" as Href);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel="Unified multi-device usage"
+            style={({ pressed }) => ({ opacity: pressed ? 0.78 : 1 })}
+          >
+            <GlassSurface radius={20} style={styles.group}>
+              <View style={styles.macRow}>
+                <View style={[styles.macIcon, squircle(11), { backgroundColor: c.surface }]}>
+                  <BarChart3 size={18} color={c.textSecondary} />
+                </View>
+                <View style={{ flex: 1 }}>
+                  <Text style={[styles.value, { color: c.text, fontWeight: "600" }]}>Usage</Text>
+                  <Text style={[styles.meta, { color: c.textMuted, marginTop: 2 }]} numberOfLines={1}>
+                    {devices.length > 1
+                      ? `Across ${devices.length} devices · spend & quotas`
+                      : "Spend, tokens & provider quotas"}
+                  </Text>
                 </View>
                 <ChevronRight size={17} color={c.textMuted} />
               </View>

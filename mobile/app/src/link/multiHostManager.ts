@@ -1,4 +1,14 @@
 import type { CloudVendor } from "../../../../shared/execution-target";
+import {
+  mergeDeviceUsageSnapshots,
+  normalizeUsageRelayRange,
+  usageRangeCacheKey,
+  type DeviceUsageSource,
+  type MergedDeviceUsageV1,
+  type UsageRelayPeriod,
+  type UsageRelayRangeV1,
+  type UsageRelaySnapshotV1,
+} from "../../../../shared/usage-relay";
 import type {
   MobileApprovalAsk,
   MobileArtifactSummary,
@@ -53,6 +63,7 @@ export interface DeviceSummary {
   peers: readonly HostPeer[];
   /** Whether it can be connected to another host. Null until it has said what it can do. */
   canIntroduce: boolean | null;
+  usageByRange: LinkState["usageByRange"];
 }
 
 export interface MultiLinkState extends LinkState {
@@ -65,6 +76,10 @@ export interface MultiLinkState extends LinkState {
   devicesSheetOpen: boolean;
   /** Hierarchical Device -> Workdesk scope map keyed by `${macId}::${workdeskId}`. */
   hubScope: Readonly<Record<string, boolean>>;
+  /** Selected hostIds for Unified Usage view (empty array means All devices). */
+  usageScopeHostIds: readonly string[];
+  /** Active period for Unified Usage view. */
+  usagePeriod: Exclude<UsageRelayPeriod, "custom">;
   /** Total open asks + waiting tasks across all non-active devices (for bottom-right Devices dot/badge). */
   otherDevicesWaiting: number;
 }
@@ -106,6 +121,7 @@ const EMPTY_LINK_STATE: LinkState = {
   pullIntents: [],
   awaySummary: null,
   peers: [],
+  usageByRange: {},
   notice: null,
 };
 
@@ -126,6 +142,8 @@ export class MultiHostManager {
   private devicesSheetOpen = false;
   private hubScope: Record<string, boolean> = {};
   private hubScopeUserEdited = false;
+  private usageScopeHostIds: string[] = [];
+  private usagePeriod: Exclude<UsageRelayPeriod, "custom"> = "today";
   private devOverride: Partial<MultiLinkState> | null = null;
   private demoState: LinkState | null = null;
   private demoSeq = 0;
@@ -288,6 +306,7 @@ export class MultiHostManager {
         awaySummary: s.awaySummary,
         peers: s.peers,
         canIntroduce: s.macFeatures?.includes("introduce_peers") ?? null,
+        usageByRange: s.usageByRange,
       };
       const state: MultiLinkState = {
         ...s,
@@ -297,6 +316,8 @@ export class MultiHostManager {
         demoMode: true,
         devicesSheetOpen: this.devicesSheetOpen,
         hubScope: this.hubScope,
+        usageScopeHostIds: this.usageScopeHostIds,
+        usagePeriod: this.usagePeriod,
         otherDevicesWaiting: 0,
       };
       return this.devOverride ? { ...state, ...this.devOverride } : state;
@@ -334,6 +355,7 @@ export class MultiHostManager {
         awaySummary: s.awaySummary,
         peers: s.peers,
         canIntroduce: s.macFeatures?.includes("introduce_peers") ?? null,
+        usageByRange: s.usageByRange,
       };
     });
 
@@ -359,6 +381,8 @@ export class MultiHostManager {
       demoMode: false,
       devicesSheetOpen: this.devicesSheetOpen,
       hubScope: this.hubScope,
+      usageScopeHostIds: this.usageScopeHostIds,
+      usagePeriod: this.usagePeriod,
       otherDevicesWaiting,
     };
     return this.devOverride ? { ...state, ...this.devOverride } : state;
@@ -593,6 +617,7 @@ export class MultiHostManager {
       if (v && !k.startsWith(`${macId}::`)) nextScope[k] = true;
     }
     this.hubScope = nextScope;
+    this.usageScopeHostIds = this.usageScopeHostIds.filter((id) => id !== macId);
     if (Object.keys(this.hubScope).length === 0) {
       this.hubScopeUserEdited = false;
       this.syncDefaultScope();
@@ -755,6 +780,96 @@ export class MultiHostManager {
     for (const { macId, workdeskId } of this.selectedScopePairs()) {
       this.sessions.get(macId)?.link.loadArtifacts(workdeskId);
     }
+  }
+
+  // ── Unified Multi-Device Usage over E2EE Relay ───────────────
+
+  loadAllUsage(range?: UsageRelayRangeV1): void {
+    if (this.demoState) return;
+    const targetRange: UsageRelayRangeV1 = range ?? {
+      period: this.usagePeriod,
+      includeHeatmap: true,
+      includeQuotas: true,
+    };
+    for (const { link } of this.sessions.values()) {
+      link.loadUsage(targetRange);
+    }
+  }
+
+  setUsagePeriod(period: Exclude<UsageRelayPeriod, "custom">): void {
+    if (this.usagePeriod === period) return;
+    this.usagePeriod = period;
+    this.emit();
+    this.loadAllUsage({ period, includeHeatmap: true, includeQuotas: true });
+  }
+
+  setUsageScopeAll(): void {
+    if (this.usageScopeHostIds.length === 0) return;
+    this.usageScopeHostIds = [];
+    this.emit();
+  }
+
+  setUsageScopeDevice(macId: string): void {
+    if (!this.cachedState.devices.some((d) => d.macId === macId)) return;
+    this.usageScopeHostIds = [macId];
+    this.emit();
+  }
+
+  toggleUsageHost(macId: string): void {
+    const allIds = this.cachedState.devices.map((d) => d.macId);
+    if (!allIds.includes(macId)) return;
+    const current = this.usageScopeHostIds.length === 0 ? new Set(allIds) : new Set(this.usageScopeHostIds);
+    if (current.has(macId)) current.delete(macId);
+    else current.add(macId);
+    if (current.size === 0 || current.size === allIds.length) {
+      this.usageScopeHostIds = [];
+    } else {
+      this.usageScopeHostIds = allIds.filter((id) => current.has(id));
+    }
+    this.emit();
+  }
+
+  mergedUsage(rawRange?: UsageRelayRangeV1): MergedDeviceUsageV1 {
+    const nowDate = new Date(this.now());
+    const normalized =
+      normalizeUsageRelayRange(
+        rawRange ?? { period: this.usagePeriod, includeHeatmap: true, includeQuotas: true },
+        nowDate,
+      ) ?? {
+        period: this.usagePeriod,
+        startDate: nowDate.toISOString().slice(0, 10),
+        endDate: nowDate.toISOString().slice(0, 10),
+        includeHeatmap: true,
+        includeQuotas: true,
+      };
+    const rangeKey = usageRangeCacheKey(normalized);
+
+    const sources: DeviceUsageSource[] = this.cachedState.devices.map((dev) => {
+      const exact = dev.usageByRange[rangeKey]?.snapshot ?? null;
+      const fallback =
+        exact ??
+        Object.values(dev.usageByRange)
+          .map((entry) => entry.snapshot)
+          .filter((s): s is UsageRelaySnapshotV1 => Boolean(s && s.range.period === normalized.period))
+          .sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt))[0] ??
+        null;
+
+      return {
+        hostId: dev.macId,
+        hostName: dev.displayName,
+        ...(dev.channel === "dev" ? { channel: "dev" as const } : {}),
+        kind: "laptop",
+        isLocal: dev.macId === this.cachedState.activeDeviceId,
+        online: dev.online,
+        lastSeenAt: dev.lastSeenAt,
+        snapshot: fallback,
+      };
+    });
+
+    return mergeDeviceUsageSnapshots(sources, {
+      selectedHostIds: this.usageScopeHostIds.length > 0 ? this.usageScopeHostIds : undefined,
+      now: nowDate,
+    });
   }
 
   // ── Lifecycle & Fan-out ──────────────────────────────────────

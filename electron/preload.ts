@@ -130,6 +130,11 @@ import type {
   UpdateScheduleInput,
 } from "../shared/schedules";
 import type {
+  MultiDeviceHostInfo,
+  MultiDeviceUsageQueryInput,
+} from "./usage-relay";
+import type { MergedDeviceUsageV1 } from "../shared/usage-relay";
+import type {
   CreateWorkdeskLinkInput,
   SendWorkdeskMessageInput,
   UpdateWorkdeskLinkInput,
@@ -1379,6 +1384,10 @@ contextBridge.exposeInMainWorld("feynest", {
     queryRangeCloud: (startDate: string, endDate: string) =>
       ipcRenderer.invoke("usage:query-range-cloud", startDate, endDate),
     heatmapCloud: () => ipcRenderer.invoke("usage:heatmap-cloud"),
+    listDevices: () =>
+      ipcRenderer.invoke("usage:multi-device-list") as Promise<MultiDeviceHostInfo[]>,
+    queryMultiDevice: (input?: MultiDeviceUsageQueryInput) =>
+      ipcRenderer.invoke("usage:multi-device-query", input) as Promise<MergedDeviceUsageV1>,
   },
   quota: {
     fetch: () => ipcRenderer.invoke("quota:fetch"),

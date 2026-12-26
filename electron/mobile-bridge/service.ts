@@ -252,6 +252,7 @@ export interface MobileServiceDeps {
   requestPullOnWake?: MobileBridgeDeps["requestPullOnWake"];
   cancelPullOnWake?: MobileBridgeDeps["cancelPullOnWake"];
   confirmPullOnWake?: MobileBridgeDeps["confirmPullOnWake"];
+  getUsage?: MobileBridgeDeps["getUsage"];
   managers: () => Promise<unknown>;
   workdesks?: () => Promise<unknown>;
   spawnAgent?: MobileBridgeDeps["spawnAgent"];
@@ -380,6 +381,7 @@ export class MobileService {
       ...(deps.requestPullOnWake ? { requestPullOnWake: deps.requestPullOnWake } : {}),
       ...(deps.cancelPullOnWake ? { cancelPullOnWake: deps.cancelPullOnWake } : {}),
       ...(deps.confirmPullOnWake ? { confirmPullOnWake: deps.confirmPullOnWake } : {}),
+      ...(deps.getUsage ? { getUsage: deps.getUsage } : {}),
       send: (wire, opts) => this.relay.send(wire, opts),
       push: (to, alert, meta) => this.relay.push(to, alert, meta),
       forget: (deviceId) => this.relay.removeDevice(deviceId),
@@ -444,6 +446,10 @@ export class MobileService {
 
   get roomId(): string {
     return this.devices.roomId;
+  }
+
+  get macId(): string {
+    return this.devices.macId;
   }
 
   status(): MobileStatus {
