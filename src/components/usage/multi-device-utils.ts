@@ -133,6 +133,20 @@ export function shouldUseRelayMultiDevice(
 }
 
 /**
+ * True while this Mac's own numbers would be wrong to show: other devices are being asked,
+ * or the person chose devices and there's no answer for them.
+ */
+export function awaitingRelayUsage(
+  merged: MergedDeviceUsageV1 | null,
+  loading: boolean,
+  deviceCount: number,
+  selectedHostIds: readonly string[],
+): boolean {
+  if (merged) return false;
+  return selectedHostIds.length > 0 || (loading && deviceCount > 1);
+}
+
+/**
  * Toggles one host inside the multi-select device filter (`[]` represents All devices).
  */
 export function toggleSelectedHostId(
@@ -156,10 +170,18 @@ export function toggleSelectedHostId(
   return allHostIds.filter((id) => effective.has(id));
 }
 
+/**
+ * Every device's days. The relay carries the last 90, so for all devices the days before that
+ * still come from this Mac's (or the account's) own history.
+ */
 export function extractRelayHeatmap(
   merged: MergedDeviceUsageV1 | null,
+  base: Record<string, HeatmapEntry> | null = null,
 ): Record<string, HeatmapEntry> | null {
   if (!merged) return null;
-  const keys = Object.keys(merged.heatmap);
-  return keys.length > 0 ? merged.heatmap : null;
+  const first = Object.keys(merged.heatmap).sort()[0];
+  if (!first) return null;
+  if (!merged.isAllDevices || !base) return merged.heatmap;
+  const older = Object.entries(base).filter(([date]) => date < first);
+  return { ...Object.fromEntries(older), ...merged.heatmap };
 }

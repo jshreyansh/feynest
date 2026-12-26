@@ -73,7 +73,8 @@ interface UsageStore {
   selectedHostIds: string[];
   multiDeviceDay: MergedDeviceUsageV1 | null;
   multiDeviceRange: MergedDeviceUsageV1 | null;
-  multiDeviceLoading: boolean;
+  multiDeviceDayLoading: boolean;
+  multiDeviceRangeLoading: boolean;
   fetchRelayDevices: () => Promise<void>;
   fetchMultiDeviceDay: (dateStr?: string, forceRefresh?: boolean) => Promise<void>;
   fetchMultiDeviceRange: (startDate: string, endDate: string, forceRefresh?: boolean) => Promise<void>;
@@ -94,6 +95,45 @@ function todayStr(): string {
   const m = String(now.getMonth() + 1).padStart(2, "0");
   const d = String(now.getDate()).padStart(2, "0");
   return `${y}-${m}-${d}`;
+}
+
+/** The latest question asked for each view: only its answer is shown. */
+const relayAsked = {
+  multiDeviceDay: { key: "", n: 0 },
+  multiDeviceRange: { key: "", n: 0 },
+};
+
+async function queryRelay(
+  slot: "multiDeviceDay" | "multiDeviceRange",
+  loading: "multiDeviceDayLoading" | "multiDeviceRangeLoading",
+  dates: string,
+  range: UsageRelayRangeV1,
+  forceRefresh: boolean,
+): Promise<void> {
+  const api = window.feynest?.usage?.queryMultiDevice;
+  if (!api) return;
+  const { getState, setState } = useUsageStore;
+  const { selectedHostIds } = getState();
+  const asked = relayAsked[slot];
+  const key = `${dates}|${selectedHostIds.join(",")}`;
+  const n = ++asked.n;
+  // Other dates or devices: the last answer isn't about them.
+  if (asked.key !== key) setState({ [slot]: null });
+  asked.key = key;
+  setState({ [loading]: true });
+  try {
+    const merged = await api({
+      range,
+      selectedHostIds: selectedHostIds.length > 0 ? selectedHostIds : undefined,
+      forceRefresh,
+    });
+    if (asked.n !== n) return;
+    setState({ [slot]: merged, [loading]: false });
+    void getState().fetchRelayDevices();
+  } catch (err) {
+    console.warn("[usage] couldn't read usage across devices:", err);
+    if (asked.n === n) setState({ [loading]: false });
+  }
 }
 
 export const useUsageStore = create<UsageStore>((set, get) => ({
@@ -324,64 +364,36 @@ export const useUsageStore = create<UsageStore>((set, get) => ({
   selectedHostIds: [],
   multiDeviceDay: null,
   multiDeviceRange: null,
-  multiDeviceLoading: false,
+  multiDeviceDayLoading: false,
+  multiDeviceRangeLoading: false,
 
   fetchRelayDevices: async () => {
     const api = window.feynest?.usage?.listDevices;
     if (!api) return;
     try {
       const devices = await api();
-      set({ relayDevices: devices });
-    } catch {
-      // keep previous device list
+      // A host that was disconnected can't stay chosen: nothing would be left to show.
+      const chosen = get().selectedHostIds;
+      const kept = chosen.filter((id) => devices.some((d) => d.hostId === id));
+      set({ relayDevices: devices, ...(kept.length < chosen.length ? { selectedHostIds: kept } : {}) });
+    } catch (err) {
+      // The last list stays.
+      console.warn("[usage] couldn't list devices:", err);
     }
   },
 
   fetchMultiDeviceDay: async (dateStr?: string, forceRefresh = false) => {
-    const api = window.feynest?.usage?.queryMultiDevice;
-    if (!api) return;
     const target = dateStr ?? get().date;
-    const selectedHostIds = get().selectedHostIds;
-    set({ multiDeviceLoading: true });
-    try {
-      const range: UsageRelayRangeV1 =
-        target === todayStr()
-          ? { period: "today", date: target, includeHeatmap: true, includeQuotas: true }
-          : { period: "custom", date: target, startDate: target, endDate: target, includeHeatmap: true, includeQuotas: true };
-      const merged = await api({
-        range,
-        selectedHostIds: selectedHostIds.length > 0 ? selectedHostIds : undefined,
-        forceRefresh,
-      });
-      set({ multiDeviceDay: merged, multiDeviceLoading: false });
-      void get().fetchRelayDevices();
-    } catch {
-      set({ multiDeviceLoading: false });
-    }
+    const range: UsageRelayRangeV1 =
+      target === todayStr()
+        ? { period: "today", date: target, includeHeatmap: true, includeQuotas: true }
+        : { period: "custom", date: target, startDate: target, endDate: target, includeHeatmap: true, includeQuotas: true };
+    await queryRelay("multiDeviceDay", "multiDeviceDayLoading", target, range, forceRefresh);
   },
 
   fetchMultiDeviceRange: async (startDate: string, endDate: string, forceRefresh = false) => {
-    const api = window.feynest?.usage?.queryMultiDevice;
-    if (!api) return;
-    const selectedHostIds = get().selectedHostIds;
-    set({ multiDeviceLoading: true });
-    try {
-      const merged = await api({
-        range: {
-          period: "custom",
-          startDate,
-          endDate,
-          includeHeatmap: true,
-          includeQuotas: true,
-        },
-        selectedHostIds: selectedHostIds.length > 0 ? selectedHostIds : undefined,
-        forceRefresh,
-      });
-      set({ multiDeviceRange: merged, multiDeviceLoading: false });
-      void get().fetchRelayDevices();
-    } catch {
-      set({ multiDeviceLoading: false });
-    }
+    const range: UsageRelayRangeV1 = { period: "custom", startDate, endDate, includeHeatmap: true, includeQuotas: true };
+    await queryRelay("multiDeviceRange", "multiDeviceRangeLoading", `${startDate}:${endDate}`, range, forceRefresh);
   },
 
   setSelectedHostIds: (hostIds: string[]) => {

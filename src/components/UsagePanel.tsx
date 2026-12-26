@@ -7,6 +7,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useUsageStore } from "../stores/usageStore";
+import { hostStatesKey, useRemoteStore } from "../remote/remoteStore";
 import { useCanvasStore } from "../stores/canvasStore";
 import { useAuthStore } from "../stores/authStore";
 import { useT } from "../i18n/useT";
@@ -21,6 +22,7 @@ import { RelayDeviceBreakdown } from "./usage/RelayDeviceBreakdown";
 import {
   extractRelayHeatmap,
   mergedUsageToDaySummary,
+  awaitingRelayUsage,
   shouldUseRelayMultiDevice,
 } from "./usage/multi-device-utils";
 import { QuotaSection } from "./usage/QuotaSection";
@@ -829,6 +831,7 @@ export function UsagePanel() {
     relayDevices,
     selectedHostIds,
     multiDeviceDay,
+    multiDeviceDayLoading,
     fetchRelayDevices,
     fetchMultiDeviceDay,
     setSelectedHostIds,
@@ -903,17 +906,22 @@ export function UsagePanel() {
     void fetchRelayDevices();
   }, [fetchRelayDevices]);
 
+  // A Mac that wakes, sleeps or is disconnected is asked about at once.
+  const hostStates = useRemoteStore(hostStatesKey);
+
   useEffect(() => {
     void fetchMultiDeviceDay(date);
-  }, [date, selectedHostIds, fetchMultiDeviceDay]);
+    // Other devices keep working while this is open.
+    const interval = setInterval(() => void fetchMultiDeviceDay(date), 5 * 60_000);
+    return () => clearInterval(interval);
+  }, [date, selectedHostIds, hostStates, fetchMultiDeviceDay]);
 
   const handleDateChange = useCallback(
     (dateStr: string) => {
       fetchUsage(dateStr);
-      void fetchMultiDeviceDay(dateStr);
       if (isLoggedIn) fetchCloud(dateStr);
     },
-    [fetchUsage, fetchMultiDeviceDay, fetchCloud, isLoggedIn],
+    [fetchUsage, fetchCloud, isLoggedIn],
   );
 
   const handleFocusHost = useCallback(
@@ -936,14 +944,19 @@ export function UsagePanel() {
   });
 
   const useRelayDay = shouldUseRelayMultiDevice(multiDeviceDay, selectedHostIds);
+  const awaitingRelayDay = awaitingRelayUsage(multiDeviceDay, multiDeviceDayLoading, relayDevices.length, selectedHostIds);
   const activeSummary =
     useRelayDay && multiDeviceDay
       ? mergedUsageToDaySummary(multiDeviceDay, date, baseSummary)
-      : baseSummary;
+      : awaitingRelayDay
+        ? null
+        : baseSummary;
   const activeHeatmap =
     useRelayDay
-      ? (extractRelayHeatmap(multiDeviceDay) ?? baseHeatmap)
-      : baseHeatmap;
+      ? (extractRelayHeatmap(multiDeviceDay, baseHeatmap) ?? (selectedHostIds.length > 0 ? null : baseHeatmap))
+      : awaitingRelayDay
+        ? null
+        : baseHeatmap;
 
   let monthlyCost = 0;
   let monthlyTokens = 0;
@@ -999,7 +1012,7 @@ export function UsagePanel() {
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto">
-        {loading && !activeSummary ? (
+        {(loading || (awaitingRelayDay && multiDeviceDayLoading)) && !activeSummary ? (
           <div
             className="px-3 py-4 tc-caption tc-color-secondary font-medium"
             role="status"
@@ -1080,7 +1093,7 @@ export function UsagePanel() {
                 </div>
               </>
             )}
-            {multiDeviceDay && multiDeviceDay.devices.length > 0 ? (
+            {multiDeviceDay && (useRelayDay || !isLoggedIn || !cloudSummary?.devices.length) ? (
               <>
                 <div className="mx-3 h-px bg-[var(--border)]" />
                 <div

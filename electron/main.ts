@@ -6329,7 +6329,6 @@ function setupIpc() {
   });
   ipcMain.handle("hosts:remove", (event, hostId: unknown) => {
     if (!isMainWindowSender(event) || typeof hostId !== "string") return null;
-    multiDeviceUsageAggregator.clearCachedHost(hostId);
     return mobileService?.removePeer(hostId) ?? null;
   });
   ipcMain.on("mobile:workdesks-changed", (event) => {
@@ -10181,6 +10180,7 @@ app.whenReady().then(async () => {
       tasks: (id) => chatTasks(taskStore.all(), id),
       changed: (status: MobileStatus) => sendToWindow(mainWindow, "mobile:changed", status),
       remoteHostsChanged: (hosts) => sendToWindow(mainWindow, "hosts:changed", hosts),
+      remoteHostRemoved: (hostId) => multiDeviceUsageAggregator.clearCachedHost(hostId),
       remoteEvent: (hostId, remote) => {
         remoteHostsUsageAdapter.handleRemoteEvent(hostId, remote);
         sendToWindow(mainWindow, "hosts:event", hostId, remote);

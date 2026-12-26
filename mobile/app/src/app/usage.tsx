@@ -50,6 +50,9 @@ export default function UsageScreen() {
   const usagePeriod = useLink((s) => s.usagePeriod);
   const [scopeOpen, setScopeOpen] = useState(false);
 
+  // A Mac that wakes while this is open is asked too.
+  const onlineIds = devices.filter((d) => d.online).map((d) => d.macId).join(",");
+
   // Fetch usage snapshots from all paired devices when opening or switching period
   useEffect(() => {
     macLink().loadAllUsage({
@@ -57,7 +60,7 @@ export default function UsageScreen() {
       includeHeatmap: true,
       includeQuotas: true,
     });
-  }, [usagePeriod, devices.length]);
+  }, [usagePeriod, devices.length, onlineIds]);
 
   const merged = useMemo(
     () => macLink().mergedUsage({ period: usagePeriod, includeHeatmap: true, includeQuotas: true }),
@@ -588,9 +591,10 @@ export default function UsageScreen() {
         >
           {devices.map((dev) => {
             const checked = isAllSelected || usageScopeHostIds.includes(dev.macId);
-            const statusText = dev.online
-              ? "Live"
-              : formatAsOfLabel(dev.lastSeenAt) ?? "Offline";
+            // The same word as in the list behind this, which leaves out devices that aren't chosen.
+            const entry = merged.devices.find((d) => d.hostId === dev.macId);
+            const status = entry ? describeDeviceUsageStatus(entry) : null;
+            const statusText = status?.label ?? (dev.online ? "Online" : formatAsOfLabel(dev.lastSeenAt) ?? "Offline");
 
             return (
               <Pressable
@@ -638,7 +642,7 @@ export default function UsageScreen() {
                     <View
                       style={[
                         styles.dot,
-                        { backgroundColor: dev.online ? c.green : c.amber },
+                        { backgroundColor: (status ? status.tone === "ok" : dev.online) ? c.green : status?.tone === "muted" ? c.textMuted : c.amber },
                       ]}
                     />
                     <Text style={[styles.statusText, { color: c.textMuted }]}>{statusText}</Text>

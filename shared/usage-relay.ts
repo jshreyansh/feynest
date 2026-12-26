@@ -158,7 +158,8 @@ export interface DeviceUsageBreakdownEntry {
   kind?: UsageRelayHostKind;
   isLocal: boolean;
   online: boolean;
-  status: "live" | "cached" | "offline";
+  /** "unavailable": it's awake, but hasn't given its numbers for this range. */
+  status: "live" | "cached" | "offline" | "unavailable";
   capturedAt: string | null;
   /** Human-readable offline/staleness label such as "As of 14:02" when cached/offline. */
   asOfLabel: string | null;
@@ -328,13 +329,39 @@ export function usageRangeCacheKey(range: {
   return `${range.period}:${range.startDate}:${range.endDate}`;
 }
 
+/**
+ * The saved snapshot that can stand in for a range: the same days, whatever the period was called.
+ * Failing that, a window that was still running when it was saved: this month up to yesterday, or a
+ * rolling 7 or 30 days that overlaps. Never another day's numbers.
+ */
+export function snapshotForRange(
+  snapshots: Iterable<UsageRelaySnapshotV1>,
+  range: { period: UsageRelayPeriod; startDate: string; endDate: string },
+): UsageRelaySnapshotV1 | null {
+  const newest = [...snapshots].sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt));
+  const exact = newest.find((s) => s.range.startDate === range.startDate && s.range.endDate === range.endDate);
+  if (exact) return exact;
+  if (range.startDate === range.endDate) return null;
+  return (
+    newest.find(({ range: r, capturedAt }) => {
+      if (r.startDate === range.startDate) {
+        return r.endDate < range.endDate && formatLocalDateKey(new Date(capturedAt)) <= r.endDate;
+      }
+      return r.period === range.period && r.period !== "custom" && r.startDate <= range.endDate && r.endDate >= range.startDate;
+    }) ?? null
+  );
+}
+
+const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+
 /** Clamps and sanitizes a usage snapshot to stay strictly bounded for E2EE relay transport. */
 export function clampUsageRelaySnapshot(snapshot: UsageRelaySnapshotV1): UsageRelaySnapshotV1 {
   const buckets = snapshot.buckets
+    .filter(isRecord)
     .slice(0, USAGE_RELAY_LIMITS.maxBuckets)
     .map((b) => ({
-      key: cleanLabel(b.key, b.label || "0", 32),
-      label: cleanLabel(b.label, b.key || "0", 32),
+      key: cleanLabel(b.key, cleanLabel(b.label, "0", 32), 32),
+      label: cleanLabel(b.label, cleanLabel(b.key, "0", 32), 32),
       ...(typeof b.hourStart === "number" && Number.isFinite(b.hourStart) ? { hourStart: Math.max(0, Math.min(23, Math.trunc(b.hourStart))) } : {}),
       ...(isValidIsoDate(b.date) ? { date: b.date } : {}),
       input: nonNegInt(b.input),
@@ -346,9 +373,8 @@ export function clampUsageRelaySnapshot(snapshot: UsageRelaySnapshotV1): UsageRe
       calls: nonNegInt(b.calls),
     }));
 
-  const models = [...snapshot.models]
-    .sort((a, b) => b.cost - a.cost || a.model.localeCompare(b.model))
-    .slice(0, USAGE_RELAY_LIMITS.maxModels)
+  const models = snapshot.models
+    .filter(isRecord)
     .map((m) => ({
       model: cleanLabel(m.model, "unknown", 96),
       input: nonNegInt(m.input),
@@ -358,11 +384,12 @@ export function clampUsageRelaySnapshot(snapshot: UsageRelaySnapshotV1): UsageRe
       cacheCreate1h: nonNegInt(m.cacheCreate1h),
       cost: roundCost(nonNegFloat(m.cost)),
       calls: nonNegInt(m.calls),
-    }));
+    }))
+    .sort((a, b) => b.cost - a.cost || a.model.localeCompare(b.model))
+    .slice(0, USAGE_RELAY_LIMITS.maxModels);
 
-  const projects = [...snapshot.projects]
-    .sort((a, b) => b.cost - a.cost || a.name.localeCompare(b.name))
-    .slice(0, USAGE_RELAY_LIMITS.maxProjects)
+  const projects = snapshot.projects
+    .filter(isRecord)
     .map((p) => {
       const name = cleanLabel(p.name, "Project", 80);
       return {
@@ -376,11 +403,13 @@ export function clampUsageRelaySnapshot(snapshot: UsageRelaySnapshotV1): UsageRe
         cost: roundCost(nonNegFloat(p.cost)),
         calls: nonNegInt(p.calls),
       };
-    });
+    })
+    .sort((a, b) => b.cost - a.cost || a.name.localeCompare(b.name))
+    .slice(0, USAGE_RELAY_LIMITS.maxProjects);
 
   const heatmap = Array.isArray(snapshot.heatmap)
     ? [...snapshot.heatmap]
-        .filter((c) => isValidIsoDate(c.date))
+        .filter((c) => isRecord(c) && isValidIsoDate(c.date))
         .sort((a, b) => a.date.localeCompare(b.date))
         .slice(-USAGE_RELAY_LIMITS.maxHeatmapDays)
         .map((c) => ({
@@ -392,7 +421,7 @@ export function clampUsageRelaySnapshot(snapshot: UsageRelaySnapshotV1): UsageRe
 
   const quotas = Array.isArray(snapshot.quotas)
     ? snapshot.quotas
-        .filter((q) => VALID_QUOTA_PROVIDERS.has(q.provider))
+        .filter((q) => isRecord(q) && VALID_QUOTA_PROVIDERS.has(q.provider))
         .slice(0, USAGE_RELAY_LIMITS.maxQuotas)
         .map((q) => ({
           provider: q.provider,
@@ -637,15 +666,17 @@ export function mergeDeviceUsageSnapshots(
 
   for (const dev of included) {
     const snap = dev.snapshot ? clampUsageRelaySnapshot(dev.snapshot) : null;
-    const status: "live" | "cached" | "offline" = dev.online
-      ? "live"
-      : snap
-        ? "cached"
+    const status: DeviceUsageBreakdownEntry["status"] = snap
+      ? dev.online
+        ? "live"
+        : "cached"
+      : dev.online
+        ? "unavailable"
         : "offline";
 
     if (status === "live") onlineCount += 1;
     else if (status === "cached") cachedCount += 1;
-    else offlineCount += 1;
+    else if (status === "offline") offlineCount += 1;
 
     const capturedAt = snap?.capturedAt ?? null;
     if (capturedAt) {
@@ -660,7 +691,9 @@ export function mergeDeviceUsageSnapshots(
     const asOfLabel =
       status === "live"
         ? null
-        : formatAsOfLabel(asOfIso, { now: options.now, timeZone: options.timeZone }) ?? "Offline";
+        : status === "unavailable"
+          ? "No data yet"
+          : formatAsOfLabel(asOfIso, { now: options.now, timeZone: options.timeZone }) ?? "Offline";
 
     const devTotals = snap?.totals ?? {
       sessions: 0,

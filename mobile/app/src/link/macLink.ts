@@ -232,8 +232,8 @@ export class MacLink {
   /** Waiters for assign_manager, resolved when `manager_assigned` or an error `result` arrives. */
   private readonly managerWaiters = new Map<number, { resolve(t: MobileThread): void; reject(e: Error): void }>();
   private lastManagerSeq: number | null = null;
-  /** Waiters for void RPC commands (start_chat, remove_manager), resolved on `result`. */
   private lastHostCard: HostCard | null = null;
+  /** Waiters for void RPC commands (start_chat, remove_manager), resolved on `result`. */
   private readonly actionWaiters = new Map<number, { resolve(): void; reject(e: Error): void }>();
   /** The chat currently visible on screen, so reconnect/foreground resyncs it automatically. */
   private activeChatId: string | null = null;
@@ -333,6 +333,10 @@ export class MacLink {
 
   private set(patch: Partial<LinkState>): void {
     this.state = { ...this.state, ...patch };
+    // Nothing more is coming from a Mac that's gone; what it already sent stays.
+    if (patch.macOnline === false && Object.values(this.state.usageByRange).some((u) => u.loading)) {
+      this.state.usageByRange = Object.fromEntries(Object.entries(this.state.usageByRange).map(([k, u]) => [k, { ...u, loading: false }]));
+    }
     for (const l of this.listeners) l();
   }
 
@@ -595,6 +599,7 @@ export class MacLink {
       scheduleDetails: {},
       scheduleLogs: {},
       images: {},
+      usageByRange: {},
     });
     this.deps.onPairedChange?.(null);
   }
@@ -1214,7 +1219,7 @@ export class MacLink {
         usageByRange: {
           ...this.state.usageByRange,
           [rangeKey]: {
-            loading: true,
+            loading: this.state.macOnline,
             snapshot: existing?.snapshot ?? null,
             ...(existing?.fetchedAt ? { fetchedAt: existing.fetchedAt } : {}),
           },
@@ -1886,7 +1891,12 @@ export class MacLink {
         break;
       case "usage_snapshot": {
         const valid = validateUsageRelaySnapshot(event.snapshot);
-        if (!valid) break;
+        if (!valid) {
+          // It answered, but with nothing this phone can read.
+          const prev = event.requestId ? this.state.usageByRange[event.requestId] : undefined;
+          if (event.requestId && prev) this.set({ usageByRange: { ...this.state.usageByRange, [event.requestId]: { ...prev, loading: false } } });
+          break;
+        }
         const rangeKey = usageRangeCacheKey(valid.range);
         this.set({
           usageByRange: {

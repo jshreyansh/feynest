@@ -296,6 +296,8 @@ export interface MobileBridgeDeps {
   newInvite?: (expiresAt: number) => string;
   /** The hosts introduced here changed: connect to them, or leave them. */
   peersChanged?: () => void;
+  /** A host was removed, from either side or a phone: nothing it sent is kept. */
+  peerRemoved?: (hostId: string) => void;
   /** Whether this device is in the room now. */
   online?: (deviceId: string) => boolean;
   now?: () => number;
@@ -392,12 +394,19 @@ export class MobileBridge {
   }
 
   removeDevice(deviceId: string): boolean {
-    const wasHost = this.deps.devices.get(deviceId)?.kind === "host";
+    const device = this.deps.devices.get(deviceId);
+    // Only this host's own connection may be left, with no device here.
+    const hostId = device
+      ? device.kind === "host" ? device.hostId : undefined
+      : this.deps.devices.peers().find((p) => p.roomId === deviceId)?.macId;
     this.keys.delete(deviceId);
     for (const [token, v] of this.voiceTokens) if (v.deviceId === deviceId) this.voiceTokens.delete(token);
     const removed = this.deps.devices.remove(deviceId);
     this.deps.forget?.(deviceId);
-    if (removed && wasHost) this.peersUpdated();
+    if (removed && hostId) {
+      this.peersUpdated();
+      this.deps.peerRemoved?.(hostId);
+    }
     if (removed) this.deps.changed?.();
     return removed;
   }

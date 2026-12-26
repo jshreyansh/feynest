@@ -109,6 +109,9 @@ export const useRemoteStore = create<RemoteStore>((set, get) => {
   };
 });
 
+/** Changes when a host is added, removed, wakes or goes to sleep. */
+export const hostStatesKey = (s: Pick<RemoteStore, "hosts">): string => s.hosts.map((h) => `${h.hostId}:${h.state}`).sort().join(",");
+
 /** Listens to the hosts, and gives the pane up when something else takes it. Returns what stops it. */
 export function startRemoteHosts(): () => void {
   const api = window.feynest?.hosts;

@@ -726,6 +726,7 @@ function createDirectRelayWorld(opts: { macId: string; macName: string; snapshot
 
   let activeSock: Socket | null = null;
   let macOnline = true;
+  let answering = true;
 
   const bridge = new MobileBridge({
     devices,
@@ -759,7 +760,7 @@ function createDirectRelayWorld(opts: { macId: string; macName: string; snapshot
           queueMicrotask(() => {
             sock.onmessage?.({ data: JSON.stringify({ t: "welcome", v: 1, role: "device", id: devId, macOnline }) });
           });
-        } else if (frame.t === "send" && macOnline) {
+        } else if (frame.t === "send" && macOnline && answering) {
           void bridge.handleWire(frame.wire, devId);
         }
       },
@@ -775,6 +776,9 @@ function createDirectRelayWorld(opts: { macId: string; macName: string; snapshot
   return {
     macId: opts.macId,
     roomId,
+    setAnswering(on: boolean) {
+      answering = on;
+    },
     setOnline(on: boolean) {
       macOnline = on;
       activeSock?.onmessage?.({ data: JSON.stringify({ t: "presence", id: "mac", online: on, at: opts.nowMs }) });
@@ -873,5 +877,50 @@ test("Mobile MultiHostManager fetches E2EE usage across 2 Macs, filters devices,
   assert.ok(summarizeUsageHeadline(withOfflineCache).includes("$6.00"));
   assert.ok(usageRangeCacheKey({ period: "today", startDate: "2026-12-26", endDate: "2026-12-26" }) === "today:2026-12-26:2026-12-26");
 
+  manager.disconnect();
+});
+
+test("Mobile usage never counts another day, calls a silent Mac live, or keeps loading a Mac that slept", async () => {
+  let nowMs = new Date(2026, 11, 25, 23, 50).getTime();
+  const world = createDirectRelayWorld({ macId: "mac-work", macName: "Work", snapshot: makeSnapshot({ hostId: "mac-work", hostName: "Work", capturedAt: new Date(nowMs).toISOString() }), nowMs });
+  const manager = new MultiHostManager({
+    keys: new NodePhoneKeys(),
+    deviceName: "iPhone",
+    pushSandbox: true,
+    now: () => nowMs,
+    setTimer: (fn, ms) => setTimeout(fn, ms).unref(),
+    clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+    connect: () => world.makeSocket(),
+  });
+  await manager.pair(world.invite());
+  await settle();
+
+  // Paired and awake, nothing asked yet.
+  const before = manager.mergedUsage({ period: "today" });
+  assert.equal(before.devices[0].status, "unavailable");
+  assert.equal(before.onlineCount, 0);
+  assert.deepEqual(describeDeviceUsageStatus(before.devices[0]), { label: "No data yet", tone: "muted" });
+
+  manager.loadAllUsage({ period: "today" });
+  manager.loadAllUsage({ period: "7d" });
+  await settle();
+  const cost = manager.mergedUsage({ period: "today" }).totals.cost;
+  assert.ok(cost > 0);
+
+  // Past midnight: yesterday isn't today, but the last 7 days are still worth showing, as of then.
+  nowMs = new Date(2026, 11, 26, 0, 10).getTime();
+  assert.equal(manager.mergedUsage({ period: "today" }).totals.cost, 0);
+  const week = manager.mergedUsage({ period: "7d" });
+  assert.equal(week.totals.cost, cost);
+  assert.equal(week.devices[0].status, "cached");
+
+  world.setAnswering(false);
+  manager.loadAllUsage({ period: "today" });
+  await settle();
+  const loading = () => Object.values(manager.getState().devices[0].usageByRange).some((u) => u.loading);
+  assert.equal(loading(), true);
+  world.setOnline(false);
+  await settle();
+  assert.equal(loading(), false);
   manager.disconnect();
 });

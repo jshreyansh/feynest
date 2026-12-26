@@ -1,6 +1,7 @@
 import { Button } from "./ui/parts";
 import { useEffect, useRef, useState, useCallback, useMemo } from "react";
 import { useUsageStore } from "../stores/usageStore";
+import { hostStatesKey, useRemoteStore } from "../remote/remoteStore";
 import { Segmented } from "./ui/parts";
 import { useAuthStore } from "../stores/authStore";
 import { useQuotaStore } from "../stores/quotaStore";
@@ -19,6 +20,7 @@ import {
   extractRelayHeatmap,
   mergedUsageToDaySummary,
   mergedUsageToRangeSummary,
+  awaitingRelayUsage,
   shouldUseRelayMultiDevice,
 } from "./usage/multi-device-utils";
 import { useSettingsModalStore } from "../stores/settingsModalStore";
@@ -417,6 +419,8 @@ export function UsageView() {
     selectedHostIds,
     multiDeviceDay,
     multiDeviceRange,
+    multiDeviceDayLoading,
+    multiDeviceRangeLoading,
     fetchRelayDevices,
     fetchMultiDeviceDay,
     fetchMultiDeviceRange,
@@ -470,10 +474,22 @@ export function UsageView() {
     [periodMode],
   );
 
+  // A Mac that wakes, sleeps or is disconnected is asked about at once.
+  const hostStates = useRemoteStore(hostStatesKey);
+
+  useEffect(() => {
+    if (!activeRange) return;
+    void fetchMultiDeviceRange(activeRange.startDate, activeRange.endDate);
+    const interval = setInterval(
+      () => void fetchMultiDeviceRange(activeRange.startDate, activeRange.endDate),
+      5 * 60_000,
+    );
+    return () => clearInterval(interval);
+  }, [activeRange, selectedHostIds, hostStates, fetchMultiDeviceRange]);
+
   useEffect(() => {
     if (!activeRange) return;
     void fetchRange(activeRange.startDate, activeRange.endDate);
-    void fetchMultiDeviceRange(activeRange.startDate, activeRange.endDate);
     if (isLoggedIn) {
       void fetchCloudRange(activeRange.startDate, activeRange.endDate);
       void fetchCloudHeatmap();
@@ -481,16 +497,17 @@ export function UsageView() {
   }, [
     activeRange,
     isLoggedIn,
-    selectedHostIds,
     fetchRange,
-    fetchMultiDeviceRange,
     fetchCloudRange,
     fetchCloudHeatmap,
   ]);
 
   useEffect(() => {
     void fetchMultiDeviceDay(date);
-  }, [date, selectedHostIds, fetchMultiDeviceDay]);
+    // Other devices keep working while this is open.
+    const interval = setInterval(() => void fetchMultiDeviceDay(date), 5 * 60_000);
+    return () => clearInterval(interval);
+  }, [date, selectedHostIds, hostStates, fetchMultiDeviceDay]);
 
   useEffect(() => {
     void fetchRelayDevices();
@@ -541,10 +558,9 @@ export function UsageView() {
   const handleDateChange = useCallback(
     (dateStr: string) => {
       fetchUsage(dateStr);
-      void fetchMultiDeviceDay(dateStr);
       if (isLoggedIn) fetchCloud(dateStr);
     },
-    [fetchUsage, fetchMultiDeviceDay, fetchCloud, isLoggedIn],
+    [fetchUsage, fetchCloud, isLoggedIn],
   );
 
   const handleFocusHost = useCallback(
@@ -567,14 +583,19 @@ export function UsageView() {
   });
 
   const useRelayDay = shouldUseRelayMultiDevice(multiDeviceDay, selectedHostIds);
+  const awaitingRelayDay = awaitingRelayUsage(multiDeviceDay, multiDeviceDayLoading, relayDevices.length, selectedHostIds);
   const activeSummary =
     useRelayDay && multiDeviceDay
       ? mergedUsageToDaySummary(multiDeviceDay, date, baseSummary)
-      : baseSummary;
+      : awaitingRelayDay
+        ? null
+        : baseSummary;
   const activeHeatmap =
     useRelayDay
-      ? (extractRelayHeatmap(multiDeviceDay) ?? baseHeatmap)
-      : baseHeatmap;
+      ? (extractRelayHeatmap(multiDeviceDay, baseHeatmap) ?? (selectedHostIds.length > 0 ? null : baseHeatmap))
+      : awaitingRelayDay
+        ? null
+        : baseHeatmap;
 
   const monthStats = useMemo(() => {
     if (!activeHeatmap) {
@@ -625,6 +646,7 @@ export function UsageView() {
   const useRelayRange =
     Boolean(activeRange) &&
     shouldUseRelayMultiDevice(multiDeviceRange, selectedHostIds);
+  const awaitingRelayRange = awaitingRelayUsage(multiDeviceRange, multiDeviceRangeLoading, relayDevices.length, selectedHostIds);
   const activeRangeSummary =
     useRelayRange && activeRange && multiDeviceRange
       ? mergedUsageToRangeSummary(
@@ -633,7 +655,9 @@ export function UsageView() {
           activeRange.endDate,
           baseRangeSummary,
         )
-      : baseRangeSummary;
+      : awaitingRelayRange
+        ? null
+        : baseRangeSummary;
   const activeMergedForDevices =
     periodMode === "day" ? multiDeviceDay : multiDeviceRange;
   const periodLabel =
@@ -776,7 +800,7 @@ export function UsageView() {
             onSelectProjectPath={setSelectedProjectPath}
           />
         ) : periodMode !== "day" ? (
-          rangeLoading && !activeRangeSummary ? (
+          (rangeLoading || (awaitingRelayRange && multiDeviceRangeLoading)) && !activeRangeSummary ? (
             <div
               className="px-4 py-8 text-center tc-caption tc-color-secondary font-medium"
               role="status"
@@ -810,7 +834,7 @@ export function UsageView() {
               {t.usage_no_data}
             </div>
           )
-        ) : loading && !activeSummary ? (
+        ) : (loading || (awaitingRelayDay && multiDeviceDayLoading)) && !activeSummary ? (
           <div
             className="px-4 py-8 text-center tc-caption tc-color-secondary font-medium"
             role="status"
@@ -961,7 +985,7 @@ export function UsageView() {
                 )}
               </div>
 
-              {multiDeviceDay && multiDeviceDay.devices.length > 0 ? (
+              {multiDeviceDay && (useRelayDay || !isLoggedIn || !cloudSummary?.devices.length) ? (
                 <SectionCard title={t.auth_devices}>
                   <div className="px-4 py-3">
                     <RelayDeviceBreakdown

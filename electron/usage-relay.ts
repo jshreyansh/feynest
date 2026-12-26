@@ -21,6 +21,7 @@ import {
   computeTotalsTokens,
   mergeDeviceUsageSnapshots,
   normalizeUsageRelayRange,
+  snapshotForRange,
   usageRangeCacheKey,
   validateUsageRelaySnapshot,
   type DeviceUsageSource,
@@ -145,13 +146,8 @@ export async function buildLocalUsageRelaySnapshot(
   rawRange?: UsageRelayRangeV1,
 ): Promise<UsageRelaySnapshotV1> {
   const nowDate = deps.now?.() ?? new Date();
-  const range = normalizeUsageRelayRange(rawRange, nowDate) ?? {
-    period: "today" as const,
-    startDate: nowDate.toISOString().slice(0, 10),
-    endDate: nowDate.toISOString().slice(0, 10),
-    includeHeatmap: true,
-    includeQuotas: true,
-  };
+  const range = normalizeUsageRelayRange(rawRange, nowDate);
+  if (!range) throw new Error("That usage range can't be shown.");
 
   const collectDayFn = deps.collectDay ?? collectUsage;
   const collectRangeFn = deps.collectRange ?? collectUsageRange;
@@ -164,7 +160,10 @@ export async function buildLocalUsageRelaySnapshot(
       ? collectDayFn(range.startDate).then((summary) => ({ kind: "day" as const, summary }))
       : collectRangeFn(range.startDate, range.endDate).then((summary) => ({ kind: "range" as const, summary })),
     range.includeHeatmap
-      ? collectHeatmapFn().catch(() => ({} as Record<string, { tokens: number; cost: number }>))
+      ? collectHeatmapFn().catch((err: unknown) => {
+          console.warn("[usage] couldn't read the heatmap:", err);
+          return {} as Record<string, { tokens: number; cost: number }>;
+        })
       : Promise.resolve(null),
   ]);
 
@@ -439,8 +438,9 @@ export class MultiDeviceUsageAggregator {
             peers.set(peer.hostId, { peer, adapter });
           }
         }
-      } catch {
-        // Isolate adapter failures so local + cached devices always render cleanly.
+      } catch (err) {
+        // This Mac's and saved devices' usage still shows.
+        console.warn(`[usage] ${adapter.id} couldn't list its hosts:`, err);
       }
     }
     return peers;
@@ -500,14 +500,8 @@ export class MultiDeviceUsageAggregator {
 
   async queryUnified(input: MultiDeviceUsageQueryInput = {}): Promise<MergedDeviceUsageV1> {
     const nowDate = this.now();
-    const range = normalizeUsageRelayRange(input.range, nowDate) ?? {
-      period: "today" as const,
-      startDate: nowDate.toISOString().slice(0, 10),
-      endDate: nowDate.toISOString().slice(0, 10),
-      includeHeatmap: true,
-      includeQuotas: true,
-    };
-    const rangeKey = usageRangeCacheKey(range);
+    const range = normalizeUsageRelayRange(input.range, nowDate);
+    if (!range) throw new Error("That usage range can't be shown.");
 
     const [localSnap, livePeers] = await Promise.all([
       this.getLocalSnapshot(range),
@@ -544,16 +538,17 @@ export class MultiDeviceUsageAggregator {
             );
             const validated = fetched ? validateUsageRelaySnapshot(fetched) : null;
             if (validated && validated.hostId === hostId) {
-              snap = this.ingestRemoteSnapshot(validated);
+              const saved = this.ingestRemoteSnapshot(validated);
+              if (saved && saved.range.startDate === range.startDate && saved.range.endDate === range.endDate) snap = saved;
             }
-          } catch {
-            online = false;
+          } catch (err) {
+            console.warn("[usage] another host didn't send its usage:", err);
           }
         }
         const cached = this.cache.hosts[hostId];
         if (!snap && cached) {
-          snap = cached.snapshots[rangeKey] ?? latestSnapshotForPeriod(cached.snapshots, range.period);
-          online = false;
+          snap = snapshotForRange(Object.values(cached.snapshots), range);
+          if (snap) online = false;
         }
         return {
           hostId,
@@ -575,7 +570,7 @@ export class MultiDeviceUsageAggregator {
     // Append offline hosts that exist only in the read-only cache
     for (const [hostId, cached] of Object.entries(this.cache.hosts)) {
       if (seen.has(hostId)) continue;
-      const snap = cached.snapshots[rangeKey] ?? latestSnapshotForPeriod(cached.snapshots, range.period);
+      const snap = snapshotForRange(Object.values(cached.snapshots), range);
       sources.push({
         hostId,
         hostName: cached.hostName,
@@ -627,7 +622,8 @@ export class MultiDeviceUsageAggregator {
         };
       }
       return { hosts };
-    } catch {
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== "ENOENT") console.warn("[usage] couldn't read other hosts' saved usage:", err);
       return { hosts: {} };
     }
   }
@@ -644,8 +640,9 @@ export class MultiDeviceUsageAggregator {
       const tmp = `${this.cacheFile}.tmp`;
       fs.writeFileSync(tmp, JSON.stringify(env), { encoding: "utf8", mode: 0o600 });
       fs.renameSync(tmp, this.cacheFile);
-    } catch {
-      // Cache persistence is best-effort; never fail live queries on disk error.
+    } catch (err) {
+      // What's live still shows; only the saved copy is lost.
+      console.warn("[usage] couldn't save other hosts' usage:", err);
     }
   }
 }
@@ -717,31 +714,9 @@ export function createRemoteHostsUsageAdapter(deps: RemoteHostsUsageAdapterDeps)
       // Security invariant: a peer host may only report usage for its own hostId.
       if (!valid || valid.hostId !== hostId) return;
       deps.onSnapshot?.(hostId, valid);
-      if (event.requestId && pending.has(event.requestId)) {
-        const waiter = pending.get(event.requestId);
-        if (waiter && waiter.hostId === hostId) {
-          settle(event.requestId, valid);
-          return;
-        }
-      }
-      for (const [key, waiter] of pending.entries()) {
-        if (waiter.hostId === hostId) {
-          settle(key, valid);
-          break;
-        }
-      }
+      if (event.requestId && pending.get(event.requestId)?.hostId === hostId) settle(event.requestId, valid);
     },
   };
-}
-
-function latestSnapshotForPeriod(
-  snapshots: Record<string, UsageRelaySnapshotV1>,
-  period: UsageRelayRangeV1["period"],
-): UsageRelaySnapshotV1 | null {
-  const matching = Object.values(snapshots)
-    .filter((s) => s.range.period === period)
-    .sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt));
-  return matching[0] ?? null;
 }
 
 async function withTimeout<T>(promise: Promise<T>, ms: number): Promise<T> {

@@ -194,6 +194,7 @@ function host(relay: Relay, dir: string, name: string) {
     models: [{ model: "claude-sonnet-4-6", input: usageInput, output: 10_000, cacheRead: 0, cacheCreate5m: 0, cacheCreate1h: 0, cost: usageCost, calls: 3 }],
     projects: [{ name: `${name}App`, key: `${name.toLowerCase()}app`, input: usageInput, output: 10_000, cacheRead: 0, cacheCreate5m: 0, cacheCreate1h: 0, cost: usageCost, calls: 3 }],
   });
+  const removed: string[] = [];
   service = new MobileService({
     dir,
     secrets: null,
@@ -215,6 +216,7 @@ function host(relay: Relay, dir: string, name: string) {
       lastReply: () => null,
     },
     changed: () => {},
+    remoteHostRemoved: (hostId) => void removed.push(hostId),
     remoteEvent: (hostId, event) => {
       events.push({ hostId, event });
       for (const fn of eventListeners) fn(hostId, event);
@@ -225,6 +227,8 @@ function host(relay: Relay, dir: string, name: string) {
     service,
     sent,
     events,
+    /** Hosts removed, whose saved usage goes too. */
+    removed,
     onRemoteEvent: (fn: (hostId: string, event: RemoteEvent) => void) => {
       eventListeners.add(fn);
       return () => eventListeners.delete(fn);
@@ -332,11 +336,12 @@ test("look only: the other host refuses work, and Settings there can change it",
 });
 
 test("revoked from the phone, both let go, and the phone keeps both", async (t) => {
-  const { phone, homeId, workId, connected, apart, device } = await world(t);
+  const { phone, home, work, homeId, workId, connected, apart, device } = await world(t);
   await phone.introducePeers(homeId, workId);
   await connected();
   await phone.revokePeers(homeId, workId);
   await apart();
+  assert.deepEqual([home.removed, work.removed], [[workId], [homeId]]);
   await until("the phone knows", () => device(homeId).peers.length === 0 && device(workId).peers.length === 0);
   assert.equal(phone.getState().devices.length, 2);
   // It can be done again.
@@ -350,6 +355,7 @@ test("revoked on either host, both let go", async (t) => {
   await connected();
   home.service.removePeer(workId);
   await apart();
+  assert.deepEqual([home.removed, work.removed], [[workId], [homeId]]);
   await phone.introducePeers(homeId, workId);
   await connected();
   // As Settings does it, by its device.
@@ -368,6 +374,7 @@ test("revoked while the other is off, it lets go when it's back", async (t) => {
   assert.deepEqual(await home.service.remoteCommand(workId, { type: "send", terminalId: "m1", text: "x", via: "typed" }), { ok: false, refusal: "unreachable" });
   home.service.removePeer(workId);
   const back = await start("Work");
+  assert.deepEqual(home.removed, [workId]);
   await until("let go", () => !back.remote() && back.service.status().devices.every((d) => d.kind === "phone"));
 });
 

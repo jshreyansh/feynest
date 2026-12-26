@@ -162,7 +162,9 @@ export function DeviceScopeFilter({
               {effectiveDevices.map((dev) => {
                 const checked = isAllSelected || selectedHostIds.includes(dev.hostId);
                 const mergedEntry = merged?.devices.find((m) => m.hostId === dev.hostId);
-                const statusText = dev.online
+                // Awake, but without numbers for these dates isn't live.
+                const live = dev.online && (!mergedEntry || mergedEntry.status === "live");
+                const statusText = live
                   ? "Live"
                   : mergedEntry?.asOfLabel ??
                     formatAsOfLabel(dev.lastSeenAt) ??
@@ -204,9 +206,9 @@ export function DeviceScopeFilter({
                           <span
                             className="h-1.5 w-1.5 rounded-full shrink-0"
                             style={{
-                              backgroundColor: dev.online
+                              backgroundColor: live
                                 ? "var(--status-ok)"
-                                : dev.hasCachedSnapshot
+                                : (mergedEntry ? mergedEntry.status === "cached" : dev.hasCachedSnapshot)
                                   ? "var(--status-warn)"
                                   : "var(--text-muted)",
                             }}

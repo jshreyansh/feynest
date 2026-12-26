@@ -297,6 +297,8 @@ export interface MobileServiceDeps {
   /** Other hosts this one is introduced to, and what they say, for the window. */
   remoteHostsChanged?: (hosts: RemoteHost[]) => void;
   remoteEvent?: (hostId: string, event: RemoteEvent) => void;
+  /** Another host was removed, here, there or from a phone. */
+  remoteHostRemoved?: (hostId: string) => void;
   log?: (line: string) => void;
 }
 
@@ -393,6 +395,7 @@ export class MobileService {
       },
       online: (deviceId) => this.relay.online(deviceId),
       peersChanged: () => this.remote.sync(),
+      peerRemoved: (hostId) => deps.remoteHostRemoved?.(hostId),
       changed: () => {
         if (!this.bridge.pairingOpen) this.pairing = null;
         this.emit();

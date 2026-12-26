@@ -2,12 +2,11 @@ import type { CloudVendor } from "../../../../shared/execution-target";
 import {
   mergeDeviceUsageSnapshots,
   normalizeUsageRelayRange,
-  usageRangeCacheKey,
+  snapshotForRange,
   type DeviceUsageSource,
   type MergedDeviceUsageV1,
   type UsageRelayPeriod,
   type UsageRelayRangeV1,
-  type UsageRelaySnapshotV1,
 } from "../../../../shared/usage-relay";
 import type {
   MobileApprovalAsk,
@@ -831,28 +830,16 @@ export class MultiHostManager {
 
   mergedUsage(rawRange?: UsageRelayRangeV1): MergedDeviceUsageV1 {
     const nowDate = new Date(this.now());
-    const normalized =
-      normalizeUsageRelayRange(
-        rawRange ?? { period: this.usagePeriod, includeHeatmap: true, includeQuotas: true },
-        nowDate,
-      ) ?? {
-        period: this.usagePeriod,
-        startDate: nowDate.toISOString().slice(0, 10),
-        endDate: nowDate.toISOString().slice(0, 10),
-        includeHeatmap: true,
-        includeQuotas: true,
-      };
-    const rangeKey = usageRangeCacheKey(normalized);
+    const normalized = normalizeUsageRelayRange(
+      rawRange ?? { period: this.usagePeriod, includeHeatmap: true, includeQuotas: true },
+      nowDate,
+    );
+    if (!normalized) throw new Error("That usage range can't be shown.");
 
     const sources: DeviceUsageSource[] = this.cachedState.devices.map((dev) => {
-      const exact = dev.usageByRange[rangeKey]?.snapshot ?? null;
-      const fallback =
-        exact ??
-        Object.values(dev.usageByRange)
-          .map((entry) => entry.snapshot)
-          .filter((s): s is UsageRelaySnapshotV1 => Boolean(s && s.range.period === normalized.period))
-          .sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt))[0] ??
-        null;
+      const saved = Object.values(dev.usageByRange).flatMap((entry) => entry.snapshot ?? []);
+      const snapshot = snapshotForRange(saved, normalized);
+      const exact = snapshot?.range.startDate === normalized.startDate && snapshot.range.endDate === normalized.endDate;
 
       return {
         hostId: dev.macId,
@@ -860,9 +847,10 @@ export class MultiHostManager {
         ...(dev.channel === "dev" ? { channel: "dev" as const } : {}),
         kind: "laptop",
         isLocal: dev.macId === this.cachedState.activeDeviceId,
-        online: dev.online,
+        // Numbers that stop at an earlier day are as of then, awake or not.
+        online: dev.online && (exact || !snapshot),
         lastSeenAt: dev.lastSeenAt,
-        snapshot: fallback,
+        snapshot,
       };
     });
 
