@@ -50,9 +50,11 @@ import {
   normalizeUsageRelayRange,
   usageRangeCacheKey,
   validateUsageRelaySnapshot,
+  type NormalizedUsageRelayRangeV1,
+  type UsageRelayDetail,
   type UsageRelayRangeV1,
-  type UsageRelaySnapshotV1,
 } from "../../../../shared/usage-relay";
+import { readSavedUsage, saveUsage, usageSettled, withUsageSnapshot, type UsageByRange, type UsageCacheStore } from "./usageCache";
 import type { PhoneKeys } from "./keys";
 import { normaliseCode } from "./pairLink";
 import { Relay, type RelayState, type Socket } from "./relay";
@@ -179,7 +181,7 @@ export interface LinkState {
   /** Other hosts this one is connected to, by an introduction from a phone. */
   peers: readonly HostPeer[];
   /** Read-only usage snapshots cached per rangeKey (`period:start:end`) for offline "As of ..." fallback. */
-  usageByRange: Readonly<Record<string, { loading: boolean; snapshot: UsageRelaySnapshotV1 | null; fetchedAt?: number }>>;
+  usageByRange: UsageByRange;
   /** A short line for the person when something went wrong, cleared once seen. */
   notice: string | null;
 }
@@ -198,6 +200,8 @@ export interface MacLinkDeps {
   initialLastSeenAt?: string;
   onPairedChange?: (paired: PairedMac | null, channel?: "dev") => void;
   onMacSeenAt?: (iso: string) => void;
+  /** Where the last usage a Mac sent is kept between launches. Left out: nowhere. */
+  usageCache?: UsageCacheStore;
   connect?: (url: string) => Socket;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
@@ -226,6 +230,8 @@ export class MacLink {
   private readonly voiceWaiters = new Map<string, { resolve(v: { readBack: string; token: string }): void; reject(e: Error): void }>();
   /** Sends awaiting the Mac's `result`, by seq. */
   private readonly sendsBySeq = new Map<number, { terminalId: string; localId?: string; askDismissed?: boolean; silentUnsupported?: boolean; usageRangeKey?: string }>();
+  /** Ranges whose numbers are asked for once the accounts have come, by range key. */
+  private readonly usageAsked = new Map<string, NormalizedUsageRelayRangeV1>();
   /** Waiters for spawn_agent, resolved when `agent_spawned` or an error `result` arrives. */
   private readonly spawnWaiters = new Map<number, { resolve(t: MobileThread): void; reject(e: Error): void }>();
   private lastSpawnSeq: number | null = null;
@@ -334,8 +340,8 @@ export class MacLink {
   private set(patch: Partial<LinkState>): void {
     this.state = { ...this.state, ...patch };
     // Nothing more is coming from a Mac that's gone; what it already sent stays.
-    if (patch.macOnline === false && Object.values(this.state.usageByRange).some((u) => u.loading)) {
-      this.state.usageByRange = Object.fromEntries(Object.entries(this.state.usageByRange).map(([k, u]) => [k, { ...u, loading: false }]));
+    if (patch.macOnline === false && Object.values(this.state.usageByRange).some((u) => u.loading || u.activityLoading)) {
+      this.state.usageByRange = usageSettled(this.state.usageByRange);
     }
     for (const l of this.listeners) l();
   }
@@ -569,7 +575,11 @@ export class MacLink {
     } else {
       this.stopRelay();
     }
-    if (this.state.paired) this.deps.keys.closeSession(this.state.paired.macId);
+    if (this.state.paired) {
+      this.deps.keys.closeSession(this.state.paired.macId);
+      this.deps.usageCache?.clear(this.state.paired.macId);
+    }
+    this.usageAsked.clear();
     this.sessionOpen = false;
     if (this.persistToKeychain) this.deps.keys.clearPairedMac();
     this.held = [];
@@ -620,6 +630,8 @@ export class MacLink {
         return;
       }
       this.sessionOpen = true;
+      const saved = this.deps.usageCache ? readSavedUsage(this.deps.usageCache, this.deps.keys, paired.macId) : {};
+      if (Object.keys(saved).length > 0) this.set({ usageByRange: { ...saved, ...this.state.usageByRange } });
     }
     try {
       this.relay = this.openRelay(paired.relayUrl, paired.roomId, null);
@@ -1198,35 +1210,62 @@ export class MacLink {
     if (seq !== null) this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true });
   }
 
+  /**
+   * Asks for the accounts first, which a Mac can say at once, then this range's numbers, then the
+   * heatmap and streaks. A Mac from before this answers the first one with the numbers.
+   */
   loadUsage(rawRange?: UsageRelayRangeV1): void {
-    const normalized = normalizeUsageRelayRange(rawRange, new Date(this.now()));
-    if (!normalized) return;
-    const rangeKey = usageRangeCacheKey(normalized);
+    const range = normalizeUsageRelayRange(rawRange, new Date(this.now()));
+    if (!range) return;
+    const rangeKey = usageRangeCacheKey(range);
+    if (!this.askUsage(rangeKey, range, "accounts")) return;
+    this.usageAsked.set(rangeKey, range);
     const existing = this.state.usageByRange[rangeKey];
-    const seq = this.send({
-      type: "get_usage",
-      requestId: rangeKey,
-      range: {
-        period: normalized.period,
-        startDate: normalized.startDate,
-        endDate: normalized.endDate,
-        includeHeatmap: normalized.includeHeatmap,
-        includeQuotas: normalized.includeQuotas,
+    this.set({
+      usageByRange: {
+        ...this.state.usageByRange,
+        [rangeKey]: { ...existing, snapshot: existing?.snapshot ?? null, loading: this.state.macOnline, activityLoading: this.state.macOnline && range.includeHeatmap },
       },
     });
-    if (seq !== null) {
-      this.set({
-        usageByRange: {
-          ...this.state.usageByRange,
-          [rangeKey]: {
-            loading: this.state.macOnline,
-            snapshot: existing?.snapshot ?? null,
-            ...(existing?.fetchedAt ? { fetchedAt: existing.fetchedAt } : {}),
-          },
-        },
-      });
-      this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true, usageRangeKey: rangeKey });
+  }
+
+  private askUsage(rangeKey: string, range: NormalizedUsageRelayRangeV1, wave: "numbers" | UsageRelayDetail): boolean {
+    const seq = this.send({
+      type: "get_usage",
+      requestId: `${rangeKey}#${wave}`,
+      range: {
+        period: range.period,
+        startDate: range.startDate,
+        endDate: range.endDate,
+        includeHeatmap: wave === "activity" && range.includeHeatmap,
+        includeQuotas: range.includeQuotas,
+        ...(wave === "numbers" ? {} : { detail: wave }),
+      },
+    });
+    if (seq === null) return false;
+    this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true, usageRangeKey: rangeKey });
+    return true;
+  }
+
+  private receiveUsage(raw: unknown, requestId: string | undefined): void {
+    const [askedKey, wave] = requestId?.split("#") ?? [];
+    const snapshot = validateUsageRelaySnapshot(raw);
+    if (!snapshot) {
+      // It answered, but with nothing this phone can read.
+      if (askedKey) this.set({ usageByRange: usageSettled(this.state.usageByRange, askedKey) });
+      return;
     }
+    const range = wave === "accounts" && askedKey ? this.usageAsked.get(askedKey) : undefined;
+    if (range && askedKey) this.usageAsked.delete(askedKey);
+    const activityComing = wave === "activity" ? false : Boolean(this.state.usageByRange[usageRangeCacheKey(snapshot.range)]?.activityLoading);
+    this.set({
+      usageByRange: withUsageSnapshot(this.state.usageByRange, snapshot, { loading: false, activityLoading: !snapshot.partial && activityComing, fetchedAt: this.now() }),
+    });
+    const macId = this.state.paired?.macId;
+    if (macId && this.deps.usageCache) saveUsage(this.deps.usageCache, this.deps.keys, macId, this.state.usageByRange);
+    if (!range || !askedKey) return;
+    if (snapshot.partial) this.askUsage(askedKey, range, "numbers");
+    this.askUsage(askedKey, range, "activity");
   }
 
   /**
@@ -1890,24 +1929,7 @@ export class MacLink {
         this.set({ awaySummary: event.summary });
         break;
       case "usage_snapshot": {
-        const valid = validateUsageRelaySnapshot(event.snapshot);
-        if (!valid) {
-          // It answered, but with nothing this phone can read.
-          const prev = event.requestId ? this.state.usageByRange[event.requestId] : undefined;
-          if (event.requestId && prev) this.set({ usageByRange: { ...this.state.usageByRange, [event.requestId]: { ...prev, loading: false } } });
-          break;
-        }
-        const rangeKey = usageRangeCacheKey(valid.range);
-        this.set({
-          usageByRange: {
-            ...this.state.usageByRange,
-            [rangeKey]: {
-              loading: false,
-              snapshot: valid,
-              fetchedAt: this.now(),
-            },
-          },
-        });
+        this.receiveUsage(event.snapshot, event.requestId);
         break;
       }
       // An older Mac sends only these. A newer one sends them too, alongside the thread.
@@ -1999,15 +2021,7 @@ export class MacLink {
           break;
         }
         if (sent?.usageRangeKey) {
-          const prev = this.state.usageByRange[sent.usageRangeKey];
-          if (prev?.loading) {
-            this.set({
-              usageByRange: {
-                ...this.state.usageByRange,
-                [sent.usageRangeKey]: { ...prev, loading: false },
-              },
-            });
-          }
+          this.set({ usageByRange: usageSettled(this.state.usageByRange, sent.usageRangeKey) });
         }
         if (sent?.silentUnsupported && (event.refusal === "malformed" || event.refusal === "unsupported")) {
           // Older Mac build doesn't recognize v2 commands yet; degrade gracefully without spamming notices.

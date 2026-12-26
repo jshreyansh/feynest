@@ -14,6 +14,7 @@ import {
   normalizeUsageRelayRange,
   usageRangeCacheKey,
   validateUsageRelaySnapshot,
+  type NormalizedUsageRelayRangeV1,
   type UsageRelaySnapshotV1,
 } from "../shared/usage-relay.ts";
 import {
@@ -58,6 +59,8 @@ import {
   formatMobileTokens,
   formatMobileUsageScopePill,
   groupQuotasByDevice,
+  hasUsageNumbers,
+  isUsageOnItsWay,
   summarizeUsageHeadline,
 } from "../mobile/app/src/ui/workdesk/usageViewModel.ts";
 
@@ -714,7 +717,7 @@ class NodePhoneKeys implements PhoneKeys {
   }
 }
 
-function createDirectRelayWorld(opts: { macId: string; macName: string; snapshot: UsageRelaySnapshotV1; nowMs: number }) {
+function createDirectRelayWorld(opts: { macId: string; macName: string; snapshot: UsageRelaySnapshotV1; nowMs: number; getUsage?: (range: NormalizedUsageRelayRangeV1) => Promise<UsageRelaySnapshotV1> }) {
   const relayKey = newRelayKey();
   const roomId = relayIdFor(relayKey.publicKey);
   const devices = new DeviceStore(memoryPersistence(), () => ({
@@ -734,10 +737,10 @@ function createDirectRelayWorld(opts: { macId: string; macName: string; snapshot
     managers: async () => [],
     workdesks: async () => [],
     chat: minimalChat(),
-    getUsage: async (range) => ({
+    getUsage: opts.getUsage ?? (async (range) => ({
       ...opts.snapshot,
       range: { period: range.period, startDate: range.startDate, endDate: range.endDate },
-    }),
+    })),
     send: (wire) => {
       activeSock?.onmessage?.({ data: JSON.stringify({ t: "recv", from: "mac", wire, at: opts.nowMs }) });
     },
@@ -873,7 +876,7 @@ test("Mobile MultiHostManager fetches E2EE usage across 2 Macs, filters devices,
   assert.equal(formatMobileCost(6.0), "$6.00");
   assert.equal(formatMobileCost(0.456), "$0.456");
   assert.equal(formatMobileTokens(800_000), "800.0K");
-  assert.equal(formatMobileModelName("claude-opus-4-6"), "opus 4 6");
+  assert.equal(formatMobileModelName("claude-opus-4-6"), "Opus 4.6");
   assert.ok(summarizeUsageHeadline(withOfflineCache).includes("$6.00"));
   assert.ok(usageRangeCacheKey({ period: "today", startDate: "2026-12-26", endDate: "2026-12-26" }) === "today:2026-12-26:2026-12-26");
 
@@ -922,5 +925,121 @@ test("Mobile usage never counts another day, calls a silent Mac live, or keeps l
   world.setOnline(false);
   await settle();
   assert.equal(loading(), false);
+  manager.disconnect();
+});
+
+test("Mobile usage comes in steps, survives a relaunch sealed, and is gone after unpairing", async () => {
+  let nowMs = new Date(2026, 11, 26, 14, 30).getTime();
+  const heatmap = [{ date: "2026-12-25", tokens: 10, cost: 1 }, { date: "2026-12-26", tokens: 20, cost: 2 }];
+  const accounts = [{ id: "acct_1", harness: "claude" as const, label: "Work", email: "me@example.com", status: "connected" as const, fiveHour: { usedPct: 34 }, fetchedAt: nowMs }];
+  const full = makeSnapshot({ hostId: "mac-work", hostName: "Work", capturedAt: new Date(nowMs).toISOString() });
+  const asked: string[] = [];
+  const release: Record<string, () => void> = {};
+  const world = createDirectRelayWorld({
+    macId: "mac-work", macName: "Work", snapshot: full, nowMs,
+    getUsage: async (range) => {
+      const wave = range.detail ?? "numbers";
+      asked.push(`${wave}:${range.includeHeatmap}`);
+      await new Promise<void>((resolve) => { release[wave] = resolve; });
+      const at = { ...full, capturedAt: new Date(nowMs).toISOString(), heatmap: undefined, quotas: undefined, accounts, range: { period: range.period, startDate: range.startDate, endDate: range.endDate } };
+      if (wave === "accounts") return { ...at, partial: "accounts", totals: { ...full.totals, cost: 0, totalTokens: 0 }, buckets: [], models: [], projects: [] };
+      return wave === "activity" ? { ...at, heatmap, streaks: { activeDays: 2, current: 2, longest: 2, lastActiveDate: "2026-12-26" } } : at;
+    },
+  });
+  const kept = new Map<string, string>();
+  const keys = new NodePhoneKeys();
+  const phone = () => new MultiHostManager({
+    keys,
+    deviceName: "iPhone",
+    pushSandbox: true,
+    now: () => nowMs,
+    setTimer: (fn, ms) => setTimeout(fn, ms).unref(),
+    clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+    connect: () => world.makeSocket(),
+    usageCache: { read: (id) => kept.get(id) ?? null, write: (id, s) => void kept.set(id, s), clear: (id) => void kept.delete(id) },
+  });
+  const first = phone();
+  await first.pair(world.invite());
+  await settle();
+  const today = (m: MultiHostManager) => m.mergedUsage({ period: "today" });
+  const waiting = (m: MultiHostManager, what?: "activity") => isUsageOnItsWay(m.getState().devices, "today", what);
+
+  first.loadAllUsage();
+  await settle();
+  assert.deepEqual(asked, ["accounts:false"]);
+  release.accounts();
+  await settle();
+  // Accounts are up while the numbers are still coming, and nothing says $0.00.
+  assert.equal(today(first).accounts[0].label, "Work");
+  assert.equal(hasUsageNumbers(today(first)), false);
+  assert.equal(waiting(first), true);
+  assert.deepEqual(asked.slice(1), ["numbers:false", "activity:true"]);
+
+  release.numbers();
+  await settle();
+  // The numbers don't wait for the heatmap.
+  assert.equal(today(first).totals.cost, full.totals.cost);
+  assert.equal(today(first).streaks, null);
+  assert.deepEqual([waiting(first), waiting(first, "activity")], [false, true]);
+
+  release.activity();
+  await settle();
+  assert.equal(today(first).streaks?.current, 2);
+  assert.equal(waiting(first, "activity"), false);
+  first.disconnect();
+
+  // The next launch, with the Mac asleep: all of it is there at once, as of then.
+  assert.equal([...kept.values()].join().includes("me@example.com"), false);
+  world.setOnline(false);
+  nowMs += 60_000;
+  const second = phone();
+  second.connect();
+  const back = today(second);
+  assert.equal(back.totals.cost, full.totals.cost);
+  assert.equal(back.accounts[0].stale, true);
+  assert.equal(back.streaks?.longest, 2);
+  assert.equal(back.devices[0].status, "cached");
+
+  // Awake again, it isn't called live until it has answered.
+  world.setOnline(true);
+  await settle();
+  assert.equal(today(second).devices[0].status, "cached");
+  second.loadAllUsage();
+  for (const wave of ["accounts", "numbers", "activity"]) {
+    await settle();
+    release[wave]();
+  }
+  await settle();
+  assert.equal(today(second).devices[0].status, "live");
+
+  await second.disconnectDevice("mac-work");
+  assert.equal(kept.size, 0);
+});
+
+test("Mobile usage from a Mac that doesn't know the steps asks for the numbers only once", async () => {
+  const nowMs = Date.parse("2026-12-26T14:30:00.000Z");
+  const asked: boolean[] = [];
+  const full = makeSnapshot({ hostId: "mac-old", hostName: "Old", capturedAt: new Date(nowMs).toISOString() });
+  const world = createDirectRelayWorld({
+    macId: "mac-old", macName: "Old", snapshot: full, nowMs,
+    getUsage: async (range) => {
+      asked.push(range.includeHeatmap);
+      return { ...full, range: { period: range.period, startDate: range.startDate, endDate: range.endDate }, heatmap: range.includeHeatmap ? [{ date: range.endDate, tokens: 5, cost: 1 }] : undefined };
+    },
+  });
+  const manager = new MultiHostManager({
+    keys: new NodePhoneKeys(), deviceName: "iPhone", pushSandbox: true, now: () => nowMs,
+    setTimer: (fn, ms) => setTimeout(fn, ms).unref(), clearTimer: (t) => clearTimeout(t as ReturnType<typeof setTimeout>),
+    connect: () => world.makeSocket(),
+  });
+  await manager.pair(world.invite());
+  await settle();
+  manager.loadAllUsage();
+  await settle();
+  assert.deepEqual(asked, [false, true]);
+  const merged = manager.mergedUsage();
+  assert.equal(merged.totals.cost, full.totals.cost);
+  assert.equal(merged.streaks?.current, 1, "worked out from its heatmap");
+  assert.equal(isUsageOnItsWay(manager.getState().devices, "today", "activity"), false);
   manager.disconnect();
 });
