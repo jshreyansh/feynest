@@ -12,7 +12,8 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
-import type { AccountQuotaSnapshot } from "../shared/accounts";
+import type { AccountQuotaSnapshot, AccountQuotaWindow, AccountView, HarnessReadOnlySummary } from "../shared/accounts";
+import type { ModelConnectionView } from "../shared/harness-profiles";
 import type { RemoteCommand, RemoteEvent, RemoteHost, RemoteResult } from "../shared/host-protocol";
 import {
   USAGE_RELAY_LIMITS,
@@ -22,11 +23,14 @@ import {
   mergeDeviceUsageSnapshots,
   normalizeUsageRelayRange,
   snapshotForRange,
+  standingUsage,
   usageRangeCacheKey,
   validateUsageRelaySnapshot,
   type DeviceUsageSource,
   type MergedDeviceUsageV1,
   type NormalizedUsageRelayRangeV1,
+  type UsageRelayAccountV1,
+  type UsageRelayApiConnectionV1,
   type UsageRelayBucketV1,
   type UsageRelayHostKind,
   type UsageRelayModelV1,
@@ -34,7 +38,9 @@ import {
   type UsageRelayQuotaProviderId,
   type UsageRelayQuotaProviderV1,
   type UsageRelayRangeV1,
+  type UsageRelayReadOnlyHarnessV1,
   type UsageRelaySnapshotV1,
+  type UsageRelayWindowV1,
 } from "../shared/usage-relay";
 import {
   collectHeatmapData,
@@ -43,6 +49,7 @@ import {
   type UsageRangeSummary,
   type UsageSummary,
 } from "./usage-collector";
+import type { WorkdeskStreaks } from "../shared/workdesk-activity";
 import type { SecretBox } from "./mobile-bridge/service";
 
 export interface LocalUsageIdentity {
@@ -63,7 +70,18 @@ export interface LocalUsageSnapshotCollectorDeps {
   collectRange?: (startDate: string, endDate: string) => Promise<UsageRangeSummary>;
   collectHeatmap?: () => Promise<Record<string, { tokens: number; cost: number }>>;
   readQuotas?: () => UsageRelayQuotaProviderV1[];
+  /** What's signed in and connected, from memory: this is the part that's answered at once. */
+  readAccounts?: () => LocalUsageAccounts;
+  /** Brings account limits up to date, for another device that asks. Called on every request, so it must limit itself. */
+  refreshAccounts?: () => Promise<unknown>;
+  readStreaks?: () => Promise<WorkdeskStreaks>;
   now?: () => Date;
+}
+
+export interface LocalUsageAccounts {
+  accounts: UsageRelayAccountV1[];
+  readOnlyHarnesses: UsageRelayReadOnlyHarnessV1[];
+  apiConnections: UsageRelayApiConnectionV1[];
 }
 
 export interface RemoteUsagePeerInfo {
@@ -103,6 +121,12 @@ export interface MultiDeviceUsageQueryInput {
   forceRefresh?: boolean;
 }
 
+const toPct = (u: number | undefined): number | undefined => {
+  if (typeof u !== "number" || !Number.isFinite(u)) return undefined;
+  const scaled = u <= 1 ? u * 100 : u;
+  return Math.max(0, Math.min(100, Math.round(scaled)));
+};
+
 /** Converts an `AccountQuotaSnapshot` from `QuotaHub` into a compact wire-safe `UsageRelayQuotaProviderV1`. */
 export function toRelayQuotaProvider(
   provider: UsageRelayQuotaProviderId,
@@ -110,11 +134,6 @@ export function toRelayQuotaProvider(
   label?: string,
 ): UsageRelayQuotaProviderV1 | null {
   if (!snapshot) return null;
-  const toPct = (u: number | undefined): number | undefined => {
-    if (typeof u !== "number" || !Number.isFinite(u)) return undefined;
-    const scaled = u <= 1 ? u * 100 : u;
-    return Math.max(0, Math.min(100, Math.round(scaled)));
-  };
   const fiveHourPct = toPct(snapshot.fiveHour?.utilization);
   const sevenDayPct = toPct(snapshot.sevenDay?.utilization);
   return {
@@ -127,6 +146,54 @@ export function toRelayQuotaProvider(
     fetchedAt: snapshot.fetchedAt,
     ...(snapshot.stale ? { stale: true } : {}),
     ...(snapshot.rateLimited ? { rateLimited: true } : {}),
+  };
+}
+
+function toRelayWindows(q: { fiveHour?: AccountQuotaWindow; sevenDay?: AccountQuotaWindow }): {
+  fiveHour?: UsageRelayWindowV1;
+  sevenDay?: UsageRelayWindowV1;
+} {
+  const window = (w: AccountQuotaWindow | undefined): UsageRelayWindowV1 | undefined => {
+    const usedPct = toPct(w?.utilization);
+    return usedPct === undefined ? undefined : { usedPct, ...(w?.resetsAt ? { resetsAt: w.resetsAt } : {}) };
+  };
+  const fiveHour = window(q.fiveHour);
+  const sevenDay = window(q.sevenDay);
+  return { ...(fiveHour ? { fiveHour } : {}), ...(sevenDay ? { sevenDay } : {}) };
+}
+
+/** Picks each field by name, so folders, org ids and anything added to an account later stay on this Mac. */
+export function toRelayAccount(a: AccountView): UsageRelayAccountV1 {
+  const q = a.quota;
+  return {
+    id: a.id,
+    harness: a.harness,
+    label: a.label,
+    ...(a.email ? { email: a.email } : {}),
+    ...(a.orgName ? { orgName: a.orgName } : {}),
+    ...(a.planTier ? { planTier: a.planTier } : {}),
+    status: a.status,
+    ...(a.isDefault ? { isDefault: true } : {}),
+    ...(q ? toRelayWindows(q) : {}),
+    ...(q?.groups?.length ? { groups: q.groups.map((g) => ({ name: g.name, ...toRelayWindows(g) })) } : {}),
+    ...(q ? { fetchedAt: q.fetchedAt } : {}),
+    ...(q?.stale ? { stale: true } : {}),
+    ...(q?.rateLimited ? { rateLimited: true } : {}),
+  };
+}
+
+export function toRelayReadOnlyHarness(h: HarnessReadOnlySummary): UsageRelayReadOnlyHarnessV1 {
+  return { harness: h.harness, title: h.title, detail: h.detail, connected: h.connected };
+}
+
+/** Never the key, its hint, or the address, which can hold a private host name. */
+export function toRelayApiConnection(c: ModelConnectionView): UsageRelayApiConnectionV1 {
+  return {
+    id: c.id,
+    name: c.name,
+    ...(c.presetId ? { presetId: c.presetId } : {}),
+    kind: c.kind,
+    ...(c.defaultModel ? { defaultModel: c.defaultModel } : {}),
   };
 }
 
@@ -154,8 +221,40 @@ export async function buildLocalUsageRelaySnapshot(
   const collectHeatmapFn = deps.collectHeatmap ?? collectHeatmapData;
 
   const isSingleDay = range.startDate === range.endDate;
+  const refreshing = range.includeQuotas ? deps.refreshAccounts?.().catch((err: unknown) => {
+    console.warn("[usage] couldn't refresh account limits:", err);
+  }) : undefined;
 
-  const [dayOrRange, heatmapRaw] = await Promise.all([
+  /** Everything that isn't read from logs. */
+  const head = () => {
+    const quotas = range.includeQuotas && deps.readQuotas ? deps.readQuotas() : undefined;
+    const signedIn = range.includeQuotas ? deps.readAccounts?.() : undefined;
+    const channel = deps.identity.channel?.();
+    return {
+      v: USAGE_RELAY_VERSION,
+      hostId: deps.identity.hostId(),
+      hostName: deps.identity.hostName(),
+      ...(channel === "dev" ? { channel: "dev" as const } : {}),
+      ...(deps.identity.kind ? { kind: deps.identity.kind } : {}),
+      capturedAt: nowDate.toISOString(),
+      range: { period: range.period, startDate: range.startDate, endDate: range.endDate },
+      ...(quotas && quotas.length > 0 ? { quotas } : {}),
+      ...signedIn,
+    };
+  };
+
+  if (range.detail === "accounts") {
+    return clampUsageRelaySnapshot({
+      ...head(),
+      totals: { sessions: 0, input: 0, output: 0, cacheRead: 0, cacheCreate5m: 0, cacheCreate1h: 0, totalTokens: 0, cost: 0 },
+      buckets: [],
+      models: [],
+      projects: [],
+      partial: "accounts",
+    });
+  }
+
+  const [dayOrRange, heatmapRaw, streaks] = await Promise.all([
     isSingleDay
       ? collectDayFn(range.startDate).then((summary) => ({ kind: "day" as const, summary }))
       : collectRangeFn(range.startDate, range.endDate).then((summary) => ({ kind: "range" as const, summary })),
@@ -165,6 +264,14 @@ export async function buildLocalUsageRelaySnapshot(
           return {} as Record<string, { tokens: number; cost: number }>;
         })
       : Promise.resolve(null),
+    range.includeHeatmap && deps.readStreaks
+      ? deps.readStreaks().catch((err: unknown) => {
+          console.warn("[usage] couldn't work out streaks:", err);
+          return null;
+        })
+      : Promise.resolve(null),
+    // Limits being read right now are worth a short wait here, since nothing on screen is waiting for it.
+    range.detail === "activity" && refreshing ? withTimeout(refreshing, ACCOUNTS_WAIT_MS).catch(() => undefined) : undefined,
   ]);
 
   let buckets: UsageRelayBucketV1[];
@@ -290,27 +397,14 @@ export async function buildLocalUsageRelaySnapshot(
           .map(([date, entry]) => ({ date, tokens: entry.tokens, cost: entry.cost }))
       : undefined;
 
-  const quotas = range.includeQuotas && deps.readQuotas ? deps.readQuotas() : undefined;
-  const channel = deps.identity.channel?.();
-
   return clampUsageRelaySnapshot({
-    v: USAGE_RELAY_VERSION,
-    hostId: deps.identity.hostId(),
-    hostName: deps.identity.hostName(),
-    ...(channel === "dev" ? { channel: "dev" as const } : {}),
-    ...(deps.identity.kind ? { kind: deps.identity.kind } : {}),
-    capturedAt: nowDate.toISOString(),
-    range: {
-      period: range.period,
-      startDate: range.startDate,
-      endDate: range.endDate,
-    },
+    ...head(),
     totals,
     buckets,
     models,
     projects,
     ...(heatmap ? { heatmap } : {}),
-    ...(quotas && quotas.length > 0 ? { quotas } : {}),
+    ...(streaks ? { streaks: { ...streaks, lastActiveDate: streaks.lastActiveDate ?? undefined } } : {}),
   });
 }
 
@@ -338,6 +432,7 @@ interface CachePayload {
 
 const MAX_CACHED_RANGES_PER_HOST = 12;
 const REMOTE_FETCH_TIMEOUT_MS = 6_000;
+const ACCOUNTS_WAIT_MS = 5_000;
 
 export interface MultiDeviceUsageAggregatorOptions {
   dataDir: string;
@@ -380,9 +475,12 @@ export class MultiDeviceUsageAggregator {
   }
 
   /** Build a local snapshot for serving `get_usage` over MobileBridge. */
-  async getLocalSnapshot(rawRange?: UsageRelayRangeV1): Promise<UsageRelaySnapshotV1> {
+  async getLocalSnapshot(
+    rawRange?: UsageRelayRangeV1,
+    extra: Pick<LocalUsageSnapshotCollectorDeps, "refreshAccounts"> = {},
+  ): Promise<UsageRelaySnapshotV1> {
     return buildLocalUsageRelaySnapshot(
-      { ...this.opts.local, now: this.opts.local.now ?? this.now },
+      { ...this.opts.local, ...extra, now: this.opts.local.now ?? this.now },
       rawRange,
     );
   }
@@ -393,7 +491,8 @@ export class MultiDeviceUsageAggregator {
    */
   ingestRemoteSnapshot(raw: UsageRelaySnapshotV1): UsageRelaySnapshotV1 | null {
     const valid = validateUsageRelaySnapshot(raw);
-    if (!valid) return null;
+    // Accounts alone have no numbers to keep for this range.
+    if (!valid || valid.partial) return null;
     if (valid.hostId === this.opts.local.identity.hostId()) return valid;
     const rangeKey = usageRangeCacheKey(valid.range);
     const existing = this.cache.hosts[valid.hostId];
@@ -561,6 +660,7 @@ export class MultiDeviceUsageAggregator {
           online,
           lastSeenAt: snap?.capturedAt ?? peer.lastSeenAt ?? cached?.lastSeenAt,
           snapshot: snap,
+          standing: standingUsage([...(snap ? [snap] : []), ...Object.values(this.cache.hosts[hostId]?.snapshots ?? {})]),
         } satisfies DeviceUsageSource;
       }),
     );
@@ -580,6 +680,7 @@ export class MultiDeviceUsageAggregator {
         online: false,
         lastSeenAt: snap?.capturedAt ?? cached.lastSeenAt,
         snapshot: snap,
+        standing: standingUsage(Object.values(cached.snapshots)),
       });
     }
 

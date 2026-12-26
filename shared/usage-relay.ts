@@ -9,6 +9,9 @@
  * - Zero `PROD` badges (only local dev builds may set `channel: "dev"`).
  */
 
+import type { AccountHarnessId, AccountStatus } from "./accounts";
+import { computeWorkdeskStreaks } from "./workdesk-activity";
+
 export const USAGE_RELAY_VERSION = 1 as const;
 
 export type UsageRelayPeriod = "today" | "7d" | "30d" | "custom";
@@ -23,6 +26,10 @@ export const USAGE_RELAY_LIMITS = {
   maxProjects: 24,
   maxHeatmapDays: 90,
   maxQuotas: 12,
+  maxAccounts: 32,
+  maxAccountGroups: 8,
+  maxReadOnlyHarnesses: 8,
+  maxApiConnections: 24,
   maxCustomRangeDays: 90,
 } as const;
 
@@ -38,7 +45,15 @@ export interface UsageRelayRangeV1 {
   includeHeatmap?: boolean;
   /** Include cached provider quota snapshots if available (default true). */
   includeQuotas?: boolean;
+  /**
+   * How much to answer with. "accounts": only what's signed in, at once, without reading any logs.
+   * "activity": everything, waiting a moment for account limits that are being refreshed. Left out:
+   * everything. A host from before this ignores it and answers in full.
+   */
+  detail?: UsageRelayDetail;
 }
+
+export type UsageRelayDetail = "accounts" | "activity";
 
 export interface NormalizedUsageRelayRangeV1 {
   period: UsageRelayPeriod;
@@ -46,6 +61,7 @@ export interface NormalizedUsageRelayRangeV1 {
   endDate: string;
   includeHeatmap: boolean;
   includeQuotas: boolean;
+  detail?: UsageRelayDetail;
 }
 
 export interface UsageRelayBucketV1 {
@@ -108,6 +124,57 @@ export interface UsageRelayQuotaProviderV1 {
   rateLimited?: boolean;
 }
 
+export interface UsageRelayWindowV1 {
+  /** How much of the window is used, 0..100. */
+  usedPct: number;
+  resetsAt?: string;
+}
+
+/** One signed-in account, as the person sees it on the Mac. Never a path, a token or an org id. */
+export interface UsageRelayAccountV1 {
+  /** Feynest's own opaque id for it, unique on that host only. */
+  id: string;
+  harness: AccountHarnessId;
+  label: string;
+  email?: string;
+  orgName?: string;
+  planTier?: string;
+  status: AccountStatus;
+  isDefault?: boolean;
+  fiveHour?: UsageRelayWindowV1;
+  sevenDay?: UsageRelayWindowV1;
+  /** Limits per model group, such as Antigravity's Gemini and Claude & GPT groups. */
+  groups?: Array<{ name: string; fiveHour?: UsageRelayWindowV1; sevenDay?: UsageRelayWindowV1 }>;
+  /** When the limits were read; left out when they never were. */
+  fetchedAt?: number;
+  stale?: boolean;
+  rateLimited?: boolean;
+}
+
+/** A harness Feynest only reads usage from, such as OpenCode. */
+export interface UsageRelayReadOnlyHarnessV1 {
+  harness: string;
+  title: string;
+  detail?: string;
+  connected: boolean;
+}
+
+/** A model provider connected by API. Never its key, a hint of it, or its address. */
+export interface UsageRelayApiConnectionV1 {
+  id: string;
+  name: string;
+  presetId?: string;
+  kind?: string;
+  defaultModel?: string;
+}
+
+export interface UsageRelayStreaksV1 {
+  activeDays: number;
+  current: number;
+  longest: number;
+  lastActiveDate?: string;
+}
+
 export interface UsageRelayTotalsV1 {
   sessions: number;
   input: number;
@@ -138,6 +205,23 @@ export interface UsageRelaySnapshotV1 {
   projects: UsageRelayProjectV1[];
   heatmap?: UsageRelayHeatmapCellV1[];
   quotas?: UsageRelayQuotaProviderV1[];
+  accounts?: UsageRelayAccountV1[];
+  readOnlyHarnesses?: UsageRelayReadOnlyHarnessV1[];
+  apiConnections?: UsageRelayApiConnectionV1[];
+  streaks?: UsageRelayStreaksV1;
+  /** Only the accounts were asked for: the totals and lists are empty, not zero. */
+  partial?: "accounts";
+}
+
+/** What a host says that isn't about one range, so it's worth showing whichever range is open. */
+export interface UsageRelayStandingV1 {
+  accountsAt?: string;
+  quotas?: UsageRelayQuotaProviderV1[];
+  accounts?: UsageRelayAccountV1[];
+  readOnlyHarnesses?: UsageRelayReadOnlyHarnessV1[];
+  apiConnections?: UsageRelayApiConnectionV1[];
+  heatmap?: UsageRelayHeatmapCellV1[];
+  streaks?: UsageRelayStreaksV1;
 }
 
 export interface DeviceUsageSource {
@@ -149,6 +233,10 @@ export interface DeviceUsageSource {
   online: boolean;
   lastSeenAt?: string;
   snapshot: UsageRelaySnapshotV1 | null;
+  /** Reachable now, even when `snapshot` stops at an earlier day. Same as `online` when left out. */
+  awake?: boolean;
+  /** Accounts, heatmap and streaks from any of its snapshots. Taken from `snapshot` when left out. */
+  standing?: UsageRelayStandingV1;
 }
 
 export interface DeviceUsageBreakdownEntry {
@@ -180,6 +268,15 @@ export interface MergedDeviceQuotaEntry extends UsageRelayQuotaProviderV1 {
   hostName: string;
 }
 
+export interface MergedDeviceAccountEntry extends UsageRelayAccountV1 {
+  hostId: string;
+  hostName: string;
+  /** When that host last said so. */
+  asOf?: string;
+}
+export type MergedReadOnlyHarnessEntry = UsageRelayReadOnlyHarnessV1 & { hostId: string; hostName: string };
+export type MergedApiConnectionEntry = UsageRelayApiConnectionV1 & { hostId: string; hostName: string };
+
 export interface MergedDeviceUsageV1 {
   v: 1;
   selectedHostIds: string[];
@@ -195,6 +292,12 @@ export interface MergedDeviceUsageV1 {
   heatmap: Record<string, { tokens: number; cost: number }>;
   devices: DeviceUsageBreakdownEntry[];
   quotas: MergedDeviceQuotaEntry[];
+  /** Every device's accounts, in device order. */
+  accounts: MergedDeviceAccountEntry[];
+  readOnlyHarnesses: MergedReadOnlyHarnessEntry[];
+  apiConnections: MergedApiConnectionEntry[];
+  /** Null until a device has sent its streaks or heatmap. */
+  streaks: UsageRelayStreaksV1 | null;
   latestCapturedAt: string | null;
 }
 
@@ -202,6 +305,11 @@ const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
 const VALID_PERIODS: ReadonlySet<string> = new Set(["today", "7d", "30d", "custom"]);
 const VALID_KINDS: ReadonlySet<string> = new Set(["laptop", "desktop", "server", "unknown"]);
 const VALID_QUOTA_PROVIDERS: ReadonlySet<string> = new Set(["claude", "codex", "antigravity"]);
+const VALID_ACCOUNT_STATUS: ReadonlySet<string> = new Set([
+  "connected", "near_limit", "rate_limited", "expired", "signed_out", "api_key_mode", "unknown",
+]);
+/** Limits said longer ago than this are shown as of then, even from a host that's awake. */
+const ACCOUNTS_FRESH_MS = 10 * 60_000;
 
 export function isValidIsoDate(value: unknown): value is string {
   if (typeof value !== "string" || !DATE_RE.test(value)) return false;
@@ -291,11 +399,13 @@ export function normalizeUsageRelayRange(
 
   const includeHeatmap = r.includeHeatmap !== false;
   const includeQuotas = r.includeQuotas !== false;
+  // A detail this version doesn't know is answered in full.
+  const detail = r.detail === "accounts" || r.detail === "activity" ? { detail: r.detail as UsageRelayDetail } : {};
 
   if (period === "today") {
     const anchor = r.date !== undefined ? r.date : r.endDate !== undefined ? r.endDate : today;
     if (!isValidIsoDate(anchor)) return null;
-    return { period: "today", startDate: anchor, endDate: anchor, includeHeatmap, includeQuotas };
+    return { period: "today", startDate: anchor, endDate: anchor, includeHeatmap, includeQuotas, ...detail };
   }
 
   if (period === "7d" || period === "30d") {
@@ -307,7 +417,7 @@ export function normalizeUsageRelayRange(
     if (!isValidIsoDate(startDate)) return null;
     const days = daysBetweenInclusive(startDate, endDate);
     if (days < 1 || days > USAGE_RELAY_LIMITS.maxCustomRangeDays) return null;
-    return { period, startDate, endDate, includeHeatmap, includeQuotas };
+    return { period, startDate, endDate, includeHeatmap, includeQuotas, ...detail };
   }
 
   // period === "custom"
@@ -317,7 +427,7 @@ export function normalizeUsageRelayRange(
   if (!isValidIsoDate(startDate) || !isValidIsoDate(endDate)) return null;
   const days = daysBetweenInclusive(startDate, endDate);
   if (days < 1 || days > USAGE_RELAY_LIMITS.maxCustomRangeDays) return null;
-  return { period: "custom", startDate, endDate, includeHeatmap, includeQuotas };
+  return { period: "custom", startDate, endDate, includeHeatmap, includeQuotas, ...detail };
 }
 
 /** Deterministic cache key for a usage range (used by both Desktop & Mobile caches). */
@@ -338,7 +448,7 @@ export function snapshotForRange(
   snapshots: Iterable<UsageRelaySnapshotV1>,
   range: { period: UsageRelayPeriod; startDate: string; endDate: string },
 ): UsageRelaySnapshotV1 | null {
-  const newest = [...snapshots].sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt));
+  const newest = [...snapshots].filter((s) => !s.partial).sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt));
   const exact = newest.find((s) => s.range.startDate === range.startDate && s.range.endDate === range.endDate);
   if (exact) return exact;
   if (range.startDate === range.endDate) return null;
@@ -352,7 +462,79 @@ export function snapshotForRange(
   );
 }
 
+/** The newest word on each thing that isn't about one range, from all of a host's snapshots. */
+export function standingUsage(snapshots: Iterable<UsageRelaySnapshotV1>): UsageRelayStandingV1 {
+  const newest = [...snapshots].sort((a, b) => Date.parse(b.capturedAt) - Date.parse(a.capturedAt));
+  // One snapshot for all of the accounts, so a sign-out isn't undone by an older list.
+  const signedIn = newest.find((s) => s.accounts) ?? newest.find((s) => s.quotas);
+  const heatmap = newest.find((s) => s.heatmap)?.heatmap;
+  const streaks = newest.find((s) => s.streaks)?.streaks;
+  return {
+    ...(signedIn ? { accountsAt: signedIn.capturedAt } : {}),
+    ...(signedIn?.quotas ? { quotas: signedIn.quotas } : {}),
+    ...(signedIn?.accounts ? { accounts: signedIn.accounts } : {}),
+    ...(signedIn?.readOnlyHarnesses ? { readOnlyHarnesses: signedIn.readOnlyHarnesses } : {}),
+    ...(signedIn?.apiConnections ? { apiConnections: signedIn.apiConnections } : {}),
+    ...(heatmap ? { heatmap } : {}),
+    ...(streaks ? { streaks } : {}),
+  };
+}
+
 const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === "object" && !Array.isArray(v);
+
+function clampWindow(raw: unknown): UsageRelayWindowV1 | undefined {
+  if (!isRecord(raw) || typeof raw.usedPct !== "number" || !Number.isFinite(raw.usedPct)) return undefined;
+  return {
+    usedPct: Math.max(0, Math.min(100, Math.round(raw.usedPct))),
+    ...(typeof raw.resetsAt === "string" && Number.isFinite(Date.parse(raw.resetsAt)) ? { resetsAt: raw.resetsAt.slice(0, 48) } : {}),
+  };
+}
+
+function clampWindows(raw: { fiveHour?: unknown; sevenDay?: unknown }): { fiveHour?: UsageRelayWindowV1; sevenDay?: UsageRelayWindowV1 } {
+  const fiveHour = clampWindow(raw.fiveHour);
+  const sevenDay = clampWindow(raw.sevenDay);
+  return { ...(fiveHour ? { fiveHour } : {}), ...(sevenDay ? { sevenDay } : {}) };
+}
+
+/** An optional label: left out when it's missing or empty. */
+function optLabel<K extends string>(key: K, value: unknown, maxLen: number): Partial<Record<K, string>> {
+  const text = cleanLabel(value, "", maxLen);
+  return text ? ({ [key]: text } as Partial<Record<K, string>>) : {};
+}
+
+function clampAccount(a: UsageRelayAccountV1): UsageRelayAccountV1 {
+  const groups = Array.isArray(a.groups)
+    ? a.groups
+        .filter(isRecord)
+        .slice(0, USAGE_RELAY_LIMITS.maxAccountGroups)
+        .map((g) => ({ name: cleanLabel(g.name, "Models", 48), ...clampWindows(g) }))
+    : [];
+  return {
+    id: cleanLabel(a.id, a.harness, 64),
+    harness: a.harness,
+    label: cleanLabel(a.label, a.harness, 80),
+    ...optLabel("email", a.email, 120),
+    ...optLabel("orgName", a.orgName, 80),
+    ...optLabel("planTier", a.planTier, 48),
+    status: VALID_ACCOUNT_STATUS.has(a.status) ? a.status : "unknown",
+    ...(a.isDefault === true ? { isDefault: true } : {}),
+    ...clampWindows(a),
+    ...(groups.length > 0 ? { groups } : {}),
+    ...(nonNegInt(a.fetchedAt) > 0 ? { fetchedAt: nonNegInt(a.fetchedAt) } : {}),
+    ...(a.stale === true ? { stale: true } : {}),
+    ...(a.rateLimited === true ? { rateLimited: true } : {}),
+  };
+}
+
+function clampStreaks(raw: unknown): UsageRelayStreaksV1 | undefined {
+  if (!isRecord(raw)) return undefined;
+  return {
+    activeDays: nonNegInt(raw.activeDays),
+    current: nonNegInt(raw.current),
+    longest: nonNegInt(raw.longest),
+    ...(isValidIsoDate(raw.lastActiveDate) ? { lastActiveDate: raw.lastActiveDate } : {}),
+  };
+}
 
 /** Clamps and sanitizes a usage snapshot to stay strictly bounded for E2EE relay transport. */
 export function clampUsageRelaySnapshot(snapshot: UsageRelaySnapshotV1): UsageRelaySnapshotV1 {
@@ -440,6 +622,37 @@ export function clampUsageRelaySnapshot(snapshot: UsageRelaySnapshotV1): UsageRe
         }))
     : undefined;
 
+  const accounts = Array.isArray(snapshot.accounts)
+    ? snapshot.accounts
+        .filter((a) => isRecord(a) && VALID_QUOTA_PROVIDERS.has(a.harness))
+        .slice(0, USAGE_RELAY_LIMITS.maxAccounts)
+        .map(clampAccount)
+    : undefined;
+  const readOnlyHarnesses = Array.isArray(snapshot.readOnlyHarnesses)
+    ? snapshot.readOnlyHarnesses
+        .filter(isRecord)
+        .slice(0, USAGE_RELAY_LIMITS.maxReadOnlyHarnesses)
+        .map((h) => ({
+          harness: cleanLabel(h.harness, "unknown", 32),
+          title: cleanLabel(h.title, cleanLabel(h.harness, "Agent", 32), 48),
+          ...optLabel("detail", h.detail, 120),
+          connected: h.connected === true,
+        }))
+    : undefined;
+  const apiConnections = Array.isArray(snapshot.apiConnections)
+    ? snapshot.apiConnections
+        .filter(isRecord)
+        .slice(0, USAGE_RELAY_LIMITS.maxApiConnections)
+        .map((c) => ({
+          id: cleanLabel(c.id, "connection", 64),
+          name: cleanLabel(c.name, "API connection", 80),
+          ...optLabel("presetId", c.presetId, 48),
+          ...optLabel("kind", c.kind, 24),
+          ...optLabel("defaultModel", c.defaultModel, 96),
+        }))
+    : undefined;
+  const streaks = clampStreaks(snapshot.streaks);
+
   const input = nonNegInt(snapshot.totals.input);
   const output = nonNegInt(snapshot.totals.output);
   const cacheRead = nonNegInt(snapshot.totals.cacheRead);
@@ -475,6 +688,11 @@ export function clampUsageRelaySnapshot(snapshot: UsageRelaySnapshotV1): UsageRe
     projects,
     ...(heatmap ? { heatmap } : {}),
     ...(quotas ? { quotas } : {}),
+    ...(accounts ? { accounts } : {}),
+    ...(readOnlyHarnesses ? { readOnlyHarnesses } : {}),
+    ...(apiConnections ? { apiConnections } : {}),
+    ...(streaks ? { streaks } : {}),
+    ...(snapshot.partial === "accounts" ? { partial: "accounts" as const } : {}),
   };
 }
 
@@ -576,6 +794,35 @@ export function formatUsageDeviceScopeLabel(
 }
 
 /**
+ * Streaks across devices: a day counts if any of them was active. Each device looks back a year but
+ * sends only recent days, so its own numbers stand wherever they're higher than what those days show.
+ */
+function mergeStreaks(
+  perDevice: readonly UsageRelayStreaksV1[],
+  heatmap: Record<string, { tokens: number; cost: number }>,
+  now: Date,
+): UsageRelayStreaksV1 | null {
+  const active = Object.keys(heatmap).filter((d) => heatmap[d].tokens > 0 || heatmap[d].cost > 0);
+  if (perDevice.length === 0 && active.length === 0) return null;
+  const today = formatLocalDateKey(now);
+  const yesterday = shiftDateKey(today, -1);
+  const together = computeWorkdeskStreaks(active, today);
+  // A streak read before the day a device went away has ended, unless its last day was yesterday or today.
+  const running = perDevice.filter((s) => !s.lastActiveDate || s.lastActiveDate >= yesterday);
+  const lastActiveDate = [together.lastActiveDate, ...perDevice.map((s) => s.lastActiveDate)]
+    .filter((d): d is string => Boolean(d))
+    .sort()
+    .pop();
+  const current = Math.max(together.current, ...running.map((s) => s.current));
+  return {
+    activeDays: Math.max(together.activeDays, ...perDevice.map((s) => s.activeDays)),
+    current,
+    longest: Math.max(together.longest, current, ...perDevice.map((s) => s.longest)),
+    ...(lastActiveDate ? { lastActiveDate } : {}),
+  };
+}
+
+/**
  * Pure, deterministic multi-device usage aggregator.
  *
  * - Deduplicates duplicate `hostId` sources by keeping the newest `capturedAt` (preferring online).
@@ -655,6 +902,11 @@ export function mergeDeviceUsageSnapshots(
   const projectMap = new Map<string, UsageRelayProjectV1>();
   const heatmap: Record<string, { tokens: number; cost: number }> = {};
   const quotas: MergedDeviceQuotaEntry[] = [];
+  const accounts: MergedDeviceAccountEntry[] = [];
+  const readOnlyHarnesses: MergedReadOnlyHarnessEntry[] = [];
+  const apiConnections: MergedApiConnectionEntry[] = [];
+  const deviceStreaks: UsageRelayStreaksV1[] = [];
+  const nowDate = options.now ?? new Date();
 
   let onlineCount = 0;
   let cachedCount = 0;
@@ -665,7 +917,9 @@ export function mergeDeviceUsageSnapshots(
   const rawDevices: Array<Omit<DeviceUsageBreakdownEntry, "sharePct">> = [];
 
   for (const dev of included) {
-    const snap = dev.snapshot ? clampUsageRelaySnapshot(dev.snapshot) : null;
+    const snap = dev.snapshot && !dev.snapshot.partial ? clampUsageRelaySnapshot(dev.snapshot) : null;
+    const standing = dev.standing ?? standingUsage(dev.snapshot ? [clampUsageRelaySnapshot(dev.snapshot)] : []);
+    const awake = dev.awake ?? dev.online;
     const status: DeviceUsageBreakdownEntry["status"] = snap
       ? dev.online
         ? "live"
@@ -761,30 +1015,27 @@ export function mergeDeviceUsageSnapshots(
           cur.calls += p.calls;
         }
       }
+    }
 
-      if (snap.heatmap) {
-        for (const cell of snap.heatmap) {
-          const cur = heatmap[cell.date];
-          if (!cur) {
-            heatmap[cell.date] = { tokens: cell.tokens, cost: cell.cost };
-          } else {
-            cur.tokens += cell.tokens;
-            cur.cost = roundCost(cur.cost + cell.cost);
-          }
-        }
-      }
-
-      if (snap.quotas) {
-        for (const q of snap.quotas) {
-          quotas.push({
-            ...q,
-            ...(status !== "live" ? { stale: true } : {}),
-            hostId: dev.hostId,
-            hostName: dev.hostName,
-          });
-        }
+    for (const cell of standing.heatmap ?? []) {
+      const cur = heatmap[cell.date];
+      if (!cur) {
+        heatmap[cell.date] = { tokens: cell.tokens, cost: cell.cost };
+      } else {
+        cur.tokens += cell.tokens;
+        cur.cost = roundCost(cur.cost + cell.cost);
       }
     }
+    if (standing.streaks) deviceStreaks.push(standing.streaks);
+
+    const host = { hostId: dev.hostId, hostName: dev.hostName };
+    for (const q of standing.quotas ?? []) quotas.push({ ...q, ...(awake ? {} : { stale: true }), ...host });
+    const fresh = awake && nowDate.getTime() - Date.parse(standing.accountsAt ?? "") < ACCOUNTS_FRESH_MS;
+    for (const a of standing.accounts ?? []) {
+      accounts.push({ ...a, ...(fresh ? {} : { stale: true }), ...(standing.accountsAt ? { asOf: standing.accountsAt } : {}), ...host });
+    }
+    for (const h of standing.readOnlyHarnesses ?? []) readOnlyHarnesses.push({ ...h, ...host });
+    for (const c of standing.apiConnections ?? []) apiConnections.push({ ...c, ...host });
 
     rawDevices.push({
       hostId: dev.hostId,
@@ -804,7 +1055,7 @@ export function mergeDeviceUsageSnapshots(
       cacheCreate5m: devTotals.cacheCreate5m,
       cacheCreate1h: devTotals.cacheCreate1h,
       cost: devTotals.cost,
-      quotas: snap?.quotas ?? [],
+      quotas: standing.quotas ?? [],
     });
   }
 
@@ -856,6 +1107,10 @@ export function mergeDeviceUsageSnapshots(
     heatmap,
     devices,
     quotas,
+    accounts,
+    readOnlyHarnesses,
+    apiConnections,
+    streaks: mergeStreaks(deviceStreaks, heatmap, nowDate),
     latestCapturedAt,
   };
 }

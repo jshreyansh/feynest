@@ -1,6 +1,7 @@
 import fs from "fs";
 import path from "path";
 import os from "os";
+import { createHash } from "node:crypto";
 import { createRequire } from "node:module";
 import { FEYNEST_DIR } from "./state-persistence.ts";
 import { antigravityConversationFolder } from "./antigravity-transcript.ts";
@@ -323,6 +324,8 @@ interface HeatmapFileCacheEntry {
   /** Unique message IDs contained in this file within the cached window. */
   msgIds: string[];
   days: Record<string, HeatmapDailyTotal>;
+  /** Days left once messages other files also hold are taken out; `sig` names which ones those were. */
+  overlap?: { sig: string; days: Record<string, HeatmapDailyTotal> };
 }
 
 interface HeatmapDiskCache {
@@ -334,7 +337,8 @@ interface HeatmapDiskCache {
 const TODAY_USAGE_CACHE_TTL_MS = 30_000;
 const HEATMAP_CACHE_TTL_MS = 5 * 60_000;
 const WORKDESK_ACTIVITY_CACHE_TTL_MS = 60_000;
-const HEATMAP_DISK_CACHE_VERSION = 4;
+/** 5: session files over 512 MB used to count as empty. */
+const HEATMAP_DISK_CACHE_VERSION = 5;
 const HEATMAP_DISK_CACHE_FILE = path.join(
   FEYNEST_DIR,
   "usage-heatmap-cache.json",
@@ -355,6 +359,237 @@ let heatmapDiskCache: HeatmapDiskCache | null = null;
 
 function yieldToEventLoop(): Promise<void> {
   return new Promise((resolve) => setImmediate(resolve));
+}
+
+const YIELD_EVERY_FILES = 48;
+const YIELD_AFTER_MS = 8;
+
+/** Lets the app breathe during a scan: after a batch of files or a few ms of work, not after every file. */
+function createYielder(): () => Promise<void> | undefined {
+  let files = 0;
+  let since = performance.now();
+  return () => {
+    files += 1;
+    if (files < YIELD_EVERY_FILES && performance.now() - since < YIELD_AFTER_MS) return undefined;
+    return yieldToEventLoop().then(() => {
+      files = 0;
+      since = performance.now();
+    });
+  };
+}
+
+// ── Reading session logs ────────────────────────────────────────────────────
+
+export interface ParsedSession {
+  records: UsageRecord[];
+  projectPath: string;
+}
+
+/** Takes a session log one line at a time, so a log of any size can be read in pieces. */
+interface SessionScanner {
+  line(line: string): void;
+  done(): ParsedSession;
+}
+
+type SessionScannerFactory = (filePath: string, utcStart: string, utcEnd: string) => SessionScanner;
+
+const READ_CHUNK_BYTES = 2 * 1024 * 1024;
+const NEWLINE = 0x0a;
+
+/** Splits on newline bytes before decoding, so a character cut by a chunk's edge stays whole. */
+function createLineFeeder(onLine: (line: string) => void): { feed(chunk: Buffer): void; end(): void } {
+  let pending: Buffer[] = [];
+  const emit = (buf: Buffer) => {
+    for (const line of buf.toString("utf8").split("\n")) if (line) onLine(line);
+  };
+  return {
+    feed(chunk) {
+      const last = chunk.lastIndexOf(NEWLINE);
+      if (last < 0) {
+        pending.push(Buffer.from(chunk));
+        return;
+      }
+      const head = chunk.subarray(0, last);
+      emit(pending.length ? Buffer.concat([...pending, head]) : head);
+      pending = last + 1 < chunk.length ? [Buffer.from(chunk.subarray(last + 1))] : [];
+    },
+    end() {
+      if (pending.length) emit(Buffer.concat(pending));
+      pending = [];
+    },
+  };
+}
+
+function scanWholeFile(
+  factory: SessionScannerFactory,
+  filePath: string,
+  utcStart: string,
+  utcEnd: string,
+): ParsedSession {
+  const scanner = factory(filePath, utcStart, utcEnd);
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(filePath, "r");
+    const feeder = createLineFeeder(scanner.line);
+    const chunk = Buffer.allocUnsafe(READ_CHUNK_BYTES);
+    for (let n = fs.readSync(fd, chunk); n > 0; n = fs.readSync(fd, chunk)) feeder.feed(chunk.subarray(0, n));
+    feeder.end();
+  } catch {
+    return { records: [], projectPath: "" };
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
+  }
+  return scanner.done();
+}
+
+/** The same scan without holding the main thread: each read is awaited. Null when the file can't be read. */
+async function scanFileInPieces(factory: SessionScannerFactory, filePath: string): Promise<ParsedSession | null> {
+  const scanner = factory(filePath, BEFORE_ANY_TS, AFTER_ANY_TS);
+  let handle: fs.promises.FileHandle | null = null;
+  try {
+    handle = await fs.promises.open(filePath, "r");
+    const feeder = createLineFeeder(scanner.line);
+    const chunk = Buffer.allocUnsafe(READ_CHUNK_BYTES);
+    for (;;) {
+      const { bytesRead } = await handle.read(chunk, 0, chunk.length, null);
+      if (bytesRead === 0) break;
+      feeder.feed(chunk.subarray(0, bytesRead));
+    }
+    feeder.end();
+    return scanner.done();
+  } catch {
+    return null;
+  } finally {
+    await handle?.close().catch(() => undefined);
+  }
+}
+
+// ── Per-file record cache ───────────────────────────────────────────────────
+
+const BEFORE_ANY_TS = "";
+const AFTER_ANY_TS = "\uffff";
+/** Above the file count of a heavy Mac (about 3,000), so one pass over everything doesn't push itself out. */
+const PARSED_FILES_MAX = 6_000;
+const PARSED_RECORDS_MAX = 250_000;
+
+interface ParsedFileEntry {
+  mtimeMs: number;
+  size: number;
+  records: UsageRecord[];
+  minTs: string;
+  maxTs: string;
+}
+
+/**
+ * Every record of a session file, kept while its `(mtimeMs, size)` stays the same. Today, 7 days,
+ * 30 days, account analytics and the heatmap all slice these instead of reading the logs again.
+ * Accounts are worked out later, so a changed sign-in doesn't make this stale.
+ */
+const parsedFiles = new Map<string, ParsedFileEntry>();
+const parsingFiles = new Map<string, Promise<ParsedFileEntry | null>>();
+let parsedRecordCount = 0;
+let sessionFileReads = 0;
+
+function forgetParsedFile(filePath: string): void {
+  const entry = parsedFiles.get(filePath);
+  if (!entry) return;
+  parsedRecordCount -= entry.records.length;
+  parsedFiles.delete(filePath);
+}
+
+function keepParsedFile(filePath: string, entry: ParsedFileEntry): void {
+  forgetParsedFile(filePath);
+  parsedFiles.set(filePath, entry);
+  parsedRecordCount += entry.records.length;
+  for (const oldest of parsedFiles.keys()) {
+    if (parsedFiles.size <= PARSED_FILES_MAX && parsedRecordCount <= PARSED_RECORDS_MAX) break;
+    if (oldest !== filePath) forgetParsedFile(oldest);
+  }
+}
+
+/** For tests: how many session files were really read, and what's kept. */
+export function usageFileCacheStats(): { reads: number; files: number; records: number } {
+  return { reads: sessionFileReads, files: parsedFiles.size, records: parsedRecordCount };
+}
+
+export function clearUsageFileCache(): void {
+  parsedFiles.clear();
+  parsedRecordCount = 0;
+}
+
+interface SessionFileSource {
+  scanner: SessionScannerFactory;
+  sessionIdOf: (filePath: string) => string;
+  /** The project comes from another file, which can name it a while after the log was written. */
+  projectMayComeLater?: boolean;
+}
+
+const PROJECT_LOOKUP_WINDOW_MS = 24 * 60 * 60_000;
+
+async function parseThroughCache(
+  source: SessionFileSource,
+  filePath: string,
+  stat: { mtimeMs: number; size: number },
+): Promise<ParsedFileEntry | null> {
+  const kept = parsedFiles.get(filePath);
+  const projectMissing =
+    source.projectMayComeLater === true &&
+    kept?.records[0]?.projectPath === "" &&
+    Date.now() - stat.mtimeMs < PROJECT_LOOKUP_WINDOW_MS;
+  if (kept && !projectMissing && kept.mtimeMs === stat.mtimeMs && kept.size === stat.size) {
+    // Most recently used goes last.
+    parsedFiles.delete(filePath);
+    parsedFiles.set(filePath, kept);
+    return kept;
+  }
+  const flightKey = `${filePath}\0${stat.mtimeMs}\0${stat.size}`;
+  const running = parsingFiles.get(flightKey);
+  if (running) return running;
+  const flight = (async () => {
+    sessionFileReads += 1;
+    const parsed = await scanFileInPieces(source.scanner, filePath);
+    if (!parsed) return null;
+    const records = tagRecords(parsed.records, filePath, source.sessionIdOf(filePath));
+    let minTs = AFTER_ANY_TS;
+    let maxTs = BEFORE_ANY_TS;
+    for (const r of records) {
+      if (r.ts < minTs) minTs = r.ts;
+      if (r.ts > maxTs) maxTs = r.ts;
+    }
+    const entry: ParsedFileEntry = { mtimeMs: stat.mtimeMs, size: stat.size, records, minTs, maxTs };
+    keepParsedFile(filePath, entry);
+    return entry;
+  })().finally(() => parsingFiles.delete(flightKey));
+  parsingFiles.set(flightKey, flight);
+  return flight;
+}
+
+/** A session file's records between two UTC timestamps, read from disk only when the file has changed. */
+async function readSessionRecords(
+  source: SessionFileSource,
+  filePath: string,
+  utcStart: string,
+  utcEnd: string,
+  stat: { mtimeMs: number; size: number },
+): Promise<UsageRecord[]> {
+  const entry = await parseThroughCache(source, filePath, stat);
+  if (!entry || entry.records.length === 0 || entry.maxTs < utcStart || entry.minTs >= utcEnd) return [];
+  if (entry.minTs >= utcStart && entry.maxTs < utcEnd) return entry.records;
+  return entry.records.filter((r) => r.ts >= utcStart && r.ts < utcEnd);
+}
+
+/** Callers that ask for the same thing while it's being worked out share one answer. */
+const collecting = new Map<string, Promise<unknown>>();
+/** Goes up when saved results are thrown away, so work begun before that isn't saved after it. */
+let cacheGeneration = 0;
+
+function shareInFlight<T>(key: string, work: () => Promise<T>): Promise<T> {
+  const flightKey = `${cacheGeneration}:${key}`;
+  const running = collecting.get(flightKey);
+  if (running) return running as Promise<T>;
+  const flight = work().finally(() => collecting.delete(flightKey));
+  collecting.set(flightKey, flight);
+  return flight;
 }
 
 function getObject(value: unknown): Record<string, unknown> | null {
@@ -669,18 +904,21 @@ function buildDaysFromRecords(
   return days;
 }
 
-function buildHeatmapEntry(
+type SessionParser = (
   filePath: string,
-  parser: (
-    filePath: string,
-    utcStart: string,
-    utcEnd: string,
-  ) => { records: UsageRecord[] },
+  utcStart: string,
+  utcEnd: string,
+  stat: { mtimeMs: number; size: number },
+) => { records: UsageRecord[] } | Promise<{ records: UsageRecord[] }>;
+
+async function buildHeatmapEntry(
+  filePath: string,
+  parser: SessionParser,
   utcStart: string,
   utcEnd: string,
   stat: fs.Stats,
-): HeatmapFileCacheEntry {
-  const { records } = parser(filePath, utcStart, utcEnd);
+): Promise<HeatmapFileCacheEntry> {
+  const { records } = await parser(filePath, utcStart, utcEnd, stat);
   const days = buildDaysFromRecords(records);
   const harness = records.length > 0 ? resolveUsageHarness(records[0]) : "other";
   const msgIds = [...new Set(records.map((r) => r.msgId))];
@@ -695,19 +933,26 @@ function buildHeatmapEntry(
 
 function collectJsonlRecursive(dir: string, files: string[], depth = 0): void {
   if (depth > 4) return; // guard against deep nesting
+  let entries: fs.Dirent[];
   try {
-    for (const entry of fs.readdirSync(dir)) {
-      const full = path.join(dir, entry);
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    let isFile = entry.isFile();
+    let isDirectory = entry.isDirectory();
+    if (entry.isSymbolicLink()) {
       try {
         const stat = fs.statSync(full);
-        if (stat.isFile() && entry.endsWith(".jsonl")) {
-          files.push(full);
-        } else if (stat.isDirectory()) {
-          collectJsonlRecursive(full, files, depth + 1);
-        }
-      } catch { /* skip inaccessible */ }
+        isFile = stat.isFile();
+        isDirectory = stat.isDirectory();
+      } catch { continue; }
     }
-  } catch { /* skip */ }
+    if (isFile && entry.name.endsWith(".jsonl")) files.push(full);
+    else if (isDirectory) collectJsonlRecursive(full, files, depth + 1);
+  }
 }
 
 let accountUsageDirsResolver: (() => { claude: string[]; codex: string[] }) | null = null;
@@ -735,6 +980,7 @@ export function setAccountAttributionResolver(
 }
 
 export function invalidateUsageSummaryCache(): void {
+  cacheGeneration += 1;
   usageSummaryCache.clear();
   usageRangeSummaryCache.clear();
   heatmapCache = null;
@@ -1196,64 +1442,66 @@ export function findKimiWireFiles(): string[] {
   return files;
 }
 
-export function parseKimiWireFile(
+function kimiScanner(
   filePath: string,
   utcStart: string,
   utcEnd: string,
-): { records: UsageRecord[]; projectPath: string } {
-  let content: string;
-  try {
-    content = fs.readFileSync(filePath, "utf-8");
-  } catch {
-    return { records: [], projectPath: "" };
-  }
-
+): SessionScanner {
   const records: UsageRecord[] = [];
   let eventIndex = 0;
 
-  for (const line of content.split("\n")) {
-    if (!line) continue;
-    let obj: Record<string, unknown>;
-    try {
-      obj = JSON.parse(line);
-    } catch { continue; }
+  return {
+    line(line) {
+      if (!line) return;
+      // Only these lines carry usage; the rest (tool output, mostly) isn't worth parsing.
+      if (!line.includes("StatusUpdate")) return;
+      let obj: Record<string, unknown>;
+      try {
+        obj = JSON.parse(line);
+      } catch { return; }
 
-    const message = getObject(obj.message);
-    if (!message) continue;
-    if (message.type !== "StatusUpdate") continue;
+      const message = getObject(obj.message);
+      if (!message) return;
+      if (message.type !== "StatusUpdate") return;
 
-    const payload = getObject(message.payload);
-    if (!payload) continue;
+      const payload = getObject(message.payload);
+      if (!payload) return;
 
-    const tokenUsage = getObject(payload.token_usage);
-    if (!tokenUsage) continue;
+      const tokenUsage = getObject(payload.token_usage);
+      if (!tokenUsage) return;
 
-    const ts = obj.timestamp;
-    if (typeof ts !== "number") continue;
-    const tsClean = new Date(ts * 1000).toISOString().replace("Z", "").split(".")[0];
-    if (tsClean < utcStart || tsClean >= utcEnd) continue;
+      const ts = obj.timestamp;
+      if (typeof ts !== "number") return;
+      const tsClean = new Date(ts * 1000).toISOString().replace("Z", "").split(".")[0];
+      if (tsClean < utcStart || tsClean >= utcEnd) return;
 
-    const inputOther = (tokenUsage.input_other as number) ?? 0;
-    const output = (tokenUsage.output as number) ?? 0;
-    const cacheRead = (tokenUsage.input_cache_read as number) ?? 0;
-    const cacheCreate = (tokenUsage.input_cache_creation as number) ?? 0;
+      const inputOther = (tokenUsage.input_other as number) ?? 0;
+      const output = (tokenUsage.output as number) ?? 0;
+      const cacheRead = (tokenUsage.input_cache_read as number) ?? 0;
+      const cacheCreate = (tokenUsage.input_cache_creation as number) ?? 0;
 
-    records.push({
-      ts: tsClean,
-      msgId: `${path.basename(path.dirname(filePath))}:status:${eventIndex}`,
-      harness: "kimi",
-      model: "kimi",
-      input: inputOther,
-      output,
-      cacheRead,
-      cacheCreate5m: cacheCreate,
-      cacheCreate1h: 0,
-      projectPath: "",
-    });
-    eventIndex += 1;
-  }
+      records.push({
+        ts: tsClean,
+        msgId: `${path.basename(path.dirname(filePath))}:status:${eventIndex}`,
+        harness: "kimi",
+        model: "kimi",
+        input: inputOther,
+        output,
+        cacheRead,
+        cacheCreate5m: cacheCreate,
+        cacheCreate1h: 0,
+        projectPath: "",
+      });
+      eventIndex += 1;
+    },
+    done() {
+      return { records, projectPath: "" };
+    },
+  };
+}
 
-  return { records, projectPath: "" };
+export function parseKimiWireFile(filePath: string, utcStart: string, utcEnd: string): ParsedSession {
+  return scanWholeFile(kimiScanner, filePath, utcStart, utcEnd);
 }
 
 /**
@@ -1284,58 +1532,58 @@ export function findAntigravityTranscriptFiles(agyDir = path.join(os.homedir(), 
  * usually `model`; a step without one ran on the conversation's last model.
  * The folder comes from agy's summaries database beside `brain/`.
  */
-export function parseAntigravityTranscript(
+function antigravityScanner(
   filePath: string,
   utcStart: string,
   utcEnd: string,
-): { records: UsageRecord[]; projectPath: string } {
-  let content: string;
-  try {
-    content = fs.readFileSync(filePath, "utf-8");
-  } catch {
-    return { records: [], projectPath: "" };
-  }
-
+): SessionScanner {
   const conversationId = path.basename(path.resolve(filePath, "..", "..", ".."));
   const records: UsageRecord[] = [];
   let model = "antigravity";
 
-  for (const line of content.split("\n")) {
-    if (!line) continue;
-    let obj: Record<string, unknown>;
-    try {
-      obj = JSON.parse(line);
-    } catch { continue; }
+  return {
+    line(line) {
+      if (!line) return;
+      let obj: Record<string, unknown>;
+      try {
+        obj = JSON.parse(line);
+      } catch { return; }
 
-    const stepModel = getString(obj.model);
-    if (stepModel) model = stepModel;
-    if (typeof obj.input_tokens !== "number" && typeof obj.output_tokens !== "number") continue;
+      const stepModel = getString(obj.model);
+      if (stepModel) model = stepModel;
+      if (typeof obj.input_tokens !== "number" && typeof obj.output_tokens !== "number") return;
 
-    const at = getString(obj.created_at);
-    if (!at) continue;
-    const tsClean = at.replace("Z", "").split(".")[0];
-    if (tsClean < utcStart || tsClean >= utcEnd) continue;
+      const at = getString(obj.created_at);
+      if (!at) return;
+      const tsClean = at.replace("Z", "").split(".")[0];
+      if (tsClean < utcStart || tsClean >= utcEnd) return;
 
-    const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
-    records.push({
-      ts: tsClean,
-      msgId: `${conversationId}:step:${String(obj.step_index ?? records.length)}`,
-      harness: "antigravity",
-      model: `${ANTIGRAVITY_MODEL_PREFIX}${model}`,
-      input: count(obj.input_tokens),
-      output: count(obj.output_tokens),
-      cacheRead: count(obj.cache_read_tokens),
-      cacheCreate5m: 0,
-      cacheCreate1h: 0,
-      projectPath: "",
-    });
-  }
+      const count = (value: unknown) => (typeof value === "number" && Number.isFinite(value) && value > 0 ? value : 0);
+      records.push({
+        ts: tsClean,
+        msgId: `${conversationId}:step:${String(obj.step_index ?? records.length)}`,
+        harness: "antigravity",
+        model: `${ANTIGRAVITY_MODEL_PREFIX}${model}`,
+        input: count(obj.input_tokens),
+        output: count(obj.output_tokens),
+        cacheRead: count(obj.cache_read_tokens),
+        cacheCreate5m: 0,
+        cacheCreate1h: 0,
+        projectPath: "",
+      });
+    },
+    done() {
+      if (!records.length) return { records, projectPath: "" };
+      const summariesDb = path.resolve(filePath, "..", "..", "..", "..", "..", "conversation_summaries.db");
+      const projectPath = antigravityConversationFolder(summariesDb, conversationId) ?? "";
+      for (const record of records) record.projectPath = projectPath;
+      return { records, projectPath };
+    },
+  };
+}
 
-  if (!records.length) return { records, projectPath: "" };
-  const summariesDb = path.resolve(filePath, "..", "..", "..", "..", "..", "conversation_summaries.db");
-  const projectPath = antigravityConversationFolder(summariesDb, conversationId) ?? "";
-  for (const record of records) record.projectPath = projectPath;
-  return { records, projectPath };
+export function parseAntigravityTranscript(filePath: string, utcStart: string, utcEnd: string): ParsedSession {
+  return scanWholeFile(antigravityScanner, filePath, utcStart, utcEnd);
 }
 
 export function findWuuSessionFiles(): string[] {
@@ -1362,71 +1610,66 @@ export function findWuuSessionFiles(): string[] {
   return files;
 }
 
-export function parseWuuSession(
+function wuuScanner(
   filePath: string,
   utcStart: string,
   utcEnd: string,
-): { records: UsageRecord[]; projectPath: string } {
-  let content: string;
-  try {
-    content = fs.readFileSync(filePath, "utf-8");
-  } catch {
-    return { records: [], projectPath: "" };
-  }
-
+): SessionScanner {
   const records: UsageRecord[] = [];
   let eventIndex = 0;
 
-  for (const line of content.split("\n")) {
-    if (!line) continue;
-    let obj: Record<string, unknown>;
-    try {
-      obj = JSON.parse(line);
-    } catch { continue; }
+  return {
+    line(line) {
+      if (!line) return;
+      // Only these lines carry usage; the rest (tool output, mostly) isn't worth parsing.
+      if (!line.includes("token_usage")) return;
+      let obj: Record<string, unknown>;
+      try {
+        obj = JSON.parse(line);
+      } catch { return; }
 
-    const role = getString(obj.role);
-    const contentType = getString(obj.content);
-    if (role !== "meta" || contentType !== "token_usage") continue;
+      const role = getString(obj.role);
+      const contentType = getString(obj.content);
+      if (role !== "meta" || contentType !== "token_usage") return;
 
-    const at = getString(obj.at);
-    if (!at) continue;
-    const tsClean = at.replace("Z", "").split(".")[0];
-    if (tsClean < utcStart || tsClean >= utcEnd) continue;
+      const at = getString(obj.at);
+      if (!at) return;
+      const tsClean = at.replace("Z", "").split(".")[0];
+      if (tsClean < utcStart || tsClean >= utcEnd) return;
 
-    const inputTokens = (obj.input_tokens as number) ?? 0;
-    const outputTokens = (obj.output_tokens as number) ?? 0;
+      const inputTokens = (obj.input_tokens as number) ?? 0;
+      const outputTokens = (obj.output_tokens as number) ?? 0;
 
-    records.push({
-      ts: tsClean,
-      msgId: `${path.basename(filePath, ".jsonl")}:usage:${eventIndex}`,
-      harness: "wuu",
-      model: "wuu",
-      input: inputTokens,
-      output: outputTokens,
-      cacheRead: 0,
-      cacheCreate5m: 0,
-      cacheCreate1h: 0,
-      projectPath: "",
-    });
-    eventIndex += 1;
-  }
-
-  return { records, projectPath: "" };
+      records.push({
+        ts: tsClean,
+        msgId: `${path.basename(filePath, ".jsonl")}:usage:${eventIndex}`,
+        harness: "wuu",
+        model: "wuu",
+        input: inputTokens,
+        output: outputTokens,
+        cacheRead: 0,
+        cacheCreate5m: 0,
+        cacheCreate1h: 0,
+        projectPath: "",
+      });
+      eventIndex += 1;
+    },
+    done() {
+      return { records, projectPath: "" };
+    },
+  };
 }
 
-export function parseClaudeSession(
+export function parseWuuSession(filePath: string, utcStart: string, utcEnd: string): ParsedSession {
+  return scanWholeFile(wuuScanner, filePath, utcStart, utcEnd);
+}
+
+function claudeScanner(
   filePath: string,
   utcStart: string,
   utcEnd: string,
-): { records: UsageRecord[]; projectPath: string } {
+): SessionScanner {
   let projectPath = "";
-
-  let content: string;
-  try {
-    content = fs.readFileSync(filePath, "utf-8");
-  } catch {
-    return { records: [], projectPath };
-  }
 
   // Resolve project directory relative to whichever `<configDir>/projects/` holds `filePath`
   // so isolated CLAUDE_CONFIG_DIR accounts attribute projects accurately (T-105).
@@ -1441,66 +1684,68 @@ export function parseClaudeSession(
   // Deduplicate by message ID — keep only the last entry per message
   const byMsgId = new Map<string, UsageRecord>();
 
-  for (const line of content.split("\n")) {
-    if (!line) continue;
-    let obj: Record<string, unknown>;
-    try {
-      obj = JSON.parse(line);
-    } catch { continue; }
+  return {
+    line(line) {
+      if (!line) return;
+      // Only these lines carry usage; the rest (tool output, mostly) isn't worth parsing.
+      if (!line.includes('"usage"')) return;
+      let obj: Record<string, unknown>;
+      try {
+        obj = JSON.parse(line);
+      } catch { return; }
 
-    const ts = obj.timestamp;
-    if (typeof ts !== "string" || !ts) continue;
+      const ts = obj.timestamp;
+      if (typeof ts !== "string" || !ts) return;
 
-    const msg = obj.message;
-    if (!msg || typeof msg !== "object") continue;
-    const usage = (msg as Record<string, unknown>).usage;
-    if (!usage || typeof usage !== "object") continue;
+      const msg = obj.message;
+      if (!msg || typeof msg !== "object") return;
+      const usage = (msg as Record<string, unknown>).usage;
+      if (!usage || typeof usage !== "object") return;
 
-    const tsClean = ts.replace("Z", "").split("+")[0];
-    if (tsClean < utcStart || tsClean >= utcEnd) continue;
+      const tsClean = ts.replace("Z", "").split("+")[0];
+      if (tsClean < utcStart || tsClean >= utcEnd) return;
 
-    const u = usage as Record<string, unknown>;
-    const model = ((msg as Record<string, unknown>).model as string) ?? "unknown";
-    if (model.startsWith("<") || model === "unknown") continue;
-    const msgId = ((msg as Record<string, unknown>).id as string) ?? tsClean;
+      const u = usage as Record<string, unknown>;
+      const model = ((msg as Record<string, unknown>).model as string) ?? "unknown";
+      if (model.startsWith("<") || model === "unknown") return;
+      const msgId = ((msg as Record<string, unknown>).id as string) ?? tsClean;
 
-    const ccTotal = (u.cache_creation_input_tokens as number) ?? 0;
-    const cacheDetail = u.cache_creation as Record<string, number> | undefined;
-    const cc1h = cacheDetail?.ephemeral_1h_input_tokens ?? 0;
-    // Put remainder into 5m if breakdown doesn't sum to total
-    const cc5m = cacheDetail?.ephemeral_5m_input_tokens ?? Math.max(0, ccTotal - cc1h);
-    const cc5mFinal = (cc5m + cc1h < ccTotal) ? ccTotal - cc1h : cc5m;
+      const ccTotal = (u.cache_creation_input_tokens as number) ?? 0;
+      const cacheDetail = u.cache_creation as Record<string, number> | undefined;
+      const cc1h = cacheDetail?.ephemeral_1h_input_tokens ?? 0;
+      // Put remainder into 5m if breakdown doesn't sum to total
+      const cc5m = cacheDetail?.ephemeral_5m_input_tokens ?? Math.max(0, ccTotal - cc1h);
+      const cc5mFinal = (cc5m + cc1h < ccTotal) ? ccTotal - cc1h : cc5m;
 
-    byMsgId.set(msgId, {
-      ts: tsClean,
-      msgId,
-      harness: "claude",
-      model,
-      input: (u.input_tokens as number) ?? 0,
-      output: (u.output_tokens as number) ?? 0,
-      cacheRead: (u.cache_read_input_tokens as number) ?? 0,
-      cacheCreate5m: cc5mFinal,
-      cacheCreate1h: cc1h,
-      projectPath,
-    });
-  }
-
-  return { records: [...byMsgId.values()], projectPath };
+      byMsgId.set(msgId, {
+        ts: tsClean,
+        msgId,
+        harness: "claude",
+        model,
+        input: (u.input_tokens as number) ?? 0,
+        output: (u.output_tokens as number) ?? 0,
+        cacheRead: (u.cache_read_input_tokens as number) ?? 0,
+        cacheCreate5m: cc5mFinal,
+        cacheCreate1h: cc1h,
+        projectPath,
+      });
+    },
+    done() {
+      return { records: [...byMsgId.values()], projectPath };
+    },
+  };
 }
 
-export function parseCodexSession(
+export function parseClaudeSession(filePath: string, utcStart: string, utcEnd: string): ParsedSession {
+  return scanWholeFile(claudeScanner, filePath, utcStart, utcEnd);
+}
+
+function codexScanner(
   filePath: string,
   utcStart: string,
   utcEnd: string,
-): { records: UsageRecord[]; projectPath: string } {
+): SessionScanner {
   let projectPath = "";
-
-  let content: string;
-  try {
-    content = fs.readFileSync(filePath, "utf-8");
-  } catch {
-    return { records: [], projectPath };
-  }
 
   const records: UsageRecord[] = [];
   let currentModel = "codex";
@@ -1514,104 +1759,113 @@ export function parseCodexSession(
     | null = null;
   let tokenEventIndex = 0;
 
-  for (const line of content.split("\n")) {
-    if (!line) continue;
-    let obj: Record<string, unknown>;
-    try {
-      obj = JSON.parse(line);
-    } catch { continue; }
+  return {
+    line(line) {
+      if (!line) return;
+      // Only these lines carry usage; the rest (tool output, mostly) isn't worth parsing.
+      if (!line.includes("token_count") && !line.includes("turn_context") && !line.includes("session_meta")) return;
+      let obj: Record<string, unknown>;
+      try {
+        obj = JSON.parse(line);
+      } catch { return; }
 
-    if (obj.type === "session_meta") {
-      const payload = obj.payload as Record<string, unknown> | undefined;
-      if (payload?.cwd) projectPath = payload.cwd as string;
-      continue;
-    }
-
-    if (obj.type === "turn_context") {
-      const payload = obj.payload as Record<string, unknown> | undefined;
-      if (typeof payload?.model === "string" && payload.model) {
-        currentModel = payload.model;
+      if (obj.type === "session_meta") {
+        const payload = obj.payload as Record<string, unknown> | undefined;
+        if (payload?.cwd) projectPath = payload.cwd as string;
+        return;
       }
-      continue;
-    }
 
-    if (obj.type !== "event_msg") continue;
-    const payload = obj.payload as Record<string, unknown> | undefined;
-    if (!payload || payload.type !== "token_count") continue;
-
-    const ts = obj.timestamp;
-    if (typeof ts !== "string" || !ts) continue;
-    const tsClean = ts.replace("Z", "").split("+")[0];
-    if (tsClean < utcStart || tsClean >= utcEnd) continue;
-
-    const info = payload.info as Record<string, unknown> | null;
-    if (!info) continue;
-
-    const lastUsage = info.last_token_usage as Record<string, number> | undefined;
-    const totalUsage = info.total_token_usage as Record<string, number> | undefined;
-    if (!lastUsage && !totalUsage) continue;
-
-    let inputTotal = 0;
-    let cachedInput = 0;
-    let outputTokens = 0;
-    let reasoningOutputTokens = 0;
-
-    if (lastUsage) {
-      inputTotal = lastUsage.input_tokens ?? 0;
-      cachedInput = lastUsage.cached_input_tokens ?? 0;
-      outputTokens = lastUsage.output_tokens ?? 0;
-      reasoningOutputTokens = lastUsage.reasoning_output_tokens ?? 0;
-    } else if (totalUsage) {
-      const nextTotals = {
-        input: totalUsage.input_tokens ?? 0,
-        cached: totalUsage.cached_input_tokens ?? 0,
-        output: totalUsage.output_tokens ?? 0,
-        reasoning: totalUsage.reasoning_output_tokens ?? 0,
-      };
-      if (previousTotals) {
-        inputTotal = Math.max(0, nextTotals.input - previousTotals.input);
-        cachedInput = Math.max(0, nextTotals.cached - previousTotals.cached);
-        outputTokens = Math.max(0, nextTotals.output - previousTotals.output);
-        reasoningOutputTokens = Math.max(
-          0,
-          nextTotals.reasoning - previousTotals.reasoning,
-        );
-      } else {
-        inputTotal = nextTotals.input;
-        cachedInput = nextTotals.cached;
-        outputTokens = nextTotals.output;
-        reasoningOutputTokens = nextTotals.reasoning;
+      if (obj.type === "turn_context") {
+        const payload = obj.payload as Record<string, unknown> | undefined;
+        if (typeof payload?.model === "string" && payload.model) {
+          currentModel = payload.model;
+        }
+        return;
       }
-    }
 
-    if (totalUsage) {
-      previousTotals = {
-        input: totalUsage.input_tokens ?? 0,
-        cached: totalUsage.cached_input_tokens ?? 0,
-        output: totalUsage.output_tokens ?? 0,
-        reasoning: totalUsage.reasoning_output_tokens ?? 0,
-      };
-    }
+      if (obj.type !== "event_msg") return;
+      const payload = obj.payload as Record<string, unknown> | undefined;
+      if (!payload || payload.type !== "token_count") return;
 
-    if (tsClean < utcStart || tsClean >= utcEnd) continue;
+      const ts = obj.timestamp;
+      if (typeof ts !== "string" || !ts) return;
+      const tsClean = ts.replace("Z", "").split("+")[0];
+      if (tsClean < utcStart || tsClean >= utcEnd) return;
 
-    records.push({
-      ts: tsClean,
-      msgId: `${path.basename(filePath)}:token:${tokenEventIndex}`,
-      harness: "codex",
-      model: currentModel,
-      input: Math.max(0, inputTotal - cachedInput),
-      // Reasoning output is billed as output usage for cost accounting.
-      output: outputTokens + reasoningOutputTokens,
-      cacheRead: cachedInput,
-      cacheCreate5m: 0,
-      cacheCreate1h: 0,
-      projectPath,
-    });
-    tokenEventIndex += 1;
-  }
+      const info = payload.info as Record<string, unknown> | null;
+      if (!info) return;
 
-  return { records, projectPath };
+      const lastUsage = info.last_token_usage as Record<string, number> | undefined;
+      const totalUsage = info.total_token_usage as Record<string, number> | undefined;
+      if (!lastUsage && !totalUsage) return;
+
+      let inputTotal = 0;
+      let cachedInput = 0;
+      let outputTokens = 0;
+      let reasoningOutputTokens = 0;
+
+      if (lastUsage) {
+        inputTotal = lastUsage.input_tokens ?? 0;
+        cachedInput = lastUsage.cached_input_tokens ?? 0;
+        outputTokens = lastUsage.output_tokens ?? 0;
+        reasoningOutputTokens = lastUsage.reasoning_output_tokens ?? 0;
+      } else if (totalUsage) {
+        const nextTotals = {
+          input: totalUsage.input_tokens ?? 0,
+          cached: totalUsage.cached_input_tokens ?? 0,
+          output: totalUsage.output_tokens ?? 0,
+          reasoning: totalUsage.reasoning_output_tokens ?? 0,
+        };
+        if (previousTotals) {
+          inputTotal = Math.max(0, nextTotals.input - previousTotals.input);
+          cachedInput = Math.max(0, nextTotals.cached - previousTotals.cached);
+          outputTokens = Math.max(0, nextTotals.output - previousTotals.output);
+          reasoningOutputTokens = Math.max(
+            0,
+            nextTotals.reasoning - previousTotals.reasoning,
+          );
+        } else {
+          inputTotal = nextTotals.input;
+          cachedInput = nextTotals.cached;
+          outputTokens = nextTotals.output;
+          reasoningOutputTokens = nextTotals.reasoning;
+        }
+      }
+
+      if (totalUsage) {
+        previousTotals = {
+          input: totalUsage.input_tokens ?? 0,
+          cached: totalUsage.cached_input_tokens ?? 0,
+          output: totalUsage.output_tokens ?? 0,
+          reasoning: totalUsage.reasoning_output_tokens ?? 0,
+        };
+      }
+
+      if (tsClean < utcStart || tsClean >= utcEnd) return;
+
+      records.push({
+        ts: tsClean,
+        msgId: `${path.basename(filePath)}:token:${tokenEventIndex}`,
+        harness: "codex",
+        model: currentModel,
+        input: Math.max(0, inputTotal - cachedInput),
+        // Reasoning output is billed as output usage for cost accounting.
+        output: outputTokens + reasoningOutputTokens,
+        cacheRead: cachedInput,
+        cacheCreate5m: 0,
+        cacheCreate1h: 0,
+        projectPath,
+      });
+      tokenEventIndex += 1;
+    },
+    done() {
+      return { records, projectPath };
+    },
+  };
+}
+
+export function parseCodexSession(filePath: string, utcStart: string, utcEnd: string): ParsedSession {
+  return scanWholeFile(codexScanner, filePath, utcStart, utcEnd);
 }
 
 /**
@@ -1622,11 +1876,7 @@ export function parseCodexSession(
 export async function aggregateRichAgentActivityFromSources(params: {
   fileSources: ReadonlyArray<{
     files: string[];
-    parser: (
-      filePath: string,
-      us: string,
-      ue: string,
-    ) => { records: UsageRecord[] };
+    parser: SessionParser;
   }>;
   utcStart: string;
   utcEnd: string;
@@ -1647,15 +1897,18 @@ export async function aggregateRichAgentActivityFromSources(params: {
   let parsedFiles = 0;
   let cacheDirty = false;
 
-  const mergeEntryWithDedup = (
+  const mergeEntryWithDedup = async (
     filePath: string,
     entry: HeatmapFileCacheEntry,
-    parser: (fp: string, us: string, ue: string) => { records: UsageRecord[] },
+    parser: SessionParser,
   ) => {
     if (!entry.msgIds || entry.msgIds.length === 0) return;
     let overlapCount = 0;
+    const overlapHash = createHash("sha1");
     for (const id of entry.msgIds) {
-      if (seenRecordKeys.has(`${entry.harness}:${id}`)) overlapCount += 1;
+      if (!seenRecordKeys.has(`${entry.harness}:${id}`)) continue;
+      overlapCount += 1;
+      overlapHash.update(id).update("\0");
     }
     if (overlapCount === entry.msgIds.length) {
       // Entire file was already accounted for (e.g. cloned folder / exact duplicate).
@@ -1668,24 +1921,25 @@ export async function aggregateRichAgentActivityFromSources(params: {
       mergeRichAgentDays(result, entry.days, 1);
       return;
     }
-    // Partial overlap (e.g. forked/resumed session copying earlier messages):
-    // re-parse only this file and merge strictly the non-duplicate records.
-    const { records } = parser(filePath, utcStart, utcEnd);
-    const uniqueRecords: UsageRecord[] = [];
-    for (const r of records) {
-      const key = `${resolveUsageHarness(r)}:${r.msgId}`;
-      if (seenRecordKeys.has(key)) continue;
-      seenRecordKeys.add(key);
-      uniqueRecords.push(r);
+    // Partial overlap (e.g. a forked or resumed session that copied earlier messages): count only
+    // what's new here. Which messages were copied rarely changes, so the answer is kept with the file.
+    const sig = overlapHash.digest("hex");
+    if (entry.overlap?.sig !== sig) {
+      const { records } = await parser(filePath, utcStart, utcEnd, entry);
+      const isDuplicate = (r: UsageRecord) => seenRecordKeys.has(`${resolveUsageHarness(r)}:${r.msgId}`);
+      const unique = new Map<string, UsageRecord>();
+      for (const r of records) if (!isDuplicate(r) && !unique.has(r.msgId)) unique.set(r.msgId, r);
+      entry.overlap = { sig, days: buildDaysFromRecords([...unique.values()]) };
+      cacheDirty = true;
     }
-    if (uniqueRecords.length > 0) {
-      mergeRichAgentDays(result, buildDaysFromRecords(uniqueRecords), 1);
-    }
+    for (const id of entry.msgIds) seenRecordKeys.add(`${entry.harness}:${id}`);
+    mergeRichAgentDays(result, entry.overlap.days, 1);
   };
 
+  const breathe = createYielder();
   for (const source of fileSources) {
     for (let i = 0; i < source.files.length; i++) {
-      if (i > 0) await yieldToEventLoop();
+      await breathe();
       const f = source.files[i];
       let stat: fs.Stats;
       try {
@@ -1704,12 +1958,12 @@ export async function aggregateRichAgentActivityFromSources(params: {
         cached.size === stat.size &&
         Array.isArray(cached.msgIds)
       ) {
-        mergeEntryWithDedup(f, cached, source.parser);
+        await mergeEntryWithDedup(f, cached, source.parser);
         reusedFiles += 1;
         continue;
       }
 
-      const entry = buildHeatmapEntry(
+      const entry = await buildHeatmapEntry(
         f,
         source.parser,
         utcStart,
@@ -1720,7 +1974,7 @@ export async function aggregateRichAgentActivityFromSources(params: {
         diskCache.files[f] = entry;
         cacheDirty = true;
       }
-      mergeEntryWithDedup(f, entry, source.parser);
+      await mergeEntryWithDedup(f, entry, source.parser);
       parsedFiles += 1;
     }
   }
@@ -1796,6 +2050,13 @@ async function collectRichDailyAgentActivity(
   ) {
     return richAgentActivityCache.data;
   }
+  return shareInFlight(`rich:${spanDays}`, () => scanRichDailyAgentActivity(spanDays));
+}
+
+async function scanRichDailyAgentActivity(
+  spanDays: number,
+): Promise<Record<string, RichDailyAgentBucket>> {
+  const generation = cacheGeneration;
 
   const today = new Date();
   const startLocal = new Date(
@@ -1814,30 +2075,18 @@ async function collectRichDailyAgentActivity(
   const utcEnd = fmt(endLocal.getTime());
   const startDateStr = toLocalDateString(startLocal);
 
-  const claudeFiles = findClaudeJsonlFiles();
-  const codexFiles = findCodexJsonlFiles();
-  const kimiWireFiles = findKimiWireFiles();
-  const wuuFiles = findWuuSessionFiles();
-  const antigravityFiles = findAntigravityTranscriptFiles();
+  const sources = sessionFileSources();
   const diskCache = loadHeatmapDiskCache();
   const livePaths = new Set<string>();
   const startedAt = Date.now();
   const openCodeRecords = collectOpenCodeUsageRecords(utcStart, utcEnd);
 
-  const fileSources: Array<{
-    files: string[];
-    parser: (
-      filePath: string,
-      us: string,
-      ue: string,
-    ) => { records: UsageRecord[] };
-  }> = [
-    { files: claudeFiles, parser: parseClaudeSession },
-    { files: codexFiles, parser: parseCodexSession },
-    { files: kimiWireFiles, parser: (fp, us, ue) => parseKimiWireFile(fp, us, ue) },
-    { files: wuuFiles, parser: (fp, us, ue) => parseWuuSession(fp, us, ue) },
-    { files: antigravityFiles, parser: parseAntigravityTranscript },
-  ];
+  const fileSources = sources.map((source) => ({
+    files: source.files,
+    parser: async (filePath: string, us: string, ue: string, stat: { mtimeMs: number; size: number }) => ({
+      records: await readSessionRecords(source, filePath, us, ue, stat),
+    }),
+  }));
 
   const aggregated = await aggregateRichAgentActivityFromSources({
     fileSources,
@@ -1860,18 +2109,19 @@ async function collectRichDailyAgentActivity(
   }
 
   if (cacheDirty) {
-    saveHeatmapDiskCache(diskCache);
+    try {
+      saveHeatmapDiskCache(diskCache);
+    } catch (err) {
+      // The numbers are right either way; the next launch reads the logs again.
+      console.warn("[UsageCollector] couldn't save the heatmap's file cache:", err);
+    }
   }
 
-  richAgentActivityCache = { spanDays, data: result, cachedAt: Date.now() };
+  if (generation === cacheGeneration) richAgentActivityCache = { spanDays, data: result, cachedAt: Date.now() };
   perfLog("usage:heatmap:file-cache", {
     ms: Date.now() - startedAt,
     spanDays,
-    claudeFiles: claudeFiles.length,
-    codexFiles: codexFiles.length,
-    kimiFiles: kimiWireFiles.length,
-    wuuFiles: wuuFiles.length,
-    antigravityFiles: antigravityFiles.length,
+    files: Object.fromEntries(sources.map((source) => [source.harness, source.files.length])),
     openCodeRecords: openCodeRecords.length,
     reusedFiles,
     parsedFiles,
@@ -1890,12 +2140,13 @@ export async function collectHeatmapData(): Promise<Record<string, { tokens: num
   ) {
     return heatmapCache.data;
   }
+  const generation = cacheGeneration;
   const rich = await collectRichDailyAgentActivity(365);
   const result: Record<string, { tokens: number; cost: number }> = {};
   for (const [dateStr, bucket] of Object.entries(rich)) {
     result[dateStr] = { tokens: bucket.tokens, cost: bucket.cost };
   }
-  heatmapCache = { data: result, cachedAt: Date.now() };
+  if (generation === cacheGeneration) heatmapCache = { data: result, cachedAt: Date.now() };
   return result;
 }
 
@@ -2301,6 +2552,35 @@ function accumulateAccountBreakdown(
     .sort((a, b) => b.cost - a.cost);
 }
 
+const fileNameId = (filePath: string) => path.basename(filePath).replace(/\.[^.]+$/, "");
+
+/** Every session log on this Mac, by the agent that wrote it. */
+function sessionFileSources(): Array<SessionFileSource & { harness: SessionUsage["provider"]; files: string[] }> {
+  return [
+    { harness: "claude", files: findClaudeJsonlFiles(), scanner: claudeScanner, sessionIdOf: fileNameId },
+    { harness: "codex", files: findCodexJsonlFiles(), scanner: codexScanner, sessionIdOf: fileNameId },
+    { harness: "kimi", files: findKimiWireFiles(), scanner: kimiScanner, sessionIdOf: fileNameId },
+    { harness: "wuu", files: findWuuSessionFiles(), scanner: wuuScanner, sessionIdOf: fileNameId },
+    {
+      harness: "antigravity",
+      files: findAntigravityTranscriptFiles(),
+      scanner: antigravityScanner,
+      projectMayComeLater: true,
+      // The conversation id is the folder three levels up, not the file's name.
+      sessionIdOf: (filePath) => path.basename(path.resolve(filePath, "..", "..", "..")),
+    },
+  ];
+}
+
+/** Whether a saved summary still holds: one taken while its last day was running goes stale like today's. */
+function summaryStillHolds(endDate: string, cachedAt: number): boolean {
+  if (!shouldReuseUsageSummary(endDate, cachedAt)) return false;
+  return (
+    toLocalDateString(new Date(cachedAt)) > endDate ||
+    shouldReuseTimedCache(cachedAt, TODAY_USAGE_CACHE_TTL_MS)
+  );
+}
+
 /**
  * Collect usage data for a given date (local timezone).
  * Uses the machine's local timezone by default.
@@ -2312,132 +2592,24 @@ export async function collectUsage(
   dateStr: string,
   intervalHours = 2,
 ): Promise<UsageSummary> {
-  const cached = usageSummaryCache.get(dateStr);
-  if (cached && shouldReuseUsageSummary(dateStr, cached.cachedAt)) {
+  const cacheKey = `${dateStr}:${intervalHours}`;
+  const cached = usageSummaryCache.get(cacheKey);
+  if (cached && summaryStillHolds(dateStr, cached.cachedAt)) {
     return cached.summary;
   }
+  return shareInFlight(`day:${cacheKey}`, () => summarizeDay(dateStr, intervalHours, cacheKey));
+}
 
+async function summarizeDay(dateStr: string, intervalHours: number, cacheKey: string): Promise<UsageSummary> {
+  const generation = cacheGeneration;
   const tzOffsetHours = getLocalTzOffsetHours();
   const { utcStart, utcEnd } = dateToUtcRange(dateStr);
-
-  const rawRecords: UsageRecord[] = [];
-  const sessionPaths = new Set<string>();
+  const { records: allRecords, sessionPaths, perFile } = await collectUsageRecordsBetween(utcStart, utcEnd, dateStr);
   const sessionUsage: SessionUsage[] = [];
-
-  const claudeFiles = findClaudeJsonlFiles();
-  for (let i = 0; i < claudeFiles.length; i++) {
-    if (i > 0) await yieldToEventLoop();
-    const f = claudeFiles[i];
-    try {
-      const mtime = fs.statSync(f).mtimeMs;
-      const mtimeLocal = new Date(mtime + tzOffsetHours * 3600_000);
-      const mtimeDate = mtimeLocal.toISOString().split("T")[0];
-      if (mtimeDate < dateStr) continue;
-    } catch { continue; }
-
-    const { records } = parseClaudeSession(f, utcStart, utcEnd);
-    if (records.length > 0) {
-      const sid = path.basename(f).replace(/\.[^.]+$/, "");
-      rawRecords.push(...tagRecords(records, f, sid));
-      sessionPaths.add(f);
-      const session = summarizeSessionUsage(sid, "claude", records);
-      if (session) sessionUsage.push(session);
-    }
+  for (const { harness, sessionId, records } of perFile) {
+    const session = summarizeSessionUsage(sessionId, harness, records);
+    if (session) sessionUsage.push(session);
   }
-
-  const codexFiles = findCodexJsonlFiles();
-  for (let i = 0; i < codexFiles.length; i++) {
-    if (i > 0) await yieldToEventLoop();
-    const f = codexFiles[i];
-    try {
-      const mtime = fs.statSync(f).mtimeMs;
-      const mtimeLocal = new Date(mtime + tzOffsetHours * 3600_000);
-      const mtimeDate = mtimeLocal.toISOString().split("T")[0];
-      if (mtimeDate < dateStr) continue;
-    } catch { continue; }
-
-    const { records } = parseCodexSession(f, utcStart, utcEnd);
-    if (records.length > 0) {
-      const sid = path.basename(f).replace(/\.[^.]+$/, "");
-      rawRecords.push(...tagRecords(records, f, sid));
-      sessionPaths.add(f);
-      const session = summarizeSessionUsage(sid, "codex", records);
-      if (session) sessionUsage.push(session);
-    }
-  }
-
-  const kimiWireFiles = findKimiWireFiles();
-  for (let i = 0; i < kimiWireFiles.length; i++) {
-    if (i > 0) await yieldToEventLoop();
-    const f = kimiWireFiles[i];
-    try {
-      const mtime = fs.statSync(f).mtimeMs;
-      const mtimeLocal = new Date(mtime + tzOffsetHours * 3600_000);
-      const mtimeDate = mtimeLocal.toISOString().split("T")[0];
-      if (mtimeDate < dateStr) continue;
-    } catch { continue; }
-
-    const { records } = parseKimiWireFile(f, utcStart, utcEnd);
-    if (records.length > 0) {
-      const sid = path.basename(f).replace(/\.[^.]+$/, "");
-      rawRecords.push(...tagRecords(records, f, sid));
-      sessionPaths.add(f);
-      const session = summarizeSessionUsage(sid, "kimi", records);
-      if (session) sessionUsage.push(session);
-    }
-  }
-
-  const wuuFiles = findWuuSessionFiles();
-  for (let i = 0; i < wuuFiles.length; i++) {
-    if (i > 0) await yieldToEventLoop();
-    const f = wuuFiles[i];
-    try {
-      const mtime = fs.statSync(f).mtimeMs;
-      const mtimeLocal = new Date(mtime + tzOffsetHours * 3600_000);
-      const mtimeDate = mtimeLocal.toISOString().split("T")[0];
-      if (mtimeDate < dateStr) continue;
-    } catch { continue; }
-
-    const { records } = parseWuuSession(f, utcStart, utcEnd);
-    if (records.length > 0) {
-      const sid = path.basename(f).replace(/\.[^.]+$/, "");
-      rawRecords.push(...tagRecords(records, f, sid));
-      sessionPaths.add(f);
-      const session = summarizeSessionUsage(sid, "wuu", records);
-      if (session) sessionUsage.push(session);
-    }
-  }
-
-  const antigravityFiles = findAntigravityTranscriptFiles();
-  for (let i = 0; i < antigravityFiles.length; i++) {
-    if (i > 0) await yieldToEventLoop();
-    const f = antigravityFiles[i];
-    try {
-      const mtime = fs.statSync(f).mtimeMs;
-      const mtimeLocal = new Date(mtime + tzOffsetHours * 3600_000);
-      const mtimeDate = mtimeLocal.toISOString().split("T")[0];
-      if (mtimeDate < dateStr) continue;
-    } catch { continue; }
-
-    const { records } = parseAntigravityTranscript(f, utcStart, utcEnd);
-    if (records.length > 0) {
-      // The conversation id is the folder three levels up, not the file's name.
-      const sid = path.basename(path.resolve(f, "..", "..", ".."));
-      rawRecords.push(...tagRecords(records, f, sid));
-      sessionPaths.add(f);
-      const session = summarizeSessionUsage(sid, "antigravity", records);
-      if (session) sessionUsage.push(session);
-    }
-  }
-
-  const openCodeRecords = collectOpenCodeUsageRecords(utcStart, utcEnd);
-  for (const r of openCodeRecords) {
-    rawRecords.push(r);
-    sessionPaths.add(`opencode:${r.sessionId ?? r.msgId}`);
-  }
-
-  // Global cross-folder deduplication on (harness, msgId) (T-105 Phase 2)
-  const allRecords = dedupeUsageRecords(rawRecords);
 
   let totalInput = 0, totalOutput = 0, totalCacheRead = 0, totalCacheCreate5m = 0, totalCacheCreate1h = 0, totalCost = 0;
 
@@ -2523,74 +2695,58 @@ export async function collectUsage(
     models,
     byAccount,
   };
-  usageSummaryCache.set(dateStr, { summary, cachedAt: Date.now() });
+  if (generation === cacheGeneration) usageSummaryCache.set(cacheKey, { summary, cachedAt: Date.now() });
   return summary;
 }
 
-async function collectUsageRecordsInRange(
+interface CollectedRecords {
+  records: UsageRecord[];
+  sessionPaths: Set<string>;
+  perFile: Array<{ harness: SessionUsage["provider"]; sessionId: string; records: UsageRecord[] }>;
+}
+
+async function collectUsageRecordsBetween(
+  utcStart: string,
+  utcEnd: string,
   startDate: string,
-  endDate: string,
-): Promise<{ records: UsageRecord[]; sessionPaths: Set<string> }> {
-  const tzOffsetHours = getLocalTzOffsetHours();
-  const { utcStart, utcEnd } = dateRangeToUtcRange(startDate, endDate);
+): Promise<CollectedRecords> {
   const rawRecords: UsageRecord[] = [];
   const sessionPaths = new Set<string>();
+  const perFile: CollectedRecords["perFile"] = [];
+  const breathe = createYielder();
 
-  const scanFiles = async (
-    files: string[],
-    parse: (
-      filePath: string,
-      utcStart: string,
-      utcEnd: string,
-    ) => { records: UsageRecord[] },
-    sessionIdOf: (filePath: string) => string,
-  ) => {
-    for (let i = 0; i < files.length; i++) {
-      if (i > 0) await yieldToEventLoop();
-      const filePath = files[i];
+  for (const source of sessionFileSources()) {
+    for (const filePath of source.files) {
+      await breathe();
+      let stat: fs.Stats;
       try {
-        const mtime = fs.statSync(filePath).mtimeMs;
-        const mtimeLocal = new Date(mtime + tzOffsetHours * 3600_000);
-        const mtimeDate = mtimeLocal.toISOString().split("T")[0];
-        if (mtimeDate < startDate) continue;
-      } catch {
-        continue;
-      }
+        stat = fs.statSync(filePath);
+      } catch { continue; }
+      // Last written before the range began, so nothing in it can count.
+      if (toLocalDateString(new Date(stat.mtimeMs)) < startDate) continue;
 
-      const parsed = parse(filePath, utcStart, utcEnd);
-      if (parsed.records.length > 0) {
-        rawRecords.push(...tagRecords(parsed.records, filePath, sessionIdOf(filePath)));
-        sessionPaths.add(filePath);
-      }
+      const records = await readSessionRecords(source, filePath, utcStart, utcEnd, stat);
+      if (records.length === 0) continue;
+      for (const r of records) rawRecords.push(r);
+      sessionPaths.add(filePath);
+      perFile.push({ harness: source.harness, sessionId: source.sessionIdOf(filePath), records });
     }
-  };
+  }
 
-  const baseId = (filePath: string) => path.basename(filePath).replace(/\.[^.]+$/, "");
-  await scanFiles(findClaudeJsonlFiles(), parseClaudeSession, baseId);
-  await scanFiles(findCodexJsonlFiles(), parseCodexSession, baseId);
-  await scanFiles(
-    findKimiWireFiles(),
-    (filePath, start, end) => parseKimiWireFile(filePath, start, end),
-    baseId,
-  );
-  await scanFiles(
-    findWuuSessionFiles(),
-    (filePath, start, end) => parseWuuSession(filePath, start, end),
-    baseId,
-  );
-  await scanFiles(
-    findAntigravityTranscriptFiles(),
-    parseAntigravityTranscript,
-    (filePath) => path.basename(path.resolve(filePath, "..", "..", "..")),
-  );
-
-  const openCodeRecords = collectOpenCodeUsageRecords(utcStart, utcEnd);
-  for (const r of openCodeRecords) {
+  for (const r of collectOpenCodeUsageRecords(utcStart, utcEnd)) {
     rawRecords.push(r);
     sessionPaths.add(`opencode:${r.sessionId ?? r.msgId}`);
   }
 
-  return { records: dedupeUsageRecords(rawRecords), sessionPaths };
+  // Global cross-folder deduplication on (harness, msgId) (T-105 Phase 2)
+  return { records: dedupeUsageRecords(rawRecords), sessionPaths, perFile };
+}
+
+function collectUsageRecordsInRange(startDate: string, endDate: string): Promise<CollectedRecords> {
+  const { utcStart, utcEnd } = dateRangeToUtcRange(startDate, endDate);
+  return shareInFlight(`records:${startDate}:${endDate}`, () =>
+    collectUsageRecordsBetween(utcStart, utcEnd, startDate),
+  );
 }
 
 function makeEmptyRangeDay(date: string): UsageRangeDay {
@@ -2623,9 +2779,14 @@ export async function collectUsageRange(
 ): Promise<UsageRangeSummary> {
   const cacheKey = `${startDate}:${endDate}`;
   const cached = usageRangeSummaryCache.get(cacheKey);
-  if (cached && shouldReuseUsageSummary(endDate, cached.cachedAt)) {
+  if (cached && summaryStillHolds(endDate, cached.cachedAt)) {
     return cached.summary;
   }
+  return shareInFlight(`range:${cacheKey}`, () => summarizeRange(startDate, endDate, cacheKey));
+}
+
+async function summarizeRange(startDate: string, endDate: string, cacheKey: string): Promise<UsageRangeSummary> {
+  const generation = cacheGeneration;
 
   const dates = enumerateLocalDates(startDate, endDate);
   if (dates.length === 0 || startDate > endDate) {
@@ -2742,7 +2903,7 @@ export async function collectUsageRange(
     models: [...modelMap.values()].sort((a, b) => b.cost - a.cost),
     byAccount: accumulateAccountBreakdown(records),
   };
-  usageRangeSummaryCache.set(cacheKey, { summary, cachedAt: Date.now() });
+  if (generation === cacheGeneration) usageRangeSummaryCache.set(cacheKey, { summary, cachedAt: Date.now() });
   return summary;
 }
 
@@ -2960,4 +3121,29 @@ export async function collectAccountAnalytics(input: {
     throttleEvents: input.throttleEvents ?? [],
     dailyByAccount: [...dailyMap.values()],
   };
+}
+
+/**
+ * Reads the session logs ahead of the first look at Usage, one range at a time so the app stays
+ * responsive. A failure only means that look takes as long as it used to.
+ */
+export async function prewarmUsage(now: Date = new Date()): Promise<void> {
+  const startedAt = Date.now();
+  const today = toLocalDateString(now);
+  const daysAgo = (days: number) =>
+    toLocalDateString(new Date(now.getFullYear(), now.getMonth(), now.getDate() - days));
+  const steps: Array<() => Promise<unknown>> = [
+    () => collectUsage(today),
+    () => collectUsageRange(daysAgo(6), today),
+    () => collectUsageRange(daysAgo(29), today),
+    () => collectHeatmapData(),
+  ];
+  for (const step of steps) {
+    try {
+      await step();
+    } catch (err) {
+      console.warn("[UsageCollector] couldn't read usage ahead of time:", err);
+    }
+  }
+  perfLog("usage:prewarm", { ms: Date.now() - startedAt, ...usageFileCacheStats() });
 }
