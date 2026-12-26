@@ -4,6 +4,16 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.63.0] - 2026-12-26
+
+### Added
+- **Connected Feynest Hosts & Remote Workdesks (Multi-Machine Phase 2b)**: Connect your Macs and Always-on Hosts (`feyn host`) to each other using your iPhone as a Face ID keyring (**Devices** sheet with peer introduction and instant revocation), end-to-end encrypted over the relay with per-client capability grants (`view`, `answer`, `drive`, `manage`), and steer remote hosts' workdesks, threads, asks, and agents directly from the Desktop navigator and **Settings -> Phone**.
+- **Unified Multi-Device Usage Across Desktop & iPhone**: View combined token usage and spend across all paired Macs and Always-on Hosts in Desktop **Usage** and the new iPhone **Usage** screen over the existing E2EE relay (no cloud account required), with **All Devices** and per-device scope filters, per-device breakdown, and honest live / sleeping / offline `"As of ..."` states.
+
+### Fixed
+- **iOS CallKit Second-Call Audio Retention (Build 44)**: Declining a second incoming CallKit call no longer interrupts the active first call's audio or microphone.
+- **Multi-Device Usage Edge Cases**: Prevented silent or sleeping Macs from showing as live zeros, prevented cross-day cost bleed, guarded against malformed remote host payloads, and cleared cached usage and active filters cleanly when a host is removed.
+
 ## [0.62.2] - 2026-12-26
 
 ### Added
