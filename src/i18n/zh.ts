@@ -409,6 +409,8 @@ export const zh = {
   chat_compacted: "更早的轮次已总结",
   chat_compacted_from: (tokens: string) => `更早的轮次已总结 · 原 ${tokens} tokens`,
   chat_background_report: "后台任务有新消息",
+  chat_wake_updates: (n: number) => `它的 agent 有 ${n} 条更新`,
+  chat_wake_reminded: (n: number) => `Feynest 提醒了 agent ${n} 项未完成的工作`,
   chat_placeholder_queued: "给管理者发消息…（排队，等这一轮结束）",
   chat_context: "上下文",
   chat_context_hint: "满了之后，代理会总结更早的轮次来腾出空间。",

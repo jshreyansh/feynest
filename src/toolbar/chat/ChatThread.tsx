@@ -23,6 +23,7 @@ import { agentIcon } from "../agentIcons";
 import { findAgentAdapter } from "../../../shared/agent-adapters";
 import { showTerminalInGrid, showTerminalOnCanvas } from "../../utils/panToTerminal";
 import { DrawCard } from "./DrawCard";
+import { hostWakeView, type HostWake } from "../../../shared/wake-message-format";
 import { canvasTool, createdTaskId, memoryTool, noteKind, spawnedTerminalId, taskTool, toolRunSummary, isAwaitingReply, toThreadMessages, workerSpawn, type MemoryToolView, type TaskToolView } from "./threadMessages";
 import { currentFolderPath, openFolderTool, workdeskMemoryTool } from "../../actions/folderTools";
 import { useCanvasRegistryStore } from "../../stores/canvasRegistryStore";
@@ -798,6 +799,8 @@ function NoteMessage() {
         <BriefingLine text={part?.data?.text ?? ""} />
       ) : kind === "background" ? (
         <BackgroundReportLine text={part?.data?.text} />
+      ) : kind === "wake" ? (
+        <WakeLine wake={part?.data as HostWake | undefined} />
       ) : kind === "allowed" ? (
         <AllowedLine text={part?.data?.text} />
       ) : kind === "notice" ? (
@@ -857,6 +860,45 @@ function BackgroundReportLine({ text }: { text?: string }) {
       <span className="h-1 w-1 shrink-0 rounded-full bg-[var(--text-muted)]" aria-hidden="true" />
       <span className="min-w-0 truncate">{line}</span>
     </div>
+  );
+}
+
+/** Feynest woke the agent: what happened, on quiet lines, opened for what the agents said. */
+function WakeLine({ wake }: { wake?: HostWake }) {
+  const t = useT();
+  if (!wake) return null;
+  const { lines, count, details } = hostWakeView(wake);
+  const shown = lines.length ? lines : [wake.kind === "compaction" ? t.chat_wake_reminded(count) : t.chat_wake_updates(count)];
+  const said = (
+    <span className="min-w-0 break-words">
+      {shown.map((line, i) => (
+        <span key={i} className="block">
+          {line}
+        </span>
+      ))}
+    </span>
+  );
+  const row = "flex min-w-0 items-start gap-1.5 text-[length:var(--text-xs)] leading-relaxed";
+  if (!details) {
+    return (
+      <div className={`mb-2 ${row} text-[var(--text-muted)]`}>
+        <span className="mt-[0.7em] h-1 w-1 shrink-0 rounded-full bg-[var(--text-muted)]" aria-hidden="true" />
+        {said}
+      </div>
+    );
+  }
+  return (
+    <details className="group mb-2 text-[var(--text-muted)]">
+      <summary className={`${row} cursor-pointer list-none hover:text-[var(--text-secondary)]`}>
+        <svg width="9" height="9" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.4" className="mt-[0.4em] shrink-0 transition-transform group-open:rotate-90" aria-hidden="true">
+          <path d="M6 4l4 4-4 4" />
+        </svg>
+        {said}
+      </summary>
+      <div className="mt-1.5 max-h-[240px] overflow-auto whitespace-pre-wrap break-words tc-sq-ctl border border-[var(--divider)] px-2.5 py-2 text-[length:var(--text-sm)] leading-relaxed text-[var(--text-secondary)]">
+        {details}
+      </div>
+    </details>
   );
 }
 

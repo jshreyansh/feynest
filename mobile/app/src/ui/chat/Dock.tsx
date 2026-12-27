@@ -33,6 +33,7 @@ import Animated, {
 } from "react-native-reanimated";
 import { kindUnknown, LOOKS_GOOD, parseTaskAskId } from "../../../../../shared/mobile-protocol";
 import type { MobileActivity, MobileAgent, MobileApprovalAsk, MobileAsk, MobileQuestionAsk, MobileThread } from "../../../../../shared/mobile-protocol";
+import { withoutTerminalIds } from "../../../../../shared/wake-message-format";
 import { isFinished, isTerminalThread, isWaiting, isWorking, terminalActivityOf } from "../../chat/threadInboxModel";
 import { macLink, useLink } from "../../link/app";
 import { RISK_LABEL } from "../../link/words";
@@ -319,7 +320,7 @@ function UnifiedLipAndActivity({
   const activityBits = [
     plan.length ? `Plan ${done} of ${plan.length}` : null,
     workerBit,
-    running.length ? `${running.length} running` : activity && activity.jobs.length ? `${activity.jobs.length} finished` : null,
+    running.length ? `${running.length} running` : activity ? endedJobs(activity.jobs) : null,
     activity && activity.tasks.length ? `${activity.tasks.length} ${activity.tasks.length === 1 ? "task" : "tasks"}` : null,
   ].filter(Boolean);
 
@@ -612,10 +613,10 @@ function UnifiedLipAndActivity({
                   />
                   <View style={{ flex: 1 }}>
                     <Text style={[styles.jobName, { color: c.text }]} numberOfLines={1}>
-                      {j.name}
+                      {withoutTerminalIds(j.name)}
                     </Text>
                     <Text style={[styles.caption, { color: c.textMuted }]} numberOfLines={2}>
-                      {[jobState(j.state), j.summary ?? j.detail].filter(Boolean).join(" · ")}
+                      {[jobState(j.state), withoutTerminalIds(j.summary ?? j.detail ?? "")].filter(Boolean).join(" · ")}
                     </Text>
                   </View>
                 </View>
@@ -642,7 +643,7 @@ function UnifiedLipAndActivity({
                 )}
                 <View style={{ flex: 1 }}>
                   <Text style={[styles.jobName, { color: c.text }]} numberOfLines={1}>
-                    #{t.n} {t.title}
+                    T-{t.n} {t.title}
                   </Text>
                   <Text style={[styles.caption, { color: t.column === "needs" ? c.textSecondary : c.textMuted }]}>
                     {t.column === "needs" ? "Needs you" : t.column.charAt(0).toUpperCase() + t.column.slice(1)}
@@ -1451,6 +1452,15 @@ function QuestionCard({
       )}
     </Card>
   );
+}
+
+/** What came of the jobs, once none runs: a failed or stopped one isn't "finished". */
+function endedJobs(jobs: MobileActivity["jobs"]): string | null {
+  const count = (state: MobileActivity["jobs"][number]["state"]) => jobs.filter((j) => j.state === state).length;
+  const done = count("done");
+  const failed = count("failed");
+  const stopped = jobs.length - done - failed;
+  return [failed ? `${failed} failed` : null, done ? `${done} finished` : null, stopped ? `${stopped} stopped` : null].filter(Boolean).join(" · ") || null;
 }
 
 function jobState(s: MobileActivity["jobs"][number]["state"]): string {
