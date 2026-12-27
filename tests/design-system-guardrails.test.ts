@@ -22,6 +22,7 @@ import ts from "typescript";
  *  8. Zero undefined var(--...) references (without fallback) in src/ CSS
  *  9. Exact-count ratchet for window.confirm / alert / prompt
  * 10. Zero hardcoded app-wide z-index >= 100 outside --z-* tokens
+ * 11. Zero sparkle or starburst icons in src/ or mobile/app/src/
  */
 
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
@@ -614,6 +615,12 @@ describe("Feynest Design System v1.0 guardrails", () => {
       [],
       `Unexpected .tc-float glass usage outside approved floating chrome (use opaque .tc-pane for reading/working panes):\n  ${unexpected.join("\n  ")}`,
     );
+  });
+
+  it("never draws a sparkle or starburst icon on the desktop or the phone", () => {
+    const files = [SRC_DIR, path.join(REPO_ROOT, "mobile/app/src")].flatMap((dir) => walkFiles(dir, [".ts", ".tsx", ".css"]));
+    const found = files.filter((f) => /\bSparkles?(Icon)?\b|\bWandSparkles\b|[\u2726\u2727\u2728]/.test(fs.readFileSync(f, "utf8"))).map(rel);
+    assert.deepEqual(found, [], "use an icon that says what the control does");
   });
 
   it("keeps one dock above each message box: the old bar and its styles stay gone", () => {

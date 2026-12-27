@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { SlidersHorizontal } from "lucide-react";
 import { PebbleIcon } from "../icons/pebbles/PebbleIcon";
 import { customAgentDockId, profileDockId, useDockStore, type DockId } from "../stores/dockStore";
 import { selectEnabledProfiles, useHarnessProfilesStore } from "../stores/harnessProfilesStore";
@@ -257,7 +258,7 @@ function ProfileTrayTile({
             className="absolute -bottom-0.5 -right-0.5 inline-flex h-4 w-4 items-center justify-center rounded-full border border-[var(--bg)] text-[9px] font-bold"
             style={{ background: "var(--accent)", color: "var(--accent-foreground)" }}
           >
-            ✦
+            <SlidersHorizontal size={9} strokeWidth={2.5} />
           </span>
         </span>
         <span className="line-clamp-2 w-full text-center text-[12px] leading-[1.25]">{profile.label}</span>

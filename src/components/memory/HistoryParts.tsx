@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { AlertTriangle, Check, CircleDashed, Folder, GitBranch, Hourglass, Monitor, Sparkles, User } from "lucide-react";
+import { AlertTriangle, Check, CircleDashed, Folder, GitBranch, Hourglass, Inbox, Monitor, User } from "lucide-react";
 import type { HistoryItem, HistoryParticipant, HistoryStep } from "../../../shared/history";
 import { findAgentAdapter } from "../../../shared/agent-adapters";
 import { terminalName } from "../../actions/terminalLookup";
@@ -82,7 +82,7 @@ export function LearnChip({ item }: { item: HistoryItem }) {
   const state = learnState(item);
   const scopes = item.learnedScopes.map((s) => w.layer[s]).join(", ");
   const text = state === "waiting" ? w.hv.suggestions(item.learning.waiting) : state === "saved" ? `${w.hv.saved(item.learning.saved)}${scopes ? ` · ${scopes}` : ""}` : w.pl.learn[state];
-  const icon = state === "waiting" ? <Sparkles size={11} /> : state === "saved" ? <Check size={11} strokeWidth={2.2} /> : state === "gap" ? <AlertTriangle size={11} /> : <CircleDashed size={11} />;
+  const icon = state === "waiting" ? <Inbox size={11} /> : state === "saved" ? <Check size={11} strokeWidth={2.2} /> : state === "gap" ? <AlertTriangle size={11} /> : <CircleDashed size={11} />;
   return <span className="mh-learn" data-state={state}>{icon}{text}</span>;
 }
 

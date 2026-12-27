@@ -1,3 +1,4 @@
+import { Lightbulb } from "lucide-react";
 import { Button } from "../ui/parts";
 import { useState, useEffect, useRef } from "react";
 import { useT } from "../../i18n/useT";
@@ -116,11 +117,10 @@ export function InsightsButton({
           {running ? (
             <div className="w-3 h-3 border-[1.5px] border-[var(--usage-primary)] border-t-transparent rounded-full animate-spin" />
           ) : (
-            <svg
-              width="13"
-              height="13"
-              viewBox="0 0 16 16"
-              fill="none"
+            <Lightbulb
+              size={13}
+              strokeWidth={1.75}
+              aria-hidden
               className={
                 reportPath && !error
                   ? "text-[var(--usage-secondary)]"
@@ -128,14 +128,7 @@ export function InsightsButton({
                     ? "text-[var(--status-err-ink)]"
                     : ""
               }
-            >
-              <path
-                d="M8 2v2.5M8 11.5V14M2 8h2.5M11.5 8H14M4 4l1.8 1.8M10.2 10.2L12 12M4 12l1.8-1.8M10.2 5.8L12 4"
-                stroke="currentColor"
-                strokeWidth="1.3"
-                strokeLinecap="round"
-              />
-            </svg>
+            />
           )}
           {toolbar && <span>{running ? "Running…" : "Insights"}</span>}
         </Button>

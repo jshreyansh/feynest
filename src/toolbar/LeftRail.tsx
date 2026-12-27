@@ -18,6 +18,7 @@ import { ViewControls } from "./ViewControls";
 import { formatShortcut, useShortcutStore } from "../stores/shortcutStore";
 import { useT } from "../i18n/useT";
 import { useEffect, useRef, useState } from "react";
+import { SlidersHorizontal } from "lucide-react";
 import { parseDockPinId, useDockStore, type DockId } from "../stores/dockStore";
 import { useProjectStore } from "../stores/projectStore";
 import { useUpdaterStore } from "../stores/updaterStore";
@@ -260,7 +261,7 @@ function PinnedProfileRailButton({ dockId, profile }: { dockId: DockId; profile:
             className="absolute -bottom-0.5 -right-0.5 inline-flex h-3 w-3 items-center justify-center rounded-full border border-[var(--bg)] text-[7px] font-bold"
             style={{ background: "var(--accent)", color: "var(--accent-foreground)" }}
           >
-            ✦
+            <SlidersHorizontal size={7} strokeWidth={2.75} />
           </span>
         </span>
       </button>

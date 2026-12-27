@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Checkbox } from "./ui/parts";
-import { ArrowRight, ArrowRightLeft, Check, ChevronDown, RotateCcw, Search, Sparkles, Terminal, X } from "lucide-react";
+import { ArrowRight, ArrowRightLeft, Check, ChevronDown, FileText, RotateCcw, Search, Terminal, X } from "lucide-react";
 import {
   buildHandoffBrief,
   collectHandoffTargets,
@@ -417,7 +417,7 @@ function ChatHandoffModal({
                 aria-expanded={briefOpen}
                 className="flex min-w-0 items-center gap-1.5 text-left"
               >
-                <Sparkles size={12} className="shrink-0 text-[var(--text-secondary)]" />
+                <FileText size={12} className="shrink-0 text-[var(--text-secondary)]" />
                 <span className="text-[11.5px] font-medium text-[var(--text-primary)]">
                   Handoff brief
                 </span>

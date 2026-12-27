@@ -1,5 +1,5 @@
 import { useState, type KeyboardEvent, type ReactNode } from "react";
-import { Eye, FolderOpen, GitBranch, History, Inbox, Plus, Sparkles } from "lucide-react";
+import { Eye, FolderOpen, GitBranch, History, Inbox, Monitor, Plus, User } from "lucide-react";
 import type { LaunchBrief, MemoryKind, MemoryNote, MemoryScope } from "../../../shared/memory";
 import { confirmAsync } from "../ui/confirmAsync";
 import {
@@ -427,7 +427,7 @@ function Forgotten({ notes }: { notes: MemoryNote[] }) {
 }
 
 const LayerIcon = ({ scope }: { scope: MemoryScope }) =>
-  scope === "folder" ? <FolderOpen size={22} strokeWidth={1.5} /> : scope === "worktree" ? <GitBranch size={22} strokeWidth={1.5} /> : <Sparkles size={22} strokeWidth={1.5} />;
+  scope === "folder" ? <FolderOpen size={22} strokeWidth={1.5} /> : scope === "worktree" ? <GitBranch size={22} strokeWidth={1.5} /> : scope === "workdesk" ? <Monitor size={22} strokeWidth={1.5} /> : <User size={22} strokeWidth={1.5} />;
 
 export function LayerPage({ layer, agent, lead }: { layer: MemoryScope; agent: PickedAgent | null; lead: ReactNode }) {
   const { w, data, place, act } = usePanel();
