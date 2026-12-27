@@ -147,6 +147,7 @@ import { TaskFiles } from "./task-files";
 import { TaskRunner, type TaskTerminal } from "./task-runner";
 import { isTaskWakeStillValid, ManagerNotices, renderTaskWakeLine } from "./manager-notices";
 import { WakeOutbox } from "./wake-outbox";
+import { promoteWake } from "./wake-promote";
 import { NodeWatches } from "./node-watches";
 import { TaskEvidence } from "./task-evidence";
 import { landedState } from "./task-landed";
@@ -741,7 +742,7 @@ const delegationStore = new DelegationStore({
       targetId: trip.targetId,
       text: `Guardrail tripped for ${trip.targetTitle} (${trip.targetId}): ${trip.reason} It was stopped.`,
       group: "watch",
-      meta: { delegationId: trip.delegationId, attemptId: trip.attemptId },
+      meta: { kind: "guardrail", targetTitle: trip.targetTitle, delegationId: trip.delegationId, attemptId: trip.attemptId },
     });
   },
   log: (line) => dbg(line),
@@ -2930,6 +2931,7 @@ const apiServer: ApiServer = new ApiServer({
   delegationPrompted: (subscriberId, targetId, seqBefore, wasBusy) => delegationLifecycle.prompted(subscriberId, targetId, seqBefore, wasBusy),
   delegationDelivered: (items) => delegationLifecycle.delivered(items),
   cancelDelegation: (delegationId, reason) => delegationLifecycle.cancel(delegationId, reason),
+  delegationClosing: (targetId, by, manager) => delegationLifecycle.beginClose(targetId, by, manager),
   registerToolPack: (tid, pack) => {
     if (pack) terminalToolPacks.set(tid, pack);
     else terminalToolPacks.delete(tid);
@@ -6237,31 +6239,16 @@ function setupIpc() {
   });
   ipcMain.handle("wakes:promote-to-task", (event, subscriberId: unknown, key: unknown) => {
     if (!wakeSender(event) || !wakeId(subscriberId) || !wakeId(key)) throw new Error("Invalid wake request");
-    const subscriber = wakeOutbox.snapshot(subscriberId).bySubscriber[subscriberId];
-    const wake = subscriber?.held.find(item => item.key === key) ?? subscriber?.recent.find(item => item.key === key);
-    if (!wake) return { ok: false, error: "Wake not found" };
-    const snap = wake.targetId ? telemetryService.getTerminalSnapshot(wake.targetId) : null;
-    const folder = wake.targetFolder ?? (typeof snap?.worktree_path === "string" ? snap.worktree_path : undefined);
-    const rec = wake.delegationId ? delegationStore.get(wake.delegationId) : null;
-    const reportPath = wake.reportPath ?? rec?.reportPath;
-    const bodyLines = [
-      wake.summary,
-      ...(wake.targetId ? [`Worker terminal: ${wake.targetId}`] : []),
-      ...(folder ? [`Folder: ${folder}`] : []),
-      ...(rec?.branch ? [`Branch: ${rec.branch}`] : []),
-      ...(reportPath ? [`Report: ${reportPath}`] : []),
-    ];
-    const task = taskStore.create(
-      wake.workdesk,
+    return promoteWake(
       {
-        title: wake.summary.slice(0, 160),
-        body: bodyLines.join("\n"),
-        ...(folder ? { folder } : {}),
+        outbox: wakeOutbox,
+        tasks: taskStore,
+        delegation: (id) => delegationStore.get(id),
+        folderOf: (id) => telemetryService.getTerminalSnapshot(id)?.worktree_path || undefined,
       },
-      "user",
+      subscriberId,
+      key,
     );
-    wakeOutbox.markPromoted(subscriberId, key, task.id);
-    return { ok: true, taskId: task.id };
   });
 
   // What agents are doing. No arguments, and only states and names go back.

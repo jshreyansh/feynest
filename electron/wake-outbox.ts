@@ -16,7 +16,7 @@
 import fs from "node:fs";
 import path from "node:path";
 
-import type { WakeHoldReason, WakeVisibilitySnapshot, RecentWakeOutcome, WakeLatencyStats, DeliverHeldWakesResult } from "../shared/wake-visibility";
+import { isNoticeKind, wakeKindOf, wakeTitleIn, type WakeHoldReason, type WakeVisibilitySnapshot, type HeldWakeEntry, type RecentWakeOutcome, type WakeLatencyStats, type DeliverHeldWakesResult } from "../shared/wake-visibility";
 
 export type WakeSource = "ask" | "task" | "watch";
 
@@ -37,6 +37,7 @@ export const DEFAULT_MAX_WAKES_PER_HOUR = 60;
 const HOUR_MS = 60 * 60_000;
 const SENT_KEPT = 2_000;
 const EPISODE_KEPT = 2_000;
+const SELF_CLOSED_KEPT = 500;
 
 export interface WakeItem {
   /** Globally unique key: the same key is never delivered twice. */
@@ -139,6 +140,30 @@ export function formatWakeBatch(items: readonly { text: string; group?: "task" |
   return `[Feynest] Updates:\n${unique.map((u) => `- ${u.text}`).join("\n")}`;
 }
 
+/** What a wake is about, for whoever shows it. */
+function wakeFacts(item: WakeItem): Partial<Pick<HeldWakeEntry, "targetTitle" | "kind" | "taskId" | "targetFolder" | "reportPath" | "delegationId" | "attemptId">> {
+  const said = (value: unknown): string | undefined => (typeof value === "string" && value ? value : undefined);
+  const { meta } = item;
+  const facts = {
+    targetTitle: said(meta?.targetTitle) ?? wakeTitleIn(item.text, item.targetId),
+    kind: wakeKindOf(item.key, meta?.kind),
+    taskId: said((meta?.taskNotice as { task?: unknown } | undefined)?.task),
+    targetFolder: said(meta?.targetFolder),
+    reportPath: said(meta?.reportPath),
+    delegationId: said(meta?.delegationId),
+    attemptId: said(meta?.attemptId),
+  };
+  return Object.fromEntries(Object.entries(facts).filter(([, value]) => value !== undefined));
+}
+
+/** News that an agent closed, or of what it was doing until then: nothing to whoever closed it. */
+function saysItClosed(item: Pick<WakeItem, "key" | "meta">): boolean {
+  if ((item.meta?.taskNotice as { kind?: unknown } | undefined)?.kind === "stuck") return true;
+  return isNoticeKind(wakeKindOf(item.key, item.meta?.kind));
+}
+
+const pairOf = (subscriberId: string, targetId: string) => `${subscriberId}|${targetId}`;
+
 export class WakeOutbox {
   private pending: WakeItem[] = [];
   private readonly recent = new Map<string, RecentWakeOutcome[]>();
@@ -178,10 +203,7 @@ export class WakeOutbox {
         held: this.pending.filter(i => i.subscriberId === id).map(i => ({
           key: i.key, subscriberId: id, workdesk: i.workdesk, source: i.source,
           targetId: i.targetId,
-          ...(typeof i.meta?.targetFolder === "string" ? { targetFolder: i.meta.targetFolder } : {}),
-          ...(typeof i.meta?.reportPath === "string" ? { reportPath: i.meta.reportPath } : {}),
-          ...(typeof i.meta?.delegationId === "string" ? { delegationId: i.meta.delegationId } : {}),
-          ...(typeof i.meta?.attemptId === "string" ? { attemptId: i.meta.attemptId } : {}),
+          ...wakeFacts(i),
           summary: i.text, enqueuedAt: i.at,
           heldReason: this.pausedAfterStop.has(id) ? "stopped" : this.deps.isBusy(id) ? "busy" : this.deps.hasDraft(id) ? "draft" : i.heldReason ?? "queued",
           heldSince: i.heldSince ?? i.at, tries: i.tries ?? 0, lastError: i.lastError,
@@ -249,6 +271,39 @@ export class WakeOutbox {
       }));
   }
 
+  /**
+   * `subscriberId` is about to close `targetId`. The close isn't news to it,
+   * so it's never told of it, however soon or late the process ends. What the
+   * agent had finished before still goes, and other subscribers hear as usual.
+   */
+  beginClose(subscriberId: string, targetId: string): { done(): void; failed(): void } {
+    const pair = pairOf(subscriberId, targetId);
+    const before = new Set(this.pending);
+    this.selfClosed.add(pair);
+    return {
+      done: () => {
+        if (this.selfClosed.size > SELF_CLOSED_KEPT) this.selfClosed.delete(this.selfClosed.values().next().value!);
+        // A task notice from before the close is about its work, not the close.
+        const stale = (i: WakeItem) => i.subscriberId === subscriberId && i.targetId === targetId && (i.source === "watch" ? saysItClosed(i) || !before.has(i) : !before.has(i) && saysItClosed(i));
+        const dropped = this.pending.filter(stale);
+        if (dropped.length === 0) return;
+        for (const item of dropped) {
+          this.sent.add(item.key);
+          this.priorityDeliver.delete(item.key);
+        }
+        this.pending = this.pending.filter((i) => !dropped.includes(i));
+        this.save();
+        this.changed();
+      },
+      failed: () => void this.selfClosed.delete(pair),
+    };
+  }
+
+  /** An agent this subscriber closed is there again: its news counts. */
+  reopened(subscriberId: string, targetId: string): void {
+    this.selfClosed.delete(pairOf(subscriberId, targetId));
+  }
+
   dismiss(subscriberId: string, key: string): void {
     if (!this.pending.some(i => i.subscriberId === subscriberId && i.key === key) && !this.recent.get(subscriberId)?.some(i => i.key === key)) return;
     this.pending = this.pending.filter(i => i.subscriberId !== subscriberId || i.key !== key);
@@ -278,10 +333,7 @@ export class WakeOutbox {
       workdesk: item.workdesk,
       source: item.source,
       targetId: item.targetId,
-      ...(typeof item.meta?.targetFolder === "string" ? { targetFolder: item.meta.targetFolder } : {}),
-      ...(typeof item.meta?.reportPath === "string" ? { reportPath: item.meta.reportPath } : {}),
-      ...(typeof item.meta?.delegationId === "string" ? { delegationId: item.meta.delegationId } : {}),
-      ...(typeof item.meta?.attemptId === "string" ? { attemptId: item.meta.attemptId } : {}),
+      ...wakeFacts(item),
       summary: item.text,
       finishedAt: item.at,
       deliveryState,
@@ -294,6 +346,8 @@ export class WakeOutbox {
     this.recent.set(item.subscriberId, [outcome, ...list.filter(i => i.key !== item.key)].slice(0,20));
   }
 
+  /** `subscriber|target`: agents the subscriber closed itself. */
+  private readonly selfClosed = new Set<string>();
   private readonly sent = new Set<string>();
   /** Highest-priority source that handled `(subscriberId|episodeKey)`. */
   private readonly handledEpisodes = new Map<string, WakeSource>();
@@ -371,6 +425,11 @@ export class WakeOutbox {
   /** Enqueues a wake item. Returns false if duplicate or superseded by a higher-priority source. */
   enqueue(item: Omit<WakeItem, "at"> & { at?: number }): boolean {
     if (this.sent.has(item.key) || this.pending.some((p) => p.key === item.key)) return false;
+    if (item.targetId && this.selfClosed.has(pairOf(item.subscriberId, item.targetId)) && saysItClosed(item)) {
+      this.sent.add(item.key);
+      this.save();
+      return false;
+    }
     if (item.episodeKey) {
       const composite = `${item.subscriberId}|${item.episodeKey}`;
       const existing = this.handledEpisodes.get(composite);

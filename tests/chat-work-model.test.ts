@@ -217,3 +217,35 @@ test("no agent is listed twice, none works without a turn on, none is finished d
     assert.equal(work.counts.working, work.all.filter((x) => x.state === "working").length);
   }
 });
+
+// ── Closed on purpose, and what can become a task ───────────────────
+
+test("a worker its agent closed on purpose is quiet: not failed, not counted, still named", () => {
+  const work = build({ terminals: [], records: [rec("a", { state: "cancelled", closedBy: "mgr", error: "Closed by the agent that handed it the work.", completedAt: NOW - MIN, updatedAt: NOW - MIN })] });
+  assert.equal(hasWork(work), false);
+  const listed = work.all.find((x) => x.terminalId === "a");
+  if (listed) assert.deepEqual([listed.state, listed.name, listed.failure, listed.detail, listed.closedOnPurpose], ["closed", "Agent a", null, null, true]);
+});
+
+test("one that failed without being closed still says failed", () => {
+  const work = build({ terminals: [], records: [rec("a", { state: "failed", error: "Exited 1", completedAt: NOW - MIN, updatedAt: NOW - MIN })] });
+  assert.deepEqual([work.counts.failed, row(work).state, row(work).closedOnPurpose], [1, "failed", false]);
+});
+
+test("a closed agent keeps its name, and its closing is an update, not finished work", () => {
+  const work = build({ terminals: [], wakes: wakesOf([held("k", "a", { kind: "closed", targetTitle: "Fixer", summary: "Fixer (terminal a) closed." })]) });
+  const { name, state, result } = row(work);
+  assert.deepEqual([name, state, result?.summary, result?.canPromote], ["Fixer", "closed", "Fixer closed.", false]);
+  assert.deepEqual([work.counts.updates, work.counts.finished, work.counts.failed], [1, 0, 0]);
+});
+
+test("only finished work that isn't on the board can be saved as a task", () => {
+  const one = (over: Partial<HeldWakeEntry>, given: Given = {}) => row(build({ acts: [act("a", {})], wakes: wakesOf([held("k", "a", over)]), ...given })).result!;
+  assert.equal(one({ kind: "settled" }).canPromote, true);
+  assert.equal(one({}).canPromote, true, "saved before wakes said their kind");
+  for (const kind of ["closed", "silence", "still_running", "waiting_for_human", "didnt_start"] as const) assert.equal(one({ kind }).canPromote, false, kind);
+  const onBoard = one({ kind: "settled" }, { taskOf: (id) => (id === "a" ? "task-1" : null) });
+  assert.deepEqual([onBoard.taskId, onBoard.canPromote], ["task-1", false]);
+  const notice = one({ source: "task", taskId: "task-2" });
+  assert.deepEqual([notice.taskId, notice.canPromote], ["task-2", false]);
+});

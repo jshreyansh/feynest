@@ -8,7 +8,7 @@ Checkpoint commit before work: `dca41412`
 Bring Feynest's multi-agent orchestration from Phase 1 (reliable watches, visible held wakes, Quiet Surface chat) all the way through Phase 3:
 
 1. **Phase 1.5 (Residual Runtime Edges & Compaction Rehydration):**
-   - Honest `Deliver now` / `Queued next` on busy-Manager holds, 24h expiry visibility, enriched `Promote to task` with worker/folder/report metadata, and monotonic `revision` ordering in `wakeVisibilityStore`.
+   - Honest `Deliver now` / `Queued next` on busy-Manager holds, 24h expiry visibility, enriched `Save as task` (for finished work the board doesn't have yet) with worker/folder/report metadata, and monotonic `revision` ordering in `wakeVisibilityStore`.
    - `WireAsks` turn-aware stale check (prevents discarding legitimate identical repeat answers like `"Done."`), `sweep()` transcript rescue re-read, and rate-limited 30m check-in notification.
    - Persistent `WorkdeskReplyTracker` held replies (`workdesk-held-replies.json`, mode `0600`) and Stop-during-history-load preservation for `preHistoryUserMessages`.
    - Automatic Manager compaction rehydration: on `compacted`, capture active watches, asks, handoffs, held wakes, and active worktrees and prepend a compact structured context block to the Manager's next turn (zero unsolicited turns).

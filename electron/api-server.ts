@@ -94,6 +94,7 @@ import {
   type MemoryScope,
 } from "../shared/memory";
 import type { WorkerCaps } from "../shared/worker-cap";
+import type { CloseInProgress } from "./delegation-lifecycle";
 import type { DelegationStore } from "./delegation-store";
 import { listUncommittedFiles, verifyWorktreeMerge } from "./merge-verifier";
 import { copyWorktreeFiles } from "./worktree-lifecycle";
@@ -166,6 +167,8 @@ interface ApiServerDeps {
   registerToolPack?: (terminalId: string, pack: ToolPackId | null) => void;
   /** Cancels a delegation and stops its worker; false when it had finished. */
   cancelDelegation?: (delegationId: string, reason: string) => boolean;
+  /** An agent is closing a worker on purpose; `manager` when it manages the workdesk. */
+  delegationClosing?: (targetId: string, by: string, manager: boolean) => CloseInProgress;
   /** An agent's message went into another agent; the turn and state are the receiver's from just before. */
   delegationPrompted?: (subscriberId: string, targetId: string, seqBefore: number | undefined, wasBusy: boolean) => void;
   /** An agent was told how another's work came out. */
@@ -3480,18 +3483,31 @@ export class ApiServer {
         },
         runningJobs: (node) => (node.terminalType === "shell" ? [] : (this.deps.activity?.runningJobs(node.id) ?? [])),
         close: async (input) => {
-          const result = await this.execRenderer(
-            `window.__tcApi.closeNode(${JSON.stringify({
-              requesterTerminalId: terminalId,
-              ...input,
-            })})`,
-          );
+          // Said before the close: its process can end before the close is answered.
+          const parts = input.kind === "terminal"
+            ? [this.deps.delegationClosing?.(input.id, terminalId, isManager), this.deps.wakeOutbox?.beginClose(terminalId, input.id)]
+            : [];
+          let result: { ok: boolean; reason?: string } | undefined;
+          try {
+            result = await this.execRenderer(
+              `window.__tcApi.closeNode(${JSON.stringify({
+                requesterTerminalId: terminalId,
+                ...input,
+              })})`,
+            );
+          } finally {
+            if (result?.ok && input.kind === "terminal") this.deps.watches?.dropFor(terminalId, input.id);
+            for (const part of parts) {
+              if (result?.ok) part?.done();
+              else part?.failed();
+            }
+          }
           // A terminal's close arrives from telemetry when its process exits;
           // a browser has no process Feynest watches, so it is noted here.
           if (result?.ok && input.kind === "browser") {
             this.deps.nodeEvents.append(`browser:${input.id}`, "closed");
           }
-          return result;
+          return result ?? { ok: false };
         },
       },
       terminalId,

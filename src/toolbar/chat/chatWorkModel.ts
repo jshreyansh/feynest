@@ -1,6 +1,6 @@
 import { deriveAgentRowState, type AgentRowState, type PublishedActivity } from "../../../shared/agent-activity";
 import { delegationRowFacts, type DelegationRecord, type DelegationState } from "../../../shared/delegation";
-import type { HeldWakeEntry, RecentWakeOutcome, SubscriberWakeVisibility, WakeHoldReason } from "../../../shared/wake-visibility";
+import { humanWakeSummary, isNoticeKind, type HeldWakeEntry, type RecentWakeOutcome, type SubscriberWakeVisibility, type WakeHoldReason, type WakeKind } from "../../../shared/wake-visibility";
 import { wakeActionId } from "../../stores/wakeVisibilityStore";
 import { chatTree, type TreeTerminal } from "./dockModel";
 
@@ -25,7 +25,11 @@ export type ResultState =
 export interface DelegationResult {
   key: string;
   targetId: string | null;
-  /** What finished, in Feynest's words, on one line. */
+  /** Its agent's name when this was said, for when the agent is gone. */
+  title: string | null;
+  /** What happened; null when it isn't known. */
+  kind: WakeKind | null;
+  /** What finished, in words for the person, on one line. */
   summary: string;
   state: ResultState;
   reason: WakeHoldReason | null;
@@ -35,7 +39,9 @@ export interface DelegationResult {
   since: number;
   finishedAt: number;
   promotedTaskId: string | null;
-  /** Nothing on the board stands for it yet, so it can become a task. */
+  /** The task on the board it belongs to: one made from it, or the one its agent was on. */
+  taskId: string | null;
+  /** Finished work that nothing on the board stands for yet, so it can become a task. */
   canPromote: boolean;
 }
 
@@ -56,35 +62,42 @@ const oneLine = (text: string): string =>
     .replace(/\s+/g, " ")
     .trim();
 
+/** What a result is about, the same whether it waits or has been told. */
+function aboutOf(w: HeldWakeEntry | RecentWakeOutcome, promotedTaskId: string | null) {
+  const taskId = promotedTaskId ?? w.taskId ?? null;
+  return {
+    key: w.key,
+    targetId: w.targetId ?? null,
+    title: w.targetTitle ?? null,
+    kind: w.kind ?? null,
+    summary: oneLine(humanWakeSummary(w.summary, w.targetId)),
+    promotedTaskId,
+    taskId,
+    canPromote: w.source !== "task" && taskId === null && !isNoticeKind(w.kind),
+  };
+}
+
 function heldResult(h: HeldWakeEntry, promotedTaskId: string | null): DelegationResult {
   // Just finished, being sent: not waiting on anything yet.
   const telling = h.heldReason === "queued" && h.tries === 0 && !h.lastError;
   return {
-    key: h.key,
-    targetId: h.targetId ?? null,
-    summary: oneLine(h.summary),
+    ...aboutOf(h, promotedTaskId),
     state: telling ? "telling" : "held",
     reason: telling ? null : h.heldReason,
     ...(h.deliverQueued ? { deliverQueued: true } : {}),
     since: h.heldSince,
     finishedAt: h.enqueuedAt,
-    promotedTaskId,
-    canPromote: h.source !== "task" && promotedTaskId === null,
   };
 }
 
 function recentResult(r: RecentWakeOutcome): DelegationResult {
   const state: ResultState = r.deliveryState === "received" ? "received" : r.deliveryState === "expired" ? "expired" : "telling";
   return {
-    key: r.key,
-    targetId: r.targetId ?? null,
-    summary: oneLine(r.summary),
+    ...aboutOf(r, r.promotedTaskId ?? null),
     state,
     reason: null,
     since: r.deliveredAt ?? r.expiredAt ?? r.finishedAt,
     finishedAt: r.finishedAt,
-    promotedTaskId: r.promotedTaskId ?? null,
-    canPromote: r.source !== "task" && !r.promotedTaskId,
   };
 }
 
@@ -155,6 +168,10 @@ export interface AgentWork {
   section: WorkSection;
   /** Finished, and the chat hasn't got the news yet. */
   news: boolean;
+  /** The task on the board its work is on. */
+  taskId: string | null;
+  /** An agent closed it on purpose: nothing went wrong. */
+  closedOnPurpose: boolean;
   /** Names this failure, so that putting it away holds until the next one. Null when nothing failed. */
   failure: string | null;
 }
@@ -180,6 +197,8 @@ export interface WorkCounts {
   /** The turn is over and something it started still runs. */
   background: number;
   finished: number;
+  /** News of an agent with no finished work in it: it closed, it waits, it still runs. */
+  updates: number;
   /** Stopped or cancelled a short while ago, or closed with its work still open: that can be cancelled. */
   ended: number;
   /** Working for an agent of this chat, not for the chat itself. */
@@ -210,6 +229,8 @@ export interface ChatWorkInput {
   hidden: Readonly<Record<string, true>>;
   /** Terminals the task rows list. */
   onTasks: ReadonlySet<string>;
+  /** The board's task an agent's work is on, if any. */
+  taskOf?: (terminalId: string) => string | null;
   /** Failures put away, by `failure`. */
   dismissed: ReadonlySet<string>;
   now: number;
@@ -220,10 +241,17 @@ const RUNNING_ON: ReadonlySet<WorkState> = new Set<WorkState>(["needs_you", "wor
 const RANK: readonly WorkState[] = ["needs_you", "failed", "didnt_start", "working", "restarting", "starting", "queued", "background", "finished", "stopped", "cancelled", "idle", "unknown", "closed"];
 
 const isFailure = (state: WorkState) => state === "failed" || state === "didnt_start";
+const untold = (w: Pick<AgentWork, "result" | "more">) => [...(w.result && w.result.state !== "received" ? [w.result] : []), ...w.more];
+/** Everything it has to tell is about the agent, not work it finished. */
+const onlyUpdates = (w: AgentWork) => untold(w).length > 0 && untold(w).every((r) => isNoticeKind(r.kind));
 const waits = (r: DelegationResult) => r.state === "held" || r.state === "expired";
+
+/** What became of an agent that only its last news tells of. */
+const TOLD_STATE: Partial<Record<WakeKind, WorkState>> = { closed: "closed", errored: "failed", guardrail: "stopped", interrupted: "stopped", didnt_start: "didnt_start" };
 
 /** What one agent is doing: its turn first, and what's on record only where the turn has nothing to say. */
 function stateOf(activity: PublishedActivity | undefined, here: boolean, openAsk: boolean, record: DelegationRecord | null, result: DelegationResult | null, now: number): WorkState {
+  if (!here && record?.closedBy) return "closed";
   const facts = record ? delegationRowFacts(record) : { outcome: null, prompt: null, handOff: null };
   const state = deriveAgentRowState({ activity: here ? (activity ?? null) : null, openAsk: here && openAsk, ...facts, now });
   const { outcome } = facts;
@@ -237,7 +265,11 @@ function stateOf(activity: PublishedActivity | undefined, here: boolean, openAsk
   if (!vague) return state;
   if (record?.state === "queued") return "queued";
   // Told by a watch, with no delegation on record.
-  if (result && (started === null || started <= result.finishedAt)) return "finished";
+  if (result && (started === null || started <= result.finishedAt)) {
+    // Still open, and only waiting or running: its news says what it's doing.
+    if (here && isNoticeKind(result.kind)) return state;
+    return (result.kind && TOLD_STATE[result.kind]) || "finished";
+  }
   return here ? state : "closed";
 }
 
@@ -253,7 +285,11 @@ export function buildChatWork(input: ChatWorkInput): ChatWork {
   const byId = new Map(terminals.map((t) => [t.id, t]));
   const isWorking = (id: string) => byId.has(id) && !input.openAsk(id) && deriveAgentRowState({ activity: input.activity(id) ?? null, openAsk: false, outcome: null, prompt: null, handOff: null, now }) === "working";
 
-  const results = delegationResults(wakes, hidden, now);
+  const boardTask = (id: string | null) => (id ? (input.taskOf?.(id) ?? null) : null);
+  const results = delegationResults(wakes, hidden, now).map((r) => {
+    const taskId = r.taskId ?? boardTask(r.targetId);
+    return taskId === r.taskId ? r : { ...r, taskId, canPromote: false };
+  });
   const said = new Set(results.map((r) => r.key));
   const resultsOf = new Map<string, DelegationResult[]>();
   for (const r of results) if (r.targetId) resultsOf.set(r.targetId, [...(resultsOf.get(r.targetId) ?? []), r]);
@@ -294,14 +330,16 @@ export function buildChatWork(input: ChatWorkInput): ChatWork {
     return {
       key,
       terminalId: id,
-      name: terminal?.name ?? (record?.targetTitle || null),
+      name: terminal?.name ?? (record?.targetTitle || own.find((r) => r.title)?.title || null),
       type: terminal?.type ?? null,
       here: !!terminal,
       state,
       since,
       result,
       more: own.slice(1).filter((r) => r.state !== "received"),
-      detail: record ? oneLine(record.error ?? record.outcomeSummary ?? "") || null : null,
+      taskId: result?.taskId ?? boardTask(id),
+      closedOnPurpose: state === "closed" && !!record?.closedBy,
+      detail: record && !record.closedBy ? oneLine(record.error ?? record.outcomeSummary ?? "") || null : null,
       open,
       record,
       under: id ? [...chatTree(id, terminals)].filter((x) => x !== chat && isWorking(x)).length : 0,
@@ -335,7 +373,8 @@ export function buildChatWork(input: ChatWorkInput): ChatWork {
       working: count((w) => w.state === "working"),
       starting: count((w) => w.state === "starting" || w.state === "restarting" || w.state === "queued"),
       background: count((w) => w.state === "background"),
-      finished: count((w) => w.news && w.failure === null),
+      finished: count((w) => w.news && w.failure === null && !onlyUpdates(w)),
+      updates: count((w) => w.news && w.failure === null && onlyUpdates(w)),
       ended: count((w) => (((w.state === "stopped" || w.state === "cancelled") && w.section === "agents" && w.record !== null) || (w.state === "closed" && w.open !== null))),
       under: nested.size,
     },

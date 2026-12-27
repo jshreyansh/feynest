@@ -312,13 +312,14 @@ export class DelegationStore {
    * dropped. False when there's nothing left to cancel: a finished one keeps
    * its outcome.
    */
-  cancelAttempt(delegationId: string, reason = "Cancelled"): boolean {
+  cancelAttempt(delegationId: string, reason = "Cancelled", closedBy?: string): boolean {
     const rec = this.records.get(delegationId);
     if (!rec) return false;
     if (rec.state === "cancelled") return true;
     if (!ACTIVE_STATES.has(rec.state)) return false;
     rec.state = "cancelled";
     rec.error = reason;
+    if (closedBy) rec.closedBy = closedBy;
     rec.updatedAt = this.now();
     this.save();
     this.emit();
