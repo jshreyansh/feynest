@@ -1,5 +1,5 @@
 import type { ChatMessage } from "../../../../shared/chat-transcript";
-import { formatLocalDateKey, usageRangeCacheKey } from "../../../../shared/usage-relay";
+import { formatLocalDateKey, shiftDateKey, usageRangeCacheKey } from "../../../../shared/usage-relay";
 import { LOOKS_GOOD, taskAskId } from "../../../../shared/mobile-protocol";
 import type {
   MobileActivity,
@@ -22,6 +22,7 @@ import type { LinkState } from "./macLink";
  */
 export function buildDevPreviewState(opts: { skeleton?: boolean } = {}): Partial<LinkState> {
   const now = Date.now();
+  const later = (hours: number) => new Date(now + hours * 3_600_000).toISOString();
   const heavyMessages: ChatMessage[] = [];
   for (let i = 0; i < 20; i++) {
     const at = new Date(now - (20 - i) * 180_000).toISOString();
@@ -687,6 +688,25 @@ export function buildDevPreviewState(opts: { skeleton?: boolean } = {}): Partial
             { provider: "claude", fiveHourPct: 34, sevenDayPct: 22, fetchedAt: now },
             { provider: "codex", fiveHourPct: 18, sevenDayPct: 12, fetchedAt: now },
           ],
+          accounts: [
+            { id: "demo-work", harness: "claude", label: "Work", email: "you@example.com", orgName: "Example", planTier: "Max 20x", status: "connected", isDefault: true, fiveHour: { usedPct: 34, resetsAt: later(2.2) }, sevenDay: { usedPct: 22, resetsAt: later(76) }, fetchedAt: now },
+            { id: "demo-home", harness: "claude", label: "Personal", email: "me@example.com", planTier: "Pro", status: "near_limit", fiveHour: { usedPct: 86, resetsAt: later(0.7) }, sevenDay: { usedPct: 51, resetsAt: later(120) }, fetchedAt: now },
+            { id: "demo-codex", harness: "codex", label: "Codex", email: "you@example.com", planTier: "Plus", status: "connected", fiveHour: { usedPct: 18, resetsAt: later(3.5) }, sevenDay: { usedPct: 12, resetsAt: later(140) }, fetchedAt: now },
+            {
+              id: "demo-agy", harness: "antigravity", label: "Antigravity", planTier: "Pro", status: "connected", fetchedAt: now,
+              groups: [
+                { name: "Gemini", fiveHour: { usedPct: 41, resetsAt: later(1.4) }, sevenDay: { usedPct: 30, resetsAt: later(90) } },
+                { name: "Claude & GPT", fiveHour: { usedPct: 8, resetsAt: later(4) }, sevenDay: { usedPct: 12, resetsAt: later(90) } },
+              ],
+            },
+          ],
+          readOnlyHarnesses: [{ harness: "opencode", title: "OpenCode", detail: "2 active providers", connected: true }],
+          apiConnections: [{ id: "demo-api", name: "OpenRouter", presetId: "openrouter", defaultModel: "qwen3-coder" }],
+          // A quiet weekend now and then, and none in the last week.
+          heatmap: Array.from({ length: 90 }, (_, i) => ({ date: shiftDateKey(formatLocalDateKey(new Date(now)), -i), busy: i < 9 || i % 7 < 5 ? 1 + ((i * 7 + 2) % 5) : 0 }))
+            .filter((d) => d.busy > 0)
+            .map((d) => ({ date: d.date, tokens: d.busy * 824_000, cost: d.busy * 1.62 })),
+          streaks: { activeDays: 67, current: 12, longest: 12, lastActiveDate: formatLocalDateKey(new Date(now)) },
         },
       },
     },

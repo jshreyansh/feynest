@@ -11,7 +11,12 @@ import type {
   UsageRelayHostKind,
   UsageRelayRangeV1,
 } from "../../shared/usage-relay";
-import { toggleSelectedHostId } from "../components/usage/multi-device-utils";
+import {
+  NO_REMOTE_SIGN_INS,
+  remoteSignInsFrom,
+  toggleSelectedHostId,
+  type RemoteSignIns,
+} from "../components/usage/multi-device-utils";
 
 export interface MultiDeviceUsageHost {
   hostId: string;
@@ -73,6 +78,8 @@ interface UsageStore {
   selectedHostIds: string[];
   multiDeviceDay: MergedDeviceUsageV1 | null;
   multiDeviceRange: MergedDeviceUsageV1 | null;
+  /** Sign-ins on the other devices, from the latest answer for any dates. */
+  remoteSignIns: RemoteSignIns;
   multiDeviceDayLoading: boolean;
   multiDeviceRangeLoading: boolean;
   fetchRelayDevices: () => Promise<void>;
@@ -128,7 +135,7 @@ async function queryRelay(
       forceRefresh,
     });
     if (asked.n !== n) return;
-    setState({ [slot]: merged, [loading]: false });
+    setState({ [slot]: merged, [loading]: false, remoteSignIns: remoteSignInsFrom(merged) });
     void getState().fetchRelayDevices();
   } catch (err) {
     console.warn("[usage] couldn't read usage across devices:", err);
@@ -167,7 +174,13 @@ export const useUsageStore = create<UsageStore>((set, get) => ({
       return;
     }
 
-    set({ loading: true, date: target, pendingDate: null });
+    // Another day's numbers never stand under this date: its own last ones do, or none.
+    set((state) => ({
+      loading: true,
+      date: target,
+      pendingDate: null,
+      summary: cached ?? (state.summary?.date === target ? state.summary : null),
+    }));
 
     if (!window.feynest?.usage) {
       set({ loading: false });
@@ -209,7 +222,8 @@ export const useUsageStore = create<UsageStore>((set, get) => ({
       return;
     }
 
-    set({ rangeLoading: true });
+    // The last answer for these dates shows while it's read again.
+    set({ rangeLoading: true, ...(cached ? { rangeSummary: cached } : {}) });
     try {
       const rangeSummary = await window.feynest.usage.queryRange(
         startDate,
@@ -364,6 +378,7 @@ export const useUsageStore = create<UsageStore>((set, get) => ({
   selectedHostIds: [],
   multiDeviceDay: null,
   multiDeviceRange: null,
+  remoteSignIns: NO_REMOTE_SIGN_INS,
   multiDeviceDayLoading: false,
   multiDeviceRangeLoading: false,
 

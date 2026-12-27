@@ -3,11 +3,14 @@ import {
   mergeDeviceUsageSnapshots,
   normalizeUsageRelayRange,
   snapshotForRange,
+  standingUsage,
   type DeviceUsageSource,
   type MergedDeviceUsageV1,
   type UsageRelayPeriod,
   type UsageRelayRangeV1,
+  usageRangeCacheKey,
 } from "../../../../shared/usage-relay";
+import { usageSnapshots } from "./usageCache";
 import type {
   MobileApprovalAsk,
   MobileArtifactSummary,
@@ -600,6 +603,7 @@ export class MultiHostManager {
       this.sessions.delete(macId);
       await entry.link.unpair();
     }
+    this.deps.usageCache?.clear(macId);
     const remaining = this.registry.devices.filter((d) => d.macId !== macId);
     const nextActive =
       this.registry.activeDeviceId === macId
@@ -837,9 +841,11 @@ export class MultiHostManager {
     if (!normalized) throw new Error("That usage range can't be shown.");
 
     const sources: DeviceUsageSource[] = this.cachedState.devices.map((dev) => {
-      const saved = Object.values(dev.usageByRange).flatMap((entry) => entry.snapshot ?? []);
+      const saved = usageSnapshots(dev.usageByRange);
       const snapshot = snapshotForRange(saved, normalized);
-      const exact = snapshot?.range.startDate === normalized.startDate && snapshot.range.endDate === normalized.endDate;
+      // What an earlier launch kept is as of then, until this device answers again.
+      const answered = snapshot && !dev.usageByRange[usageRangeCacheKey(snapshot.range)]?.saved;
+      const exact = answered && snapshot?.range.startDate === normalized.startDate && snapshot.range.endDate === normalized.endDate;
 
       return {
         hostId: dev.macId,
@@ -849,6 +855,8 @@ export class MultiHostManager {
         isLocal: dev.macId === this.cachedState.activeDeviceId,
         // Numbers that stop at an earlier day are as of then, awake or not.
         online: dev.online && (exact || !snapshot),
+        awake: dev.online,
+        standing: standingUsage(saved),
         lastSeenAt: dev.lastSeenAt,
         snapshot,
       };

@@ -6,9 +6,9 @@ import {
   Check,
   Copy,
   Download,
+  Laptop,
   RefreshCw,
   ShieldCheck,
-  Sparkles,
   X,
 } from "lucide-react";
 import type {
@@ -25,6 +25,7 @@ import { useAntigravityQuotaStore } from "../../stores/antigravityQuotaStore";
 import { useHarnessProfilesStore } from "../../stores/harnessProfilesStore";
 import { useNotificationStore } from "../../stores/notificationStore";
 import { agentIcon } from "../../toolbar/agentIcons";
+import { arrangeRemoteSignIns, NO_REMOTE_SIGN_INS, type RemoteSignIns } from "./multi-device-utils";
 import { fmtCost, fmtTokens } from "../UsagePanel";
 
 function formatResetShort(iso: string | undefined): string {
@@ -96,6 +97,124 @@ function harnessLabel(harness: string): string {
   return harness;
 }
 
+function QuotaWindow({ label, pct, resetsAt }: { label: string; pct: number; resetsAt?: string }) {
+  return (
+    <div>
+      <div className="flex items-center justify-between text-[10px] tc-mono text-[var(--text-secondary)]">
+        <span>{label}</span>
+        <span>
+          {pct}%{resetsAt ? ` · resets ${formatResetShort(resetsAt)}` : ""}
+        </span>
+      </div>
+      <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-card)]">
+        <div
+          className="h-full rounded-full transition-all"
+          style={{ width: `${Math.min(100, Math.max(0, pct))}%`, backgroundColor: barColor(pct) }}
+        />
+      </div>
+    </div>
+  );
+}
+
+/** Which device a sign-in is on. */
+function OnDevices({ names, prefix = "" }: { names: string[]; prefix?: string }) {
+  const text = `${prefix}${names.join(", ")}`;
+  return (
+    <div className="mt-1 flex items-center gap-1 text-[10.5px] text-[var(--text-muted)]" title={text}>
+      <Laptop size={11} className="shrink-0" aria-hidden />
+      <span className="truncate">{text}</span>
+    </div>
+  );
+}
+
+const SIGN_IN_CARD = "rounded-[10px] border border-[var(--divider)] bg-[var(--bg)] px-3 py-2.5";
+
+/** Sign-ins on the person's other devices. They're managed there, so there's nothing to press here. */
+function RemoteSignInCards({ rows, remote }: { rows: ReturnType<typeof arrangeRemoteSignIns>["rows"]; remote: RemoteSignIns }) {
+  return (
+    <>
+      {rows.map(({ key, account: a, hostNames, asOf }) => {
+        const icon = agentIcon(a.harness);
+        const who = [a.email, a.orgName && !(a.email && a.orgName.toLowerCase().includes(a.email.toLowerCase())) ? a.orgName : null]
+          .filter(Boolean)
+          .join(" · ");
+        return (
+          <div key={`remote:${key}`} className={SIGN_IN_CARD}>
+            <div className="flex items-start gap-2">
+              {icon && <img src={icon} alt="" className="mt-0.5 h-4 w-4 shrink-0 rounded-[3px] object-contain" draggable={false} />}
+              <div className="min-w-0 flex-1">
+                <div className="flex items-center gap-1.5">
+                  <span className="truncate text-[12px] font-semibold text-[var(--text-primary)]">
+                    {[harnessLabel(a.harness), a.label].filter(Boolean).join(" · ")}
+                  </span>
+                  {a.planTier && (
+                    <span className="rounded bg-[var(--surface-card)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--text-secondary)] border border-[var(--divider)]">
+                      {a.planTier}
+                    </span>
+                  )}
+                </div>
+                <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
+                  <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: statusDotColor(a.status) }} />
+                  <span className="shrink-0">{statusText(a.status)}</span>
+                  {who && <span className="truncate">· {who}</span>}
+                </div>
+                <OnDevices names={hostNames} />
+              </div>
+            </div>
+            {(a.fiveHour || a.sevenDay) && (
+              <div className="mt-2.5 flex flex-col gap-1.5">
+                {a.fiveHour && <QuotaWindow label="5h window" pct={Math.round(a.fiveHour.usedPct)} resetsAt={a.fiveHour.resetsAt} />}
+                {a.sevenDay && <QuotaWindow label="7d window" pct={Math.round(a.sevenDay.usedPct)} resetsAt={a.sevenDay.resetsAt} />}
+                {a.groups && a.groups.length > 1 && (
+                  <div className="mt-0.5 flex flex-wrap gap-1">
+                    {a.groups.map((g) => (
+                      <span
+                        key={g.name}
+                        className="rounded border border-[var(--divider)] bg-[var(--surface-card)] px-1.5 py-0.5 text-[9.5px] tc-mono text-[var(--text-muted)]"
+                      >
+                        {g.name.replace(/\s+models?$/i, "")}: {[g.fiveHour, g.sevenDay].map((w) => (w ? `${Math.round(w.usedPct)}%` : "—")).join(" / ")}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {asOf && <div className="text-[10px] text-[var(--text-muted)]">{asOf}</div>}
+              </div>
+            )}
+          </div>
+        );
+      })}
+      {remote.readOnlyHarnesses.map((h) => {
+        const icon = agentIcon(h.harness);
+        return (
+          <div key={`remote-ro:${h.hostId}:${h.harness}`} className={SIGN_IN_CARD}>
+            <div className="flex items-center gap-2">
+              {icon && <img src={icon} alt="" className="h-4 w-4 shrink-0 rounded-[3px] object-contain" draggable={false} />}
+              <span className="truncate text-[12px] font-semibold text-[var(--text-primary)]">{h.title}</span>
+              <span className="ml-auto shrink-0 rounded border border-[var(--divider)] bg-[var(--surface-card)] px-1.5 py-0.5 text-[9.5px] text-[var(--text-muted)]">
+                Read-only
+              </span>
+            </div>
+            {h.detail && <div className="mt-1.5 truncate text-[11px] text-[var(--text-secondary)]" title={h.detail}>{h.detail}</div>}
+            <OnDevices names={[h.hostName]} />
+          </div>
+        );
+      })}
+      {remote.apiConnections.map((c) => (
+        <div key={`remote-api:${c.hostId}:${c.id}`} className={SIGN_IN_CARD}>
+          <div className="flex items-center gap-1.5">
+            <span className="truncate text-[12px] font-semibold text-[var(--text-primary)]">{c.name}</span>
+            <span className="ml-auto shrink-0 rounded border border-[var(--divider)] bg-[var(--surface-card)] px-1.5 py-0.5 text-[9.5px] text-[var(--text-secondary)]">
+              API{c.kind ? ` · ${c.kind}` : ""}
+            </span>
+          </div>
+          {c.defaultModel && <div className="mt-1 truncate text-[10.5px] text-[var(--text-muted)]">{c.defaultModel}</div>}
+          <OnDevices names={[c.hostName]} />
+        </div>
+      ))}
+    </>
+  );
+}
+
 /**
  * Compact Connected Accounts Headroom Strip shown at the top of Usage -> Overview.
  * Surfaces all registered subscription sign-ins, read-only harnesses (OpenCode),
@@ -105,7 +224,12 @@ export function AccountsHeadroomStrip({
   onManageSignIns,
   selectedAccountId,
   onSelectAccountFilter,
+  remote = NO_REMOTE_SIGN_INS,
+  onRefreshDevices,
 }: {
+  /** What the person's other devices have signed in. */
+  remote?: RemoteSignIns;
+  onRefreshDevices?: () => void;
   onManageSignIns: () => void;
   selectedAccountId: string | null;
   onSelectAccountFilter?: (accountId: string | null) => void;
@@ -127,6 +251,13 @@ export function AccountsHeadroomStrip({
     return map;
   }, [accounts]);
 
+  const { rows: remoteRows, alsoOn } = useMemo(
+    () => arrangeRemoteSignIns(accounts, remote.accounts),
+    [accounts, remote],
+  );
+  const signInCount = accounts.length + remoteRows.length;
+  const apiCount = connections.length + remote.apiConnections.length;
+
   const handleUseNext = async (acct: AccountView) => {
     const res = await setDefault(acct.id, "Usage");
     if (res.ok) {
@@ -141,7 +272,7 @@ export function AccountsHeadroomStrip({
     }
   };
 
-  if (accounts.length === 0 && readOnlySummaries.length === 0 && connections.length === 0) {
+  if (signInCount + apiCount + readOnlySummaries.length + remote.readOnlyHarnesses.length === 0) {
     return null;
   }
 
@@ -152,8 +283,8 @@ export function AccountsHeadroomStrip({
           Connected sign-ins
         </span>
         <span className="text-[12px] tc-num text-[var(--text-metadata)]">
-          {accounts.length} sign-in{accounts.length === 1 ? "" : "s"}
-          {connections.length > 0 ? ` · ${connections.length} API` : ""}
+          {signInCount} sign-in{signInCount === 1 ? "" : "s"}
+          {apiCount > 0 ? ` · ${apiCount} API` : ""}
         </span>
         <div className="flex-1" />
         <button
@@ -161,6 +292,7 @@ export function AccountsHeadroomStrip({
           onClick={() => {
             void refresh({ forceQuota: true });
             void fetchAntigravityQuota();
+            onRefreshDevices?.();
           }}
           disabled={refreshing}
           className="inline-flex items-center gap-1.5 rounded-[8px] px-2 py-1 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--surface-card-hover)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
@@ -247,6 +379,7 @@ export function AccountsHeadroomStrip({
                         </>
                       )}
                   </div>
+                  {alsoOn[acct.id] && <OnDevices names={alsoOn[acct.id]} prefix="Also on " />}
                 </div>
                 {isMulti && !acct.isDefault && acct.status !== "signed_out" && (
                   <button
@@ -266,46 +399,8 @@ export function AccountsHeadroomStrip({
                 </div>
               ) : fivePct !== null && sevenPct !== null ? (
                 <div className="mt-2.5 flex flex-col gap-1.5">
-                  <div>
-                    <div className="flex items-center justify-between text-[10px] tc-mono text-[var(--text-secondary)]">
-                      <span>5h window</span>
-                      <span>
-                        {fivePct}%
-                        {acct.quota?.fiveHour.resetsAt
-                          ? ` · resets ${formatResetShort(acct.quota.fiveHour.resetsAt)}`
-                          : ""}
-                      </span>
-                    </div>
-                    <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-card)]">
-                      <div
-                        className="h-full rounded-full transition-all"
-                        style={{
-                          width: `${Math.min(100, Math.max(0, fivePct))}%`,
-                          backgroundColor: barColor(fivePct),
-                        }}
-                      />
-                    </div>
-                  </div>
-                  <div>
-                    <div className="flex items-center justify-between text-[10px] tc-mono text-[var(--text-secondary)]">
-                      <span>7d window</span>
-                      <span>
-                        {sevenPct}%
-                        {acct.quota?.sevenDay.resetsAt
-                          ? ` · resets ${formatResetShort(acct.quota.sevenDay.resetsAt)}`
-                          : ""}
-                      </span>
-                    </div>
-                    <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-card)]">
-                      <div
-                        className="h-full rounded-full transition-all"
-                        style={{
-                          width: `${Math.min(100, Math.max(0, sevenPct))}%`,
-                          backgroundColor: barColor(sevenPct),
-                        }}
-                      />
-                    </div>
-                  </div>
+                  <QuotaWindow label="5h window" pct={fivePct} resetsAt={acct.quota?.fiveHour.resetsAt} />
+                  <QuotaWindow label="7d window" pct={sevenPct} resetsAt={acct.quota?.sevenDay.resetsAt} />
                   {acct.quota?.groups && acct.quota.groups.length > 1 && (
                     <div className="mt-0.5 flex flex-wrap gap-1">
                       {acct.quota.groups.map((g) => (
@@ -398,6 +493,8 @@ export function AccountsHeadroomStrip({
             </div>
           );
         })}
+
+        <RemoteSignInCards rows={remoteRows} remote={remote} />
       </div>
     </section>
   );
@@ -810,7 +907,7 @@ export function AccountsAnalyticsView({
         </div>
         {analytics.throttleEvents.length === 0 ? (
           <div className="px-4 py-5 text-[11.5px] text-[var(--text-muted)] flex items-center gap-2">
-            <Sparkles size={13} />
+            <ShieldCheck size={13} />
             <span>No rate-limit or quota threshold hits logged yet.</span>
           </div>
         ) : (

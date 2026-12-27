@@ -285,6 +285,7 @@ import {
   collectWeekShareCard,
   collectAccountAnalytics,
   invalidateUsageSummaryCache,
+  prewarmUsage,
   setAccountAttributionResolver,
   setAccountUsageDirsResolver,
 } from "./usage-collector";
@@ -293,6 +294,10 @@ import {
   createRemoteHostsUsageAdapter,
   toRelayQuotaProvider,
   type MultiDeviceUsageQueryInput,
+  toRelayAccount,
+  toRelayApiConnection,
+  toRelayReadOnlyHarness,
+  type LocalUsageAccounts,
 } from "./usage-relay";
 import type { UsageRelayQuotaProviderV1 } from "../shared/usage-relay";
 import {
@@ -1284,6 +1289,31 @@ function readCachedRelayQuotas(): UsageRelayQuotaProviderV1[] {
   return out;
 }
 
+/** Every signed-in account with its limits, plus what Feynest reads or calls without one. From memory only. */
+function readRelayAccounts(): LocalUsageAccounts {
+  const snapshot = accountRegistry.snapshot();
+  return {
+    accounts: snapshot.accounts.map(toRelayAccount),
+    readOnlyHarnesses: snapshot.readOnlySummaries.map(toRelayReadOnlyHarness),
+    apiConnections: harnessProfileStore.snapshot().connections.map(toRelayApiConnection),
+  };
+}
+
+/** Late enough to stay out of the way of the window, terminals and chats coming back. */
+const USAGE_PREWARM_DELAY_MS = 12_000;
+const RELAY_ACCOUNTS_REFRESH_MS = 5 * 60_000;
+let relayAccountsRefresh: { at: number; done: Promise<void> } | null = null;
+
+/** What opening Usage on this Mac does, for a phone that opened it: at most every five minutes. */
+function refreshRelayAccounts(): Promise<void> {
+  if (relayAccountsRefresh && Date.now() - relayAccountsRefresh.at < RELAY_ACCOUNTS_REFRESH_MS) return relayAccountsRefresh.done;
+  const done = accountRegistry.refreshAll().then((snapshot) => {
+    sendToWindow(mainWindow, "accounts:changed", snapshot);
+  });
+  relayAccountsRefresh = { at: Date.now(), done };
+  return done;
+}
+
 const multiDeviceUsageAggregator = new MultiDeviceUsageAggregator({
   dataDir: FEYNEST_DIR,
   secrets: {
@@ -1299,6 +1329,8 @@ const multiDeviceUsageAggregator = new MultiDeviceUsageAggregator({
       kind: "laptop",
     },
     readQuotas: readCachedRelayQuotas,
+    readAccounts: readRelayAccounts,
+    readStreaks: async () => (await collectWorkdeskActivity({ tasks: taskStore.all(), feynestDir: FEYNEST_DIR })).streaks,
   },
 });
 
@@ -9836,6 +9868,9 @@ app.whenReady().then(async () => {
     console.error("[delegations] couldn't take stock after the restart:", err);
   });
   createWindow();
+  // Reads this Mac's logs once things have settled, in short turns, so Usage opens with its numbers
+  // here and on the phone.
+  setTimeout(() => void prewarmUsage(), USAGE_PREWARM_DELAY_MS).unref();
   try {
     mobileService = new MobileService({
       activityOf: (id) => activityPublisher.snapshot().items.find(item => item.terminalId === id) ?? null,
@@ -9856,7 +9891,7 @@ app.whenReady().then(async () => {
         }
         return res;
       },
-      getUsage: (range) => multiDeviceUsageAggregator.getLocalSnapshot(range),
+      getUsage: (range) => multiDeviceUsageAggregator.getLocalSnapshot(range, { refreshAccounts: refreshRelayAccounts }),
       dir: FEYNEST_DIR,
       ...(!app.isPackaged ? { channel: "dev" as const } : {}),
       secrets: {
