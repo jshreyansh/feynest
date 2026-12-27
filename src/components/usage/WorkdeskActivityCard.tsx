@@ -314,7 +314,7 @@ export function WorkdeskActivityCard({
           {/* Weekday labels */}
           <div
             className="flex flex-col shrink-0 select-none"
-            style={{ gap, paddingTop: 18 }}
+            style={{ gap, paddingTop: 20 }}
           >
             {[0, 1, 2, 3, 4, 5, 6].map((dow) => (
               <div
@@ -327,9 +327,9 @@ export function WorkdeskActivityCard({
             ))}
           </div>
 
-          {/* Month header + 7×N dot matrix */}
-          <div className="min-w-0 overflow-x-auto">
-            <div className="inline-flex flex-col" style={{ gap: 4 }}>
+          {/* Month header + 7×N dot matrix. The 2px padding leaves room for the ring around a selected edge day. */}
+          <div className="min-w-0 overflow-x-auto p-0.5">
+            <div className="flex w-max flex-col" style={{ gap: 4 }}>
               {/* Month labels */}
               <div
                 className="grid select-none"
