@@ -2373,6 +2373,36 @@ contextBridge.exposeInMainWorld("feynest", {
     startMobilePairing: () => ipcRenderer.invoke("alwaysOnHost:startMobilePairing"),
     cancelMobilePairing: () => ipcRenderer.invoke("alwaysOnHost:cancelMobilePairing"),
   } satisfies FeynestAPI["alwaysOnHost"],
+  pro: {
+    getState: async () => {
+      const reply: Awaited<ReturnType<FeynestAPI["pro"]["refresh"]>> = await ipcRenderer.invoke("pro:get-state");
+      if (!reply.ok) throw new Error(reply.error.message);
+      return reply.value;
+    },
+    refresh: () => ipcRenderer.invoke("pro:refresh"),
+    signIn: (provider: Parameters<FeynestAPI["pro"]["signIn"]>[0]) => ipcRenderer.invoke("pro:sign-in", provider),
+    reauth: (provider: Parameters<FeynestAPI["pro"]["reauth"]>[0]) => ipcRenderer.invoke("pro:reauth", provider),
+    linkIdentity: (provider: Parameters<FeynestAPI["pro"]["linkIdentity"]>[0]) => ipcRenderer.invoke("pro:link-identity", provider),
+    cancelSignIn: () => ipcRenderer.invoke("pro:cancel-sign-in"),
+    unlinkIdentity: (provider: Parameters<FeynestAPI["pro"]["unlinkIdentity"]>[0], subjectRef: string) => ipcRenderer.invoke("pro:unlink-identity", provider, subjectRef),
+    signOut: () => ipcRenderer.invoke("pro:sign-out"),
+    startCheckout: () => ipcRenderer.invoke("pro:start-checkout"),
+    cancelCheckout: () => ipcRenderer.invoke("pro:cancel-checkout"),
+    openBilling: (page: Parameters<FeynestAPI["pro"]["openBilling"]>[0]) => ipcRenderer.invoke("pro:open-billing", page),
+    openAppStoreSubscriptions: () => ipcRenderer.invoke("pro:open-app-store-subscriptions"),
+    listHistory: (cursor?: string) => ipcRenderer.invoke("pro:list-history", cursor),
+    openReceipt: (chargeId: string) => ipcRenderer.invoke("pro:open-receipt", chargeId),
+    approveDevice: (deviceId: string) => ipcRenderer.invoke("pro:approve-device", deviceId),
+    revokeDevice: (deviceId: string) => ipcRenderer.invoke("pro:revoke-device", deviceId),
+    previewDeletion: () => ipcRenderer.invoke("pro:preview-deletion"),
+    deleteAccount: (losesOnlyInCloud: number) => ipcRenderer.invoke("pro:delete-account", losesOnlyInCloud),
+    dismissDeletion: () => ipcRenderer.invoke("pro:dismiss-deletion"),
+    onChanged: (callback: Parameters<FeynestAPI["pro"]["onChanged"]>[0]) => {
+      const listener = (_event: Electron.IpcRendererEvent, state: Parameters<typeof callback>[0]) => callback(state);
+      ipcRenderer.on("pro:changed", listener);
+      return () => ipcRenderer.removeListener("pro:changed", listener);
+    },
+  } satisfies FeynestAPI["pro"],
   cloud: {
     getProfiles: () => ipcRenderer.invoke("cloud:getProfiles"),
     getCapabilities: () => ipcRenderer.invoke("cloud:getCapabilities"),

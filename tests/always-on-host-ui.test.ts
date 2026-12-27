@@ -601,5 +601,5 @@ test("view: host agents section shows live agents with Start/Stop controls and 2
 test("settings: Always-on Host comes right after Phone and every other tab stays", () => {
   const modal = fs.readFileSync(new URL("../src/components/SettingsModal.tsx", import.meta.url), "utf8");
   const order = /useMemo<Tab\[\]>\(\(\) => \{\s*return \[([^\]]+)\]/.exec(modal)?.[1].match(/"(\w+)"/g)?.map((id) => id.slice(1, -1));
-  assert.deepEqual(order, ["general", "appearance", "features", "phone", "host", "browser", "agent", "shortcuts"]); assert.match(modal, /tab === "host" &&/);
+  assert.deepEqual(order, ["general", "account", "appearance", "features", "phone", "host", "browser", "agent", "shortcuts"]); assert.match(modal, /tab === "host" &&/);
 });
