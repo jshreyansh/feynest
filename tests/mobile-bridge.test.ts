@@ -8,6 +8,8 @@ import { DeviceStore, memoryPersistence, type MobileState } from "../electron/mo
 import { relayConfig } from "../electron/mobile-bridge/relay-config.ts";
 import { newRelayKey, relayIdFor } from "../electron/mobile-bridge/relay-identity.ts";
 import {
+  LOOKS_GOOD,
+  MOBILE_FEATURES,
   pairInviteLink,
   parsePairInvite,
   approvalChallenge,
@@ -683,4 +685,225 @@ test("a mode that does more by itself needs this phone's Face ID over that mode,
   await bridge.handleWire(phone.command({ type: "configure_chat", terminalId: "m1", mode: "full-access", faceIdSignature: sign("full-access", "m1", 4) }));
   await bridge.handleWire(phone.command({ type: "configure_chat", terminalId: "m1", mode: "plan" }));
   assert.deepEqual(changes, [{ mode: "full-access" }, { mode: "plan" }]);
+});
+
+test("taskAsksForTerminal never emits MobileQuestionAsk or fake Go ahead/Don't for allow or stuck, while preserving decide, approve, and check", async () => {
+  const { taskAsksForTerminal, toMobileTaskDetail } = await import("../electron/mobile-bridge/workdesk-data");
+  assert.ok(MOBILE_FEATURES.includes("task_ask_kinds"));
+
+  const task = {
+    id: "t-143",
+    n: 143,
+    workdesk: "w1",
+    title: "Notice Fixer worker run",
+    body: "",
+    kind: "bug",
+    priority: "high",
+    folder: null,
+    doneWhen: [],
+    leaveAlone: "",
+    startFrom: [],
+    allowed: "",
+    check: "reason",
+    parts: [],
+    wait: "next",
+    closed: null,
+    seen: true,
+    tries: [
+      {
+        id: "try-worker",
+        n: 1,
+        part: null,
+        terminal: "w-claude",
+        name: "Notice Fixer",
+        state: "paused",
+        at: "2026-12-27T05:00:00Z",
+        by: "terminal:m1",
+      },
+    ],
+    requests: [
+      {
+        id: "req-allow",
+        kind: "allow",
+        try: "try-worker",
+        by: "terminal:w-claude",
+        byName: "Notice Fixer",
+        at: "2026-12-27T05:01:00Z",
+        text: "Wants your permission in its terminal",
+      },
+      {
+        id: "req-stuck",
+        kind: "stuck",
+        try: "try-worker",
+        by: "feynest",
+        byName: "Notice Fixer",
+        at: "2026-12-27T05:02:00Z",
+        text: "It stopped without saying it finished",
+        why: "Turn ended without calling finish_task",
+        said: "I updated the file and ran tests.",
+      },
+    ],
+    decisions: [],
+    report: null,
+    messages: [],
+    files: [],
+    history: [],
+    suggestion: null,
+    landed: null,
+    madeFrom: null,
+    ledTo: [],
+    created: "2026-12-27T05:00:00Z",
+    updated: "2026-12-27T05:02:00Z",
+    rev: 1,
+    revs: {},
+  } as unknown as import("../shared/task").Task;
+
+  // Neither the worker nor its spawning manager receives fake MobileQuestionAsk cards for allow or stuck.
+  assert.deepEqual(taskAsksForTerminal([task], "w-claude"), []);
+  assert.deepEqual(taskAsksForTerminal([task], "m1"), []);
+
+  // Task detail preserves allow & stuck requests with terminalId and said metadata for honest Mobile UI.
+  const detail = toMobileTaskDetail(task);
+  assert.equal(detail.openRequests, 2);
+  assert.equal(detail.requests.length, 2);
+  assert.equal(detail.requests[0].kind, "allow");
+  assert.equal(detail.requests[0].terminalId, "w-claude");
+  assert.equal(detail.requests[1].kind, "stuck");
+  assert.equal(detail.requests[1].terminalId, "w-claude");
+  assert.equal(detail.requests[1].said, "I updated the file and ran tests.");
+
+  // Adding decide, approve, and check requests surfaces ONLY those three kinds.
+  task.requests.push(
+    {
+      id: "req-decide",
+      kind: "decide",
+      try: "try-worker",
+      by: "terminal:w-claude",
+      byName: "Notice Fixer",
+      at: "2026-12-27T05:03:00Z",
+      text: "Which layout?",
+      options: [{ label: "Compact", recommended: true }, { label: "Spacious" }],
+    },
+    {
+      id: "req-approve",
+      kind: "approve",
+      try: "try-worker",
+      by: "terminal:w-claude",
+      byName: "Notice Fixer",
+      at: "2026-12-27T05:04:00Z",
+      text: "Delete legacy cache file?",
+    },
+    {
+      id: "req-check",
+      kind: "check",
+      try: "try-worker",
+      by: "terminal:w-claude",
+      byName: "Notice Fixer",
+      at: "2026-12-27T05:05:00Z",
+      text: "Finished notice cleanup",
+    },
+  );
+
+  const asks = taskAsksForTerminal([task], "w-claude");
+  assert.equal(asks.length, 1);
+  assert.deepEqual(
+    asks[0].questions.map((q) => q.id),
+    ["req-decide", "req-approve", "req-check"],
+  );
+  assert.deepEqual(asks[0].questions[0].options, [{ label: "Compact", recommended: true }, { label: "Spacious" }]);
+  assert.equal(asks[0].questions[0].kind, "question");
+  assert.deepEqual(asks[0].questions[1].options, [{ label: "Go ahead", recommended: true }, { label: "Don't" }]);
+  assert.equal(asks[0].questions[1].kind, "question");
+  assert.deepEqual(asks[0].questions[2].options, [{ label: LOOKS_GOOD, recommended: true }]);
+  assert.equal(asks[0].questions[2].kind, "check");
+});
+
+test("chat-mode worker approval_request routes as a real MobileApprovalAsk with Face ID enforcement and zero fake task asks", async () => {
+  const { taskAsksForTerminal } = await import("../electron/mobile-bridge/workdesk-data");
+  const tasks = [
+    {
+      id: "t-allow-chat",
+      n: 144,
+      workdesk: "w1",
+      title: "Fix worker chat approvals",
+      body: "",
+      kind: "bug",
+      priority: "high",
+      folder: null,
+      doneWhen: [],
+      leaveAlone: "",
+      startFrom: [],
+      allowed: "",
+      check: "reason",
+      parts: [],
+      wait: "next",
+      closed: null,
+      seen: true,
+      tries: [{ id: "try-w1", n: 1, part: null, terminal: "w-chat", name: "Notice Fixer", state: "paused", at: "2026-12-27T05:00:00Z", by: "terminal:m1" }],
+      requests: [{ id: "req-allow-1", kind: "allow", try: "try-w1", by: "terminal:w-chat", byName: "Notice Fixer", at: "2026-12-27T05:01:00Z", text: "Wants permission" }],
+      decisions: [],
+      report: null,
+      messages: [],
+      files: [],
+      history: [],
+      suggestion: null,
+      landed: null,
+      madeFrom: null,
+      ledTo: [],
+      created: "2026-12-27T05:00:00Z",
+      updated: "2026-12-27T05:01:00Z",
+      rev: 1,
+      revs: {},
+    },
+  ] as unknown as import("../shared/task").Task[];
+
+  const { bridge, phone, out, asks, answered, macId } = await paired({
+    workdesks: async () => [
+      {
+        workdeskId: "w1",
+        name: "Tacit dev",
+        active: true,
+        managerId: "m1",
+        folders: [{ folderId: "f1", projectName: "tacit", isPrimary: true }],
+        threads: [
+          { terminalId: "m1", workdeskId: "w1", workdeskName: "Tacit dev", name: "Manager", agent: "claude", chat: true, isManager: true },
+          { terminalId: "w-chat", workdeskId: "w1", workdeskName: "Tacit dev", name: "Notice Fixer", agent: "claude", chat: true, isManager: false, parentTerminalId: "m1", origin: "agent" },
+        ],
+        noteCount: 0,
+      },
+    ],
+    taskAsks: (tid) => taskAsksForTerminal(tasks, tid),
+  });
+
+  asks.push({
+    key: "w-chat:req-perm",
+    terminalId: "w-chat",
+    requestId: "req-perm",
+    at: "2026-12-27T05:01:00Z",
+    blocking: true,
+    kind: "approval",
+    approval: { requestId: "req-perm", toolName: "Bash", input: { command: "rm -rf build" } },
+  });
+
+  await bridge.handleWire(phone.command({ type: "list_asks" }));
+  const asksEvt = events(phone, out).find((e) => e.type === "asks");
+  assert.ok(asksEvt?.type === "asks");
+  assert.equal(asksEvt.asks.length, 1, "only the real worker chat approval is emitted; no fake task question asks");
+  assert.equal(asksEvt.asks[0].kind, "approval");
+  assert.equal(asksEvt.asks[0].terminalId, "w-chat");
+  if (asksEvt.asks[0].kind === "approval") {
+    assert.equal(asksEvt.asks[0].risk, "delete");
+    assert.deepEqual(asksEvt.asks[0].allowVia, ["face_id"]);
+  }
+
+  // Attempting to allow the risky worker approval without Face ID is refused.
+  await bridge.handleWire(phone.command({ type: "answer_approval", terminalId: "w-chat", requestId: "req-perm", decision: "allow_once", via: "tap" }));
+  assert.deepEqual(events(phone, out).at(-1), { type: "result", seq: 2, ok: false, refusal: "risky_needs_face_id" });
+  assert.equal(answered.length, 0);
+
+  // Signing with Face ID over the worker's terminalId & requestId settles the real live approval.
+  const sig = phone.signFaceId(approvalChallenge({ macId, deviceId: phone.deviceId, terminalId: "w-chat", requestId: "req-perm", seq: 3 }));
+  await bridge.handleWire(phone.command({ type: "answer_approval", terminalId: "w-chat", requestId: "req-perm", decision: "allow_once", via: "tap", faceIdSignature: sig }));
+  assert.deepEqual(events(phone, out).at(-1), { type: "result", seq: 3, ok: true });
+  assert.deepEqual(answered, [{ requestId: "req-perm", decision: "allow_once" }]);
 });

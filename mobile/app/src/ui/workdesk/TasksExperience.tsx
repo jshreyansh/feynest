@@ -12,15 +12,19 @@ import {
   ExternalLink,
   FileCode2,
   MessageCircle,
+  MessageSquare,
   MoreHorizontal,
   Play,
   RefreshCw,
   RotateCcw,
+  ScanFace,
   Search,
+  SquareTerminal,
   X,
 } from "lucide-react-native";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  ActivityIndicator,
   FlatList,
   KeyboardAvoidingView,
   Platform,
@@ -38,23 +42,28 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { LOOKS_GOOD } from "../../../../../shared/mobile-protocol";
 import type {
   MobileArtifactSummary,
+  MobileAsk,
   MobileScheduleSummary,
   MobileTaskDetail,
   MobileTaskSummary,
   MobileTaskThenClause,
+  MobileThread,
   MobileWorkdesk,
 } from "../../../../../shared/mobile-protocol";
 import { macLink, useLink } from "../../link/app";
+import { RISK_LABEL } from "../../link/words";
 import { ExpandableContent } from "../ChatMotion";
 import { EdgeFade } from "../EdgeFade";
 import { BAR_EDGE, BAR_HEIGHT, barBottom } from "../FloatingBottomNav";
 import { GlassSurface, squircle } from "../Glass";
 import { Markdown } from "../Markdown";
+import { Notice } from "../Notice";
 import { TaskDetailSkeleton, TasksSkeleton } from "../Skeleton";
 import { alpha, type, useTheme } from "../theme";
 import { useOnWallpaper } from "../wallpaper";
 import { useKeyboardOpen } from "../useKeyboardOpen";
 import { agoFromEpoch, nextRunLabel, ProofIcon, scheduleState, TonePill } from "./ScheduleDetailSheet";
+import { resolveTaskRequest } from "./taskRequestModel";
 
 export type TaskCategory = "all" | "needs" | "working" | "next" | "later" | "done" | "dropped";
 
@@ -1241,11 +1250,14 @@ export function TaskDeckView({
                 macId={macId}
                 onComplete={handleComplete}
                 onSelectArtifact={onSelectArtifact}
+                onSelectThread={onSelectThread}
               />
             </View>
           )}
         />
       )}
+
+      <Notice />
 
       {/* Bottom Sticky Action Bar */}
       {activeTask && (
@@ -1370,12 +1382,14 @@ const TaskDeckPage = memo(function TaskDeckPage({
   macId,
   onComplete,
   onSelectArtifact,
+  onSelectThread,
 }: {
   summary: MobileTaskSummary;
   macId?: string;
   /** Marks the task done or open again; false when it could not be sent. */
   onComplete: (taskId: string, workdeskId: string, done: boolean) => boolean;
   onSelectArtifact?: (artifact: MobileArtifactSummary) => void;
+  onSelectThread?: (terminalId: string) => void;
 }) {
   const { c } = useTheme();
   const detailKey = `${summary.workdeskId}|${summary.id}`;
@@ -1388,6 +1402,13 @@ const TaskDeckPage = memo(function TaskDeckPage({
         ((macId ? s.devices.find((d) => d.macId === macId)?.artifactsByWorkdesk[summary.workdeskId] : undefined) ??
           s.artifactsByWorkdesk[summary.workdeskId])?.items,
     ) ?? EMPTY_ARTIFACTS;
+  const asks = useLink((s) => (macId ? s.devices.find((d) => d.macId === macId)?.asks : undefined) ?? s.asks);
+  const workdesks = useLink((s) => (macId ? s.devices.find((d) => d.macId === macId)?.workdesks : undefined) ?? s.workdesks);
+  const macOnline = useLink((s) => (macId ? (s.devices.find((d) => d.macId === macId)?.online ?? false) : s.macOnline));
+  const threads = useMemo<readonly MobileThread[]>(() => {
+    const wd = workdesks.find((w) => w.workdeskId === summary.workdeskId);
+    return wd ? wd.threads : workdesks.flatMap((w) => w.threads);
+  }, [workdesks, summary.workdeskId]);
   const [earlierOpen, setEarlierOpen] = useState(false);
 
   const task: MobileTaskDetail | null = detailBucket?.task ?? null;
@@ -1424,9 +1445,17 @@ const TaskDeckPage = memo(function TaskDeckPage({
         done.push({ id: `dec-${dec.id}`, title: dec.text, detail: `Decided: ${dec.answer}`, kind: "decision" });
       }
       if (!current && task.requests.length > 0) {
+        const first = task.requests[0];
         current = {
-          title: task.requests[0].text,
-          detail: `${task.requests[0].byName} needs your input`,
+          title: first.text,
+          detail:
+            first.kind === "allow"
+              ? `${first.byName} needs permission`
+              : first.kind === "stuck"
+                ? `${first.byName} is stuck`
+                : first.kind === "check"
+                  ? `${first.byName} finished, waiting for your look`
+                  : `${first.byName} needs your input`,
           tone: "amber",
         };
       }
@@ -1614,7 +1643,17 @@ const TaskDeckPage = memo(function TaskDeckPage({
 
               {/* Open Interactive Needs-You Requests */}
               {task.requests.map((req) => (
-                <DeckRequestCard key={req.id} workdeskId={summary.workdeskId} macId={macId} taskId={task.id} req={req} />
+                <DeckRequestCard
+                  key={req.id}
+                  workdeskId={summary.workdeskId}
+                  macId={macId}
+                  task={task}
+                  req={req}
+                  asks={asks}
+                  threads={threads}
+                  macOnline={macOnline}
+                  onSelectThread={onSelectThread}
+                />
               ))}
 
               {/* Latest Report Card (truncated with Show more fade!) */}
@@ -1855,27 +1894,387 @@ function ThenClauseRow({
 function DeckRequestCard({
   workdeskId,
   macId,
-  taskId,
+  task,
   req,
+  asks,
+  threads,
+  macOnline,
+  onSelectThread,
 }: {
   workdeskId: string;
   macId?: string;
-  taskId: string;
+  task: MobileTaskDetail;
   req: MobileTaskDetail["requests"][number];
+  asks: readonly MobileAsk[];
+  threads: readonly MobileThread[];
+  macOnline: boolean;
+  onSelectThread?: (terminalId: string) => void;
 }) {
   const { c } = useTheme();
   const [custom, setCustom] = useState("");
   const [selected, setSelected] = useState<string[]>([]);
+  const [showDetail, setShowDetail] = useState(false);
+  const [busy, setBusy] = useState(false);
 
-  const isApproval = req.kind === "approve" || req.kind === "allow";
-  const isCheck = req.kind === "check";
+  const resolved = useMemo(
+    () => resolveTaskRequest(req, { task, asks, threads }),
+    [req, task, asks, threads],
+  );
+
+  // Live chat-mode permission: route directly to the real MobileApprovalAsk (with Face ID when risky).
+  if (resolved.mode === "live_approval") {
+    const { approval, needsFaceId, terminalId } = resolved;
+    const allow = async () => {
+      if (busy) return;
+      setBusy(true);
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      try {
+        await macLink().allowByTap(approval, macId);
+      } finally {
+        setBusy(false);
+      }
+    };
+    return (
+      <View style={[styles.requestCard, squircle(18), { backgroundColor: c.surfaceElevated, borderColor: c.border }]}>
+        <View style={styles.rowGap}>
+          <View style={[styles.deckStatusDot, { backgroundColor: c.amber }]} />
+          <Text style={[styles.reqBy, { color: c.textSecondary, flex: 1 }]} numberOfLines={1}>
+            {req.byName} · {approval.risk ? RISK_LABEL[approval.risk] : `Wants to use ${approval.toolName}`}
+          </Text>
+        </View>
+
+        <Text style={[styles.reqQuestion, { color: c.text }]}>{approval.readBack}</Text>
+
+        {!!approval.detail && (
+          <Pressable onPress={() => setShowDetail((v) => !v)} hitSlop={4}>
+            <Text
+              style={[
+                styles.reqMonoDetail,
+                squircle(11),
+                { backgroundColor: c.surface, color: c.textSecondary, borderColor: c.borderSubtle },
+              ]}
+              numberOfLines={showDetail ? 12 : 3}
+            >
+              {approval.detail}
+            </Text>
+          </Pressable>
+        )}
+
+        <View style={styles.approvalRow}>
+          <Pressable
+            onPress={() => {
+              void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+              macLink().deny(approval, "tap", macId);
+            }}
+            disabled={busy}
+            style={({ pressed }) => [
+              styles.approvalBtn,
+              squircle(14),
+              {
+                backgroundColor: c.surface,
+                borderColor: c.border,
+                borderWidth: StyleSheet.hairlineWidth,
+                opacity: busy ? 0.45 : pressed ? 0.78 : 1,
+              },
+            ]}
+            accessibilityRole="button"
+          >
+            <Text style={[styles.approvalBtnText, { color: c.textSecondary }]}>Deny</Text>
+          </Pressable>
+          <Pressable
+            onPress={() => void allow()}
+            disabled={busy}
+            style={({ pressed }) => [
+              styles.approvalBtn,
+              styles.approvalBtnRow,
+              squircle(14),
+              { backgroundColor: c.accent, opacity: busy ? 0.45 : pressed ? 0.85 : 1 },
+            ]}
+            accessibilityRole="button"
+          >
+            {needsFaceId && <ScanFace size={15} color={c.accentForeground} />}
+            <Text style={[styles.approvalBtnText, { color: c.accentForeground }]}>Allow once</Text>
+          </Pressable>
+        </View>
+
+        <View style={styles.rowBetween}>
+          <Text style={[styles.reqFootNote, { color: c.textMuted }]}>Always-allow is set on your Mac only.</Text>
+          {onSelectThread && (
+            <Pressable
+              onPress={() => {
+                void Haptics.selectionAsync();
+                onSelectThread(terminalId);
+              }}
+              hitSlop={8}
+              accessibilityRole="button"
+            >
+              <Text style={[styles.reqLinkText, { color: c.textSecondary }]}>Open chat</Text>
+            </Pressable>
+          )}
+        </View>
+      </View>
+    );
+  }
+
+  // Live chat-mode question behind an `allow` task request: open the worker's chat to answer.
+  if (resolved.mode === "live_question") {
+    const { question, terminalId } = resolved;
+    return (
+      <View style={[styles.requestCard, squircle(18), { backgroundColor: c.surfaceElevated, borderColor: c.border }]}>
+        <View style={styles.rowGap}>
+          <View style={[styles.deckStatusDot, { backgroundColor: c.amber }]} />
+          <Text style={[styles.reqBy, { color: c.textSecondary }]}>
+            {req.byName} · Question in chat
+          </Text>
+        </View>
+        <Text style={[styles.reqQuestion, { color: c.text }]}>{question.questions[0]?.question ?? req.text}</Text>
+        {question.secret ? (
+          <Text style={[styles.timelineStepSub, { color: c.textSecondary }]}>
+            This one asks for a secret, so answer it on your Mac.
+          </Text>
+        ) : (
+          onSelectThread && (
+            <View style={styles.approvalRow}>
+              <Pressable
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  onSelectThread(terminalId);
+                }}
+                style={({ pressed }) => [
+                  styles.approvalBtn,
+                  styles.approvalBtnRow,
+                  squircle(14),
+                  { backgroundColor: c.accent, opacity: pressed ? 0.85 : 1 },
+                ]}
+                accessibilityRole="button"
+              >
+                <MessageSquare size={14} color={c.accentForeground} />
+                <Text style={[styles.approvalBtnText, { color: c.accentForeground }]}>Open chat to answer</Text>
+              </Pressable>
+            </View>
+          )
+        )}
+      </View>
+    );
+  }
+
+  // PTY / terminal permission (or chat worker without an open chat-engine approval): honest guidance & actions.
+  if (resolved.mode === "terminal_permission") {
+    const { terminalId, isChatThread, canOpenThread, canSwitchToChat } = resolved;
+    const switchToChat = async () => {
+      if (!terminalId || busy) return;
+      setBusy(true);
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      try {
+        await macLink().startChat(terminalId, macId);
+        onSelectThread?.(terminalId);
+      } catch (err) {
+        macLink().showNotice(err instanceof Error ? err.message : "Couldn't open this agent in Chat mode.");
+      } finally {
+        setBusy(false);
+      }
+    };
+    return (
+      <View style={[styles.requestCard, squircle(18), { backgroundColor: c.surfaceElevated, borderColor: c.border }]}>
+        <View style={styles.rowGap}>
+          <View style={[styles.deckStatusDot, { backgroundColor: c.amber }]} />
+          <Text style={[styles.reqBy, { color: c.textSecondary }]}>
+            {req.byName} · {isChatThread ? "Permission needed" : "Waiting on permission in terminal"}
+          </Text>
+        </View>
+
+        <Text style={[styles.reqQuestion, { color: c.text }]}>{req.text}</Text>
+        <Text style={[styles.timelineStepSub, { color: c.textSecondary }]}>
+          {isChatThread
+            ? "Open this agent's chat to review and approve the permission."
+            : "This agent is paused at a permission prompt in its terminal. Approve it on your Mac."}
+        </Text>
+
+        {(canOpenThread && onSelectThread && terminalId) || (canSwitchToChat && terminalId) ? (
+          <View style={styles.approvalRow}>
+            {canOpenThread && onSelectThread && terminalId && (
+              <Pressable
+                onPress={() => {
+                  void Haptics.selectionAsync();
+                  onSelectThread(terminalId);
+                }}
+                style={({ pressed }) => [
+                  styles.approvalBtn,
+                  styles.approvalBtnRow,
+                  squircle(14),
+                  { backgroundColor: c.accent, opacity: pressed ? 0.85 : 1 },
+                ]}
+                accessibilityRole="button"
+              >
+                {isChatThread ? (
+                  <MessageSquare size={14} color={c.accentForeground} />
+                ) : (
+                  <SquareTerminal size={14} color={c.accentForeground} />
+                )}
+                <Text style={[styles.approvalBtnText, { color: c.accentForeground }]}>
+                  {isChatThread ? "Open chat" : "Open terminal"}
+                </Text>
+              </Pressable>
+            )}
+            {canSwitchToChat && terminalId && (
+              <Pressable
+                onPress={() => void switchToChat()}
+                disabled={!macOnline || busy}
+                style={({ pressed }) => [
+                  styles.approvalBtn,
+                  styles.approvalBtnRow,
+                  squircle(14),
+                  {
+                    backgroundColor: c.surface,
+                    borderColor: c.border,
+                    borderWidth: StyleSheet.hairlineWidth,
+                    opacity: !macOnline || busy ? 0.45 : pressed ? 0.78 : 1,
+                  },
+                ]}
+                accessibilityRole="button"
+              >
+                {busy ? (
+                  <ActivityIndicator size="small" color={c.textSecondary} />
+                ) : (
+                  <Text style={[styles.approvalBtnText, { color: c.text }]}>Switch to Chat</Text>
+                )}
+              </Pressable>
+            )}
+          </View>
+        ) : null}
+      </View>
+    );
+  }
+
+  // Stuck worker: honest status, last words, and recovery actions (never a broken question form).
+  if (resolved.mode === "stuck") {
+    const { terminalId, isChatThread, canOpenThread } = resolved;
+    const carryOn = () => {
+      if (busy) return;
+      setBusy(true);
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      macLink().replyTask(workdeskId, task.id, "Please carry on.", "tap", macId);
+      setTimeout(() => setBusy(false), 1200);
+    };
+    const startOver = () => {
+      if (busy) return;
+      setBusy(true);
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      macLink().startTask(workdeskId, task.id, undefined, macId);
+      setTimeout(() => setBusy(false), 1200);
+    };
+    return (
+      <View style={[styles.requestCard, squircle(18), { backgroundColor: c.surfaceElevated, borderColor: c.border }]}>
+        <View style={styles.rowGap}>
+          <View style={[styles.deckStatusDot, { backgroundColor: c.amber }]} />
+          <Text style={[styles.reqBy, { color: c.textSecondary }]}>
+            {req.byName} · Stuck
+          </Text>
+        </View>
+
+        <Text style={[styles.reqQuestion, { color: c.text }]}>{req.text}</Text>
+        {!!req.why && <Text style={[styles.timelineStepSub, { color: c.textSecondary }]}>{req.why}</Text>}
+        {!!req.said && (
+          <Text
+            style={[
+              styles.reqMonoDetail,
+              squircle(11),
+              { backgroundColor: c.surface, color: c.textSecondary, borderColor: c.borderSubtle },
+            ]}
+            numberOfLines={6}
+          >
+            It said: {req.said}
+          </Text>
+        )}
+
+        <View style={styles.approvalRow}>
+          <Pressable
+            onPress={carryOn}
+            disabled={!macOnline || busy}
+            style={({ pressed }) => [
+              styles.approvalBtn,
+              squircle(14),
+              { backgroundColor: c.accent, opacity: !macOnline || busy ? 0.45 : pressed ? 0.85 : 1 },
+            ]}
+            accessibilityRole="button"
+          >
+            <Text style={[styles.approvalBtnText, { color: c.accentForeground }]}>Carry on</Text>
+          </Pressable>
+          <Pressable
+            onPress={startOver}
+            disabled={!macOnline || busy}
+            style={({ pressed }) => [
+              styles.approvalBtn,
+              squircle(14),
+              {
+                backgroundColor: c.surface,
+                borderColor: c.border,
+                borderWidth: StyleSheet.hairlineWidth,
+                opacity: !macOnline || busy ? 0.45 : pressed ? 0.78 : 1,
+              },
+            ]}
+            accessibilityRole="button"
+          >
+            <Text style={[styles.approvalBtnText, { color: c.text }]}>Start over</Text>
+          </Pressable>
+        </View>
+
+        {canOpenThread && onSelectThread && terminalId && (
+          <Pressable
+            onPress={() => {
+              void Haptics.selectionAsync();
+              onSelectThread(terminalId);
+            }}
+            style={({ pressed }) => [
+              styles.approvalBtn,
+              styles.approvalBtnRow,
+              squircle(14),
+              {
+                backgroundColor: c.surface,
+                borderColor: c.borderSubtle,
+                borderWidth: StyleSheet.hairlineWidth,
+                opacity: pressed ? 0.78 : 1,
+              },
+            ]}
+            accessibilityRole="button"
+          >
+            {isChatThread ? (
+              <MessageSquare size={14} color={c.textSecondary} />
+            ) : (
+              <SquareTerminal size={14} color={c.textSecondary} />
+            )}
+            <Text style={[styles.approvalBtnText, { color: c.textSecondary }]}>
+              {isChatThread ? "Open chat" : "Open terminal"}
+            </Text>
+          </Pressable>
+        )}
+      </View>
+    );
+  }
+
+  // Fallback for any unknown future non-question request kind.
+  if (resolved.mode === "info") {
+    return (
+      <View style={[styles.requestCard, squircle(18), { backgroundColor: c.surfaceElevated, borderColor: c.border }]}>
+        <View style={styles.rowGap}>
+          <View style={[styles.deckStatusDot, { backgroundColor: c.amber }]} />
+          <Text style={[styles.reqBy, { color: c.textSecondary }]}>{req.byName} · Needs attention</Text>
+        </View>
+        <Text style={[styles.reqQuestion, { color: c.text }]}>{req.text}</Text>
+        {!!req.why && <Text style={[styles.timelineStepSub, { color: c.textSecondary }]}>{req.why}</Text>}
+      </View>
+    );
+  }
+
+  const isApproval = resolved.mode === "approve";
+  const isCheck = resolved.mode === "check";
   const hasOptions = !!req.options && req.options.length > 0;
 
   const submit = (text: string) => {
     const clean = text.trim();
     if (!clean) return;
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    macLink().answerTaskRequest(workdeskId, taskId, req.id, clean, "tap", macId);
+    macLink().answerTaskRequest(workdeskId, task.id, req.id, clean, "tap", macId);
     setCustom("");
   };
 
@@ -2244,7 +2643,18 @@ const styles = StyleSheet.create({
   multiSubmitText: { fontSize: 14, fontWeight: "700" },
   approvalRow: { flexDirection: "row", gap: 8, marginTop: 2 },
   approvalBtn: { flex: 1, alignItems: "center", justifyContent: "center", paddingVertical: 10 },
+  approvalBtnRow: { flexDirection: "row", gap: 6 },
   approvalBtnText: { fontSize: 14, fontWeight: "600" },
+  reqMonoDetail: {
+    fontFamily: type.mono,
+    fontSize: 12,
+    lineHeight: 17,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  reqFootNote: { fontSize: 11.5, lineHeight: 16 },
+  reqLinkText: { fontSize: 12.5, fontWeight: "600" },
   reqInputRow: {
     flexDirection: "row",
     alignItems: "center",

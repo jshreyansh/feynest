@@ -19,7 +19,7 @@ import type {
 } from "../../shared/mobile-protocol";
 import { LOOKS_GOOD, taskAskId } from "../../shared/mobile-protocol";
 import { describeCronExpression, type ScheduleDefinition, type ScheduleRun } from "../../shared/schedules";
-import { columnOf, currentTries, isActive, type Task } from "../../shared/task";
+import { columnOf, currentTries, isActive, tryOf, type RequestKind, type Task } from "../../shared/task";
 import type { WorkdeskLinkTarget, WorkdeskLinkView, WorkdeskMessageCard } from "../../shared/workdesk-links";
 
 function clip(text: string, max: number): string {
@@ -89,24 +89,29 @@ export function toMobileTaskDetail(task: Task): MobileTaskDetail {
     requests: task.requests
       .filter((r) => !r.answer)
       .slice(0, 20)
-      .map((r) => ({
-        id: r.id,
-        kind: r.kind,
-        byName: clip(r.byName || "Agent", 80),
-        text: clip(r.text, 600),
-        ...(r.why ? { why: clip(r.why, 400) } : {}),
-        at: r.at,
-        ...(r.multi ? { multi: true } : {}),
-        ...(r.options?.length
-          ? {
-              options: r.options.slice(0, 8).map((o) => ({
-                label: clip(o.label, 160),
-                ...(o.detail ? { detail: clip(o.detail, 240) } : {}),
-                ...(o.recommended ? { recommended: true } : {}),
-              })),
-            }
-          : {}),
-      })),
+      .map((r) => {
+        const terminalId = tryOf(task, r.try)?.terminal ?? (r.by.startsWith("terminal:") ? r.by.slice("terminal:".length) : undefined);
+        return {
+          id: r.id,
+          kind: r.kind,
+          byName: clip(r.byName || "Agent", 80),
+          text: clip(r.text, 600),
+          ...(r.why ? { why: clip(r.why, 400) } : {}),
+          ...(r.said ? { said: clip(r.said, 600) } : {}),
+          ...(terminalId ? { terminalId } : {}),
+          at: r.at,
+          ...(r.multi ? { multi: true } : {}),
+          ...(r.options?.length
+            ? {
+                options: r.options.slice(0, 8).map((o) => ({
+                  label: clip(o.label, 160),
+                  ...(o.detail ? { detail: clip(o.detail, 240) } : {}),
+                  ...(o.recommended ? { recommended: true } : {}),
+                })),
+              }
+            : {}),
+        };
+      }),
     decisions: task.decisions.slice(-20).map((d) => ({
       id: d.id,
       text: clip(d.text, 300),
@@ -210,10 +215,19 @@ export function toMobileArtifactSummary(workdeskId: string, item: ArtifactSummar
   };
 }
 
+/** Only these task request kinds can be answered as `MobileQuestionAsk` cards. `allow` and `stuck` are never task questions. */
+const QUESTION_TASK_REQUEST_KINDS: ReadonlySet<RequestKind> = new Set(["decide", "approve", "check"]);
+
 /**
- * Surfaces unanswered Task board requests (`ask_user` / `ask_approval`) created
+ * Surfaces unanswered Task board requests (`decide` / `approve` / `check`) created
  * by or belonging to a terminal's active tasks as interactive multi-step
  * `MobileQuestionAsk` cards in that chat's attached mobile tray.
+ *
+ * `allow` (live CLI/chat permission prompt) and `stuck` (stopped/quiet worker) are
+ * deliberately excluded: they are NOT task questions (`shared/task.ts` rejects them
+ * with "That isn't a question"). Chat-mode permissions travel as real `MobileApprovalAsk`
+ * cards from `chatEngine.openAsks()`; PTY permissions and stuck workers render honest
+ * status & actions on the task card.
  */
 export function taskAsksForTerminal(tasks: readonly Task[], terminalId: string): MobileQuestionAsk[] {
   const actor = `terminal:${terminalId}`;
@@ -227,6 +241,7 @@ export function taskAsksForTerminal(tasks: readonly Task[], terminalId: string):
 
     const openReqs = task.requests.filter((r) => {
       if (r.answer) return false;
+      if (!QUESTION_TASK_REQUEST_KINDS.has(r.kind)) return false;
       if (r.by === actor) return true;
       if (r.try && terminalTryIds.has(r.try)) return true;
       return onTask;
@@ -240,7 +255,7 @@ export function taskAsksForTerminal(tasks: readonly Task[], terminalId: string):
             ...(o.detail ? { description: clip(o.detail, 240) } : {}),
             ...(o.recommended ? { recommended: true } : {}),
           }))
-        : r.kind === "approve" || r.kind === "allow"
+        : r.kind === "approve"
           ? [
               { label: "Go ahead", recommended: true },
               { label: "Don't" },

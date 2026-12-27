@@ -69,8 +69,10 @@ export function refusalWords(code: MobileRefusal | string | undefined, detail?: 
       return "That message is too long.";
     case "malformed":
       return "Your Mac couldn't read that message.";
-    default:
-      return "Your Mac couldn't do that.";
+    default: {
+      const clean = detail?.trim();
+      return clean ? clean.slice(0, 200) : "Your Mac couldn't do that.";
+    }
   }
 }
 

@@ -229,7 +229,17 @@ export class MacLink {
   private pairing: { resolve(w: Extract<MobileWire, { kind: "pair_result" }>): void; reject(e: Error): void } | null = null;
   private readonly voiceWaiters = new Map<string, { resolve(v: { readBack: string; token: string }): void; reject(e: Error): void }>();
   /** Sends awaiting the Mac's `result`, by seq. */
-  private readonly sendsBySeq = new Map<number, { terminalId: string; localId?: string; askDismissed?: boolean; silentUnsupported?: boolean; usageRangeKey?: string }>();
+  private readonly sendsBySeq = new Map<
+    number,
+    {
+      terminalId: string;
+      localId?: string;
+      askDismissed?: boolean;
+      taskRef?: { workdeskId: string; taskId: string };
+      silentUnsupported?: boolean;
+      usageRangeKey?: string;
+    }
+  >();
   /** Ranges whose numbers are asked for once the accounts have come, by range key. */
   private readonly usageAsked = new Map<string, NormalizedUsageRelayRangeV1>();
   /** Waiters for spawn_agent, resolved when `agent_spawned` or an error `result` arrives. */
@@ -256,9 +266,10 @@ export class MacLink {
   private readonly threaded = new Set<string>();
   /**
    * What each board-task request is, by `${requestId}|${questionId}`, for Macs
-   * that send finished work as if it were a question. Read from the task itself.
+   * that send finished work, live permissions (`allow`), or `stuck` notices as
+   * if they were questions. Read from the task itself.
    */
-  private readonly requestKinds = new Map<string, "question" | "check">();
+  private readonly requestKinds = new Map<string, "question" | "check" | "allow" | "stuck">();
   /** Tasks being read for that. */
   private readonly kindsAsked = new Set<string>();
   /** Legacy streaming text for a Mac that doesn't send threads. */
@@ -765,19 +776,28 @@ export class MacLink {
     return true;
   }
 
-  answerTaskRequest(workdeskId: string, taskId: string, requestId: string, text: string, via: Via = "tap"): void {
+  answerTaskRequest(workdeskId: string, taskId: string, requestId: string, text: string, via: Via = "tap"): boolean {
     const trimmed = text.trim();
-    if (!trimmed) return;
+    if (!trimmed) return false;
     const key = `${workdeskId}|${taskId}`;
     const prev = this.state.taskDetails[key];
-    const check = prev?.task?.requests.some((r) => r.id === requestId && r.kind === "check");
+    const req = prev?.task?.requests.find((r) => r.id === requestId);
+    if (req?.kind === "allow") {
+      this.notify("Approve this permission in the agent's chat or terminal on your Mac.");
+      return false;
+    }
+    if (req?.kind === "stuck") {
+      this.notify("This agent is stuck — open its chat, reply to the task, or start it over.");
+      return false;
+    }
+    const check = req?.kind === "check";
     if (check && !this.can("task_checks")) {
       // This Mac takes no answer about finished work: its agent hears it in its own chat.
       const to = prev?.task?.ownerTerminalId;
-      if (saysLooksGood(trimmed)) this.completeTask(workdeskId, taskId, true);
-      else if (to) this.say(to, `T-${prev!.task!.n} isn't finished yet. ${trimmed}`, via);
-      else this.notify("Nobody is on that task to send it back to.");
-      return;
+      if (saysLooksGood(trimmed)) return this.completeTask(workdeskId, taskId, true);
+      if (to) return this.say(to, `T-${prev!.task!.n} isn't finished yet. ${trimmed}`, via);
+      this.notify("Nobody is on that task to send it back to.");
+      return false;
     }
     if (prev?.task) {
       const nextRequests = prev.task.requests.filter((r) => r.id !== requestId);
@@ -792,8 +812,19 @@ export class MacLink {
       });
     }
     const seq = this.send({ type: "answer_task_request", workdeskId, taskId, requestId, text: trimmed.slice(0, 1000), via });
-    if (seq !== null) this.sendsBySeq.set(seq, { terminalId: "", askDismissed: true });
-    else if (prev?.task) this.loadTaskDetail(workdeskId, taskId);
+    if (seq !== null) {
+      this.sendsBySeq.set(seq, { terminalId: "", askDismissed: true, taskRef: { workdeskId, taskId } });
+      return true;
+    }
+    if (prev?.task) {
+      this.set({
+        taskDetails: {
+          ...this.state.taskDetails,
+          [key]: { loading: false, task: prev.task },
+        },
+      });
+    }
+    return false;
   }
 
   loadArtifacts(workdeskId: string): void {
@@ -1409,17 +1440,23 @@ export class MacLink {
   }
 
   private dismissAskOptimistic(ask: MobileAsk): void {
-    const gone = (a: MobileAsk) => a.terminalId === ask.terminalId && a.requestId === ask.requestId;
+    const isTaskAsk = parseTaskAskId(ask.requestId) !== null;
+    const gone = (a: MobileAsk) =>
+      isTaskAsk ? a.requestId === ask.requestId : a.terminalId === ask.terminalId && a.requestId === ask.requestId;
     const asks = this.state.asks.filter((a) => !gone(a));
+    const chats: Record<string, ChatView> = { ...this.state.chats };
+    for (const [id, c] of Object.entries(chats)) {
+      if (c.asks.some(gone)) chats[id] = { ...c, asks: c.asks.filter((a) => !gone(a)) };
+    }
     this.set({
       asks,
+      chats,
       managers: this.state.managers.map((m) => ({ ...m, openAsks: asks.filter((a) => a.terminalId === m.terminalId).length })),
       workdesks: this.state.workdesks.map((wd) => {
         const threads = wd.threads.map((t) => ({ ...t, openAsks: asks.filter((a) => a.terminalId === t.terminalId).length }));
         return { ...wd, threads, openAsks: threads.reduce((s, t) => s + t.openAsks, 0) };
       }),
     });
-    this.patchChat(ask.terminalId, (c) => ({ ...c, asks: c.asks.filter((a) => !gone(a)) }));
   }
 
   /** False when it couldn't leave the phone: the ask is back on the list. */
@@ -1504,6 +1541,7 @@ export class MacLink {
 
   /** False when it couldn't leave the phone: the question is back on the list. */
   answer(ask: MobileQuestionAsk, answers: Record<string, string[]> | null, via: Via): boolean {
+    const taskRef = parseTaskAskId(ask.requestId) ?? undefined;
     const checks = answers ? ask.questions.filter((q) => q.kind === "check" && answers[q.id]?.length) : [];
     if (answers && checks.length && !this.can("task_checks")) return this.settleChecks(ask, checks, answers, via);
     this.dismissAskOptimistic(ask);
@@ -1511,7 +1549,7 @@ export class MacLink {
     const working = !answers || Object.entries(answers).some(([id, words]) => !checks.some((q) => q.id === id) || !saysLooksGood(words.join(", ")));
     if (working) this.patchChat(ask.terminalId, (c) => ({ ...c, running: true }));
     const seq = this.send({ type: "answer_question", terminalId: ask.terminalId, requestId: ask.requestId, answers, via });
-    if (seq !== null) this.sendsBySeq.set(seq, { terminalId: ask.terminalId, askDismissed: true });
+    if (seq !== null) this.sendsBySeq.set(seq, { terminalId: ask.terminalId, askDismissed: true, ...(taskRef ? { taskRef } : {}) });
     else {
       this.restoreAskOnFailure(ask);
       this.notify("Your Mac isn't connected.");
@@ -1550,37 +1588,77 @@ export class MacLink {
     return true;
   }
 
-  /** Fills in what an older Mac leaves out: which of a task's requests are finished work waiting for a look. */
+  /**
+   * Reconciles what an older Mac leaves out on `taskreq:` asks:
+   * - Distinguishes finished work (`check`) from questions on pre-`task_checks` Macs.
+   * - Filters out non-question `allow` and `stuck` task requests that older Macs
+   *   emitted as fake `MobileQuestionAsk` cards.
+   */
   private known(asks: readonly MobileAsk[]): MobileAsk[] {
-    return asks.map((ask) => {
-      if (!kindUnknown(ask)) return ask;
-      const questions = ask.questions.map((q) => {
-        const kind = q.kind ?? this.requestKinds.get(`${ask.requestId}|${q.id}`);
-        if (kind !== "check") return kind ? { ...q, kind } : q;
-        return { ...q, kind, options: q.options ?? [{ label: LOOKS_GOOD, recommended: true }] };
-      });
-      const next = { ...ask, questions };
-      const task = parseTaskAskId(ask.requestId);
-      if (task && kindUnknown(next) && !this.kindsAsked.has(ask.requestId)) {
+    const out: MobileAsk[] = [];
+    const olderMac = this.state.macFeatures !== null && !this.can("task_ask_kinds");
+    for (const ask of asks) {
+      const task = ask.kind === "question" ? parseTaskAskId(ask.requestId) : null;
+      if (!task || ask.kind !== "question") {
+        out.push(ask);
+        continue;
+      }
+      let needsLookup = false;
+      const questions: MobileQuestionAsk["questions"] = [];
+      for (const q of ask.questions) {
+        const learned = this.requestKinds.get(`${ask.requestId}|${q.id}`);
+        if (learned === "allow" || learned === "stuck") continue;
+        if (!learned && (kindUnknown(ask) || olderMac)) needsLookup = true;
+        const kind = q.kind ?? (learned === "check" ? "check" : learned === "question" ? "question" : undefined);
+        if (kind === "check") {
+          questions.push({ ...q, kind, options: q.options ?? [{ label: LOOKS_GOOD, recommended: true }] });
+        } else {
+          questions.push(kind ? { ...q, kind } : q);
+        }
+      }
+      if (needsLookup && !this.kindsAsked.has(ask.requestId)) {
         const seq = this.send({ type: "get_task", workdeskId: task.workdeskId, taskId: task.taskId });
         if (seq !== null) {
           this.kindsAsked.add(ask.requestId);
           this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true });
         }
       }
-      return next;
-    });
+      if (questions.length > 0) {
+        out.push({ ...ask, questions });
+      }
+    }
+    return out;
   }
 
   private learnKinds(workdeskId: string, task: MobileTaskDetail): void {
     const requestId = taskAskId(workdeskId, task.id);
     this.kindsAsked.delete(requestId);
-    for (const r of task.requests) this.requestKinds.set(`${requestId}|${r.id}`, r.kind === "check" ? "check" : "question");
-    const waiting = (asks: readonly MobileAsk[]) => asks.some((a) => a.requestId === requestId && kindUnknown(a));
-    // Its own requests only: one it doesn't list was settled meanwhile, and the Mac says so itself.
-    const fill = (asks: readonly MobileAsk[]) => asks.map((a) => (a.requestId === requestId ? this.known([a])[0] : a));
-    if (waiting(this.state.asks)) this.set({ asks: fill(this.state.asks) });
-    for (const [id, c] of Object.entries(this.state.chats)) if (waiting(c.asks)) this.patchChat(id, (chat) => ({ ...chat, asks: fill(chat.asks) }));
+    for (const r of task.requests) {
+      const kind = r.kind === "check" || r.kind === "allow" || r.kind === "stuck" ? r.kind : "question";
+      this.requestKinds.set(`${requestId}|${r.id}`, kind);
+    }
+    const needsReconcile = (asks: readonly MobileAsk[]) =>
+      asks.some((a) => {
+        if (a.kind !== "question" || a.requestId !== requestId) return false;
+        return (
+          a.questions.some((q) => {
+            const k = this.requestKinds.get(`${requestId}|${q.id}`);
+            return k === "allow" || k === "stuck" || (k === "check" && q.kind !== "check");
+          }) || kindUnknown(a)
+        );
+      });
+    if (needsReconcile(this.state.asks)) {
+      const asks = this.known(this.state.asks);
+      const managers = this.state.managers.map((m) => ({ ...m, openAsks: asks.filter((a) => a.terminalId === m.terminalId).length }));
+      const workdesks = this.state.workdesks.map((wd) => {
+        const threads = wd.threads.map((t) => ({ ...t, openAsks: asks.filter((a) => a.terminalId === t.terminalId).length }));
+        return { ...wd, threads, openAsks: threads.reduce((s, t) => s + t.openAsks, 0) };
+      });
+      this.set({ asks, managers, workdesks });
+    }
+    for (const [id, c] of Object.entries(this.state.chats)) {
+      if (needsReconcile(c.asks)) this.patchChat(id, (chat) => ({ ...chat, asks: this.known(chat.asks) }));
+    }
   }
 
   /**
@@ -1737,6 +1815,9 @@ export class MacLink {
       case "hello": {
         const paired = this.state.paired;
         this.set({ macFeatures: event.features ?? [] });
+        if (!this.can("task_ask_kinds") && this.state.asks.some((a) => a.kind === "question" && parseTaskAskId(a.requestId) !== null)) {
+          this.known(this.state.asks);
+        }
         // Changes while this phone was away were told to nobody.
         if (this.can("introduce_peers")) this.loadPeers();
         const nextChannel = event.channel === "dev" ? ("dev" as const) : this.state.channel;
@@ -1961,6 +2042,7 @@ export class MacLink {
       }
       case "ask": {
         const [ask] = this.known([event.ask]);
+        if (!ask) break;
         this.set({ asks: [...this.state.asks.filter((a) => !sameAsk(a, ask)), ask] });
         this.patchChat(ask.terminalId, (c) => ({ ...c, asks: [...c.asks.filter((a) => !sameAsk(a, ask)), ask] }));
         this.askArrived?.(ask);
@@ -2029,10 +2111,14 @@ export class MacLink {
         }
         if (sent?.localId) this.markFailed(sent.terminalId, sent.localId, words);
         else this.notify(words);
-        // If an optimistic ask dismissal was refused, resync canonical asks from the Mac.
+        // If an optimistic ask or task-request dismissal was refused, resync canonical state from the Mac.
         if (sent?.askDismissed) {
           this.send({ type: "list_asks" });
-          if (this.activeChatId === sent.terminalId) this.openChat(sent.terminalId);
+          if (sent.terminalId && this.activeChatId === sent.terminalId) this.openChat(sent.terminalId);
+        }
+        if (sent?.taskRef) {
+          this.loadTaskDetail(sent.taskRef.workdeskId, sent.taskRef.taskId);
+          this.loadTasks(sent.taskRef.workdeskId);
         }
         // A refused prepare_voice_approval leaves its waiter hanging; let it go.
         for (const [k, w] of this.voiceWaiters) {
