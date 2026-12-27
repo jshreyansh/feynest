@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 type SettingsTab =
   | "general"
+  | "account"
   | "appearance"
   | "features"
   | "phone"

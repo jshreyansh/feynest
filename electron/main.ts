@@ -10,6 +10,10 @@ import { FsThumbnails, registerThumbnailIpc } from "./fs-thumbnail";
 import { HistoryPolicy } from './history-policy';
 import { HistoryService } from './history-service';
 import { registerHistoryIpc } from './history-ipc';
+import { registerProIpc } from "./pro-client/ipc";
+import { ProService } from "./pro-client/service";
+import { proConfig } from "./pro-client/config";
+import { deviceSigner } from "./pro-client/device-signer";
 import { NotchAggregator, type SavedTerminalMeta } from "./notch-island/notch-aggregator";
 import { NotchIslandController, getNotchProdHtmlPath } from "./notch-island/notch-window";
 import type { NotchJumpTarget, NotchUsageRow } from "../shared/notch-island";
@@ -1280,6 +1284,8 @@ const activityPublisher: ActivityPublisher = new ActivityPublisher({
 
 /** Feynest on the phone (electron/mobile-bridge): made once the app is ready, off until turned on in Settings. */
 let mobileService: MobileService | null = null;
+/** The optional Feynest account (electron/pro-client): made once the app is ready. */
+let proService: ProService | null = null;
 
 function readCachedRelayQuotas(): UsageRelayQuotaProviderV1[] {
   const out: UsageRelayQuotaProviderV1[] = [];
@@ -6996,6 +7002,8 @@ function setupIpc() {
   registerHistoryIpc({ ipcMain, service: historyService, isAppSender: isMainWindowSender,
     notifyChanged: () => { sendToWindow(mainWindow, "history:changed", null); sendToWindow(mainWindow, "curator:changed", null); } });
 
+  registerProIpc({ ipcMain, service: () => proService, isAppSender: wakeSender });
+
   registerArtifactsIpc({
     ipcMain,
     service: artifactService,
@@ -10258,6 +10266,31 @@ app.whenReady().then(async () => {
     console.error("[mobile] couldn't initialize:", err);
     mobileService = null;
   }
+  try {
+    proService = new ProService({
+      dir: FEYNEST_DIR,
+      config: proConfig(),
+      secrets: {
+        available: () => safeStorage.isEncryptionAvailable(),
+        encrypt: (text) => safeStorage.encryptString(text),
+        decrypt: (data) => safeStorage.decryptString(data),
+      },
+      signer: () => (mobileService ? deviceSigner(mobileService.deviceKey) : null),
+      deviceName: () => mobileService?.status().macName || os.hostname(),
+      deviceKind: process.platform === "darwin" ? "mac" : "other",
+      openExternal: (url) => shell.openExternal(url),
+      changed: (state) => sendToWindow(mainWindow, "pro:changed", state),
+      returned: () => {
+        if (!mainWindow || mainWindow.isDestroyed()) return;
+        if (process.platform === "darwin") app.focus({ steal: true });
+        mainWindow.focus();
+      },
+    });
+    proService.start();
+  } catch (err) {
+    console.error("[pro] couldn't start:", err instanceof Error ? err.message : err);
+    proService = null;
+  }
   notchIsland.start();
   if (mainWindow) setupAutoUpdater(mainWindow);
 
@@ -10388,6 +10421,7 @@ app.on("will-quit", (event) => {
   scheduleRunner.stop();
   memoryNightlyTidy.stop();
   void mobileService?.shutdown().catch(() => {});
+  proService?.stop();
   pullOnWakeService.close();
   // Chat-mode managers are child processes; they end with the app.
   chatEngine.stopAll("restart");

@@ -1,6 +1,7 @@
 import { taskWords } from "./tasks.zh";
 import { memoryWords } from "./memory.zh";
 import { phoneWords } from "./phone.zh";
+import { proWords } from "./pro.zh";
 import { remoteWords } from "./remote.zh";
 import { artifactWords } from "./artifacts.zh";
 
@@ -8,6 +9,7 @@ export const zh = {
   tb: taskWords,
   mp: memoryWords,
   ph: phoneWords,
+  pro: proWords,
   rh: remoteWords,
   art: artifactWords,
   // index panel: rows
@@ -1502,6 +1504,7 @@ export const zh = {
   project_compact_focus_required: "请先聚焦一个项目、工作树或终端",
 
   settings_general: "通用",
+  settings_account: "方案与账号",
   settings_theme: "主题",
   settings_theme_desc: "整个应用使用浅色或深色。",
   settings_theme_light: "浅色",

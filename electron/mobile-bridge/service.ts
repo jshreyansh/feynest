@@ -451,6 +451,11 @@ export class MobileService {
     return this.devices.roomId;
   }
 
+  /** This Mac's P-256 key, which is also its identity to the Feynest account. Read only. */
+  get deviceKey(): RelayKeyPair {
+    return this.devices.relayKey;
+  }
+
   get macId(): string {
     return this.devices.macId;
   }

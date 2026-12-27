@@ -46,6 +46,7 @@ import { orderEditors } from "../../shared/editors";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 import { PhoneSettings } from "./PhoneSettings";
 import { AlwaysOnHostSettings } from "./AlwaysOnHostSettings";
+import { PlanAccountSettings } from "./PlanAccountSettings";
 import { BrowserLoginsSettings } from "./BrowserLoginsSettings";
 import type { BrowserObservationSummary } from "../../shared/browser-observation";
 
@@ -713,6 +714,7 @@ function ProviderDropdown({
 
 const TAB_LABEL_KEYS: Record<Tab, string> = {
   general: "settings_general",
+  account: "settings_account",
   appearance: "settings_appearance",
   features: "settings_features",
   phone: "settings_phone",
@@ -918,6 +920,7 @@ export function SettingsModal({ onClose }: Props) {
   const tabs = useMemo<Tab[]>(() => {
     return [
       "general",
+      "account",
       "appearance",
       "features",
       "phone",
@@ -1711,6 +1714,13 @@ export function SettingsModal({ onClose }: Props) {
                     </div>
                   )}
                 </div>
+              </section>
+            )}
+
+            {tab === "account" && (
+              <section>
+                <SectionHeader title={t.pro.title} subtitle={t.pro.subtitle} />
+                <PlanAccountSettings />
               </section>
             )}
 

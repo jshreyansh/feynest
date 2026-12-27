@@ -1,6 +1,7 @@
 import { taskWords } from "./tasks.en";
 import { memoryWords } from "./memory.en";
 import { phoneWords } from "./phone.en";
+import { proWords } from "./pro.en";
 import { remoteWords } from "./remote.en";
 import { artifactWords } from "./artifacts.en";
 
@@ -8,6 +9,7 @@ export const en = {
   tb: taskWords,
   mp: memoryWords,
   ph: phoneWords,
+  pro: proWords,
   rh: remoteWords,
   art: artifactWords,
   // index panel: rows
@@ -1511,6 +1513,7 @@ export const en = {
     "Focus a project, worktree, or terminal first",
 
   settings_general: "General",
+  settings_account: "Plan & Account",
   settings_theme: "Theme",
   settings_theme_desc: "Light or dark, across the whole app.",
   settings_theme_light: "Light",

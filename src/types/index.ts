@@ -2396,6 +2396,8 @@ export interface FeynestAPI {
       callback: (record: import("../../shared/handoff-contract").HandoffRecordV1) => void,
     ) => () => void;
   };
+  /** The optional Feynest account and plan. Tokens and web addresses stay in the main process. */
+  pro: import("../../shared/pro-account").ProApi;
   alwaysOnHost: {
     getConfig: () => Promise<import("../../shared/host-contract").HostEndpointConfigV1>;
     getStatus: () => Promise<import("../../shared/host-contract").HostStatusV1>;
