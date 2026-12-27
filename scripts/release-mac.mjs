@@ -198,6 +198,8 @@ try {
     const dest = path.join(scratch, zip);
     run("ditto", ["-xk", path.join(OUT, zip), dest]);
     verifyApp(path.join(dest, "Feynest.app"), zip);
+    // One unpacked app at a time: two are about 700 MB on a disk already holding out/.
+    fs.rmSync(dest, { recursive: true, force: true });
   }
   for (const dmg of fs.readdirSync(OUT).filter((name) => name.endsWith(".dmg"))) {
     const mount = path.join(scratch, `mnt-${dmg}`);
