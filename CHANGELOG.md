@@ -4,6 +4,26 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.65.0] - 2026-12-27
+
+### Added
+- **Messages That Are Never Lost**: What you send while an agent is working, compacting, or away is saved on your Mac before the send is confirmed, survives Stop, a crash, and a restart, and goes in order. Each waiting message shows in the chat with a note that says only what is known about it.
+- **Unsent Messages on iPhone**: The phone keeps messages it couldn't send across launches, shows what is waiting, and sends each one again without it arriving twice.
+- **Reactions**: React to an agent's reply with 👍, 👀, ✅, or ❤️ on Mac and iPhone, and agents can react to your messages. A reaction never approves or instructs anything.
+- **Plan & Account**: **Settings -> Plan & Account** shows what is free (everything on your Mac, with no account) and what the optional Feynest Pro will add. Signing in and paying aren't open yet.
+
+### Changed
+- **Quiet Monochrome Icons**: All 41 Feynest icons are redrawn as one calm monochrome set for Dark and Light, with new Artifacts, Apps, Browser, Folder, and drawing tool icons.
+- **Send Means Send**: Sending a message never stops the turn that's running. It shows at once and goes when the agent can read it; you can still send it now, reword it, or remove it while it waits.
+- **Managers Text Like a Person**: Workdesk managers follow a short guide for when to reply, when a reaction is enough, and when to stay quiet.
+- **Simpler Left Rail**: The Global Hub button is hidden for now. Its keyboard shortcut still opens it.
+
+### Fixed
+- **Smoother Canvas Zoom and Pan**: The canvas, wires, and tiles no longer redraw on every frame of a zoom, and artifact pages stay loaded through it instead of reloading.
+- **Lower Idle CPU**: Feynest no longer rereads Antigravity's session files in a loop while its terminals sit idle.
+- **Fewer Background Artifact Pages**: At most six artifact pages stay live out of view.
+- **Messages Dropped Mid-Turn**: Messages sent to OpenCode, Antigravity, and custom ACP agents during a turn are no longer discarded.
+
 ## [0.64.1] - 2026-12-27
 
 ### Changed

@@ -8,10 +8,10 @@ import { AppState } from "react-native";
  * Bump `number`, `tag`, `date`, and `summary` on every EAS OTA publish.
  */
 export const OTA_RELEASE = {
-  number: 72,
-  tag: "1.0.0-ota13",
+  number: 73,
+  tag: "1.0.0-ota14",
   date: "27 Dec 2026",
-  summary: "Permission and stuck requests from your agents now lead to the right next step, and agent updates read as quiet notes in chat instead of messages from you",
+  summary: "Messages you send are kept until your Mac has them, even if you close the app, each one says what it is waiting for, and you can react to replies",
 } as const;
 
 export type UpdatePhase = "idle" | "checking" | "downloading" | "ready" | "up-to-date" | "error" | "dev";
