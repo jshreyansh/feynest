@@ -72,7 +72,7 @@ interface SqliteDatabase {
 
 type DatabaseSyncCtor = new (
   filePath: string,
-  options?: { readonly?: boolean },
+  options?: { readOnly?: boolean },
 ) => SqliteDatabase;
 
 let cachedDatabaseSyncCtor: DatabaseSyncCtor | null | undefined;
@@ -228,7 +228,7 @@ function findBestCodexSessionInStateDb(
   let db: SqliteDatabase | null = null;
 
   try {
-    db = new DatabaseSync(dbPath, { readonly: true });
+    db = new DatabaseSync(dbPath, { readOnly: true });
     const rows = db.prepare(`
       SELECT id, rollout_path, created_at, updated_at
       FROM threads
@@ -306,7 +306,7 @@ function readLatestCodexSessionIdFromStateDb(homeDir = os.homedir()): string | n
 
   let db: SqliteDatabase | null = null;
   try {
-    db = new DatabaseSync(dbPath, { readonly: true });
+    db = new DatabaseSync(dbPath, { readOnly: true });
     const row = db.prepare(`
       SELECT id
       FROM threads

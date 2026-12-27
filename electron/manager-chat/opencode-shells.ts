@@ -20,7 +20,7 @@ interface Database {
   prepare(sql: string): Statement;
   close(): void;
 }
-type DatabaseCtor = new (file: string, options?: { readonly?: boolean }) => Database;
+type DatabaseCtor = new (file: string, options?: { readOnly?: boolean }) => Database;
 
 const require = createRequire(import.meta.url);
 let ctor: DatabaseCtor | null | undefined;
@@ -46,7 +46,7 @@ export function readOpenCodeShellEnds(shellIds: readonly string[], sinceMs: numb
   if (wanted.size === 0 || !Database || !fs.existsSync(dbPath)) return [];
   let db: Database | null = null;
   try {
-    db = new Database(dbPath, { readonly: true });
+    db = new Database(dbPath, { readOnly: true });
     const rows = db
       .prepare("SELECT data FROM session_message WHERE time_created >= ? AND type = 'synthetic' AND data LIKE '%\"source\":\"shell\"%' ORDER BY time_created")
       .all(Math.floor(sinceMs)) as Array<{ data?: unknown }>;

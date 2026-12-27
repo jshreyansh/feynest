@@ -475,13 +475,13 @@ export async function inspectReadOnlyHarnessSummaries(
   if (fs.existsSync(openCodeDb)) {
     try {
       const sqliteMod = nodeRequire("node:sqlite") as {
-        DatabaseSync?: new (p: string, opts?: { readonly?: boolean }) => {
+        DatabaseSync?: new (p: string, opts?: { readOnly?: boolean }) => {
           prepare(sql: string): { get(): Record<string, unknown> | undefined };
           close(): void;
         };
       };
       if (typeof sqliteMod.DatabaseSync === "function") {
-        const db = new sqliteMod.DatabaseSync(openCodeDb, { readonly: true });
+        const db = new sqliteMod.DatabaseSync(openCodeDb, { readOnly: true });
         try {
           const row = db
             .prepare("SELECT COUNT(DISTINCT integration_id) AS cnt FROM credential WHERE active = 1")

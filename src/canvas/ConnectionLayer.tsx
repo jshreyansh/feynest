@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNodes, ViewportPortal } from "@xyflow/react";
 import { useCanvasStore } from "../stores/canvasStore";
 import {
@@ -243,7 +243,7 @@ export function RestingWiresLayer() {
     [allNodes],
   );
   const notes = useNotes();
-  const viewport = useCanvasStore((s) => s.viewport);
+  const scale = useCanvasStore((s) => s.viewport.scale);
   const browserCardMap = useBrowserCardStore((s) => s.cards);
   const connections = useConnectionStore((s) => s.connections);
 
@@ -267,16 +267,16 @@ export function RestingWiresLayer() {
   }, [connections, rectByKey]);
 
   const overviewOpacity =
-    viewport.scale >= OVERVIEW_ZOOM_THRESHOLD
+    scale >= OVERVIEW_ZOOM_THRESHOLD
       ? 0
-      : viewport.scale <= OVERVIEW_ZOOM_THRESHOLD - OVERVIEW_FADE_BAND
+      : scale <= OVERVIEW_ZOOM_THRESHOLD - OVERVIEW_FADE_BAND
         ? 1
-        : (OVERVIEW_ZOOM_THRESHOLD - viewport.scale) / OVERVIEW_FADE_BAND;
+        : (OVERVIEW_ZOOM_THRESHOLD - scale) / OVERVIEW_FADE_BAND;
 
   if (overviewOpacity >= 1 || Object.keys(connections).length === 0) return null;
 
-  const arrow = ARROW_PX / viewport.scale;
-  const cornerRadius = 14 / Math.max(0.5, Math.min(1.5, viewport.scale));
+  const arrow = ARROW_PX / scale;
+  const cornerRadius = 14 / Math.max(0.5, Math.min(1.5, scale));
 
   return (
     <ViewportPortal>
@@ -391,6 +391,23 @@ function curveMidpoint(a: EndpointRect, b: EndpointRect): Point {
   return { x: 0.25 * x1 + 0.5 * cx + 0.25 * x2, y: 0.25 * y1 + 0.5 * cy + 0.25 * y2 };
 }
 
+/** The wires, moved and scaled with the canvas. Only this renders on a pan: what's in it is handed in unchanged. */
+function PannedWires({ children }: { children: ReactNode }) {
+  const { x, y, scale } = useCanvasStore((s) => s.viewport);
+  return <g transform={`translate(${x} ${y}) scale(${scale})`}>{children}</g>;
+}
+
+/** Labels placed in screen pixels from the canvas's origin, moved with a pan. */
+function PannedLabels({ children }: { children: ReactNode }) {
+  const x = useCanvasStore((s) => s.viewport.x);
+  const y = useCanvasStore((s) => s.viewport.y);
+  return (
+    <div className="absolute inset-0" style={{ pointerEvents: "none", transform: `translate(${x}px, ${y}px)` }}>
+      {children}
+    </div>
+  );
+}
+
 export function ConnectionLayer() {
   // useNodes()'s generic is a type hint only — it does not filter at
   // runtime, and the node tree now also holds task nodes, so this
@@ -406,7 +423,9 @@ export function ConnectionLayer() {
     [allNodes],
   );
   const notes = useNotes();
-  const viewport = useCanvasStore((s) => s.viewport);
+  // Not the whole viewport: a pan moves this layer (PannedWires, PannedLabels)
+  // without rendering every wire, dot and label again.
+  const scale = useCanvasStore((s) => s.viewport.scale);
   const browserCardMap = useBrowserCardStore((s) => s.cards);
   const connections = useConnectionStore((s) => s.connections);
   const pending = useConnectionStore((s) => s.pending);
@@ -551,11 +570,11 @@ export function ConnectionLayer() {
   // 0 = fully zoomed-in working view, 1 = fully zoomed-out map view. The two
   // renderings crossfade against each other across the band so neither pops.
   const overviewOpacity =
-    viewport.scale >= OVERVIEW_ZOOM_THRESHOLD
+    scale >= OVERVIEW_ZOOM_THRESHOLD
       ? 0
-      : viewport.scale <= OVERVIEW_ZOOM_THRESHOLD - OVERVIEW_FADE_BAND
+      : scale <= OVERVIEW_ZOOM_THRESHOLD - OVERVIEW_FADE_BAND
         ? 1
-        : (OVERVIEW_ZOOM_THRESHOLD - viewport.scale) / OVERVIEW_FADE_BAND;
+        : (OVERVIEW_ZOOM_THRESHOLD - scale) / OVERVIEW_FADE_BAND;
   const isOverview = overviewOpacity > 0;
   // Connector dots would be unusable (and visually noisy) at map zoom, and
   // a drag in progress must keep them regardless of zoom so the user can
@@ -616,8 +635,8 @@ export function ConnectionLayer() {
 
   // One layout for every label on the canvas — they all share a zoom.
   const labelLayout = useMemo(
-    () => connectionLabelLayout(viewport.scale),
-    [viewport.scale],
+    () => connectionLabelLayout(scale),
+    [scale],
   );
 
   // Resolved rather than stored, so a wire deleted while its menu is open
@@ -654,6 +673,7 @@ export function ConnectionLayer() {
       const container = containerRef.current;
       const originX = container?.getBoundingClientRect().left ?? 0;
       const originY = container?.getBoundingClientRect().top ?? 0;
+      const { viewport } = useCanvasStore.getState();
       return {
         x: (clientX - originX - viewport.x) / viewport.scale,
         y: (clientY - originY - viewport.y) / viewport.scale,
@@ -688,7 +708,7 @@ export function ConnectionLayer() {
         toFlow(clientX, clientY),
         rectsRef.current,
         pending.from,
-        HANDLE_HIT_RADIUS / viewport.scale,
+        HANDLE_HIT_RADIUS / useCanvasStore.getState().viewport.scale,
       );
     };
 
@@ -731,7 +751,7 @@ export function ConnectionLayer() {
       window.removeEventListener("keydown", handleKeyDown, true);
       window.removeEventListener("blur", cancel);
     };
-  }, [pending !== null, viewport.x, viewport.y, viewport.scale]);
+  }, [pending !== null]);
 
   return (
     <div ref={containerRef} className="absolute inset-0" style={{ pointerEvents: "none" }}>
@@ -742,14 +762,14 @@ export function ConnectionLayer() {
         style={{ pointerEvents: "none" }}
         aria-hidden="true"
       >
-        <g transform={`translate(${viewport.x} ${viewport.y}) scale(${viewport.scale})`}>
+        <PannedWires>
           {Object.values(connections).map((connection) => {
             const from = rectByKey.get(`${connection.from.kind}:${connection.from.id}`);
             const to = rectByKey.get(`${connection.to.kind}:${connection.to.id}`);
             if (!from || !to) return null;
             const pair = distributedAnchors.get(connection.id);
             const [a1, a2] = pair ?? facingAnchors(from, to);
-            const cornerRadius = 14 / Math.max(0.5, Math.min(1.5, viewport.scale));
+            const cornerRadius = 14 / Math.max(0.5, Math.min(1.5, scale));
             const route = orthogonalWire(a1, a2, cornerRadius);
 
             const browserEndpoint =
@@ -794,7 +814,7 @@ export function ConnectionLayer() {
             const workingStroke = connectionStrokeStyle(family, "working");
             const overviewStroke = connectionStrokeStyle(family, "overview");
 
-            const arrow = ARROW_PX / viewport.scale;
+            const arrow = ARROW_PX / scale;
             const directed = family !== "structural";
             const arrowAtEnd = directed;
             const arrowAtStart = directed && isTwoWay(connection);
@@ -888,7 +908,7 @@ export function ConnectionLayer() {
                 )}
                 {activeCall && !activeEvent && (
                   <circle
-                    r={FLIGHT_DOT_PX / viewport.scale}
+                    r={FLIGHT_DOT_PX / scale}
                     fill={pulseColor}
                     stroke="var(--surface-pane)"
                     strokeWidth={1}
@@ -914,12 +934,12 @@ export function ConnectionLayer() {
               const target = rectByKey.get(endpointKey(flight.target));
               if (!source || !target) return null;
               const [s1, s2] = facingAnchors(source, target);
-              const flightRoute = orthogonalWire(s1, s2, 14 / Math.max(0.5, Math.min(1.5, viewport.scale)));
+              const flightRoute = orthogonalWire(s1, s2, 14 / Math.max(0.5, Math.min(1.5, scale)));
               const failed = flight.status === "failed";
               return (
                 <circle
                   key={`flight:${flight.requestId}`}
-                  r={FLIGHT_DOT_PX / viewport.scale}
+                  r={FLIGHT_DOT_PX / scale}
                   fill={failed ? "var(--status-err)" : "var(--accent)"}
                   stroke="var(--surface-pane)"
                   strokeWidth={1}
@@ -951,8 +971,8 @@ export function ConnectionLayer() {
               const [s1, s2] = target
                 ? (reoriented ? facingAnchors(target, from) : facingAnchors(from, target))
                 : anchorToward(from, pending.cursor);
-              const pendingRoute = orthogonalWire(s1, s2, 14 / Math.max(0.5, Math.min(1.5, viewport.scale)));
-              const arrow = ARROW_PX / viewport.scale;
+              const pendingRoute = orthogonalWire(s1, s2, 14 / Math.max(0.5, Math.min(1.5, scale)));
+              const arrow = ARROW_PX / scale;
               return (
                 <>
                   <path
@@ -978,11 +998,11 @@ export function ConnectionLayer() {
               if (!rect) return null;
               return (
                 <rect
-                  x={rect.x - 3 / viewport.scale}
-                  y={rect.y - 3 / viewport.scale}
-                  width={rect.w + 6 / viewport.scale}
-                  height={rect.h + 6 / viewport.scale}
-                  rx={10 / viewport.scale}
+                  x={rect.x - 3 / scale}
+                  y={rect.y - 3 / scale}
+                  width={rect.w + 6 / scale}
+                  height={rect.h + 6 / scale}
+                  rx={10 / scale}
                   fill="color-mix(in srgb, var(--accent) 6%, transparent)"
                   stroke="var(--accent)"
                   strokeWidth={1.5}
@@ -1054,7 +1074,7 @@ export function ConnectionLayer() {
               const isLit = isHovered || isActive;
               const visibleRadius =
                 (isLit ? HANDLE_HOVER_RADIUS : HANDLE_VISIBLE_RADIUS) /
-                viewport.scale;
+                scale;
 
               return (
                 <g key={handleKey}>
@@ -1076,7 +1096,7 @@ export function ConnectionLayer() {
                     data-scene-box-select-block
                     cx={point.x}
                     cy={point.y}
-                    r={HANDLE_HIT_RADIUS / viewport.scale}
+                    r={HANDLE_HIT_RADIUS / scale}
                     fill="transparent"
                     style={{ pointerEvents: "auto", cursor: "crosshair" }}
                     onMouseEnter={() => setHoveredHandle(handleKey)}
@@ -1091,6 +1111,7 @@ export function ConnectionLayer() {
                       const container = containerRef.current;
                       const originX = container?.getBoundingClientRect().left ?? 0;
                       const originY = container?.getBoundingClientRect().top ?? 0;
+                      const { viewport } = useCanvasStore.getState();
                       const flowX = (event.clientX - originX - viewport.x) / viewport.scale;
                       const flowY = (event.clientY - originY - viewport.y) / viewport.scale;
                       useConnectionStore
@@ -1121,7 +1142,7 @@ export function ConnectionLayer() {
               );
             });
           })}
-        </g>
+        </PannedWires>
       </svg>
 
       {/* Type labels, as HTML rather than SVG <text>: they are buttons, they
@@ -1129,14 +1150,14 @@ export function ConnectionLayer() {
           screen pixels (see connectionLabelScale) — so they are positioned in
           screen space instead of riding the SVG's canvas transform. */}
       {labelLayout.visible && (
-        <div className="absolute inset-0" style={{ pointerEvents: "none" }}>
+        <PannedLabels>
           {Object.values(connections).map((connection) => {
             const from = rectByKey.get(endpointKey(connection.from));
             const to = rectByKey.get(endpointKey(connection.to));
             if (!from || !to) return null;
             const pair = distributedAnchors.get(connection.id);
             const [a1, a2] = pair ?? facingAnchors(from, to);
-            const wireMid = orthogonalMidpoint(orthogonalWire(a1, a2, 14 / Math.max(0.5, Math.min(1.5, viewport.scale))));
+            const wireMid = orthogonalMidpoint(orthogonalWire(a1, a2, 14 / Math.max(0.5, Math.min(1.5, scale))));
             const curveMid = curveMidpoint(from, to);
             const mid = {
               x: wireMid.x + (curveMid.x - wireMid.x) * overviewOpacity,
@@ -1176,8 +1197,8 @@ export function ConnectionLayer() {
                 title={connection.purpose}
                 className="absolute rounded-full border transition-colors duration-quick hover:text-[var(--text-primary)] hover:border-[var(--accent)]/50"
                 style={{
-                  left: viewport.x + mid.x * viewport.scale,
-                  top: viewport.y + mid.y * viewport.scale,
+                  left: mid.x * scale,
+                  top: mid.y * scale,
                   transform: "translate(-50%, -50%)",
                   pointerEvents: "auto",
                   fontFamily: '"Geist Mono", monospace',
@@ -1220,14 +1241,14 @@ export function ConnectionLayer() {
               </button>
             );
           })}
-        </div>
+        </PannedLabels>
       )}
 
       {/* How many messages along wires are waiting for an agent's turn to
           end (electron/wire-mailbox.ts), over the agent's top-right corner.
           Clicking it offers to deliver them now or throw them away. */}
       {overviewOpacity < 1 && Object.keys(waitingMail).length > 0 && (
-        <div className="absolute inset-0" style={{ pointerEvents: "none" }}>
+        <PannedLabels>
           {Object.entries(waitingMail).map(([terminalId, items]) => {
             const rect = rectByKey.get(`terminal:${terminalId}`);
             if (!rect) return null;
@@ -1240,11 +1261,12 @@ export function ConnectionLayer() {
                 title={`${heldMail[terminalId] ? t.wire_waiting_held_title : t.wire_waiting_title}\n${items.map((item) => `• ${item.preview}`).join("\n")}`}
                 className="absolute rounded-full border text-[11px]"
                 style={{
-                  left: viewport.x + (rect.x + rect.w) * viewport.scale,
-                  top: viewport.y + rect.y * viewport.scale,
+                  left: (rect.x + rect.w) * scale,
+                  top: rect.y * scale,
                   transform: "translate(-100%, calc(-100% - 6px))",
                   pointerEvents: "auto",
                   padding: "1px 8px",
+                  whiteSpace: "nowrap",
                   fontFamily: '"Geist Mono", monospace',
                   background: "var(--surface)",
                   borderColor: "color-mix(in srgb, var(--accent) 55%, var(--border))",
@@ -1262,13 +1284,13 @@ export function ConnectionLayer() {
               </button>
             );
           })}
-        </div>
+        </PannedLabels>
       )}
 
       {/* The first words of each message, beside the node it is arriving at,
           for as long as its dot is on the wire. */}
       {labelLayout.visible && overviewOpacity < 1 && (
-        <div className="absolute inset-0" style={{ pointerEvents: "none" }}>
+        <PannedLabels>
           {Object.values(flights).map((flight) => {
             if (!flight.preview) return null;
             const source = rectByKey.get(endpointKey(flight.source));
@@ -1291,8 +1313,8 @@ export function ConnectionLayer() {
                 key={`flight-preview:${flight.requestId}`}
                 className="tc-wire-preview absolute rounded-md border"
                 style={{
-                  left: viewport.x + arrive.x * viewport.scale,
-                  top: viewport.y + arrive.y * viewport.scale,
+                  left: arrive.x * scale,
+                  top: arrive.y * scale,
                   transform: shift[arrive.side],
                   maxWidth: 260,
                   padding: "3px 8px",
@@ -1313,7 +1335,7 @@ export function ConnectionLayer() {
               </div>
             );
           })}
-        </div>
+        </PannedLabels>
       )}
 
       {/* Outside the <svg> because both are HTML, and inside a

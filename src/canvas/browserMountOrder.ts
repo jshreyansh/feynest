@@ -31,7 +31,7 @@ export function visibleWorldRect(
   };
 }
 
-function intersects(a: WorldRect, b: WorldRect): boolean {
+export function rectsIntersect(a: WorldRect, b: WorldRect): boolean {
   return (
     a.x < b.x + b.w &&
     a.x + a.w > b.x &&
@@ -64,7 +64,7 @@ export function partitionBrowserCardsForMount(input: {
     const isConnected = card.backend?.kind === "connected-tab";
     const isProjected = input.projectedIds.has(card.id);
     const alreadyMounted = input.alreadyMountedIds?.has(card.id) ?? false;
-    const isVisible = intersects(viewRect, { x: card.x, y: card.y, w: card.w, h: card.h });
+    const isVisible = rectsIntersect(viewRect, { x: card.x, y: card.y, w: card.w, h: card.h });
 
     if (isConnected || isProjected || alreadyMounted || isVisible) {
       immediate.push(card.id);

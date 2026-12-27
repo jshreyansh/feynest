@@ -41,7 +41,7 @@ interface SqliteDatabase {
 
 type DatabaseSyncCtor = new (
   filePath: string,
-  options?: { readonly?: boolean },
+  options?: { readOnly?: boolean },
 ) => SqliteDatabase;
 
 interface OpenCodeSessionRow {
@@ -183,7 +183,7 @@ function withOpenCodeDb<T>(
 
   let db: SqliteDatabase | null = null;
   try {
-    db = new DatabaseSync(dbPath, { readonly: true });
+    db = new DatabaseSync(dbPath, { readOnly: true });
     return callback(db);
   } catch {
     return null;

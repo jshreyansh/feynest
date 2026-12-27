@@ -321,7 +321,6 @@ export function TerminalTile({
   const taskFlashTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const composerAdapter = getComposerAdapter(terminal.type);
   const acceptsTaskDrop = isAgentTerminalType(terminal.type);
-  const viewportScale = useCanvasStore((s) => s.viewport.scale);
   // A past session continued in chat: the tile is the chat (the manager's
   // own chat lives in the panel instead).
   const isManagerTile = useCanvasRegistryStore((s) => s.canvases.some((c) => c.workspaceManagerTerminalId === terminal.id));
@@ -336,10 +335,13 @@ export function TerminalTile({
     (s) => s.zoomedOutTerminalId,
   );
   const fitAllScale = useViewportFocusStore((s) => s.fitAllScale);
-  const isOverviewMode =
-    fitAllScale !== null &&
-    zoomedOutTerminalId !== null &&
-    viewportScale <= fitAllScale * 1.2;
+  // The answer, not the zoom: the zoom would re-render every tile on every frame of it.
+  const isOverviewMode = useCanvasStore(
+    (s) =>
+      fitAllScale !== null &&
+      zoomedOutTerminalId !== null &&
+      s.viewport.scale <= fitAllScale * 1.2,
+  );
   const liveRuntimeState = useResolvedTerminalRuntimeState(terminal);
   const liveTerminal = {
     ...terminal,

@@ -54,7 +54,7 @@ export function parseBoardHandoff(message: string): BoardCommentHandoff | null {
  * change, and the page reloads. A Design Board's page has no preload either:
  * a comment sent from it arrives as a console message, for `onBoardHandoff`.
  */
-export function ArtifactFrame({ artifact, stamp, version, className, onBoardHandoff }: { artifact: ArtifactSummary; stamp: number; version?: number; className?: string; onBoardHandoff?: (payload: BoardCommentHandoff) => void }) {
+export function ArtifactFrame({ artifact, stamp, version, className, hidden, onBoardHandoff }: { artifact: ArtifactSummary; stamp: number; version?: number; className?: string; /** Kept loaded, not shown. */ hidden?: boolean; onBoardHandoff?: (payload: BoardCommentHandoff) => void }) {
   const theme = useThemeStore((s) => s.theme);
   const ref = useRef<WebviewElement | null>(null);
   const ready = useRef(false);
@@ -95,7 +95,7 @@ export function ArtifactFrame({ artifact, stamp, version, className, onBoardHand
       partition={ARTIFACT_PARTITION}
       className={className ?? "h-full w-full"}
       data-artifact-frame={artifact.key}
-      style={{ border: "none", backgroundColor: theme === "light" ? "#ffffff" : "#1a1918", colorScheme: "normal" }}
+      style={{ border: "none", backgroundColor: theme === "light" ? "#ffffff" : "#1a1918", colorScheme: "normal", visibility: hidden ? "hidden" : undefined }}
     />
   );
 }

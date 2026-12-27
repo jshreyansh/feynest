@@ -197,7 +197,7 @@ interface SqliteDatabase {
   prepare(sql: string): { get(...params: unknown[]): unknown };
   close(): void;
 }
-type DatabaseSyncCtor = new (file: string, options?: { readonly?: boolean }) => SqliteDatabase;
+type DatabaseSyncCtor = new (file: string, options?: { readOnly?: boolean }) => SqliteDatabase;
 const require = createRequire(import.meta.url);
 let databaseSync: DatabaseSyncCtor | null | undefined;
 
@@ -214,7 +214,7 @@ export function readAntigravitySummary(dbPath: string, conversationId: string): 
   if (!databaseSync || !fs.existsSync(dbPath)) return null;
   let db: SqliteDatabase | null = null;
   try {
-    db = new databaseSync(dbPath, { readonly: true });
+    db = new databaseSync(dbPath, { readOnly: true });
     const row = db
       .prepare(
         `SELECT status, title, preview, step_count, not_fully_idle, last_modified_time, last_user_input_time

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import {
   NodeResizeControl,
   ResizeControlVariant,
-  useStore,
   type ControlLinePosition,
   type ControlPosition,
   type OnResize,
@@ -10,6 +9,7 @@ import {
   type OnResizeStart,
 } from "@xyflow/react";
 import { CORNER_ZONE, EDGE_ZONE } from "./resizeZones";
+import { useSettledZoom } from "./settledZoom";
 import { SizeReadout } from "./SizeReadout";
 
 const EDGES: readonly ControlLinePosition[] = ["top", "right", "bottom", "left"];
@@ -33,7 +33,7 @@ interface Props {
  * content (overflow: hidden) doesn't clip the zones outside its border.
  */
 export function TileResizer({ minWidth, minHeight, onResize, onResizeEnd }: Props) {
-  const zoom = useStore((s) => s.transform[2]);
+  const zoom = useSettledZoom();
   const inv = 1 / zoom;
   // Shift only matters while the pointer is on a zone; listening only then
   // keeps typing capitals in a terminal from re-rendering every tile.

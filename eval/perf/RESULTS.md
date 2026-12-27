@@ -69,3 +69,31 @@ way stay awake. One agent CLI process is 150–350 MB.
   manager stays awake; restart; close; no orphans).
 - `npx tsx eval/perf/real-cli-wake.ts claude|codex`: a real session restored asleep
   answers a message written while it woke (2.5 s for both).
+
+## 27 Dec 2026: canvas zoom, artifact pages, idle CPU
+
+`node eval/perf/canvas-pan-bench.mjs` (isolated dev app, 12 fake agents, 16
+artifacts; development build, so compare runs with each other only):
+
+| | Before | After |
+|---|---|---|
+| Zoom, script per frame | 21.9 ms | 11.9 ms |
+| Zoom, p95 frame | 66.7 ms | 35.1 ms |
+| Pan, script per frame | 8 ms | 4.7 ms |
+| Page processes started by zooming out and back | 56 | 2 |
+| Memory settled / after zooming | 1180 / 1574 MB | 940 / 1303 MB |
+
+Panning held about 60 fps both times. What's left of the late zoom frames is
+mostly Chromium redrawing, not our script.
+
+- Artifact pages load when near the view, up to 6 at once, and stay loaded
+  through a zoom (`src/artifacts/livePages.ts`).
+- The canvas root, wires and tiles no longer re-render on every viewport frame.
+
+Idle main process with Antigravity terminals open: a sample of the installed
+0.64.1 showed blocks of 80–100 ms about every 600 ms. Each read of agy's summaries
+database deleted its `-wal` file, the folder watch saw that and read again,
+and each read loaded the whole step log (up to 25 MB). `node:sqlite` spells the
+option `readOnly`; `readonly` is ignored and opens for writing. Telemetry
+service alone, six idle sessions, 20 s: 8.5% CPU and a longest block of 49 ms
+before, 0.9% and 8 ms after.
