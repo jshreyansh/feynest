@@ -4,6 +4,22 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.64.0] - 2026-12-27
+
+### Added
+- **Usage on iPhone, Redesigned**: The phone's **Usage** screen now leads with every connected agent account (with its logo, plan, limits, and reset times), then a 13-week activity heatmap with your current and best streaks, then the spend and token overview with a trend, models, projects, and devices.
+- **Other Devices' Sign-Ins on the Mac**: **Connected sign-ins** at the top of Desktop **Usage** now includes the accounts, limits, read-only agents, and API connections of your other paired Macs and hosts, says which device each is on, and shows an account shared with this Mac once.
+
+### Changed
+- **Usage Opens in Steps**: The phone asks for accounts first, then the numbers, then the heatmap and streaks, so nothing waits on the slowest part. What each Mac last sent is kept between launches, sealed with that Mac's key, and cleared when you unpair it. Phones and Macs still on 0.63.0 keep working with this version.
+- **Faster, Lighter Usage Reading**: Each agent log is read once and reused while it hasn't changed, in short turns that keep the app responsive.
+- **Plainer Icons**: Replaced the remaining sparkle and starburst icons in Usage, chat handoff, Memory, and custom agent presets with functional ones.
+
+### Fixed
+- **Very Large Logs Counted as Zero**: Agent logs over 512 MB were silently left out of Usage. They are now read in full, so some past totals may go up.
+- **Stale Numbers Under a New Date**: Picking another day in Desktop **Usage** no longer shows the previous day's numbers under the new date while it loads, and a device that hasn't answered yet no longer shows as $0.00.
+- **Activity Heatmap Alignment**: Weekday labels line up with their rows, and the outline around today is no longer cut off.
+
 ## [0.63.0] - 2026-12-26
 
 ### Added
