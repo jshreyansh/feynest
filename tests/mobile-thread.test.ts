@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { activityOf, attachmentRef, chatTasks, cleanAttachments, fitSingleMessage, imageSource, threadMessages, trimMessage, viewedRef, type Shot } from "../electron/mobile-bridge/thread.ts";
+import { activityOf, attachmentRef, chatTasks, cleanAttachments, fitSingleMessage, imageSource, threadMessages, trimMessage, trimQueue, viewedRef, type Shot } from "../electron/mobile-bridge/thread.ts";
 import { MOBILE_LIMITS } from "../shared/mobile-protocol.ts";
 import { RELAY_LIMITS } from "../shared/relay-protocol.ts";
 import type { ChatAssistantMessage, ChatTranscript, ChatUserMessage } from "../shared/chat-transcript.ts";
@@ -14,7 +14,7 @@ function assistant(parts: ChatAssistantMessage["parts"], id = "a1"): ChatAssista
 }
 
 function transcriptOf(messages: ChatTranscript["messages"], extra: Partial<ChatTranscript> = {}): ChatTranscript {
-  return { messages, plan: null, jobs: [], ...extra } as unknown as ChatTranscript;
+  return { messages, plan: null, jobs: [], queue: { items: [] }, ...extra } as unknown as ChatTranscript;
 }
 
 test("a tool step travels with its input and a clipped output, not its streamed JSON", () => {
@@ -136,6 +136,20 @@ test("an image ref resolves only to what this chat recorded", () => {
   const shot: Shot = { ref: "shot:3", messageId: "a1", afterKey: null, mime: "image/jpeg", data: JPEG };
   assert.deepEqual(imageSource("shot:3", t, [shot]), { kind: "shot", shot });
   assert.equal(imageSource("shot:4", t, [shot]), null);
+  // One that still waits to be sent is this chat's too.
+  const waiting = transcriptOf([], { queue: { items: [{ id: "msg-wait", text: "", at: "", when: "next", attachments: [{ name: "q.png", path: "/tmp/q.png", kind: "image" }] }] } });
+  assert.deepEqual(imageSource(attachmentRef("msg-wait", 0), waiting, []), { kind: "file", path: "/tmp/q.png", name: "q.png" });
+});
+
+test("what waits travels without paths, and long ones are clipped only when all of it is too much", () => {
+  const item = (id: string, text: string) => ({ id, text, at: "", when: "after" as const, attachments: [{ name: "q.png", path: "/tmp/q.png", kind: "image" as const, preview: "data:x" }] });
+  const out = trimQueue({ items: [item("msg-one", "hello")], paused: "stopped" });
+  assert.equal(out.paused, "stopped");
+  assert.equal(out.items[0].text, "hello");
+  assert.deepEqual(out.items[0].attachments, [{ id: attachmentRef("msg-one", 0), name: "q.png", path: "", kind: "image" }]);
+  const many = trimQueue({ items: Array.from({ length: 50 }, (_, i) => item(`msg-${i}xx`, "字".repeat(20_000))) }, 200_000);
+  assert.equal(many.items.length, 50, "none is left out");
+  assert.ok(Buffer.byteLength(JSON.stringify(many)) <= 200_000);
 });
 
 test("a phone's photos must be small JPEGs or PNGs that are what they say", () => {

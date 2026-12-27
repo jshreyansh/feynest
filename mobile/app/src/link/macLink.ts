@@ -44,6 +44,8 @@ import {
   type PairInvite,
   type Via,
 } from "../../../../shared/mobile-protocol";
+import { MESSAGE_ID, type ChatQueue } from "../../../../shared/chat-outbox";
+import { withReaction, type ChatReactionEmoji } from "../../../../shared/chat-reactions";
 import type { ChatMessage } from "../../../../shared/chat-transcript";
 import { cleanHostCard, type HostCard, type HostPeer } from "../../../../shared/host-protocol";
 import {
@@ -55,6 +57,7 @@ import {
   type UsageRelayRangeV1,
 } from "../../../../shared/usage-relay";
 import { readSavedUsage, saveUsage, usageSettled, withUsageSnapshot, type UsageByRange, type UsageCacheStore } from "./usageCache";
+import { readSavedSends, saveSends, type OutgoingSend, type SendCacheStore, type SendCommand } from "./sendCache";
 import type { PhoneKeys } from "./keys";
 import { normaliseCode } from "./pairLink";
 import { Relay, type RelayState, type Socket } from "./relay";
@@ -93,7 +96,9 @@ export interface PendingSend {
   text: string;
   at: string;
   pictures: Array<{ uri: string; width: number; height: number }>;
-  /** sending: on its way. sent: Mac accepted it. waiting: holding until the Mac is online (pictures don't queue on the relay). failed: the Mac said no. */
+  /** For when this turn is over. */
+  when?: "after";
+  /** sending: on its way. sent: Mac saved it. waiting: holding until the Mac is online (pictures don't queue on the relay). failed: the Mac said no. */
   state: "sending" | "sent" | "waiting" | "failed";
   /** Last server message id present when sent, so incoming replies stay below it even if the Mac skips echoing user_message. */
   afterMessageId?: string | null;
@@ -106,6 +111,8 @@ export interface ChatView {
   asks: readonly MobileAsk[];
   activity: MobileActivity | null;
   pending: readonly PendingSend[];
+  /** What waits on the Mac to be sent, from any device. Nothing from an older Mac. */
+  queue?: ChatQueue;
   /** A thread has come from the Mac at least once. */
   loaded: boolean;
 }
@@ -202,6 +209,8 @@ export interface MacLinkDeps {
   onMacSeenAt?: (iso: string) => void;
   /** Where the last usage a Mac sent is kept between launches. Left out: nowhere. */
   usageCache?: UsageCacheStore;
+  /** Where messages the Mac hasn't saved yet are kept between launches. Left out: nowhere. */
+  sendCache?: SendCacheStore;
   connect?: (url: string) => Socket;
   now?: () => number;
   setTimer?: (fn: () => void, ms: number) => unknown;
@@ -238,6 +247,8 @@ export class MacLink {
       taskRef?: { workdeskId: string; taskId: string };
       silentUnsupported?: boolean;
       usageRangeKey?: string;
+      /** Shown here before the Mac agreed: read the chat again if it didn't. */
+      resync?: boolean;
     }
   >();
   /** Ranges whose numbers are asked for once the accounts have come, by range key. */
@@ -253,8 +264,9 @@ export class MacLink {
   private readonly actionWaiters = new Map<number, { resolve(): void; reject(e: Error): void }>();
   /** The chat currently visible on screen, so reconnect/foreground resyncs it automatically. */
   private activeChatId: string | null = null;
-  /** Sends held until the Mac is online, in order. */
-  private held: Array<{ terminalId: string; localId: string; cmd: MobileCommand }> = [];
+  private greetAgain = false;
+  /** Messages the Mac hasn't answered for, in order: held while it's away, or sent and waiting to hear. */
+  private outgoing: OutgoingSend[] = [];
   /** Signed pull-on-wake requests held on the phone while the Mac is asleep. */
   private heldPulls: Array<{
     intent: MobilePullIntent;
@@ -413,6 +425,7 @@ export class MacLink {
       case "connecting":
         // Until the room lets the phone back in, nobody knows if the Mac is there.
         if (paired) this.set({ connection: { kind: "connecting" }, macOnline: false });
+        this.answersLost();
         return;
       case "live":
         // Every time: the token or the switch may have changed while it was away.
@@ -433,10 +446,19 @@ export class MacLink {
   }
 
   private macOnlineChanged(online: boolean, seenAt?: number): void {
+    if (!online) {
+      this.answersLost();
+      // Its greeting went to nobody: without the answer, this phone doesn't know what the Mac can do.
+      if (this.state.macFeatures === null) this.greetAgain = true;
+    }
     const iso = seenAt ? new Date(seenAt).toISOString() : online ? new Date(this.now()).toISOString() : this.state.lastSeenAt;
     this.set({ macOnline: online, ...(iso ? { lastSeenAt: iso } : {}) });
     if (iso) this.deps.onMacSeenAt?.(iso);
     if (online) {
+      if (this.greetAgain) {
+        this.greetAgain = false;
+        this.greet();
+      }
       this.flushHeld();
       if (this.activeChatId) this.openChat(this.activeChatId);
     }
@@ -589,11 +611,12 @@ export class MacLink {
     if (this.state.paired) {
       this.deps.keys.closeSession(this.state.paired.macId);
       this.deps.usageCache?.clear(this.state.paired.macId);
+      this.deps.sendCache?.clear(this.state.paired.macId);
     }
     this.usageAsked.clear();
     this.sessionOpen = false;
     if (this.persistToKeychain) this.deps.keys.clearPairedMac();
-    this.held = [];
+    this.outgoing = [];
     this.sendsBySeq.clear();
     this.threaded.clear();
     this.set({
@@ -643,6 +666,7 @@ export class MacLink {
       this.sessionOpen = true;
       const saved = this.deps.usageCache ? readSavedUsage(this.deps.usageCache, this.deps.keys, paired.macId) : {};
       if (Object.keys(saved).length > 0) this.set({ usageByRange: { ...saved, ...this.state.usageByRange } });
+      this.restoreSends(paired.macId);
     }
     try {
       this.relay = this.openRelay(paired.relayUrl, paired.roomId, null);
@@ -663,6 +687,7 @@ export class MacLink {
     const relay = this.relay;
     this.relay = null;
     relay?.stop();
+    this.answersLost();
   }
 
   private greet(): void {
@@ -1130,7 +1155,7 @@ export class MacLink {
    * Sends a message, with any pictures. It shows in the chat at once and
    * stays there, marked, until the Mac puts it in the thread or says no.
    */
-  say(terminalId: string, text: string, via: Via, pictures: readonly OutPicture[] = []): boolean {
+  say(terminalId: string, text: string, via: Via, pictures: readonly OutPicture[] = [], when?: "after"): boolean {
     const words = text.trim();
     if (!words && pictures.length === 0) return false;
     if (words.length > MOBILE_LIMITS.maxTextChars) {
@@ -1139,7 +1164,16 @@ export class MacLink {
     }
     const localId = this.newId();
     const attachments = pictures.slice(0, MOBILE_LIMITS.attachmentsPerMessage).map((p) => p.attachment);
-    const cmd: MobileCommand = { type: "send", terminalId, text: words, via, ...(attachments.length ? { attachments } : {}) };
+    const cmd: SendCommand = {
+      type: "send",
+      terminalId,
+      text: words,
+      via,
+      ...(attachments.length ? { attachments } : {}),
+      // Its own id lets it go again after a lost answer; an older Mac doesn't read it.
+      ...(MESSAGE_ID.test(localId) ? { id: localId } : {}),
+      ...(when ? { when } : {}),
+    };
     // Hold ALL messages typed while the Mac is offline/asleep on the phone so they are
     // stamped with a fresh timestamp on wake (prevents >2 min clockSkew silent drops).
     const holds = !this.state.macOnline;
@@ -1149,12 +1183,15 @@ export class MacLink {
       text: words,
       at: new Date(this.now()).toISOString(),
       pictures: pictures.map((p) => ({ uri: p.uri, width: p.width, height: p.height })),
+      ...(when ? { when } : {}),
       state: holds ? "waiting" : "sending",
       afterMessageId: existing.messages.at(-1)?.id ?? null,
     };
+    // Kept before it shows: what's on screen as sent survives the app closing.
+    this.outgoing.push({ terminalId, pending, cmd, tried: !holds });
+    this.keepSends();
     this.patchChat(terminalId, (c) => ({ ...c, running: !holds || c.running, pending: [...c.pending, pending] }));
-    if (holds) this.held.push({ terminalId, localId, cmd });
-    else this.sendTracked(terminalId, localId, cmd);
+    if (!holds) this.sendTracked(terminalId, localId, cmd);
     return true;
   }
 
@@ -1162,9 +1199,11 @@ export class MacLink {
   editPending(terminalId: string, localId: string, nextText: string): boolean {
     const words = nextText.trim();
     if (!words || words.length > MOBILE_LIMITS.maxTextChars) return false;
-    const heldItem = this.held.find((h) => h.terminalId === terminalId && h.localId === localId);
-    if (!heldItem || heldItem.cmd.type !== "send") return false;
-    heldItem.cmd = { ...heldItem.cmd, text: words };
+    const held = this.outgoing.find((o) => o.pending.localId === localId && o.terminalId === terminalId && !o.tried);
+    if (!held) return false;
+    held.cmd = { ...held.cmd, text: words };
+    held.pending = { ...held.pending, text: words };
+    this.keepSends();
     this.patchChat(terminalId, (c) => ({
       ...c,
       pending: c.pending.map((p) => (p.localId === localId ? { ...p, text: words } : p)),
@@ -1178,11 +1217,12 @@ export class MacLink {
     if (!p || p.state !== "failed") return;
     this.patchChat(terminalId, (c) => ({ ...c, pending: c.pending.filter((x) => x.localId !== localId) }));
     // Pictures aren't kept after a failure; the words go again.
-    if (p.text) this.say(terminalId, p.text, "typed");
+    this.forgetSend(localId);
+    if (p.text) this.say(terminalId, p.text, "typed", [], p.when);
   }
 
   discard(terminalId: string, localId: string): void {
-    this.held = this.held.filter((h) => !(h.terminalId === terminalId && h.localId === localId));
+    this.forgetSend(localId);
     this.patchChat(terminalId, (c) => ({ ...c, pending: c.pending.filter((x) => x.localId !== localId) }));
   }
 
@@ -1196,13 +1236,78 @@ export class MacLink {
   }
 
   private flushHeld(): void {
-    const held = this.held;
-    this.held = [];
-    for (const h of held) {
-      this.patchChat(h.terminalId, (c) => ({ ...c, pending: c.pending.map((p) => (p.localId === h.localId ? { ...p, state: "sending" } : p)) }));
-      this.sendTracked(h.terminalId, h.localId, h.cmd);
+    for (const o of [...this.outgoing]) {
+      if (o.pending.state === "failed") continue;
+      if (o.tried) {
+        // Only a Mac that knows a message by its id can be sent one twice; hello says whether it does.
+        if (!o.unanswered || !o.cmd.id || !this.can("chat_queue")) continue;
+      }
+      o.tried = true;
+      o.unanswered = false;
+      this.patchChat(o.terminalId, (c) => ({ ...c, pending: c.pending.map((p) => (p.localId === o.pending.localId ? { ...p, state: "sending" } : p)) }));
+      this.sendTracked(o.terminalId, o.pending.localId, o.cmd);
     }
+    this.keepSends();
     this.flushHeldPulls();
+  }
+
+  /** The connection went: answers to what was sent on it aren't coming. */
+  private answersLost(): void {
+    for (const o of this.outgoing) if (o.tried) o.unanswered = true;
+  }
+
+  private forgetSend(localId: string): void {
+    const left = this.outgoing.filter((o) => o.pending.localId !== localId);
+    if (left.length === this.outgoing.length) return;
+    this.outgoing = left;
+    this.keepSends();
+  }
+
+  private keepSends(): void {
+    const macId = this.state.paired?.macId;
+    if (macId && this.sessionOpen && this.deps.sendCache) saveSends(this.deps.sendCache, this.deps.keys, macId, this.outgoing);
+  }
+
+  /** What an earlier launch had and its Mac never answered for, back in its chat. */
+  private restoreSends(macId: string): void {
+    if (!this.deps.sendCache) return;
+    const have = new Set(this.outgoing.map((o) => o.pending.localId));
+    const saved = readSavedSends(this.deps.sendCache, this.deps.keys, macId).filter((o) => !have.has(o.pending.localId));
+    this.outgoing = [...saved.map((o) => ({ ...o, unanswered: o.tried })), ...this.outgoing];
+    for (const o of saved) this.patchChat(o.terminalId, (c) => ({ ...c, pending: [...c.pending, o.pending] }));
+  }
+
+  /** A Mac too old to be asked twice, and its thread doesn't have the message: the person decides. */
+  private failUnanswered(terminalId: string): void {
+    if (this.state.macFeatures === null || this.can("chat_queue")) return;
+    for (const o of [...this.outgoing]) {
+      if (o.terminalId !== terminalId || !o.unanswered) continue;
+      this.markFailed(terminalId, o.pending.localId, "Your Mac didn't confirm this one.");
+    }
+  }
+
+  /** A message waiting on the Mac: sent now, or taken out. The Mac answers with the new line. */
+  sendQueued(terminalId: string, messageId: string): boolean {
+    return this.tracked({ type: "queue_change", terminalId, messageId, action: "send" }, terminalId);
+  }
+
+  removeQueued(terminalId: string, messageId: string): boolean {
+    return this.tracked({ type: "queue_change", terminalId, messageId, action: "remove" }, terminalId);
+  }
+
+  /** The person's reaction on something the agent said; null takes it back. */
+  react(terminalId: string, messageId: string, emoji: ChatReactionEmoji | null): boolean {
+    if (!this.can("chat_reactions")) return false;
+    if (!this.tracked({ type: "react", terminalId, messageId, emoji }, terminalId)) return false;
+    this.patchChat(terminalId, (c) => withMessageReaction(c, messageId, "user", emoji));
+    return true;
+  }
+
+  private tracked(cmd: MobileCommand, terminalId: string): boolean {
+    const seq = this.send(cmd);
+    if (seq === null) return false;
+    this.sendsBySeq.set(seq, { terminalId, resync: true });
+    return true;
   }
 
   private mergePullIntents(): MobilePullIntent[] {
@@ -1427,6 +1532,13 @@ export class MacLink {
   }
 
   private markFailed(terminalId: string, localId: string, error: string): void {
+    const item = this.outgoing.find((o) => o.pending.localId === localId);
+    if (item) {
+      // Kept as failed, so its words are still here after the app closes.
+      item.pending = { ...item.pending, state: "failed", error };
+      item.unanswered = false;
+      this.keepSends();
+    }
     this.patchChat(terminalId, (c) => ({
       ...c,
       pending: c.pending.map((p) => (p.localId === localId ? { ...p, state: "failed", error } : p)),
@@ -1818,6 +1930,8 @@ export class MacLink {
         if (!this.can("task_ask_kinds") && this.state.asks.some((a) => a.kind === "question" && parseTaskAskId(a.requestId) !== null)) {
           this.known(this.state.asks);
         }
+        // Now it's known whether what went unanswered can go again.
+        if (this.state.macOnline) this.flushHeld();
         // Changes while this phone was away were told to nobody.
         if (this.can("introduce_peers")) this.loadPeers();
         const nextChannel = event.channel === "dev" ? ("dev" as const) : this.state.channel;
@@ -1978,13 +2092,26 @@ export class MacLink {
       }
       case "thread":
         this.threaded.add(event.terminalId);
-        this.patchChat(event.terminalId, (c) => settle({ ...c, messages: event.messages, running: event.running, asks: this.known(event.asks), activity: event.activity, loaded: true }));
+        this.patchChat(event.terminalId, (c) => settle({ ...c, messages: event.messages, running: event.running, asks: this.known(event.asks), activity: event.activity, loaded: true }, this.can("chat_queue")));
+        this.dropSettled(event.terminalId);
+        this.failUnanswered(event.terminalId);
+        break;
+      case "chat_queue":
+        this.patchChat(event.terminalId, (c) => settle({ ...c, queue: event.queue }, true));
+        this.dropSettled(event.terminalId);
+        break;
+      case "message_returned":
+        this.patchChat(event.terminalId, (c) => ({ ...c, messages: c.messages.filter((m) => m.id !== event.messageId) }));
+        break;
+      case "reaction":
+        this.patchChat(event.terminalId, (c) => withMessageReaction(c, event.messageId, event.by, event.emoji));
         break;
       case "thread_live":
         this.patchChat(event.terminalId, (c) => {
           const messages = mergeLiveMessage(c.messages, event.message);
-          return settle({ ...c, messages, running: event.running });
+          return settle({ ...c, messages, running: event.running }, this.can("chat_queue"));
         });
+        this.dropSettled(event.terminalId);
         break;
       case "activity":
         this.patchChat(event.terminalId, (c) => ({ ...c, activity: event.activity }));
@@ -2017,6 +2144,7 @@ export class MacLink {
       case "chat":
         if (this.threaded.has(event.terminalId)) break;
         this.patchChat(event.terminalId, (c) => settle({ ...c, messages: event.messages.map(legacyMessage), running: event.running, asks: this.known(event.asks), loaded: true }));
+        this.dropSettled(event.terminalId);
         if (!event.running) this.legacyStream.delete(event.terminalId);
         break;
       case "delta": {
@@ -2076,6 +2204,7 @@ export class MacLink {
         if (event.ok) {
           actionWaiter?.resolve();
           if (sent?.localId) {
+            this.forgetSend(sent.localId);
             this.patchChat(sent.terminalId, (c) => ({
               ...c,
               pending: c.pending.map((p) => (p.localId === sent.localId && p.state === "sending" ? { ...p, state: "sent" } : p)),
@@ -2111,6 +2240,7 @@ export class MacLink {
         }
         if (sent?.localId) this.markFailed(sent.terminalId, sent.localId, words);
         else this.notify(words);
+        if (sent?.resync) this.openChat(sent.terminalId);
         // If an optimistic ask or task-request dismissal was refused, resync canonical state from the Mac.
         if (sent?.askDismissed) {
           this.send({ type: "list_asks" });
@@ -2138,6 +2268,12 @@ export class MacLink {
       });
       this.set({ managers, workdesks });
     }
+  }
+
+  /** What the thread or the Mac's own line has is no longer this phone's to keep. */
+  private dropSettled(terminalId: string): void {
+    const shown = new Set(this.chat(terminalId).pending.map((p) => p.localId));
+    for (const o of [...this.outgoing]) if (o.terminalId === terminalId && !shown.has(o.pending.localId)) this.forgetSend(o.pending.localId);
   }
 
   /** Voice mode hooks in here to speak a new ask. */
@@ -2176,20 +2312,37 @@ export function mergeLiveMessage(messages: readonly ChatMessage[], incoming: Cha
   return [...messages, incoming];
 }
 
+function withMessageReaction(c: ChatView, messageId: string, by: "user" | "agent", emoji: ChatReactionEmoji | null): ChatView {
+  return {
+    ...c,
+    messages: c.messages.map((m) => {
+      if (m.id !== messageId || m.role === "note") return m;
+      const { reactions: was, ...rest } = m;
+      const reactions = withReaction(was, by, emoji);
+      return { ...rest, ...(reactions ? { reactions } : {}) } as ChatMessage;
+    }),
+  };
+}
+
 /**
- * Drops a pending message once the thread has it: a user message with the
- * same words, sent no earlier than a minute before it.
+ * Drops a pending message once the Mac shows it: in the thread or its line, by
+ * the id it was sent with. From a Mac that keeps no ids (or once one has said
+ * it's saved), a user message with the same words, sent no earlier than a
+ * minute before it.
  */
-function settle(c: ChatView): ChatView {
+function settle(c: ChatView, byId = false): ChatView {
   if (c.pending.length === 0) return c;
+  const shown = new Set([...c.messages.map((m) => m.id), ...(c.queue?.items ?? []).map((i) => i.id)]);
+  if (c.pending.some((p) => shown.has(p.localId))) c = { ...c, pending: c.pending.filter((p) => !shown.has(p.localId)) };
   const users = c.messages.filter((m): m is Extract<ChatMessage, { role: "user" }> => m.role === "user");
   const used = new Set<string>();
   const pending = c.pending.filter((p) => {
-    if (p.state === "failed") return true;
+    if (p.state === "failed" || (byId && p.state !== "sent")) return true;
     const sentAt = Date.parse(p.at);
     const since = sentAt - 60_000;
     const match = users.find((u) => {
-      if (used.has(u.id)) return false;
+      // One with an id from a phone is its own message, not this one.
+      if (used.has(u.id) || u.id.startsWith("local-")) return false;
       const uAt = Date.parse(u.at) || 0;
       if (uAt < since) return false;
       if (u.text.trim() === p.text) return true;

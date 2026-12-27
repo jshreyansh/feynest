@@ -1,3 +1,4 @@
+import { REACTION_NAMES, type ChatReactionEmoji, type ChatReactionName } from "../shared/chat-reactions";
 import { validateMessageAttachments } from "./workdesk-bridge/bridge-service.js";
 import { APPROVED_WORKERS, CODING_WORKERS, delegationDenied, launchPolicy, requireActor, requireOwnedNode, requireRealFolderScope } from "./delegation-policy";
 import { reportProcedureApplied } from "./procedure-feedback";
@@ -152,6 +153,8 @@ interface ApiServerDeps {
     waitingToRetry?(terminalId: string): boolean;
     /** Final assistant reply text from the live chat transcript (Antigravity & Custom ACP). */
     lastReply?(terminalId: string): { text: string; turn?: string } | null;
+    /** The agent's reaction on the person's latest message; false when there's none to react to. */
+    react?(terminalId: string, emoji: ChatReactionEmoji): boolean;
   };
   /** What agents are doing, in their terminals and chats alike (electron/agent-activity.ts). */
   activity?: Pick<AgentActivityTracker, "runningJobs" | "busyState" | "refresh" | "activity"> & {
@@ -907,6 +910,9 @@ export class ApiServer {
     }
     if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/report-background$/)) {
       return this.reportBackgroundFor(pathname.split("/")[2], body);
+    }
+    if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/react$/)) {
+      return this.reactFor(pathname.split("/")[2], body);
     }
     if (method === "POST" && CANVAS_READ_ROUTE.test(pathname)) {
       return this.readCanvas(pathname.split("/")[2], body);
@@ -3463,6 +3469,21 @@ export class ApiServer {
     const act = this.deps.activity.activity(terminalId);
     if (act) this.deps.watches?.observeActivity(terminalId, act, []);
     return res;
+  }
+
+  /** Backs the react_to_message MCP tool (T-147): an agent's light reaction on what the person last sent it. */
+  private async reactFor(terminalId: string, body: any) {
+    const name = body?.reaction;
+    if (typeof name !== "string" || !Object.hasOwn(REACTION_NAMES, name)) {
+      throw Object.assign(new Error(`reaction must be one of: ${Object.keys(REACTION_NAMES).join(", ")}.`), { status: 400, code: "invalid_reaction" });
+    }
+    if (!this.deps.chat?.react || !this.deps.chat.running(terminalId)) {
+      throw Object.assign(new Error("Only an agent running as a chat can react to a message."), { status: 409, code: "not_a_chat" });
+    }
+    if (!this.deps.chat.react(terminalId, REACTION_NAMES[name as ChatReactionName])) {
+      throw Object.assign(new Error("There's no message from the user to react to."), { status: 409, code: "no_message" });
+    }
+    return { ok: true };
   }
 
   /** Backs the close_node MCP tool: managers can close any agent-started node; non-managers can only close nodes they started themselves. */

@@ -1,4 +1,3 @@
-import type { ChatAttachmentInfo } from "../../../shared/chat-events";
 import { useMemo } from "react";
 import { useT } from "../../i18n/useT";
 import { useAskStore } from "../../stores/askStore";
@@ -57,7 +56,7 @@ export function ComposerDock({
   interruptsOnSendNow?: boolean;
   /** The chat's failure or limit card is up, just above: its own "is stuck" isn't said again. */
   failureShown?: boolean;
-  onSendNow: (text: string, attachments?: ChatAttachmentInfo[]) => void;
+  onSendNow: (id: string) => void;
 }) {
   const { tray, asks: all, front: first, names, types } = useDockAsks(terminalId);
   const reading = useAskStore((s) => s.reading[terminalId]);

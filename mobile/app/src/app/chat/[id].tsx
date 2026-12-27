@@ -1,7 +1,7 @@
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { router, useLocalSearchParams } from "expo-router";
-import { ArrowDown, ArrowUpRight, Check, ChevronDown, ChevronUp, Copy, MessageSquare, PanelLeft, RotateCw, Trash2, X } from "lucide-react-native";
+import { ArrowDown, ArrowUp, ArrowUpRight, Check, ChevronDown, ChevronUp, Copy, MessageSquare, PanelLeft, RotateCw, Trash2, X } from "lucide-react-native";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, AppState, BackHandler, FlatList, Keyboard, Pressable, StyleSheet, Text, useWindowDimensions, View, type LayoutChangeEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -26,7 +26,9 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { MOBILE_LIMITS } from "../../../../../shared/mobile-protocol";
 import { describeMobileCloudExecution } from "../../chat/cloudExecutionModel";
 import { splitQuote } from "../../chat/quote";
-import { liveStatus, phoneMessages, type PhoneMessage, type WorkSummary } from "../../chat/phoneThread";
+import { agentSupportsMidTurnSteer } from "../../../../../shared/agent-adapters";
+import { REACTION_MEANING } from "../../../../../shared/chat-reactions";
+import { liveStatus, phoneMessages, QUEUE_WORDS, queuedMessages, type PhoneMessage, type WorkSummary } from "../../chat/phoneThread";
 import { markThreadOpened } from "../../chat/threadInbox";
 import { chatWorkers, isTerminalThread, isWaiting as isThreadWaiting, isWorking as isThreadWorking } from "../../chat/threadInboxModel";
 import { macLink, useLink } from "../../link/app";
@@ -200,6 +202,10 @@ export default function ChatScreen() {
   const terminalWorking = !!threadInfo.thread && terminalMode && isThreadWorking(threadInfo.thread);
   const terminalWaiting = !!threadInfo.thread && terminalMode && isThreadWaiting(threadInfo.thread);
   const chatRunning = terminalMode ? terminalWorking : chat.running;
+  /** A message sent while this agent works joins the turn; others read it when they're done. */
+  const steers = agentSupportsMidTurnSteer(threadInfo.thread?.agent);
+  const queueable = useLink((s) => s.macFeatures?.includes("chat_queue") ?? false);
+  const canReact = useLink((s) => s.macFeatures?.includes("chat_reactions") ?? false) && !terminalMode;
   const childWorkers = useMemo(
     () => (threadInfo.workdesk ? chatWorkers(terminalId, threadInfo.workdesk.threads) : []),
     [threadInfo.workdesk, terminalId],
@@ -364,6 +370,7 @@ export default function ChatScreen() {
   }, [openDrawer, openHub, openTaskId, openTray]);
 
   const messages = useMemo(() => phoneMessages(chat), [chat]);
+  const queued = useMemo(() => queuedMessages(chat.queue), [chat.queue]);
   const status = useMemo(() => (terminalMode ? null : liveStatus(chat)), [chat, terminalMode]);
   const liveWork = useMemo(() => lastWork(messages), [messages]);
 
@@ -403,15 +410,18 @@ export default function ChatScreen() {
         break;
       }
     }
-    const ordered: ListEntry[] = messages.map((m, i) => {
-      const prev = i > 0 ? messages[i - 1] : null;
+    const all = [...messages, ...queued];
+    const ordered: ListEntry[] = all.map((m, i) => {
+      const prev = i > 0 ? all[i - 1] : null;
       const timestamp = timestampDivider(m.createdAt, prev?.createdAt);
       let receipt: ListEntry["receipt"] = null;
-      if (i === lastUserIdx && m.role === "user") {
+      if (m.metadata?.custom.queued) receipt = "queued";
+      else if (i === lastUserIdx && m.role === "user") {
         const pending = m.metadata?.custom.pending;
         if (pending === "sending") receipt = "sending";
         else if (pending === "waiting") receipt = "waiting";
         else if (pending === "sent") receipt = "delivered";
+        else if (m.metadata?.custom.steered && chatRunning) receipt = "steered";
         // In the thread: the reply below speaks for itself, so the receipt bows out.
         else if (pending !== "failed" && i === messages.length - 1) receipt = chatRunning ? "working" : "delivered";
       }
@@ -421,7 +431,7 @@ export default function ChatScreen() {
       return entry;
     });
     return ordered.reverse();
-  }, [messages, chatRunning, watchedMs]);
+  }, [messages, queued, chatRunning, watchedMs]);
 
   // The Mac took it: one quiet tick, the moment "Sending" becomes "Delivered".
   const lastReceipt = entries.find((e) => e.receipt)?.receipt ?? null;
@@ -429,7 +439,7 @@ export default function ChatScreen() {
   useEffect(() => {
     const prev = prevReceiptRef.current;
     prevReceiptRef.current = lastReceipt;
-    if (prev === "sending" && (lastReceipt === "delivered" || lastReceipt === "working")) haptic("accepted");
+    if (prev === "sending" && lastReceipt && lastReceipt !== "sending" && lastReceipt !== "waiting") haptic("accepted");
   }, [lastReceipt]);
 
   const list = useRef<FlatList<ListEntry> | null>(null);
@@ -676,6 +686,7 @@ export default function ChatScreen() {
               message={item.message}
               terminalId={terminalId}
               receipt={item.receipt}
+              sendStops={chatRunning && !steers}
               onFocusMessage={onLongPressMessage}
               onQuote={onSwipeQuote}
             />
@@ -695,7 +706,7 @@ export default function ChatScreen() {
         </View>
       );
     },
-    [terminalId, onOpenAgent, onLongPressMessage, onSwipeQuote, onOpenReader, liveId, onLiveLayout],
+    [terminalId, onOpenAgent, onLongPressMessage, onSwipeQuote, onOpenReader, liveId, onLiveLayout, chatRunning, steers],
   );
 
   const thread = threadInfo.thread;
@@ -744,7 +755,7 @@ export default function ChatScreen() {
   }, [linkBucket]);
 
   const send = useCallback(
-    (text: string, pictures: OutPicture[]) => {
+    (text: string, pictures: OutPicture[], when?: "after") => {
       const { quote, text: words } = splitQuote(text);
       const to = addressedManager(words, linkedManagers);
       if (to && activeWorkdeskId) {
@@ -759,7 +770,7 @@ export default function ChatScreen() {
         // In Manager chat, send through the conversation (matching Mac) so your message appears
         // immediately in the thread and the Manager relays the linked exchange cleanly.
         if (isManager) {
-          const ok = link.say(terminalId, text, "typed", pictures);
+          const ok = link.say(terminalId, text, "typed", pictures, when);
           if (ok) requestAnimationFrame(() => list.current?.scrollToOffset({ offset: 0, animated: true }));
           return ok;
         }
@@ -772,7 +783,7 @@ export default function ChatScreen() {
         if (sent) link.showNotice(`Sent to ${to.manager.name}.`);
         return sent;
       }
-      const ok = link.say(terminalId, text, "typed", pictures);
+      const ok = link.say(terminalId, text, "typed", pictures, when);
       if (ok) requestAnimationFrame(() => list.current?.scrollToOffset({ offset: 0, animated: true }));
       return ok;
     },
@@ -1291,6 +1302,7 @@ export default function ChatScreen() {
                 placeholder={`Message ${name}`}
                 onSend={send}
                 onStop={onStop}
+                canSendAfter={steers && queueable}
                 onNotice={onNotice}
                 onFocusChange={onComposerFocusChange}
                 onNewTask={
@@ -1558,6 +1570,7 @@ export default function ChatScreen() {
       <MessageFocusOverlay
         message={focusedMessage}
         onClose={() => setFocusedMessage(null)}
+        onReact={canReact && focusedMessage?.messageId ? (emoji) => link.react(terminalId, focusedMessage.messageId!, emoji) : undefined}
         onQuote={(quotedText) => {
           quoteSeqRef.current += 1;
           setDraftQuote({ id: quoteSeqRef.current, text: quotedText, terminalId });
@@ -1779,12 +1792,15 @@ const UserRow = memo(function UserRow({
   message,
   terminalId,
   receipt,
+  sendStops,
   onFocusMessage,
   onQuote,
 }: {
   message: PhoneMessage;
   terminalId: string;
   receipt: ListEntry["receipt"];
+  /** This agent reads one message at a time: sending a waiting one now stops what it's doing. */
+  sendStops: boolean;
   onFocusMessage: (msg: FocusedMessage) => void;
   onQuote: (text: string) => void;
 }) {
@@ -1849,7 +1865,39 @@ const UserRow = memo(function UserRow({
         }
         return null;
       })}
-      {failed && custom.localId ? (
+      {custom.reactions?.agent && (
+        <Text
+          style={[styles.reaction, { backgroundColor: c.surfaceElevated, borderColor: c.borderSubtle }]}
+          accessibilityLabel={`The agent reacted: ${REACTION_MEANING[custom.reactions.agent]}`}
+        >
+          {custom.reactions.agent}
+        </Text>
+      )}
+      {custom.queued ? (
+        <View style={styles.failRow}>
+          <DeliveryReceipt state="queued" words={QUEUE_WORDS[custom.queued]} />
+          {custom.queued !== "failed" && (
+            <Pressable
+              onPress={() => macLink().sendQueued(terminalId, message.id)}
+              hitSlop={8}
+              style={[styles.failBtn, onWallpaper && [styles.failRowWallpaper, { backgroundColor: alpha(c.bg, 0.62), borderColor: c.borderSubtle }]]}
+              accessibilityRole="button"
+              accessibilityHint={sendStops ? "Stops what it's doing and sends this" : undefined}
+            >
+              <ArrowUp size={12} color={c.textSecondary} />
+              <Text style={[styles.meta, { color: c.textSecondary }]}>{sendStops ? "Stop and send" : "Send now"}</Text>
+            </Pressable>
+          )}
+          <Pressable onPress={() => macLink().removeQueued(terminalId, message.id)}
+            hitSlop={8}
+            style={[styles.failBtn, onWallpaper && [styles.failRowWallpaper, { backgroundColor: alpha(c.bg, 0.62), borderColor: c.borderSubtle }]]}
+            accessibilityRole="button"
+          >
+            <Trash2 size={12} color={c.textMuted} />
+            <Text style={[styles.meta, { color: c.textMuted }]}>Remove</Text>
+          </Pressable>
+        </View>
+      ) : failed && custom.localId ? (
         <View
           style={[
             styles.failRow,
@@ -2232,7 +2280,7 @@ const AssistantRow = memo(function AssistantRow({
                       return (
                         <SwipeToQuote key={`md-${idx}`} onQuote={() => onQuote(part.text)} enabled={!running}>
                           <Pressable
-                            onLongPress={() => onFocusMessage({ role: "assistant", text: part.text })}
+                            onLongPress={() => onFocusMessage({ role: "assistant", text: part.text, ...(running ? {} : { messageId: message.id, reaction: message.metadata?.custom.reactions?.user }) })}
                             delayLongPress={260}
                           >
                             {/* The turn in progress, and the one just finished, never fold: only history does. */}
@@ -2275,6 +2323,19 @@ const AssistantRow = memo(function AssistantRow({
         })
       )}
 
+      {!running && message.metadata?.custom.reactions?.user && (
+        <Pressable
+          onPress={() => macLink().react(terminalId, message.id, null)}
+          hitSlop={8}
+          style={({ pressed }) => ({ alignSelf: "flex-start", opacity: pressed ? 0.6 : 1 })}
+          accessibilityRole="button"
+          accessibilityLabel={`You reacted: ${REACTION_MEANING[message.metadata.custom.reactions.user]}. Tap to take it back.`}
+        >
+          <Text style={[styles.reaction, { backgroundColor: c.surfaceElevated, borderColor: c.borderSubtle }]}>
+            {message.metadata.custom.reactions.user}
+          </Text>
+        </Pressable>
+      )}
       {!running && hasBody && !!replyText && (
         <Pressable
           onPress={onCopy}
@@ -2442,6 +2503,16 @@ const styles = StyleSheet.create({
   },
   turnNoteDot: { width: 5.5, height: 5.5, borderRadius: 3 },
   meta: { fontSize: type.caption },
+  reaction: {
+    alignSelf: "flex-end",
+    fontSize: 13,
+    lineHeight: 18,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 13,
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
+  },
   failRow: { flexDirection: "row", alignItems: "center", alignSelf: "flex-end", gap: 10, flexWrap: "wrap" },
   failRowWallpaper: {
     borderRadius: 13,

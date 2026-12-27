@@ -12,7 +12,8 @@ import type { PhoneKeys } from "../mobile/app/src/link/keys.ts";
 import { MacLink, mergeLiveMessage } from "../mobile/app/src/link/macLink.ts";
 import { readPairLink } from "../mobile/app/src/link/pairLink.ts";
 import { connectUrl, helloSigningString, Relay, type Socket } from "../mobile/app/src/link/relay.ts";
-import { liveStatus, phoneMessages } from "../mobile/app/src/chat/phoneThread.ts";
+import { PHOTOS_LOST, readSavedSends, saveSends, type SendCacheStore } from "../mobile/app/src/link/sendCache.ts";
+import { liveStatus, phoneMessages, QUEUE_WORDS, queuedMessages } from "../mobile/app/src/chat/phoneThread.ts";
 import { canSettle, chatWorkers, emptyInbox, isFinished, isWaiting, isWorking, threadStatus } from "../mobile/app/src/chat/threadInboxModel.ts";
 import { isTaskBoardAsk, resolveTaskRequest } from "../mobile/app/src/ui/workdesk/taskRequestModel.ts";
 import { workdesksFrom } from "../electron/mobile-bridge/service.ts";
@@ -1343,4 +1344,224 @@ test("phoneMessages shows Feynest's wakes as centred notes, never as the person'
   assert.deepEqual(view[1].content, [{ type: "data-note", data: { text: "Claude finished.", details: "All green." } }]);
   assert.deepEqual(view[4].content, [{ type: "text", text: "Go on" }]);
   assert.doesNotMatch(JSON.stringify(view), /d072d336/);
+});
+
+// ── Send means send: nothing lost, one receipt (T-147) ────────────
+
+function sendStore() {
+  const kept = new Map<string, string>();
+  const cache: SendCacheStore = { read: (id) => kept.get(id) ?? null, write: (id, s) => void kept.set(id, s), clear: (id) => void kept.delete(id) };
+  return { kept, cache };
+}
+
+/** The chat side of a Mac that keeps messages by id. */
+function keepingChat() {
+  const got: Array<{ text: string; id?: string; when?: string; photos: number }> = [];
+  const calls: string[] = [];
+  const s = { transcript: null as ChatTranscript | null, refuse: false };
+  const chat: BridgeChat = {
+    running: () => true,
+    busy: () => true,
+    transcript: () => s.transcript,
+    send: (_t, text, attachments, opts) => (got.push({ text, id: opts?.id, when: opts?.when, photos: attachments?.length ?? 0 }), true),
+    accepted: (_t, id) => got.some((g) => g.id === id),
+    sendQueued: (_t, id) => (calls.push(`send ${id}`), true),
+    removeQueued: (_t, id) => (calls.push(`remove ${id}`), true),
+    react: (_t, id, emoji) => (calls.push(`react ${id} ${emoji}`), !s.refuse),
+    interrupt: () => assert.fail("nothing here stops the turn"),
+    answer: () => ({ ok: false, reason: "gone" }),
+    answerQuestion: () => ({ ok: false, reason: "gone" }),
+    openAsks: () => [],
+    lastReply: () => "",
+  };
+  return { chat, got, calls, s };
+}
+
+const relaunch = (p: { keys: NodeKeys; connect: (url: string) => Socket }, cache: SendCacheStore) =>
+  new MacLink({ keys: p.keys, deviceName: "iPhone", pushSandbox: true, connect: p.connect, sendCache: cache, ...timers });
+
+async function phoneWithStore(extra: Partial<MobileBridgeDeps> = {}) {
+  const store = sendStore();
+  const p = await pairedPhone(extra);
+  p.link.disconnect();
+  const link = relaunch(p, store.cache);
+  link.connect();
+  await settle();
+  return { ...p, ...store, link };
+}
+
+test("a message written offline survives closing the app, sealed, and goes once", async () => {
+  const mac = keepingChat();
+  const p = await phoneWithStore({ chat: mac.chat });
+  p.setMacOnline(false);
+  p.link.say("m1", "Ship it tonight", "typed", [], "after");
+  assert.equal(p.kept.size, 1);
+  assert.ok(![...p.kept.values()].join().includes("Ship it"), "not readable where it's kept");
+  p.link.disconnect();
+
+  const again = relaunch(p, p.cache);
+  again.connect();
+  await settle();
+  assert.deepEqual(again.chat("m1").pending.map((x) => [x.text, x.state]), [["Ship it tonight", "waiting"]]);
+  assert.equal(mac.got.length, 0);
+  p.setMacOnline(true);
+  await settle();
+  assert.deepEqual(mac.got.map((g) => [g.text, g.when]), [["Ship it tonight", "after"]]);
+  assert.ok(again.getState().managers.length > 0, "the greeting got through as well");
+  assert.equal(p.kept.size, 0, "the Mac has it now");
+});
+
+test("opening the app with the Mac already there sends what was kept, after the greeting", async () => {
+  const mac = keepingChat();
+  const p = await phoneWithStore({ chat: mac.chat });
+  p.setMacOnline(false);
+  p.link.say("m1", "one", "typed");
+  p.link.say("m1", "two", "typed");
+  p.link.disconnect();
+  p.setMacOnline(true);
+  const again = relaunch(p, p.cache);
+  again.connect();
+  await settle();
+  assert.deepEqual(mac.got.map((g) => g.text), ["one", "two"]);
+  assert.ok(again.getState().managers.length > 0);
+  assert.ok(again.getState().macFeatures?.includes("chat_queue"));
+});
+
+test("an answer lost with the connection: sent again by the same id, taken once", async () => {
+  const mac = keepingChat();
+  const p = await phoneWithStore({ chat: mac.chat });
+  p.link.say("m1", "Only once", "typed");
+  // The Mac takes it, and the app closes before the answer comes.
+  const kept = new Map(p.kept);
+  p.link.disconnect();
+  await settle();
+  assert.equal(mac.got.length, 1);
+  for (const [k, v] of kept) p.kept.set(k, v);
+  const again = relaunch(p, p.cache);
+  again.connect();
+  await settle();
+  assert.equal(mac.got.length, 1, "the Mac knew it by its id");
+  assert.equal(p.kept.size, 0);
+  assert.equal(again.chat("m1").pending[0]?.state, "sent");
+});
+
+test("a refused message is kept as failed, and Discard forgets it", async () => {
+  const mac = keepingChat();
+  mac.chat.send = () => false;
+  const p = await phoneWithStore({ chat: mac.chat });
+  p.link.say("m1", "hello?", "typed");
+  await settle();
+  p.link.disconnect();
+  const again = relaunch(p, p.cache);
+  again.connect();
+  await settle();
+  const failed = again.chat("m1").pending[0];
+  assert.equal(failed.state, "failed");
+  again.discard("m1", failed.localId);
+  assert.equal(p.kept.size, 0);
+});
+
+test("photos too big to keep are said to be gone, not sent without them", () => {
+  const { kept, cache } = sendStore();
+  const keys = { seal: (_m: string, t: string) => ({ iv: "", ct: t }), open: (_m: string, b: { ct: string }) => b.ct };
+  const pending = { localId: "local-abc-1", text: "look", at: "", pictures: [{ uri: "file:///x.jpg", width: 1, height: 1 }], state: "waiting" as const };
+  const cmd = { type: "send" as const, terminalId: "m1", text: "look", via: "typed" as const, id: "local-abc-1", attachments: [{ name: "a", mime: "image/jpeg", data: "x".repeat(600_000) }] };
+  saveSends(cache, keys, "mac", [{ terminalId: "m1", tried: false, pending, cmd }]);
+  assert.ok(kept.get("mac")!.length < 450_000);
+  const [back] = readSavedSends(cache, keys, "mac");
+  assert.equal(back.pending.state, "failed");
+  assert.equal(back.pending.error, PHOTOS_LOST);
+  assert.equal(back.pending.text, "look");
+  kept.set("mac", "not json");
+  assert.deepEqual(readSavedSends(cache, keys, "mac"), []);
+});
+
+test("what waits on the Mac shows once, with an honest receipt, and can be sent now or removed", async () => {
+  const mac = keepingChat();
+  const p = await pairedPhone({ chat: mac.chat });
+  p.link.openChat("m1");
+  await settle();
+  p.link.say("m1", "then the docs", "typed", [], "after");
+  await settle();
+  const { localId, state } = p.link.chat("m1").pending[0];
+  assert.equal(state, "sent");
+  p.bridge.onChatEvent("m1", { kind: "queue", queue: { items: [{ id: localId, text: "then the docs", at: new Date().toISOString(), when: "after" }] } });
+  await settle();
+  const chat = p.link.chat("m1");
+  assert.equal(chat.pending.length, 0, "the Mac's copy took over");
+  const [waiting] = queuedMessages(chat.queue);
+  assert.equal(waiting.id, localId);
+  assert.equal(QUEUE_WORDS[waiting.metadata!.custom.queued!], "Saved · goes after this turn");
+  assert.ok(!phoneMessages(chat).some((m) => m.id === localId), "apart from the thread, so it never splits the reply being written");
+  p.link.sendQueued("m1", localId);
+  p.link.removeQueued("m1", localId);
+  await settle();
+  assert.deepEqual(mac.calls, [`send ${localId}`, `remove ${localId}`]);
+});
+
+test("the same words sent twice stay two messages", async () => {
+  const mac = keepingChat();
+  const p = await pairedPhone({ chat: mac.chat });
+  p.link.openChat("m1");
+  await settle();
+  p.link.say("m1", "yes", "typed");
+  p.link.say("m1", "yes", "typed");
+  await settle();
+  const [first, second] = p.link.chat("m1").pending;
+  mac.s.transcript = { ...EMPTY_TRANSCRIPT, messages: [{ role: "user", id: first.localId, text: "yes", at: new Date().toISOString() }] };
+  p.link.openChat("m1");
+  await settle();
+  assert.deepEqual(p.link.chat("m1").pending.map((x) => x.localId), [second.localId]);
+});
+
+test("reactions show at once, come from the agent too, and a refused one is taken back", async () => {
+  const mac = keepingChat();
+  mac.s.transcript = {
+    ...EMPTY_TRANSCRIPT,
+    messages: [
+      { role: "user", id: "u1", text: "go", at: new Date().toISOString() },
+      { role: "assistant", id: "a1", done: true, outcome: "success", parts: [{ type: "text", key: "k", text: "Done.", done: true }] },
+    ],
+  };
+  const p = await pairedPhone({ chat: mac.chat });
+  p.link.openChat("m1");
+  await settle();
+  const seen = () => phoneMessages(p.link.chat("m1")).map((m) => m.metadata?.custom.reactions);
+  assert.equal(p.link.react("m1", "a1", "👍"), true);
+  assert.deepEqual(seen()[1], { user: "👍" });
+  await settle();
+  p.bridge.onChatEvent("m1", { kind: "reaction", messageId: "u1", by: "agent", emoji: "👀" });
+  await settle();
+  assert.deepEqual(seen()[0], { agent: "👀" });
+  mac.s.refuse = true;
+  p.link.react("m1", "a1", "❤️");
+  assert.deepEqual(seen()[1], { user: "❤️" });
+  await settle();
+  assert.equal(seen()[1], undefined, "the Mac's own copy, which has none");
+});
+
+test("a Mac from before this: no reactions, and a lost answer is the person's call, not a second send", async () => {
+  const mac = keepingChat();
+  const p = await phoneWithStore({ chat: mac.chat });
+  const old = (l: MacLink) => {
+    const real = (l as unknown as { handle(e: MobileEvent): void }).handle.bind(l);
+    (l as unknown as { handle(e: MobileEvent): void }).handle = (e) => real(e.type === "hello" ? { ...e, features: e.features?.filter((f) => !f.startsWith("chat_")) } : e);
+  };
+  p.link.say("m1", "Maybe sent", "typed");
+  const kept = new Map(p.kept);
+  p.link.disconnect();
+  await settle();
+  for (const [k, v] of kept) p.kept.set(k, v);
+  const again = relaunch(p, p.cache);
+  old(again);
+  again.connect();
+  await settle();
+  assert.equal(again.react("m1", "a1", "👍"), false);
+  mac.s.transcript = EMPTY_TRANSCRIPT;
+  again.openChat("m1");
+  await settle();
+  assert.equal(mac.got.length, 1);
+  const [unsure] = again.chat("m1").pending;
+  assert.equal(unsure.state, "failed");
+  assert.match(unsure.error ?? "", /didn't confirm/);
 });

@@ -923,6 +923,16 @@ export interface FeynestAPI {
     interrupt: (terminalId: string) => Promise<void>;
     /** Cancels an open ACP turn and sends immediately, or steers on steering drivers (T-108 Phase 2). */
     sendNow: (terminalId: string, text: string, attachmentIds?: string[]) => Promise<boolean>;
+    /** Keeps a message for after this turn, though the agent could take it now. It is saved before this answers; false: it wasn't taken. */
+    queue: (terminalId: string, text: string, attachmentIds?: string[]) => Promise<boolean>;
+    /** Sends a waiting message now, ahead of the others. */
+    sendQueued: (terminalId: string, id: string) => Promise<boolean>;
+    editQueued: (terminalId: string, id: string, text: string) => Promise<boolean>;
+    removeQueued: (terminalId: string, id: string) => Promise<boolean>;
+    /** Holds what waits until a usage limit resets (ISO); null stops waiting. */
+    waitForLimit: (terminalId: string, until: string | null) => Promise<boolean>;
+    /** The person's reaction on something the agent said; null takes it away. */
+    react: (terminalId: string, messageId: string, emoji: import("../../shared/chat-reactions").ChatReactionEmoji | null) => Promise<boolean>;
     /** Reports whether the chat composer currently holds unsent text so host wakes wait (T-108 Phase 2). */
     setDraftState: (terminalId: string, hasDraft: boolean) => Promise<void>;
     /** `note`: what the person said with a deny; keeping on planning, what they'd change. */

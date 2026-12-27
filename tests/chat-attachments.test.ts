@@ -118,3 +118,16 @@ test("Claude's default model chip says which model it is", () => {
   assert.deepEqual(caps.models.map((m) => m.short ?? m.label), ["Opus 5.5", "Haiku 5.5"]);
   assert.equal(caps.modes.find((m) => m.id === "default")?.short, "Ask");
 });
+
+test("a file on a message that waited over a restart opens under the id it had", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "chat-restore-"));
+  const file = path.join(dir, "a.png");
+  fs.writeFileSync(file, PNG);
+  const files = new ChatAttachments({ dir, preview: async () => undefined });
+  files.restore({ id: "held-1", name: "a.png", path: file, kind: "image" });
+  files.restore({ id: "held-2", name: "b.png", path: path.join(dir, "b.png"), kind: "image" });
+  assert.equal(files.get("held-1")?.path, file);
+  assert.equal(files.resolve(["held-1"])[0].name, "a.png");
+  assert.equal(files.get("held-2"), null, "one that's gone isn't held");
+  fs.rmSync(dir, { recursive: true, force: true });
+});

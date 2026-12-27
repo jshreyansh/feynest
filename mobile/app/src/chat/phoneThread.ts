@@ -1,3 +1,5 @@
+import { queueReceipt, type ChatQueue, type QueueReceipt } from "../../../../shared/chat-outbox";
+import type { ChatReactions } from "../../../../shared/chat-reactions";
 import type { ChatMessage, ChatPart } from "../../../../shared/chat-transcript";
 import type { MobileAsk } from "../../../../shared/mobile-protocol";
 import { hostWakeSummary, hostWakeView, readHostWake, withoutTerminalIds } from "../../../../shared/wake-message-format";
@@ -96,6 +98,9 @@ export interface PhoneMessage {
       /** A message from this phone the Mac hasn't put in the thread yet. */
       readonly pending?: PendingSend["state"];
       readonly localId?: string;
+      /** Saved on the Mac and waiting there: what its receipt says. */
+      readonly queued?: QueueReceipt;
+      readonly reactions?: ChatReactions;
       readonly error?: string;
     };
   };
@@ -385,6 +390,30 @@ function pendingToPhone(p: PendingSend): PhoneMessage {
   };
 }
 
+/** What waits on the Mac, as bubbles for the end of the chat: apart from the thread, so they never split a reply being written. */
+export function queuedMessages(queue: ChatQueue | undefined): PhoneMessage[] {
+  return (queue?.items ?? []).map((item) => ({
+    id: item.id,
+    role: "user",
+    content: [
+      ...(item.attachments ?? []).filter((a) => a.kind === "image" && a.id).map((a) => ({ type: "data-picture" as const, data: { ref: a.id! } })),
+      ...(item.text ? [{ type: "text" as const, text: item.text }] : []),
+    ],
+    createdAt: new Date(item.at),
+    metadata: { custom: { queued: queueReceipt(queue!, item) } },
+  }));
+}
+
+/** What a waiting message's receipt says: only what is known. */
+export const QUEUE_WORDS: Record<QueueReceipt, string> = {
+  next: "Saved · will read next",
+  after: "Saved · goes after this turn",
+  limit: "Saved · goes when the limit resets",
+  paused: "Saved · waiting for you to send it",
+  unconfirmed: "Not sure this was read",
+  failed: "Not sent · a file with it is gone",
+};
+
 /** The chat as the phone lists it, oldest first. */
 export function phoneMessages(chat: Pick<ChatView, "messages" | "pending" | "running">): PhoneMessage[] {
   const out: PhoneMessage[] = [];
@@ -423,7 +452,7 @@ export function phoneMessages(chat: Pick<ChatView, "messages" | "pending" | "run
           role: "user",
           content: [...pictures, ...(text ? [{ type: "text" as const, text }] : [])],
           createdAt: m.at ? new Date(m.at) : undefined,
-          ...(m.steered ? { metadata: { custom: { steered: true } } } : {}),
+          ...(m.steered || m.reactions ? { metadata: { custom: { ...(m.steered ? { steered: true } : {}), ...(m.reactions ? { reactions: m.reactions } : {}) } } } : {}),
         });
       }
     } else if (m.role === "note") {
@@ -446,6 +475,7 @@ export function phoneMessages(chat: Pick<ChatView, "messages" | "pending" | "run
               : m.outcome === "interrupted"
                 ? { type: "incomplete", reason: "cancelled" }
                 : { type: "complete", reason: "stop" },
+          ...(m.reactions ? { metadata: { custom: { reactions: m.reactions } } } : {}),
         });
       }
     }

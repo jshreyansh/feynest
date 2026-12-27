@@ -322,14 +322,16 @@ test("history replaces what the chat held, and an unreadable record keeps it and
   engine.send("t1", "typed in the chat");
   engine.stop("t1");
   await engine.start({ terminalId: "t1", agent: "claude", cwd: "/repo", sessionId: "sess-9" });
-  assert.deepEqual(engine.snapshot("t1").map((e) => (e.kind === "user_message" ? e.text : e.kind)), ["from the record", "context_policy", "context_controls"]);
+  assert.deepEqual(engine.snapshot("t1").map((e) => (e.kind === "user_message" ? e.text : e.kind)), ["from the record", "context_policy", "context_controls", "queue"]);
 
   engine.send("t1", "kept");
   engine.stop("t1");
   fail = true;
   await engine.start({ terminalId: "t1", agent: "claude", cwd: "/repo", sessionId: "sess-9" });
   const said = engine.snapshot("t1").flatMap((e) => (e.kind === "user_message" ? [e.text] : []));
-  assert.deepEqual(said, ["from the record", "kept"]);
+  assert.deepEqual(said, ["from the record"]);
+  // Neither message shows in the record: both are kept, for the person to send again or drop.
+  assert.deepEqual(engine.transcriptOf("t1")?.queue.items.map((i) => [i.text, i.held]), [["typed in the chat", "unconfirmed"], ["kept", "unconfirmed"]]);
   assert.ok(logged.some((line) => line.includes("unreadable") && line.includes("EACCES")));
 });
 
@@ -676,6 +678,9 @@ test("OpenCode: a message sent mid-turn waits for the turn; Stop cancels the ses
   await settle();
   const prompts = () => server.requests.filter((r) => r.method === "session/prompt").map((r) => r.params!.prompt[0].text);
   assert.deepEqual(prompts(), ["first"]);
+  assert.deepEqual(engine.transcriptOf("t1")?.queue.items.map((i) => i.text), ["second"], "kept by the engine, not lost in the driver");
+  child.print({ jsonrpc: "2.0", method: "session/update", params: { sessionId: "ses_new1", update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Done." } } } });
+  await settle();
   server.release();
   await settle();
   assert.deepEqual(prompts(), ["first", "second"]);
@@ -1776,4 +1781,24 @@ test("interrupting while ACP session/load is in flight drops pre-history queued 
   assert.equal(promptDispatched, false, "interrupted pre-load prompt should never be sent");
   assert.equal(replayChat(events).messages.length, 0, "cancelled pre-history message should not reappear after history");
   engine.stop("t1");
+});
+
+test("a message sent while Claude asks for approval waits, saved, and joins the turn once it's answered", async () => {
+  const { child, engine, started } = setup("claude");
+  await started;
+  engine.send("t1", "go");
+  child.print({ type: "control_request", request_id: "r1", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "ls" }, tool_use_id: "tu1" } });
+  await tick();
+  const said = () => sentToClaude(child).filter((m) => m.type === "user").length;
+  assert.equal(engine.send("t1", "and the docs", [], { id: "msg-docs" }), true);
+  await tick();
+  assert.equal(said(), 1, "not handed over while it can't read it");
+  const queue = () => replayChat(engine.snapshot("t1")).queue.items.map((i) => i.id);
+  assert.deepEqual(queue(), ["msg-docs"]);
+  engine.answer("t1", "r1", "allow_once");
+  await tick();
+  await tick();
+  assert.equal(said(), 2, "in the same turn, without a Stop");
+  assert.deepEqual(queue(), []);
+  assert.ok(!sentToClaude(child).some((m) => m.request?.subtype === "interrupt"));
 });

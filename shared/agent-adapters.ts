@@ -49,7 +49,7 @@ export const FEYNEST_MEMORY_TOOLS: readonly string[] = ["recall", "remember", "f
 export const FEYNEST_TASK_TOOLS: readonly string[] = ["list_tasks", "get_task", "create_task", "take_part", "report_part", "finish_task", "ask_user", "ask_approval", "request_agent", "withdraw_question", "suggest_task_text"];
 
 /** What's on the workdesk, only read, passive watch, or self-reported background status. */
-export const FEYNEST_READ_TOOLS: readonly string[] = ["list_nodes", "get_node_state", "read_canvas", "wait_for_nodes", "watch_node", "unwatch_node", "report_background"];
+export const FEYNEST_READ_TOOLS: readonly string[] = ["list_nodes", "get_node_state", "read_canvas", "wait_for_nodes", "watch_node", "unwatch_node", "report_background", "react_to_message"];
 /** Drawing, notes, guiding, and tidying on the canvas: read-safe or 1-click undoable on the agent's own open workdesk. */
 export const FEYNEST_CANVAS_TOOLS: readonly string[] = ["draw", "change_drawing", "delete_drawing", "focus_node", "present_tour", "arrange_nodes", "group_in_section", "spawn_note", "update_note"];
 /**

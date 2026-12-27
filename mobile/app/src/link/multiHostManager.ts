@@ -11,6 +11,7 @@ import {
   usageRangeCacheKey,
 } from "../../../../shared/usage-relay";
 import { usageSnapshots } from "./usageCache";
+import type { ChatReactionEmoji } from "../../../../shared/chat-reactions";
 import type {
   MobileApprovalAsk,
   MobileArtifactSummary,
@@ -610,6 +611,7 @@ export class MultiHostManager {
       await entry.link.unpair();
     }
     this.deps.usageCache?.clear(macId);
+    this.deps.sendCache?.clear(macId);
     const remaining = this.registry.devices.filter((d) => d.macId !== macId);
     const nextActive =
       this.registry.activeDeviceId === macId
@@ -1277,7 +1279,7 @@ export class MultiHostManager {
     this.activeLink()?.openChat(terminalId);
   }
 
-  say(terminalId: string, text: string, via: Via, pictures: readonly OutPicture[] = []): boolean {
+  say(terminalId: string, text: string, via: Via, pictures: readonly OutPicture[] = [], when?: "after"): boolean {
     if (this.demoState) {
       const trimmed = text.trim();
       if (!trimmed && pictures.length === 0) return false;
@@ -1317,7 +1319,19 @@ export class MultiHostManager {
       }, 420);
       return true;
     }
-    return this.activeLink()?.say(terminalId, text, via, pictures) ?? false;
+    return this.activeLink()?.say(terminalId, text, via, pictures, when) ?? false;
+  }
+
+  sendQueued(terminalId: string, messageId: string): boolean {
+    return this.activeLink()?.sendQueued(terminalId, messageId) ?? false;
+  }
+
+  removeQueued(terminalId: string, messageId: string): boolean {
+    return this.activeLink()?.removeQueued(terminalId, messageId) ?? false;
+  }
+
+  react(terminalId: string, messageId: string, emoji: ChatReactionEmoji | null): boolean {
+    return this.activeLink()?.react(terminalId, messageId, emoji) ?? false;
   }
 
   editPending(terminalId: string, localId: string, nextText: string): boolean {

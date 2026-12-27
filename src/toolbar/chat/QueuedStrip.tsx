@@ -1,10 +1,11 @@
 import { useState } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
-import type { ChatAttachmentInfo } from "../../../shared/chat-events";
+import type { ChatQueuedMessage } from "../../../shared/chat-outbox";
+import { editQueuedMessage, removeQueuedMessage } from "../../actions/managerChatMode";
 import { useT } from "../../i18n/useT";
-import { useManagerChatStore, type QueuedMessage } from "../../stores/managerChatStore";
 import { PaperclipIcon } from "./Attachments";
 import { useQueue } from "./LongRunning";
+import { useReceipt } from "./QueuedBubbles";
 
 /**
  * Editable row for one queued message, shared by the 1-line Queued strip and
@@ -18,20 +19,23 @@ export function QueuedRow({
   onSendNow,
 }: {
   terminalId: string;
-  item: QueuedMessage;
+  item: ChatQueuedMessage;
   label: string;
   interruptsOnSendNow: boolean;
-  onSendNow: (text: string, attachments?: ChatAttachmentInfo[]) => void;
+  onSendNow: (id: string) => void;
 }) {
   const t = useT();
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(item.text);
-  const store = useManagerChatStore.getState();
   const icon = "tc-sq-ctl inline-flex h-6 w-6 shrink-0 items-center justify-center text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]";
   const sendNowTitle = interruptsOnSendNow ? t.chat_queued_interrupt_send_now : t.chat_queued_send_now;
 
+  const receipt = useReceipt(terminalId, item);
+  // Next in line needs no words here; what waits for the person does.
+  const waits = receipt.kind !== "next" && receipt.kind !== "after";
+
   return (
-    <div className="tc-dock-qrow">
+    <div className="tc-dock-qrow" title={receipt.text}>
       <span className="tc-dock-qtag">{label}</span>
       {editing ? (
         <input
@@ -41,7 +45,7 @@ export function QueuedRow({
           onKeyDown={(e) => {
             e.stopPropagation();
             if (e.key === "Enter" && draft.trim()) {
-              store.editQueued(terminalId, item.id, draft.trim());
+              void editQueuedMessage(terminalId, item.id, draft.trim());
               setEditing(false);
             } else if (e.key === "Escape") setEditing(false);
           }}
@@ -58,6 +62,7 @@ export function QueuedRow({
               {item.attachments.length}
             </span>
           ) : null}
+          {waits && <span className="shrink-0 text-[length:var(--text-xs)] text-[var(--status-warn-ink)]">{receipt.text}</span>}
         </span>
       )}
       <span className="flex shrink-0 items-center gap-0.5">
@@ -67,10 +72,7 @@ export function QueuedRow({
           title={sendNowTitle}
           aria-label={sendNowTitle}
           style={interruptsOnSendNow ? { color: "var(--amber)" } : undefined}
-          onClick={() => {
-            store.removeQueued(terminalId, item.id);
-            onSendNow(item.text, item.attachments);
-          }}
+          onClick={() => onSendNow(item.id)}
         >
           <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M3 8h10M9 4l4 4-4 4" />
@@ -90,7 +92,7 @@ export function QueuedRow({
             <path d="M3 13h3l7-7-3-3-7 7z" />
           </svg>
         </button>
-        <button type="button" className={icon} title={t.chat_queued_remove} aria-label={t.chat_queued_remove} onClick={() => store.removeQueued(terminalId, item.id)}>
+        <button type="button" className={icon} title={t.chat_queued_remove} aria-label={t.chat_queued_remove} onClick={() => void removeQueuedMessage(terminalId, item.id)}>
           <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
             <path d="M4 4l8 8M12 4l-8 8" />
           </svg>
@@ -112,7 +114,7 @@ export function QueuedStrip({
 }: {
   terminalId: string;
   interruptsOnSendNow?: boolean;
-  onSendNow: (text: string, attachments?: ChatAttachmentInfo[]) => void;
+  onSendNow: (id: string) => void;
 }) {
   const t = useT();
   const queue = useQueue(terminalId);

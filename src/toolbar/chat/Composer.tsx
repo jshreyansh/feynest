@@ -1,4 +1,5 @@
 import { useCallback, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { ListEnd } from "lucide-react";
 import { useT } from "../../i18n/useT";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import type { ChatAttachResult, ChatAttachmentInfo } from "../../../shared/chat-events";
@@ -124,6 +125,7 @@ export function ComposerBox({
   running = false,
   onStop,
   onSendNow,
+  onSendAfter,
   agent,
 }: {
   value: string;
@@ -155,6 +157,8 @@ export function ComposerBox({
   onStop?: () => void;
   /** Interrupts the current ACP turn and sends immediately when running and text is typed. */
   onSendNow?: () => void;
+  /** Keeps what's typed for after the running turn, where Send would steer it. */
+  onSendAfter?: () => void;
   /** Whose chat it is, for the / commands it takes. */
   agent?: string;
 }) {
@@ -357,6 +361,33 @@ export function ComposerBox({
             title={t.chat_send_now_hint}
           >
             {t.chat_send_now}
+          </button>
+        )}
+        {running && canSend && onSendAfter && (
+          <button
+            type="button"
+            data-testid="chat-send-after"
+            className="tc-rail-btn ml-1 inline-flex h-8 w-8 shrink-0 items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            onClick={onSendAfter}
+            aria-label={t.chat_send_after}
+            title={t.chat_send_after_hint}
+          >
+            <ListEnd size={15} strokeWidth={1.75} aria-hidden="true" />
+          </button>
+        )}
+        {/* With something typed the last button sends, so stopping keeps one of its own. */}
+        {running && canSend && onStop && (
+          <button
+            type="button"
+            data-testid="chat-stop"
+            className="tc-rail-btn ml-1 inline-flex h-8 w-8 shrink-0 items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)]"
+            onClick={onStop}
+            aria-label={t.project_chat_stop}
+            title={t.project_chat_stop}
+          >
+            <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">
+              <rect width="10" height="10" rx="2.5" fill="currentColor" />
+            </svg>
           </button>
         )}
         {stopping ? (

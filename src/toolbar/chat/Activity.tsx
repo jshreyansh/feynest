@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { ChevronDown, ChevronUp, X } from "lucide-react";
-import type { ChatAttachmentInfo } from "../../../shared/chat-events";
 import { Button, Dropdown, IconButton, ListRow, SectionHeader, StatusChip, type ChipTone } from "../../components/ui/parts";
 import { useT } from "../../i18n/useT";
 import { useAskStore } from "../../stores/askStore";
@@ -315,7 +314,7 @@ export function Activity({
   /** Whether a NeedsYou card is currently open (folds queued messages into Activity). */
   askOpen: boolean;
   interruptsOnSendNow: boolean;
-  onSendNow: (text: string, attachments?: ChatAttachmentInfo[]) => void;
+  onSendNow: (id: string) => void;
   onJumpToAsk: (askKey: string) => void;
 }) {
   const t = useT();

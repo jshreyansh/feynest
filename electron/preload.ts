@@ -51,6 +51,7 @@ import type {
 import type { ManagerSessionRow, ManagerTenure } from "../shared/manager-role";
 import type { AgentDetection } from "../shared/agent-adapters";
 import type { ApprovalDecision, ChatAttachResult, ChatEvent, SettleAskResult } from "../shared/chat-events";
+import type { ChatReactionEmoji } from "../shared/chat-reactions";
 import type { OpenAsk } from "../shared/chat-transcript";
 import type { MobileStatus } from "../shared/mobile-protocol";
 import type { HostGrant, RemoteCommand, RemoteEvent, RemoteHost, RemoteResult } from "../shared/host-protocol";
@@ -499,6 +500,16 @@ contextBridge.exposeInMainWorld("feynest", {
     interrupt: (terminalId: string) => ipcRenderer.invoke("chat:interrupt", terminalId) as Promise<void>,
     sendNow: (terminalId: string, text: string, attachmentIds: string[] = []) =>
       ipcRenderer.invoke("chat:send-now", terminalId, text, attachmentIds) as Promise<boolean>,
+    queue: (terminalId: string, text: string, attachmentIds: string[] = []) =>
+      ipcRenderer.invoke("chat:queue", terminalId, text, attachmentIds) as Promise<boolean>,
+    sendQueued: (terminalId: string, id: string) => ipcRenderer.invoke("chat:queue-send", terminalId, id) as Promise<boolean>,
+    editQueued: (terminalId: string, id: string, text: string) =>
+      ipcRenderer.invoke("chat:queue-edit", terminalId, id, text) as Promise<boolean>,
+    removeQueued: (terminalId: string, id: string) => ipcRenderer.invoke("chat:queue-remove", terminalId, id) as Promise<boolean>,
+    waitForLimit: (terminalId: string, until: string | null) =>
+      ipcRenderer.invoke("chat:queue-wait", terminalId, until) as Promise<boolean>,
+    react: (terminalId: string, messageId: string, emoji: ChatReactionEmoji | null) =>
+      ipcRenderer.invoke("chat:react", terminalId, messageId, emoji) as Promise<boolean>,
     setDraftState: (terminalId: string, hasDraft: boolean) =>
       ipcRenderer.invoke("chat:set-draft", terminalId, hasDraft) as Promise<void>,
     answer: (terminalId: string, requestId: string, decision: ApprovalDecision, note?: string) =>

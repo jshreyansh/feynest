@@ -21,6 +21,7 @@ import {
   type AcpStreamState,
 } from "../../shared/chat-stream-acp";
 import type { ChatDriver, DriverOptions } from "./drivers";
+import { returnUnsent } from "./unsent";
 import {
   ACP_FULL_ACCESS_ID,
   acpAllowKey,
@@ -152,7 +153,7 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
   let sawCompactedInTurn = false;
   const asking = new Map<string, { toolCall: unknown; toolName: string; input: unknown; what: string }>();
   const alwaysAllowed = new Set<string>();
-  const queued: Array<{ text: string; attachments: readonly ChatAttachment[] }> = [];
+  const queued: Array<{ text: string; attachments: readonly ChatAttachment[]; id?: string }> = [];
   const pending = new Map<number, (reply: AcpRpcReply) => void>();
   let stderr = "";
 
@@ -291,8 +292,9 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
       await applyChosen({ mode: beforePlan && beforePlan !== "plan" ? beforePlan : flavor.defaultExitPlanMode });
     }
     const text = "Implement the plan.";
-    options.emit({ kind: "user_message", id: randomUUID(), text, at: new Date().toISOString() });
-    send(text, []);
+    const id = randomUUID();
+    options.emit({ kind: "user_message", id, text, at: new Date().toISOString() });
+    send(text, [], id);
   };
 
   const prompt = async (text: string, attachments: readonly ChatAttachment[]) => {
@@ -532,9 +534,9 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
     if (next) void prompt(next.text, next.attachments);
   })();
 
-  const send = (text: string, attachments: readonly ChatAttachment[]) => {
+  const send = (text: string, attachments: readonly ChatAttachment[], id?: string) => {
     if (!ready || running) {
-      queued.push({ text, attachments });
+      queued.push({ text, attachments, id });
       return;
     }
     void prompt(text, attachments);
@@ -551,15 +553,16 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
   };
 
   const interrupt = () => {
-    queued.length = 0;
+    returnUnsent(queued, options.emit);
     if (!state.sessionId) return;
     writeMessage({ method: "session/cancel", params: { sessionId: state.sessionId } });
     cancelPendingPermissions();
   };
 
+  // This message goes first; what else was accepted stays in line behind it.
   const interruptAndSend = (text: string, attachments: readonly ChatAttachment[]) => {
     if (!ready) {
-      queued.splice(0, queued.length, { text, attachments });
+      queued.unshift({ text, attachments });
       return;
     }
     if (!running) {
@@ -572,12 +575,13 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
       writeMessage({ method: "session/cancel", params: { sessionId: state.sessionId } });
     }
     cancelPendingPermissions();
-    queued.splice(0, queued.length, { text, attachments });
+    queued.unshift({ text, attachments });
   };
 
   return {
     compact: () => send("/compact", []),
-    send: (text, attachments = []) => send(text, attachments),
+    oneAtATime: true,
+    send: (text, attachments = [], id) => send(text, attachments, id),
     interruptAndSend: (text, attachments = []) => interruptAndSend(text, attachments),
     interrupt,
     answer: (requestId, decision, note) => {
@@ -585,8 +589,9 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
         options.emit({ kind: "approval_settled", requestId, outcome: "answered" });
         if (decision !== "deny") implementTimer = setTimeout(() => void implementPlan(), 400);
         else if (note?.trim()) {
-          options.emit({ kind: "user_message", id: randomUUID(), text: note.trim(), at: new Date().toISOString() });
-          send(note.trim(), []);
+          const id = randomUUID();
+          options.emit({ kind: "user_message", id, text: note.trim(), at: new Date().toISOString() });
+          send(note.trim(), [], id);
         }
         return "sent";
       }

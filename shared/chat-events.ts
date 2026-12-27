@@ -10,6 +10,8 @@ import type { ChatFailure, ChatFailureKind } from "./chat-failure";
 import type { ChatUsage } from "./chat-usage";
 import type { ContextControls, Compaction, ContextPolicy } from "./chat-context";
 import type { ChatJobPatch } from "./chat-jobs";
+import type { ChatQueue } from "./chat-outbox";
+import type { ChatReactionEmoji } from "./chat-reactions";
 
 export type ChatBlockKind = "text" | "thinking" | "tool";
 
@@ -22,6 +24,15 @@ export type ChatEvent =
   | { kind: "session"; sessionId: string; model?: string }
   /** What the person sent, as the engine sent it. */
   | { kind: "user_message"; id: string; text: string; at: string; attachments?: ChatAttachment[]; answersAsk?: string }
+  /** What waits to be sent to this chat, whole: it replaces the queue last told (T-147). */
+  | { kind: "queue"; queue: ChatQueue }
+  /**
+   * A message shown as sent that the agent never got (Stop came first): it
+   * leaves the conversation for the queue. `idle`: no turn is running for it.
+   */
+  | { kind: "message_returned"; id: string; idle?: boolean }
+  /** The person or the agent reacted to a message, or (null) took it back (T-147). */
+  | { kind: "reaction"; messageId: string; by: "user" | "agent"; emoji: ChatReactionEmoji | null }
   /** A block of the agent's reply opens. `key` is unique within the turn. */
   | { kind: "block_start"; key: string; block: ChatBlockKind; toolCallId?: string; toolName?: string }
   | { kind: "text_delta"; key: string; text: string }

@@ -7,7 +7,9 @@ import { belongsTo } from "../../shared/task-scope";
  * Pure, so what leaves the Mac is tested without a relay.
  */
 
+import type { ChatAttachment } from "../../shared/chat-events";
 import type { ChatMessage, ChatPart, ChatTranscript } from "../../shared/chat-transcript";
+import type { ChatQueue } from "../../shared/chat-outbox";
 import { MOBILE_LIMITS, modeNeedsFaceId, type MobileActivity, type MobileChatSettings, type MobileImageRef, type MobileThreadMessage } from "../../shared/mobile-protocol";
 import { columnOf, type Task } from "../../shared/task";
 import { viewedImagePath } from "../../shared/viewed-image";
@@ -77,16 +79,27 @@ export function viewedRef(toolCallId: string): MobileImageRef {
   return `tool:${toolCallId}`;
 }
 
+/** Without paths or inline previews: the phone asks for an image by ref. */
+function withRefs<T extends { id: string; attachments?: ChatAttachment[] }>(message: T): T {
+  if (!message.attachments?.length) return message;
+  return { ...message, attachments: message.attachments.map((a, i) => ({ id: attachmentRef(message.id, i), name: a.name, path: "", kind: a.kind })) };
+}
+
+/** What waits in a chat, trimmed to travel. Words the phone can send whole; longer ones, written on the Mac, are clipped only when all of it is too much. */
+export function trimQueue(queue: ChatQueue, maxBytes: number = MOBILE_LIMITS.threadMaxBytes): ChatQueue {
+  const items = queue.items.map(withRefs);
+  let max: number = MOBILE_LIMITS.maxTextChars;
+  let out: ChatQueue = { ...queue, items: items.map((i) => ({ ...i, text: clipText(i.text, max) })) };
+  while (jsonBytes(out) > maxBytes && max > 100) {
+    max = Math.floor(max / 2);
+    out = { ...queue, items: items.map((i) => ({ ...i, text: clipText(i.text, max) })) };
+  }
+  return out;
+}
+
 /** One message, trimmed to travel. Shots of this message are placed after the part they came after. */
 export function trimMessage(message: ChatMessage, shots: readonly Shot[] = []): MobileThreadMessage {
-  if (message.role === "user") {
-    if (!message.attachments?.length) return message;
-    return {
-      ...message,
-      // No paths and no inline previews: the phone asks for an image by ref.
-      attachments: message.attachments.map((a, i) => ({ id: attachmentRef(message.id, i), name: a.name, path: "", kind: a.kind })),
-    };
-  }
+  if (message.role === "user") return withRefs(message);
   if (message.role === "note") {
     return message.text ? { ...message, text: clipText(message.text, MOBILE_LIMITS.detailChars) } : message;
   }
@@ -299,8 +312,10 @@ export function imageSource(
     if (cut < 0) return null;
     const messageId = rest.slice(0, cut);
     const index = Number(rest.slice(cut + 1));
-    const message = transcript.messages.find((m) => m.id === messageId);
-    if (!message || message.role !== "user" || !Number.isInteger(index)) return null;
+    // In the conversation, or still waiting to go there.
+    const said = transcript.messages.find((m) => m.id === messageId);
+    const message = said?.role === "user" ? said : transcript.queue.items.find((i) => i.id === messageId);
+    if (!message || !Number.isInteger(index)) return null;
     const a = message.attachments?.[index];
     return a && a.kind === "image" && a.path ? { kind: "file", path: a.path, name: a.name } : null;
   }

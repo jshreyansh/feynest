@@ -5,6 +5,7 @@ import { listBridgeTools } from "../feynest-bridge/src/list-tools.ts";
 import {
   WORKSPACE_MANAGER_BRIEFING,
   WORKSPACE_MANAGER_CATCH_UP,
+  WORKSPACE_MANAGER_CONDUCT,
   isWorkspaceManagerBriefing,
   workspaceManagerBriefing,
 } from "../shared/manager-role.ts";
@@ -27,11 +28,23 @@ test("the briefing points the manager at single-worker delivery", () => {
 });
 
 test("a manager taking over a busy workdesk is asked to catch the user up first", () => {
-  assert.equal(workspaceManagerBriefing(false), WORKSPACE_MANAGER_BRIEFING);
+  assert.equal(workspaceManagerBriefing(false), `${WORKSPACE_MANAGER_BRIEFING}\n\n${WORKSPACE_MANAGER_CONDUCT}`);
   const late = workspaceManagerBriefing(true);
   assert.ok(late.startsWith(WORKSPACE_MANAGER_BRIEFING));
   assert.ok(late.endsWith(WORKSPACE_MANAGER_CATCH_UP));
   assert.match(WORKSPACE_MANAGER_CATCH_UP, /what you'd do next/);
   // Still recognised, so the chat shows it as the handover line.
   assert.ok(isWorkspaceManagerBriefing(late));
+});
+
+test("how the manager talks is its own short guide, apart from what it operates", () => {
+  assert.ok(!WORKSPACE_MANAGER_BRIEFING.includes(WORKSPACE_MANAGER_CONDUCT));
+  for (const hasWork of [true, false]) assert.ok(workspaceManagerBriefing(hasWork).includes(`\n\n${WORKSPACE_MANAGER_CONDUCT}`), "every new manager gets it");
+  assert.ok(WORKSPACE_MANAGER_CONDUCT.split(/\s+/).length <= 170, "short enough to be followed");
+  // Brief and leads with the point; disagrees; honest; no filler. The reaction is the only tool it needs.
+  assert.match(WORKSPACE_MANAGER_CONDUCT, /outcome first/);
+  assert.match(WORKSPACE_MANAGER_CONDUCT, /think they're wrong[^.]*say so/);
+  assert.match(WORKSPACE_MANAGER_CONDUCT, /No filler, no praise/);
+  assert.match(WORKSPACE_MANAGER_CONDUCT, /Never call something done, sent or saved before it is/);
+  assert.deepEqual(WORKSPACE_MANAGER_CONDUCT.match(/\b[a-z]+(?:_[a-z]+)+\b/g), ["react_to_message"]);
 });

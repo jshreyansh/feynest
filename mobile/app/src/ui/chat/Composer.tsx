@@ -1,6 +1,6 @@
 import * as Haptics from "expo-haptics";
 import { Image } from "expo-image";
-import { ArrowUp, Camera, CornerUpLeft, Glasses, Image as ImageIcon, ImagePlus, ListChecks, MessageSquarePlus, Mic, Plus, Square, X } from "lucide-react-native";
+import { ArrowUp, Camera, CornerUpLeft, Glasses, Image as ImageIcon, ImagePlus, ListChecks, ListEnd, MessageSquarePlus, Mic, Plus, Square, X } from "lucide-react-native";
 import { useEffect, useImperativeHandle, useRef, useState, type ComponentRef, type Ref } from "react";
 import { Keyboard, Modal, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import Animated, { FadeIn } from "react-native-reanimated";
@@ -106,6 +106,7 @@ export function Composer({
   placeholder,
   compact = false,
   onSend,
+  canSendAfter = false,
   onStop,
   onNotice,
   onFocusChange,
@@ -127,7 +128,9 @@ export function Composer({
   placeholder: string;
   /** Sharing its row with the collapsed nav circle: shorter placeholder. */
   compact?: boolean;
-  onSend: (text: string, pictures: OutPicture[]) => boolean;
+  onSend: (text: string, pictures: OutPicture[], when?: "after") => boolean;
+  /** Sending now goes into the running turn; this also offers sending when it's over. */
+  canSendAfter?: boolean;
   onStop: () => void;
   onNotice: (words: string) => void;
   onFocusChange?: (focused: boolean) => void;
@@ -214,12 +217,12 @@ export function Composer({
   const listening = dictation.listening || (__DEV__ && previewListening);
   const canSend = !disabled && (text.trim().length > 0 || pictures.length > 0);
 
-  const send = () => {
+  const send = (when?: "after") => {
     if (!canSend) return;
     if (dictation.listening) dictation.stop();
     if (__DEV__ && previewListening) setPreviewListening(false);
     void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    if (onSend(withQuote(quote, text, MOBILE_LIMITS.maxTextChars), pictures)) {
+    if (onSend(withQuote(quote, text, MOBILE_LIMITS.maxTextChars), pictures, when)) {
       setText("");
       setPictures([]);
       setQuote(null);
@@ -587,6 +590,36 @@ export function Composer({
     </Text>
   ) : null;
 
+  // Typing takes the round button for Send, so while it works Stop keeps a place of its own.
+  const whileRunning =
+    running && canSend ? (
+      <Animated.View entering={FadeIn.duration(160)} style={styles.runRow}>
+        {canSendAfter && (
+          <Pressable
+            onPress={() => send("after")}
+            hitSlop={6}
+            style={({ pressed }) => [styles.runBtn, { backgroundColor: c.surfaceHover, opacity: pressed ? 0.7 : 1 }]}
+            accessibilityRole="button"
+            accessibilityHint="Waits until the agent finishes what it's doing"
+          >
+            <ListEnd size={13} color={c.textSecondary} strokeWidth={2.2} />
+            <Text style={[styles.runText, { color: c.textSecondary }]}>Send after this</Text>
+          </Pressable>
+        )}
+        <View style={{ flex: 1 }} />
+        <Pressable
+          onPress={onStop}
+          hitSlop={6}
+          style={({ pressed }) => [styles.runBtn, { backgroundColor: c.surfaceHover, opacity: pressed ? 0.7 : 1 }]}
+          accessibilityRole="button"
+          accessibilityLabel="Stop"
+        >
+          <Square size={9} color={c.text} fill={c.text} />
+          <Text style={[styles.runText, { color: c.text }]}>Stop</Text>
+        </Pressable>
+      </Animated.View>
+    ) : null;
+
   if (listening) {
     return (
       <View style={styles.root}>
@@ -596,6 +629,7 @@ export function Composer({
             {quoteChip}
             {addressedHint}
             {thumbStrip}
+            {whileRunning}
             <View style={[styles.voiceStrip, { backgroundColor: c.surfaceHover, borderColor: c.borderSubtle }]}>
               <View style={styles.voiceLeft}>
                 <Pulse on>
@@ -659,7 +693,7 @@ export function Composer({
                 <Text style={[styles.stopVoiceText, { color: c.text }]}>Stop voice</Text>
               </Pressable>
               <Pressable
-                onPress={send}
+                onPress={() => send()}
                 disabled={!canSend}
                 hitSlop={8}
                 style={({ pressed }) => [
@@ -687,6 +721,7 @@ export function Composer({
           {quoteChip}
           {addressedHint}
           {thumbStrip}
+          {whileRunning}
 
           <View style={styles.singleRow}>
             <Pressable
@@ -740,7 +775,7 @@ export function Composer({
 
             {canSend ? (
               <Pressable
-                onPress={send}
+                onPress={() => send()}
                 hitSlop={8}
                 style={({ pressed }) => [styles.primaryOrb, { backgroundColor: c.accent, opacity: pressed ? 0.8 : 1 }]}
                 accessibilityLabel="Send"
@@ -783,6 +818,9 @@ const styles = StyleSheet.create({
     padding: PAD,
     gap: 6,
   },
+  runRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 2 },
+  runBtn: { flexDirection: "row", alignItems: "center", gap: 6, height: 32, paddingHorizontal: 12, borderRadius: 16 },
+  runText: { fontSize: 13, fontWeight: "600", letterSpacing: -0.1 },
   quote: {
     flexDirection: "row",
     alignItems: "center",

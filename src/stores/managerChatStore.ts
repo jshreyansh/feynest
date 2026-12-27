@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { create } from "zustand";
-import type { ChatAttachmentInfo, ChatEvent } from "../../shared/chat-events";
+import type { ChatEvent } from "../../shared/chat-events";
 import { EMPTY_TRANSCRIPT, reduceChat, replayChat, type ChatTranscript, type OpenAsk } from "../../shared/chat-transcript";
 import { useChatDraftStore } from "./chatDraftStore";
 
@@ -27,17 +27,6 @@ interface ManagerChatStore {
    */
   pendingMoves: Record<string, "terminal" | "chat">;
   setPendingMove: (terminalId: string, to: "terminal" | "chat" | null) => void;
-  /**
-   * Messages written while the agent works, sent one at a time as each
-   * turn ends; any can be sent at once to steer, edited, or removed.
-   */
-  queues: Record<string, QueuedMessage[]>;
-  enqueue: (terminalId: string, text: string, attachments?: ChatAttachmentInfo[]) => void;
-  editQueued: (terminalId: string, id: string, text: string) => void;
-  removeQueued: (terminalId: string, id: string) => void;
-  /** Out of usage: the queue holds until the limit resets (ISO time). */
-  waitUntil: Record<string, string>;
-  setWaitUntil: (terminalId: string, at: string | null) => void;
   /** Text left for the chat's message box (the note after an undo), taken by the box that shows it. */
   notes: Record<string, string>;
   leaveNote: (terminalId: string, text: string) => void;
@@ -57,19 +46,9 @@ function earlyAfter(early: Record<string, EarlyAsks>, terminalId: string, event:
   return questions.length + approvals.length > 0 ? { ...rest, [terminalId]: { questions, approvals } } : rest;
 }
 
-export interface QueuedMessage {
-  id: string;
-  text: string;
-  attachments?: ChatAttachmentInfo[];
-}
-
-let queueSeq = 0;
-
 export const useManagerChatStore = create<ManagerChatStore>((set, get) => ({
   transcripts: {},
   pendingMoves: {},
-  queues: {},
-  waitUntil: {},
   notes: {},
   leaveNote: (terminalId, text) =>
     set((state) => {
@@ -86,22 +65,6 @@ export const useManagerChatStore = create<ManagerChatStore>((set, get) => ({
     }
     return note;
   },
-  enqueue: (terminalId, text, attachments) =>
-    set((state) => ({
-      queues: {
-        ...state.queues,
-        [terminalId]: [...(state.queues[terminalId] ?? []), { id: `q${++queueSeq}`, text, ...(attachments?.length ? { attachments } : {}) }],
-      },
-    })),
-  editQueued: (terminalId, id, text) =>
-    set((state) => ({ queues: { ...state.queues, [terminalId]: (state.queues[terminalId] ?? []).map((q) => (q.id === id ? { ...q, text } : q)) } })),
-  removeQueued: (terminalId, id) =>
-    set((state) => ({ queues: { ...state.queues, [terminalId]: (state.queues[terminalId] ?? []).filter((q) => q.id !== id) } })),
-  setWaitUntil: (terminalId, at) =>
-    set((state) => {
-      const { [terminalId]: _was, ...rest } = state.waitUntil;
-      return { waitUntil: at ? { ...rest, [terminalId]: at } : rest };
-    }),
   setPendingMove: (terminalId, to) =>
     set((state) => {
       if ((state.pendingMoves[terminalId] ?? null) === to) return state;
@@ -135,13 +98,11 @@ export const useManagerChatStore = create<ManagerChatStore>((set, get) => ({
     }),
   drop: (terminalId) =>
     set((state) => {
-      if (!(terminalId in state.transcripts) && !(terminalId in state.pendingMoves) && !(terminalId in state.queues) && !(terminalId in state.earlyAsks)) return state;
+      if (!(terminalId in state.transcripts) && !(terminalId in state.pendingMoves) && !(terminalId in state.earlyAsks)) return state;
       const { [terminalId]: _dropped, ...rest } = state.transcripts;
       const { [terminalId]: _move, ...moves } = state.pendingMoves;
-      const { [terminalId]: _queue, ...queues } = state.queues;
-      const { [terminalId]: _wait, ...waitUntil } = state.waitUntil;
       const { [terminalId]: _early, ...earlyAsks } = state.earlyAsks;
-      return { transcripts: rest, pendingMoves: moves, queues, waitUntil, earlyAsks };
+      return { transcripts: rest, pendingMoves: moves, earlyAsks };
     }),
 }));
 

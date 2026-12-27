@@ -4,11 +4,12 @@ import { useEffect, useRef, useState } from "react";
 import { Dropdown } from "../../components/ui/parts";
 import { useT } from "../../i18n/useT";
 import type { ChatTranscript } from "../../../shared/chat-transcript";
-import type { ChatAttachmentInfo, PlanStep } from "../../../shared/chat-events";
+import type { PlanStep } from "../../../shared/chat-events";
+import { useManagerChatStore } from "../../stores/managerChatStore";
 import { useNotificationStore } from "../../stores/notificationStore";
-import { PaperclipIcon } from "./Attachments";
-import { useManagerChatStore, type QueuedMessage } from "../../stores/managerChatStore";
-import { contextPercent, formatSpend, formatTokens, lastOutcome, limitTone, limitWindowMinutes, nextQueued, normalizeUsageWindows, primaryUsageWindow, resetLabel, shouldSendQueued } from "./longRunningModel";
+import { waitForChatLimit } from "../../actions/managerChatMode";
+import { EMPTY_QUEUE, type ChatQueuedMessage } from "../../../shared/chat-outbox";
+import { contextPercent, formatSpend, formatTokens, limitTone, limitWindowMinutes, normalizeUsageWindows, primaryUsageWindow, resetLabel } from "./longRunningModel";
 import { agentIcon } from "../agentIcons";
 import { findAgentAdapter } from "../../../shared/agent-adapters";
 import { ContextSizeChip } from "../../components/ContextSizeChip";
@@ -32,174 +33,9 @@ import type { StuckAsk } from "./dockModel";
 
 type Dict = ReturnType<typeof useT>;
 
-const EMPTY: QueuedMessage[] = [];
-
-export function useQueue(terminalId: string | null): QueuedMessage[] {
-  return useManagerChatStore((s) => (terminalId ? s.queues[terminalId] : undefined) ?? EMPTY);
-}
-
-/**
- * Sends the queue: the first message when the agent is free again, and the
- * rest as each turn ends. A message that can't be sent goes back first in
- * line; one whose send failed outright (a file it carried is gone) waits
- * there until a turn has run, while the ones behind it go.
- */
-export function useQueueSender(
-  terminalId: string | null,
-  transcript: ChatTranscript,
-  send: (text: string, attachments?: ChatAttachmentInfo[]) => Promise<boolean>,
-): void {
-  const queue = useQueue(terminalId);
-  const waitUntil = useManagerChatStore((s) => (terminalId ? s.waitUntil[terminalId] : undefined) ?? null);
-  const awaiting = useRef(false);
-  const heldBack = useRef(new Set<string>());
-  const [now, setNow] = useState(() => Date.now());
-
-  // Waiting out a usage limit: wake when it lifts.
-  useEffect(() => {
-    if (!waitUntil) return;
-    const ms = Date.parse(waitUntil) - Date.now();
-    if (ms <= 0) return;
-    const timer = window.setTimeout(() => setNow(Date.now()), Math.min(ms + 1000, 2 ** 31 - 1));
-    return () => window.clearTimeout(timer);
-  }, [waitUntil]);
-
-  useEffect(() => {
-    if (!transcript.running) return;
-    awaiting.current = false;
-    heldBack.current.clear();
-  }, [transcript.running]);
-
-  useEffect(() => {
-    if (!terminalId || awaiting.current) return;
-    const ready = shouldSendQueued({
-      running: transcript.running,
-      asking: transcript.questions.length > 0 || transcript.approvals.length > 0,
-      queued: queue.length,
-      failure: transcript.failure !== null,
-      outcome: lastOutcome(transcript),
-      limited: transcript.limit?.status === "limited",
-      waitUntil,
-      now: Math.max(now, Date.now()),
-    });
-    if (!ready) return;
-    const next = nextQueued(queue, heldBack.current);
-    if (!next) return;
-    const store = useManagerChatStore.getState();
-    store.removeQueued(terminalId, next.id);
-    if (waitUntil) store.setWaitUntil(terminalId, null);
-    awaiting.current = true;
-    const putBack = () => useManagerChatStore.setState((s) => ({ queues: { ...s.queues, [terminalId]: [next, ...(s.queues[terminalId] ?? [])] } }));
-    send(next.text, next.attachments).then(
-      (ok) => {
-        if (ok) return;
-        awaiting.current = false;
-        putBack();
-      },
-      (error: unknown) => {
-        // Nothing was sent, so no turn will come to clear this: the queue is
-        // free again, and this one waits for the next turn, not for a retry
-        // at once.
-        awaiting.current = false;
-        heldBack.current.add(next.id);
-        useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error));
-        putBack();
-      },
-    );
-  }, [terminalId, transcript, queue, waitUntil, now, send]);
-}
-
-/** The queue above the message box: each message can go now, be edited, or removed. */
-export function QueuedMessages({
-  terminalId,
-  onSendNow,
-  interruptsOnSendNow = false,
-}: {
-  terminalId: string;
-  onSendNow: (text: string, attachments?: ChatAttachmentInfo[]) => void;
-  interruptsOnSendNow?: boolean;
-}) {
-  const t = useT();
-  const queue = useQueue(terminalId);
-  const [editing, setEditing] = useState<string | null>(null);
-  const [draft, setDraft] = useState("");
-  if (queue.length === 0) return null;
-  const store = useManagerChatStore.getState();
-  const icon = "tc-sq-ctl inline-flex h-7 w-7 shrink-0 items-center justify-center text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]";
-  const sendNowTitle = interruptsOnSendNow ? t.chat_queued_interrupt_send_now : t.chat_queued_send_now;
-  // Behind the message box, like everything else waiting on its turn.
-  return (
-    <div className="tc-behind flex flex-col">
-      {queue.map((q, i) => (
-        <div key={q.id} className="flex items-center gap-2 py-1.5 pl-3.5 pr-2 text-[length:var(--text-sm)] text-[var(--text-secondary)]">
-          <span className="shrink-0 text-[length:calc(11.5px*var(--chat-scale,1))] text-[var(--text-muted)]">
-            {i === 0 ? t.chat_queued_next : t.chat_queued(i + 1)}
-          </span>
-          {editing === q.id ? (
-            <input
-              autoFocus
-              value={draft}
-              onChange={(e) => setDraft(e.target.value)}
-              onKeyDown={(e) => {
-                e.stopPropagation();
-                if (e.key === "Enter" && draft.trim()) {
-                  store.editQueued(terminalId, q.id, draft.trim());
-                  setEditing(null);
-                } else if (e.key === "Escape") setEditing(null);
-              }}
-              onBlur={() => setEditing(null)}
-              aria-label={t.chat_queued_edit}
-              className="min-w-0 flex-1 bg-transparent text-[length:var(--text-sm)] text-[var(--text-primary)] outline-none"
-            />
-          ) : (
-            <span className="flex min-w-0 flex-1 items-center gap-1.5" title={[q.text, ...(q.attachments ?? []).map((a) => a.name)].filter(Boolean).join("\n")}>
-              <span className="min-w-0 truncate">{q.text}</span>
-              {q.attachments?.length ? (
-                <span className="inline-flex shrink-0 items-center gap-0.5 text-[length:var(--text-xs)] text-[var(--text-muted)]">
-                  <PaperclipIcon size={11} />
-                  {q.attachments.length}
-                </span>
-              ) : null}
-            </span>
-          )}
-          <button
-            type="button"
-            className={icon}
-            title={sendNowTitle}
-            aria-label={sendNowTitle}
-            style={interruptsOnSendNow ? { color: "var(--amber)" } : undefined}
-            onClick={() => {
-              store.removeQueued(terminalId, q.id);
-              onSendNow(q.text, q.attachments);
-            }}
-          >
-            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M3 8h10M9 4l4 4-4 4" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            className={icon}
-            title={t.chat_queued_edit}
-            aria-label={t.chat_queued_edit}
-            onClick={() => {
-              setDraft(q.text);
-              setEditing(q.id);
-            }}
-          >
-            <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M3 13h3l7-7-3-3-7 7z" />
-            </svg>
-          </button>
-          <button type="button" className={icon} title={t.chat_queued_remove} aria-label={t.chat_queued_remove} onClick={() => store.removeQueued(terminalId, q.id)}>
-            <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-              <path d="M4 4l8 8M12 4l-8 8" />
-            </svg>
-          </button>
-        </div>
-      ))}
-    </div>
-  );
+/** What waits to be sent in this chat. The main process keeps it and sends it; this only shows it. */
+export function useQueue(terminalId: string | null): ChatQueuedMessage[] {
+  return useManagerChatStore((s) => (terminalId ? s.transcripts[terminalId]?.queue : undefined) ?? EMPTY_QUEUE).items;
 }
 
 /**
@@ -488,8 +324,8 @@ export function LimitCard({
   handOver?: { label: string; run: () => void };
 }) {
   const t = useT();
-  const waitUntil = useManagerChatStore((s) => s.waitUntil[terminalId] ?? null);
-  const queued = useQueue(terminalId).length;
+  const waitUntil = transcript.queue.waitUntil ?? null;
+  const queued = transcript.queue.items.length;
   const accounts = useAccountsStore((s) => s.accounts);
   if (transcript.limit?.status !== "limited" || transcript.running) return null;
   const foundTerm = findTerminal(terminalId)?.terminal;
@@ -498,12 +334,11 @@ export function LimitCard({
       ? pickBestAccountForHarness(accounts, foundTerm.type, foundTerm.accountId)
       : null;
   const resets = resetLabel(transcript.limit.resetsAt);
-  const store = useManagerChatStore.getState();
   if (waitUntil) {
     return (
       <div className="mx-3 mb-2 flex items-center gap-2 tc-sq-card border border-[var(--border)] px-3 py-2 text-[length:var(--text-sm)] text-[var(--text-muted)]">
         <span className="min-w-0 flex-1">{t.chat_limit_waiting(resetLabel(waitUntil) ?? "", queued)}</span>
-        <button type="button" className="tc-rail-btn min-h-7 px-2 py-1 text-[length:var(--text-sm)] text-[var(--text-secondary)]" onClick={() => store.setWaitUntil(terminalId, null)}>
+        <button type="button" className="tc-rail-btn min-h-7 px-2 py-1 text-[length:var(--text-sm)] text-[var(--text-secondary)]" onClick={() => void waitForChatLimit(terminalId, null)}>
           {t.cancel}
         </button>
       </div>
@@ -515,8 +350,7 @@ export function LimitCard({
   const lastUser = [...transcript.messages].reverse().find((m) => m.role === "user");
   const wait = () => {
     if (!transcript.limit?.resetsAt) return;
-    if (queued === 0 && lastUser?.role === "user") store.enqueue(terminalId, lastUser.text);
-    store.setWaitUntil(terminalId, transcript.limit.resetsAt);
+    void waitForChatLimit(terminalId, transcript.limit.resetsAt, queued === 0 && lastUser?.role === "user" ? lastUser.text : undefined);
   };
   return (
     <div className="mx-3 mb-2 flex flex-col gap-2 tc-sq-card border px-3 py-2.5" style={{ borderColor: "color-mix(in srgb, var(--amber) 40%, transparent)", background: "color-mix(in srgb, var(--amber) 6%, transparent)" }}>
