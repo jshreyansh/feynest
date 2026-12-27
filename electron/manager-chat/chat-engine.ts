@@ -15,6 +15,11 @@ import { classifyFailure, FALLBACK_DISABLED, fallbackNotice, failureHeadline, is
 import { startAntigravityDriver, type AntigravityAnswerStore } from "./antigravity-driver";
 import type { AntigravityQuotaFetchResult } from "../../src/types";
 import { agentCapabilities, agentReplaysHistory, findAgentAdapter } from "../../shared/agent-adapters";
+import { MAX_QUEUED, mayRelease } from "../../shared/chat-outbox";
+import { reactionNote, withoutReactionNote, type ChatReactionEmoji } from "../../shared/chat-reactions";
+import { ChatOutbox, timesSaid } from "./chat-outbox";
+import type { ChatOutboxStore, OutboxItem } from "./outbox-store";
+import { anchorOf, findAnchored, MAX_REACTIONS, type ChatReactionStore } from "./reaction-store";
 
 /**
  * Chats with managers that run in chat mode (T6.2): one agent process per
@@ -149,6 +154,12 @@ export interface ChatEngineDeps {
     set(terminalId: string, jobs: readonly ChatJob[]): void;
     delete(terminalId: string): void;
   };
+  /** Messages accepted and not yet read by the agent, kept across restarts (T-147). */
+  outbox?: ChatOutboxStore;
+  /** Reactions, which no agent's own record keeps (T-147). */
+  reactions?: ChatReactionStore;
+  /** A file a waiting message carries is still there. */
+  fileExists?: (path: string) => boolean;
   /** Optional zero-cost Antigravity quota reader (`agy usage --json`) for the composer meter. */
   fetchAntigravityQuota?: () => Promise<AntigravityQuotaFetchResult>;
   /** Optional bounded store for settled Antigravity `ask_question` outputs across `session/load` replay. */
@@ -250,8 +261,12 @@ interface ChatSession {
   /** Only this launch may emit into the session. Null once stopped or exited. */
   generation: symbol | null;
   requestedCompaction?: boolean;
-  /** Sent while it compacted: they go, in order, once compaction ends or a new driver starts. */
-  held?: { text: string; attachments: readonly ChatAttachment[] }[];
+  /** Queued messages that go the moment the agent is free: sent while it compacted, or "send now". */
+  urgent: Set<string>;
+  /** The message that began the turn in progress. */
+  turnStarter?: string;
+  /** What the person themselves sent, not Feynest: what the agent's reaction goes on. */
+  fromPerson: Set<string>;
   autoCompactFailed?: boolean;
   lastCompactionAt?: number;
   postCompactionContext?: number;
@@ -378,6 +393,17 @@ function sameTurn(a: ChatTurn | null | undefined, b: ChatTurn): boolean {
 /** What a replayed history doesn't replace: the agent's own state, not the conversation. */
 const KEPT_ACROSS_HISTORY: ReadonlySet<ChatEvent["kind"]> = new Set(["session", "capabilities", "settings", "rate_limit", "context", "usage", "context_controls", "context_policy"]);
 
+export interface SendOptions {
+  /** Feynest's own message (a wake, a wire): it doesn't lift the pause Stop left. */
+  fromHost?: boolean;
+  /** The person's, from their phone: passed on like a host message, but theirs. */
+  fromPhone?: boolean;
+  /** `after`: once the turn is over, even if it could steer it. */
+  when?: "after";
+  /** The sender's own id for it: the same one again is the same message. */
+  id?: string;
+}
+
 /** Events kept per chat; the oldest go first. Deltas are merged, so this is a long conversation. */
 const MAX_EVENTS = 20_000;
 
@@ -386,6 +412,15 @@ export function appendEvent(events: ChatEvent[], event: ChatEvent): void {
   if (event.kind === "usage") {
     const at = events.findIndex((e) => e.kind === "usage" && e.usage.id === event.usage.id);
     if (at >= 0) { events[at] = event; return; }
+  }
+  if (event.kind === "message_returned") {
+    const at = events.findIndex((e) => e.kind === "user_message" && e.id === event.id);
+    if (at >= 0) events.splice(at, 1);
+    return;
+  }
+  if (event.kind === "reaction") {
+    const at = events.findIndex((e) => e.kind === "reaction" && e.messageId === event.messageId && e.by === event.by);
+    if (at >= 0) events.splice(at, 1);
   }
   const last = events[events.length - 1];
   if (event.kind === "retry" && last?.kind === "retry") {
@@ -419,11 +454,32 @@ function reduceControl(view: ChatTranscript, event: ChatEvent): ChatTranscript {
   return { ...next, messages: [], usage: {}, jobs: [] };
 }
 
+/** A message read back from the agent's record as the person wrote it, without the note Feynest put on it. */
+function asSaid(event: ChatEvent): ChatEvent {
+  return event.kind === "user_message" ? { ...event, text: withoutReactionNote(event.text) } : event;
+}
+
+function saidIn(events: readonly ChatEvent[]): string[] {
+  return events.flatMap((e) => (e.kind === "user_message" ? [e.text] : []));
+}
+
 export class ChatEngine {
   private readonly sessions = new Map<string, ChatSession>();
   private readonly starting = new Map<string, Promise<void>>();
 
-  constructor(private readonly deps: ChatEngineDeps) {}
+  private readonly outbox: ChatOutbox;
+  /** The queue as last told, per chat. */
+  private readonly queueTold = new Map<string, string>();
+  private readonly releases = new Map<string, ReturnType<typeof setImmediate>>();
+  private readonly waits = new Map<string, ReturnType<typeof setTimeout>>();
+
+  constructor(private readonly deps: ChatEngineDeps) {
+    this.outbox = new ChatOutbox(deps.outbox, (line) => deps.log?.(line));
+  }
+
+  private nowIso(): string {
+    return (this.deps.now?.() ?? new Date()).toISOString();
+  }
 
   isRunning(terminalId: string): boolean {
     return this.sessions.get(terminalId)?.driver != null;
@@ -462,10 +518,12 @@ export class ChatEngine {
   /** The chat's events so far, for a window catching up. */
   snapshot(terminalId: string): ChatEvent[] {
     const session = this.sessions.get(terminalId);
+    const queue = this.outbox.shown(terminalId);
     // History replacement and event trimming must not replace the folded jobs.
     return [
       ...(session?.events ?? []).filter((e) => e.kind !== "job" && e.kind !== "jobs_running"),
       ...this.jobs(terminalId).map((job): ChatEvent => ({ kind: "job", job })),
+      ...(queue.items.length > 0 || queue.waitUntil ? [{ kind: "queue", queue } satisfies ChatEvent] : []),
     ];
   }
 
@@ -496,6 +554,8 @@ export class ChatEngine {
       control: EMPTY_TRANSCRIPT,
       run: 0,
       askLedger: new Map(),
+      urgent: new Set(),
+      fromPerson: new Set(),
       sessionId: request.sessionId,
       cwd: request.cwd,
       jobs: this.restoredJobs(request.terminalId),
@@ -520,8 +580,9 @@ export class ChatEngine {
         const history = await this.deps.loadHistory(request.agent, session.sessionId, request.profileId, session.accountId);
         if (!ownsSession()) return;
         if (history) {
-          session.events = [...history];
-          session.control = history.reduce(reduceControl, EMPTY_TRANSCRIPT);
+          session.events = history.map(asSaid);
+          session.control = session.events.reduce(reduceControl, EMPTY_TRANSCRIPT);
+          this.settleWithHistory(request.terminalId, session);
         }
       } catch (error) {
         this.deps.log?.(`[chat] history for ${request.terminalId} unreadable: ${error instanceof Error ? error.message : String(error)}`);
@@ -627,7 +688,9 @@ export class ChatEngine {
       ...session.chosen,
     };
     if (Object.keys(chosen).length > 0) driver.configure(chosen);
-    this.releaseHeld(request.terminalId, session);
+    this.showQueue(request.terminalId);
+    this.releaseUrgent(request.terminalId, session);
+    this.releaseSoon(request.terminalId);
   }
 
   private ledgerKey(session: ChatSession, requestId: string): string {
@@ -647,6 +710,11 @@ export class ChatEngine {
   private record(terminalId: string, event: ChatEvent, disconnectReason: "agent" | "restart" = "agent"): void {
     const session = this.sessions.get(terminalId);
     if (!session) return;
+    if (event.kind === "message_returned") {
+      this.takeBack(terminalId, session, event.id);
+      return;
+    }
+    if (event.kind === "history") event = { ...event, events: event.events.map(asSaid) };
     const cloud = this.deps.cloudRegistry?.get(terminalId);
     if (cloud?.location.kind === "vendor_cloud") {
       if (event.kind === "session") this.deps.cloudRegistry?.update(terminalId, { cloudSessionId: event.sessionId });
@@ -806,11 +874,16 @@ export class ChatEngine {
         }
         if (reapplied) this.tellTurn(terminalId, session);
       }
+      this.settleWithHistory(terminalId, session);
+      this.showQueue(terminalId);
+      this.releaseSoon(terminalId);
       return;
     }
     if (session.awaitingHistory && event.kind === "user_message") {
       (session.preHistoryUserMessages ??= []).push(event);
     }
+    if (event.kind === "user_message" && !session.control.running) session.turnStarter = event.id;
+    const cutOff = session.control.running;
     event = this.watchTurn(terminalId, session, event);
     if (event.kind === "turn_ended" && !event.housekeeping) {
       const dropOutcome: AskOutcome = event.outcome === "success" ? "expired" : "cancelled";
@@ -850,19 +923,22 @@ export class ChatEngine {
       if (session.retry.timer) clearTimeout(session.retry.timer);
       session.retry = undefined;
     }
+    this.settleHanded(terminalId, session, event, cutOff);
     // Before what was held goes: that starts the next turn.
     this.tellTurn(terminalId, session);
     if (event.kind === "exited" && session.live) {
       session.live = false;
       this.deps.onRuntime?.(terminalId, false);
     }
-    this.releaseHeld(terminalId, session);
+    this.releaseUrgent(terminalId, session);
+    // Ahead of the compaction below, which waits for a chat with nothing to do.
+    this.releaseSoon(terminalId);
     if (event.kind === "turn_ended" && event.outcome === "success") {
       // Let native queues and the renderer's queued messages settle first. Recheck
       // generation and activity when executing, never interrupt a newly started turn.
       const generation = session.generation;
       setTimeout(() => {
-        if (!generation || this.sessions.get(terminalId) !== session || session.generation !== generation || session.autoCompactFailed) return;
+        if (!generation || this.sessions.get(terminalId) !== session || session.generation !== generation || session.autoCompactFailed || this.nextToGo(terminalId)) return;
         const view = session.control;
         if (view.contextPolicy.mode !== "auto" || view.contextStale || !view.context || !Number.isFinite(view.context.used) || view.context.used < view.contextPolicy.threshold || view.limit?.status === "limited") return;
         const now = (this.deps.now?.() ?? new Date()).getTime();
@@ -937,13 +1013,210 @@ export class ChatEngine {
     return this.sessions.get(terminalId)?.control.compaction?.status === "running";
   }
 
-  /** Messages held during a compaction go once it and its turn have ended and an agent is running. */
-  private releaseHeld(terminalId: string, session: ChatSession): void {
-    if (!session.held?.length || !session.driver || session.control.compaction?.status === "running" || session.control.running) return;
-    const held = session.held;
-    session.held = [];
-    // `onUserTurn` already fired when the message was first accepted into `held`.
-    for (const message of held) this.send(terminalId, message.text, message.attachments, { fromHost: true });
+  /** An event about messages rather than from the agent: kept and told, and it changes no turn. */
+  private tell(terminalId: string, event: Extract<ChatEvent, { kind: "queue" | "message_returned" | "reaction" }>): void {
+    const session = this.sessions.get(terminalId);
+    if (session && event.kind !== "queue") appendEvent(session.events, event);
+    this.deps.onEvent(terminalId, event);
+  }
+
+  /** Saves the outbox and tells the queue, if what the person sees of it changed. */
+  private showQueue(terminalId: string): boolean {
+    const saved = this.outbox.save(terminalId);
+    const queue = this.outbox.shown(terminalId);
+    const now = JSON.stringify(queue);
+    if (now !== (this.queueTold.get(terminalId) ?? JSON.stringify(EMPTY_TRANSCRIPT.queue))) {
+      this.queueTold.set(terminalId, now);
+      this.tell(terminalId, { kind: "queue", queue });
+    }
+    return saved;
+  }
+
+  /** One the driver still held when the turn was stopped: the agent never saw it, so it waits again. */
+  private takeBack(terminalId: string, session: ChatSession, id: string): void {
+    const box = this.outbox.of(terminalId);
+    const shown = session.events.find((e): e is Extract<ChatEvent, { kind: "user_message" }> => e.kind === "user_message" && e.id === id);
+    // One the driver sent itself (a note on a plan) is only in the conversation.
+    const item: OutboxItem | undefined = box.handed.find((i) => i.id === id) ??
+      (shown && { id, text: shown.text, at: shown.at, when: "next", ...(shown.attachments ? { attachments: shown.attachments } : {}) });
+    if (!item) return;
+    box.handed = box.handed.filter((i) => i !== item);
+    const { before: _before, ...waiting } = item;
+    // Stopped while the chat was waking: whoever sent it is told (onPreHistoryInterrupted), and it isn't theirs to resend.
+    if (!(item.host && session.awaitingHistory)) this.outbox.putBack(terminalId, waiting);
+    if (session.urgent.size === 0) box.paused ??= "stopped";
+    session.preHistoryUserMessages = session.preHistoryUserMessages?.filter((m) => m.id !== id);
+    const idle = session.turnStarter === id && session.control.running;
+    if (idle) {
+      session.control = { ...session.control, running: false };
+      session.turnWatch = undefined;
+      session.turnStarter = undefined;
+      session.lastPrompt = undefined;
+      session.ended = { state: "ended", outcome: "aborted" };
+    }
+    this.showQueue(terminalId);
+    this.tell(terminalId, { kind: "message_returned", id, ...(idle ? { idle } : {}) });
+    this.tellTurn(terminalId, session);
+  }
+
+  /**
+   * Follows what was handed over until something shows the agent read it: the
+   * turn it began does something, or the turn it steered ends. When the agent
+   * goes away first, it is back in the queue for the person to decide on.
+   */
+  private settleHanded(terminalId: string, session: ChatSession, event: ChatEvent, cutOff: boolean): void {
+    const box = this.outbox.of(terminalId);
+    if (event.kind === "exited") {
+      const lost = this.outbox.unconfirm(terminalId);
+      session.turnStarter = undefined;
+      // A crash or a failed start leaves the rest to the person; Feynest stopping it doesn't.
+      if (box.items.length > 0 && !session.stopping && (event.error || cutOff)) box.paused ??= "failed";
+      this.showQueue(terminalId);
+      for (const item of lost) this.tell(terminalId, { kind: "message_returned", id: item.id });
+      return;
+    }
+    if (event.kind === "turn_ended" && !event.housekeeping) {
+      if (session.retry) return;
+      const { paused: was } = box;
+      if (event.outcome === "success") delete box.paused;
+      else if (box.items.length > 0 && session.urgent.size === 0) box.paused = event.outcome === "interrupted" ? "stopped" : "failed";
+      session.turnStarter = undefined;
+      if (box.handed.length === 0 && box.paused === was) return;
+      box.handed = [];
+      this.showQueue(terminalId);
+      return;
+    }
+    if (session.turnStarter && isTurnActivity(event) && box.handed.some((i) => i.id === session.turnStarter)) {
+      box.handed = box.handed.filter((i) => i.id !== session.turnStarter);
+      this.outbox.save(terminalId);
+    }
+  }
+
+  /** A conversation read back: which unconfirmed messages it shows were read, and the reactions put on it. */
+  private settleWithHistory(terminalId: string, session: ChatSession): void {
+    this.outbox.settle(terminalId, saidIn(session.events));
+    const kept = this.deps.reactions?.get(terminalId);
+    if (!kept?.length) return;
+    const { messages } = session.events.reduce(reduceChat, EMPTY_TRANSCRIPT);
+    for (const reaction of kept) {
+      const on = findAnchored(messages, reaction);
+      if (on) this.tell(terminalId, { kind: "reaction", messageId: on.id, by: reaction.by, emoji: reaction.emoji });
+    }
+  }
+
+  /** The agent is there and has nothing in hand. */
+  private isFree(session: ChatSession | undefined): session is ChatSession & { driver: ChatDriver } {
+    return !!session?.driver && !session.control.running && session.control.compaction?.status !== "running";
+  }
+
+  /** What was sent while it compacted, or sent now over a running turn, goes in order the moment it can. */
+  private releaseUrgent(terminalId: string, session: ChatSession): void {
+    if (session.urgent.size === 0 || !this.isFree(session)) return;
+    for (const item of this.outbox.of(terminalId).items) {
+      if (!session.urgent.has(item.id) || item.held) continue;
+      if (session.control.running && session.driver.oneAtATime) break;
+      this.handOver(terminalId, session, item);
+    }
+  }
+
+  /** The queued message that may go now; null when there's none, or something holds them. */
+  private nextToGo(terminalId: string): OutboxItem | null {
+    const session = this.sessions.get(terminalId);
+    if (!this.isFree(session) || session.awaitingHistory) return null;
+    const { limit, approvals, questions } = session.control;
+    const box = this.outbox.of(terminalId);
+    const now = (this.deps.now?.() ?? new Date()).getTime();
+    const may = (paused: boolean) => mayRelease({
+      running: false,
+      asking: approvals.length > 0 || questions.length > 0,
+      retrying: !!session.retry,
+      limited: limit?.status === "limited" && !(limit.resetsAt && Date.parse(limit.resetsAt) <= now),
+      paused,
+      waitUntil: box.waitUntil ?? null,
+      now,
+    });
+    // A failed turn leaves the person's messages to them; Feynest's own, which they don't see, go on.
+    return box.items.find((i) => !i.held && may(box.paused === "stopped" || (!!box.paused && !i.host))) ?? null;
+  }
+
+  /** The next queued message, once the driver is done with the turn that just ended. */
+  private releaseSoon(terminalId: string): void {
+    if (this.releases.has(terminalId) || !this.outbox.of(terminalId).items.some((i) => !i.held)) return;
+    this.releases.set(terminalId, setImmediate(() => {
+      this.releases.delete(terminalId);
+      this.releaseNext(terminalId);
+    }));
+  }
+
+  private releaseNext(terminalId: string): void {
+    this.awaitLimit(terminalId);
+    // One that can't go (a file is gone) is set aside, and the next has its turn.
+    for (let next = this.nextToGo(terminalId); next; next = this.nextToGo(terminalId)) {
+      const box = this.outbox.of(terminalId);
+      if (box.waitUntil) {
+        delete box.waitUntil;
+        delete box.paused;
+      }
+      if (this.handOver(terminalId, this.sessions.get(terminalId)!, next)) return;
+    }
+  }
+
+  /** Wakes the queue when the wait for a usage limit is over. */
+  private awaitLimit(terminalId: string): void {
+    clearTimeout(this.waits.get(terminalId));
+    this.waits.delete(terminalId);
+    const until = this.outbox.of(terminalId).waitUntil;
+    const ms = until ? Date.parse(until) - (this.deps.now?.() ?? new Date()).getTime() : 0;
+    if (ms <= 0) return;
+    const timer = setTimeout(() => this.releaseNext(terminalId), Math.min(ms + 1000, 2 ** 31 - 1));
+    timer.unref?.();
+    this.waits.set(terminalId, timer);
+  }
+
+  /** Gives a queued message to the agent; false when it can't go, and it stays in the queue saying so. */
+  private handOver(terminalId: string, session: ChatSession, item: OutboxItem): boolean {
+    session.urgent.delete(item.id);
+    const isCompact = item.text.trim() === "/compact" && !item.attachments?.length;
+    const gone = item.attachments?.some((a) => this.deps.fileExists?.(a.path) === false) ?? false;
+    if (gone || (isCompact && session.control.running)) {
+      item.held = "failed";
+      this.showQueue(terminalId);
+      return false;
+    }
+    if (isCompact) {
+      this.outbox.take(terminalId, item.id);
+      this.showQueue(terminalId);
+      return this.compact(terminalId).ok;
+    }
+    this.deliver(terminalId, session, item);
+    return true;
+  }
+
+  /** The message goes to the agent now, and is in the conversation. */
+  private deliver(terminalId: string, session: ChatSession, item: OutboxItem): void {
+    const driver = session.driver;
+    if (!driver) return;
+    const { held: _held, ...handed } = item;
+    // A new message calls off a retry of the last one, and the work goes on with it.
+    this.holdingTurn(session, () => this.cancelRetry(terminalId, session, "new message"));
+    session.retry = undefined;
+    // On record as handed over before it is, so a crash in between leaves it unconfirmed and not lost.
+    this.outbox.take(terminalId, item.id);
+    this.outbox.of(terminalId).handed.push({ ...handed, before: timesSaid(saidIn(session.events), item.text) });
+    this.outbox.save(terminalId);
+    if (!item.host) session.fromPerson.add(item.id);
+    this.record(terminalId, {
+      kind: "user_message",
+      id: item.id,
+      text: item.text,
+      at: this.nowIso(),
+      ...(item.attachments?.length ? { attachments: [...item.attachments] } : {}),
+    });
+    this.showQueue(terminalId);
+    const rehydration = session.pendingRehydrationNote;
+    session.pendingRehydrationNote = undefined;
+    const text = item.host || item.text.trim().startsWith("/") ? item.text : item.text + this.untoldReactions(terminalId);
+    driver.send(rehydration ? `${rehydration}\n\n${text}` : text, item.attachments ?? [], item.id);
   }
 
   /** True when this chat currently holds an open approval or question (mid-turn or afterTurn). */
@@ -972,62 +1245,200 @@ export class ChatEngine {
 
   /**
    * Sends a message and its files. False when no agent is running for this
-   * chat. While it compacts the message is held, not refused, and goes when
-   * compaction ends (or with the next driver if the agent exits).
+   * chat, or it couldn't be saved. True means it is with the agent or in the
+   * saved queue: while the agent compacts, or works and takes one message at a
+   * time, it waits there and goes as soon as it can be read.
    * Pass `{ fromHost: true }` for automated host wakes so they don't clear
    * a user Stop pause.
    */
-  send(
-    terminalId: string,
-    text: string,
-    attachments: readonly ChatAttachment[] = [],
-    opts?: { fromHost?: boolean },
-  ): boolean {
+  send(terminalId: string, text: string, attachments: readonly ChatAttachment[] = [], opts: SendOptions = {}): boolean {
     const session = this.sessions.get(terminalId);
+    if (opts.id && this.outbox.isRecent(terminalId, opts.id)) return true;
     if (!session?.driver) return false;
     if (text.trim() === "/compact" && attachments.length === 0) return this.compact(terminalId).ok;
-    if (!opts?.fromHost) this.deps.onUserTurn?.(terminalId);
-    const view = session.control;
-    if (view.compaction?.status === "running") {
-      (session.held ??= []).push({ text, attachments: [...attachments] });
+    const item = this.newItem(text, attachments, opts);
+    const compacting = this.compacting(terminalId);
+    const working = session.control.running && (opts.when === "after" || !!session.driver.oneAtATime);
+    // Free, with others about to go: it takes its place behind them.
+    const behind = this.nextToGo(terminalId) !== null;
+    if (compacting || working || behind) {
+      if (!this.accept(terminalId, item, opts)) return false;
+      if (compacting && opts.when !== "after") session.urgent.add(item.id);
+      if (!opts.fromHost) this.deps.onUserTurn?.(terminalId);
+      this.releaseSoon(terminalId);
       return true;
     }
-    // A new message calls off a retry of the last one, and the work goes on with it.
-    this.holdingTurn(session, () => this.cancelRetry(terminalId, session, "new message"));
-    session.retry = undefined;
-    this.record(terminalId, {
-      kind: "user_message",
-      id: randomUUID(),
-      text,
-      at: (this.deps.now?.() ?? new Date()).toISOString(),
-      ...(attachments.length ? { attachments: [...attachments] } : {}),
-    });
-    const rehydration = session.pendingRehydrationNote;
-    session.pendingRehydrationNote = undefined;
-    const driverText = rehydration ? `${rehydration}\n\n${text}` : text;
-    session.driver.send(driverText, attachments);
+    if (!opts.fromHost) this.deps.onUserTurn?.(terminalId);
+    if (opts.id) this.outbox.remember(terminalId, opts.id);
+    this.deliver(terminalId, session, item);
     return true;
   }
 
   /**
-   * Sends a message immediately: on ACP drivers that cannot steer mid-turn,
-   * cancels the open prompt first and dispatches this message as soon as the
-   * cancelled prompt settles (via `releaseHeld`, keeping transcript ordering
-   * and `turnWatch` exact). On steering drivers, steers immediately.
+   * Puts a message in the queue for after this turn, whether or not an agent
+   * is running to take it: it goes once one is, and is free.
    */
-  sendNow(terminalId: string, text: string, attachments: readonly ChatAttachment[] = []): boolean {
+  queue(terminalId: string, text: string, attachments: readonly ChatAttachment[] = [], opts: Pick<SendOptions, "id"> = {}): boolean {
+    if (opts.id && this.outbox.isRecent(terminalId, opts.id)) return true;
+    if (!this.accept(terminalId, this.newItem(text, attachments, { when: "after", ...opts }), opts)) return false;
+    this.releaseSoon(terminalId);
+    return true;
+  }
+
+  private newItem(text: string, attachments: readonly ChatAttachment[], opts: SendOptions): OutboxItem {
+    return {
+      id: opts.id ?? randomUUID(),
+      text,
+      at: this.nowIso(),
+      ...(attachments.length ? { attachments: [...attachments] } : {}),
+      when: opts.when ?? "next",
+      ...(opts.fromHost && !opts.fromPhone ? { host: true as const } : {}),
+    };
+  }
+
+  private accept(terminalId: string, item: OutboxItem, opts: Pick<SendOptions, "id">, at?: "first"): boolean {
+    const { recent } = this.outbox.of(terminalId);
+    if (opts.id) this.outbox.remember(terminalId, opts.id);
+    if (!this.outbox.add(terminalId, item, at)) {
+      this.outbox.of(terminalId).recent = recent;
+      return false;
+    }
+    this.showQueue(terminalId);
+    return true;
+  }
+
+  /**
+   * Sends a message immediately: where a running turn can't be steered, it is
+   * cancelled first and this message goes as soon as it settles, ahead of the
+   * rest of the queue, which stays. On steering drivers, steers immediately.
+   */
+  sendNow(terminalId: string, text: string, attachments: readonly ChatAttachment[] = [], opts: Pick<SendOptions, "id"> = {}): boolean {
     const session = this.sessions.get(terminalId);
+    if (opts.id && this.outbox.isRecent(terminalId, opts.id)) return true;
     if (!session?.driver) return false;
-    if (text.trim() === "/compact" && attachments.length === 0) return this.compact(terminalId).ok;
+    if (!session.control.running || !session.driver.oneAtATime || this.compacting(terminalId) || text.trim() === "/compact") return this.send(terminalId, text, attachments, opts);
+    const item = this.newItem(text, attachments, opts);
+    if (!this.accept(terminalId, item, opts, "first")) return false;
     this.deps.onUserTurn?.(terminalId);
-    if (session.driver.interruptAndSend && session.control.running) {
-      this.holdingTurn(session, () => this.cancelRetry(terminalId, session, "new message"));
-      session.retry = undefined;
-      (session.held ??= []).push({ text, attachments: [...attachments] });
-      session.driver.interrupt();
+    this.cutIn(terminalId, session, item.id);
+    return true;
+  }
+
+  private cutIn(terminalId: string, session: ChatSession, id: string): void {
+    this.holdingTurn(session, () => this.cancelRetry(terminalId, session, "new message"));
+    session.retry = undefined;
+    session.urgent.add(id);
+    // A driver that can't cancel for a message (a cloud turn) reads it when the turn is over.
+    if (session.driver?.interruptAndSend) session.driver.interrupt();
+  }
+
+  /** A queued message goes now, ahead of the others: into the running turn, or by cutting it short. */
+  sendQueued(terminalId: string, id: string): boolean {
+    const session = this.sessions.get(terminalId);
+    const box = this.outbox.of(terminalId);
+    const item = box.items.find((i) => i.id === id);
+    if (!session?.driver || !item) return false;
+    if (item.attachments?.some((a) => this.deps.fileExists?.(a.path) === false)) {
+      item.held = "failed";
+      this.showQueue(terminalId);
+      return false;
+    }
+    delete item.held;
+    this.deps.onUserTurn?.(terminalId);
+    const compacting = this.compacting(terminalId);
+    if (compacting || (session.control.running && session.driver.oneAtATime)) {
+      box.items = [item, ...box.items.filter((i) => i !== item)];
+      if (compacting) session.urgent.add(id);
+      else this.cutIn(terminalId, session, id);
+      this.showQueue(terminalId);
       return true;
     }
-    return this.send(terminalId, text, attachments);
+    return this.handOver(terminalId, session, item);
+  }
+
+  /** Changes a message still in the queue; false when it has gone. */
+  editQueued(terminalId: string, id: string, text: string): boolean {
+    const item = this.outbox.of(terminalId).items.find((i) => i.id === id && !i.host);
+    if (!item) return false;
+    const was = item.text;
+    item.text = text;
+    if (this.showQueue(terminalId)) return true;
+    item.text = was;
+    this.showQueue(terminalId);
+    return false;
+  }
+
+  removeQueued(terminalId: string, id: string): boolean {
+    if (!this.outbox.of(terminalId).items.some((i) => i.id === id && !i.host)) return false;
+    this.outbox.take(terminalId, id);
+    this.sessions.get(terminalId)?.urgent.delete(id);
+    this.showQueue(terminalId);
+    return true;
+  }
+
+  /** Out of usage: the queue holds until then, and goes by itself after. Null: it no longer waits for that. */
+  waitForLimit(terminalId: string, until: string | null): boolean {
+    const box = this.outbox.of(terminalId);
+    if (until) box.waitUntil = until;
+    else delete box.waitUntil;
+    const saved = this.showQueue(terminalId);
+    this.awaitLimit(terminalId);
+    this.releaseSoon(terminalId);
+    return saved;
+  }
+
+  /** How many of the person's messages may still be queued. */
+  queueRoom(terminalId: string): number {
+    return MAX_QUEUED - this.outbox.of(terminalId).items.length;
+  }
+
+  /**
+   * The person reacts to something the agent said, or takes it back. Kept,
+   * and passed on with their next message: a reaction alone starts no turn.
+   */
+  react(terminalId: string, messageId: string, emoji: ChatReactionEmoji | null): boolean {
+    return this.putReaction(terminalId, messageId, "user", emoji);
+  }
+
+  /** The agent reacts to the last message the person sent. */
+  reactAsAgent(terminalId: string, emoji: ChatReactionEmoji): boolean {
+    const session = this.sessions.get(terminalId);
+    if (!session) return false;
+    const said = (this.transcriptOf(terminalId)?.messages ?? []).filter((m) => m.role === "user");
+    const last = said.filter((m) => session.fromPerson.has(m.id)).at(-1) ?? said.at(-1);
+    return last ? this.putReaction(terminalId, last.id, "agent", emoji) : false;
+  }
+
+  private putReaction(terminalId: string, messageId: string, by: "user" | "agent", emoji: ChatReactionEmoji | null): boolean {
+    const messages = this.transcriptOf(terminalId)?.messages ?? [];
+    const message = messages.find((m) => m.id === messageId);
+    if (!message || message.role === "note" || message.role !== (by === "user" ? "assistant" : "user")) return false;
+    // Still being written: its words, which the reaction is kept by, aren't settled.
+    if (message.role === "assistant" && !message.done) return false;
+    if ((message.reactions?.[by] ?? null) === emoji) return true;
+    const anchor = anchorOf(messages, message);
+    const others = (this.deps.reactions?.get(terminalId) ?? []).filter((r) => r.by !== by || r.role !== anchor.role || r.words !== anchor.words || r.nth !== anchor.nth);
+    try {
+      this.deps.reactions?.set(terminalId, [...others, ...(emoji ? [{ ...anchor, by, emoji }] : [])].slice(-MAX_REACTIONS));
+    } catch (error) {
+      this.deps.log?.(`[chat] reaction in ${terminalId} couldn't be saved: ${error instanceof Error ? error.message : String(error)}`);
+      return false;
+    }
+    this.tell(terminalId, { kind: "reaction", messageId, by, emoji });
+    return true;
+  }
+
+  /** The person's reactions the agent hasn't been told of, as a note for the end of this message. */
+  private untoldReactions(terminalId: string): string {
+    const kept = this.deps.reactions?.get(terminalId) ?? [];
+    const untold = kept.filter((r) => r.by === "user" && !r.told);
+    if (untold.length === 0) return "";
+    try {
+      this.deps.reactions?.set(terminalId, kept.map((r) => (r.by === "user" ? { ...r, told: true } : r)));
+    } catch {
+      // Told again next time.
+    }
+    return reactionNote(untold.slice(-5).map((r) => ({ emoji: r.emoji, excerpt: r.words.length > 80 ? `${r.words.slice(0, 79)}…` : r.words })));
   }
 
   /** What the chat's agent runs in the background now and ran before, oldest first. */
@@ -1079,19 +1490,22 @@ export class ChatEngine {
     const session = this.sessions.get(terminalId);
     if (!session) return;
     this.deps.onInterrupt?.(terminalId);
-    if (session.held?.length && session.control.compaction?.status !== "running") session.held = [];
+    // Sent now or not, what waits is left to the person. (Sent during a compaction, it still goes after it.)
+    const box = this.outbox.of(terminalId);
+    if (session.control.compaction?.status !== "running") {
+      session.urgent.clear();
+      if (box.items.length > 0) box.paused = "stopped";
+    }
     if (session.awaitingHistory && session.preHistoryUserMessages?.length) {
       const dropped = session.preHistoryUserMessages.map((m) => m.text);
-      session.preHistoryUserMessages = undefined;
       this.deps.onPreHistoryInterrupted?.(terminalId, dropped);
-    } else if (session.awaitingHistory) {
-      session.preHistoryUserMessages = undefined;
     }
     const waiting = !!session.retry?.timer;
     this.cancelRetry(terminalId, session, "stopped");
     session.retry = undefined;
     // Waiting, there's no turn to stop; the agent isn't told anything.
     if (!waiting || session.control.running) session.driver?.interrupt();
+    this.showQueue(terminalId);
   }
 
   answer(terminalId: string, requestId: string, decision: ApprovalDecision, note?: string): SettleAskResult {
@@ -1424,6 +1838,13 @@ export class ChatEngine {
     this.stop(terminalId);
     this.sessions.delete(terminalId);
     this.deps.jobState?.delete(terminalId);
+    clearImmediate(this.releases.get(terminalId));
+    this.releases.delete(terminalId);
+    clearTimeout(this.waits.get(terminalId));
+    this.waits.delete(terminalId);
+    this.queueTold.delete(terminalId);
+    this.outbox.forget(terminalId);
+    this.deps.reactions?.delete(terminalId);
   }
 
   stopAll(reason: "agent" | "restart" = "agent"): void {
@@ -1506,7 +1927,7 @@ export class ChatEngine {
   transcriptOf(terminalId: string): ChatTranscript | null {
     const session = this.sessions.get(terminalId);
     if (!session) return null;
-    return session.events.reduce(reduceChat, EMPTY_TRANSCRIPT);
+    return { ...session.events.reduce(reduceChat, EMPTY_TRANSCRIPT), queue: this.outbox.shown(terminalId) };
   }
 
   /**

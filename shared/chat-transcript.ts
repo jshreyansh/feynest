@@ -1,6 +1,8 @@
 import type { ChatUsage } from "./chat-usage";
 import { DEFAULT_CONTEXT_POLICY, type ContextPolicy, type ContextControls, type Compaction } from "./chat-context";
 import { cutOffAll, patchJob, settleRunning, type ChatJob } from "./chat-jobs";
+import { EMPTY_QUEUE, type ChatQueue } from "./chat-outbox";
+import { withReaction, type ChatReactions } from "./chat-reactions";
 import { classifyFailure, type ChatFailure, type ChatFailureKind } from "./chat-failure";
 import type { AskStamp, ChatAttachment, ChatEvent, ChatModeOption, ChatModelOption, ChatQuestion, ChatSettings, PlanStep, UsageWindow } from "./chat-events";
 
@@ -41,6 +43,7 @@ export interface ChatUserMessage {
   attachments?: ChatAttachment[];
   /** Request id of the ask this message answers; thread hides the duplicate bubble. */
   answersAsk?: string;
+  reactions?: ChatReactions;
 }
 
 /** A line in the conversation that isn't anyone's message: earlier turns summarized. */
@@ -74,6 +77,7 @@ export interface ChatAssistantMessage {
   /** Why the turn failed, in the shared kinds (T-107). */
   failure?: ChatFailure;
   durationMs?: number;
+  reactions?: ChatReactions;
 }
 
 export type ChatMessage = ChatUserMessage | ChatAssistantMessage | ChatNoteMessage;
@@ -143,6 +147,8 @@ export interface ChatTranscript {
   settings: ChatSettings;
   /** What the agent runs in the background (T-3), oldest first. */
   jobs: ChatJob[];
+  /** Messages saved for this chat and not yet with the agent (T-147), next first. */
+  queue: ChatQueue;
 }
 
 export interface PendingQuestion {
@@ -187,6 +193,7 @@ export const EMPTY_TRANSCRIPT: ChatTranscript = {
   capabilities: null,
   settings: { model: null, effort: null, mode: null },
   jobs: [],
+  queue: EMPTY_QUEUE,
 };
 
 /** Deterministic per-transcript ID so replaying events always produces identical message IDs. */
@@ -283,6 +290,25 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
           },
         ],
       };
+    }
+
+    case "queue":
+      return { ...t, queue: event.queue };
+
+    case "message_returned": {
+      const messages = t.messages.filter((m) => m.role !== "user" || m.id !== event.id);
+      return { ...t, messages, ...(event.idle ? { running: false } : {}) };
+    }
+
+    case "reaction": {
+      const index = t.messages.findIndex((m) => m.role !== "note" && m.id === event.messageId);
+      const message = t.messages[index];
+      if (!message || message.role === "note") return t;
+      const { reactions: was, ...rest } = message;
+      const reactions = withReaction(was, event.by, event.emoji);
+      const messages = t.messages.slice();
+      messages[index] = reactions ? { ...rest, reactions } : rest;
+      return { ...t, messages };
     }
 
     case "context":

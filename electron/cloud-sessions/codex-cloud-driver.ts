@@ -3,6 +3,7 @@ import type { ChatAttachment, ChatModelOption, ChatSettings } from "../../shared
 import { defaultCapabilitiesFor } from "../../shared/agent-capabilities";
 import type { ObservationV1 } from "../../shared/execution-target";
 import type { ChatDriver, DriverOptions } from "../manager-chat/drivers";
+import { returnUnsent } from "../manager-chat/unsent";
 
 export interface CodexCloudDriverOptions extends DriverOptions {
   environmentId?: string;
@@ -22,7 +23,7 @@ export function startCodexCloudDriver(options: CodexCloudDriverOptions): ChatDri
   let interruptionSignal = "SIGINT";
   let turn = 0;
   let exitPromise = Promise.resolve();
-  const pending: Array<{ text: string; attachments: readonly ChatAttachment[] }> = [];
+  const pending: Array<{ text: string; attachments: readonly ChatAttachment[]; id?: string }> = [];
   const models = options.models && options.models.length > 0 ? [...options.models] : defaultCapabilitiesFor("codex").models;
   const settings: ChatSettings = {
     model: options.initialSettings?.model ?? null,
@@ -34,9 +35,9 @@ export function startCodexCloudDriver(options: CodexCloudDriverOptions): ChatDri
   options.emit({ kind: "capabilities", models, modes: [] });
   options.emit({ kind: "settings", settings: { ...settings } });
 
-  const send = (text: string, attachments: readonly ChatAttachment[] = []) => {
+  const send = (text: string, attachments: readonly ChatAttachment[] = [], id?: string) => {
     if (closed) return;
-    if (child) { pending.push({ text, attachments }); return; }
+    if (child) { pending.push({ text, attachments, id }); return; }
     const unsupported = attachments.filter((item) => item.kind !== "image" || !item.path);
     if (unsupported.length) {
       options.emit({ kind: "turn_ended", outcome: "error", error: "Codex Cloud supports image attachments only. Send images, text, or a repository reference." });
@@ -134,8 +135,8 @@ export function startCodexCloudDriver(options: CodexCloudDriverOptions): ChatDri
         : `${mutationUnknown && !detail.includes("mutation outcome unknown") ? "mutation outcome unknown; " : ""}${detail}${!sessionId ? " No thread ID was received. The create outcome is unknown; do not automatically retry." : ""}`);
       resolveExit();
       if (closed) options.emit({ kind: "exited", code });
-      else if (code === 0 && succeeded && !interrupted && !protocolError) { const next = pending.shift(); if (next) send(next.text, next.attachments); }
-      else pending.length = 0;
+      else if (code === 0 && succeeded && !interrupted && !protocolError) { const next = pending.shift(); if (next) send(next.text, next.attachments, next.id); }
+      else returnUnsent(pending, options.emit);
     };
     proc.on("error", (error) => finish(null, error.message));
     proc.on("close", (code) => finish(code));
@@ -146,7 +147,8 @@ export function startCodexCloudDriver(options: CodexCloudDriverOptions): ChatDri
 
   return {
     send,
-    interrupt: () => { pending.length = 0; if (child) { interrupted = true; interruptionSignal = "SIGINT"; child.kill("SIGINT"); } },
+    oneAtATime: true,
+    interrupt: () => { returnUnsent(pending, options.emit); if (child) { interrupted = true; interruptionSignal = "SIGINT"; child.kill("SIGINT"); } },
     answer: () => "gone",
     answerQuestion: () => "gone",
     configure: (change) => {

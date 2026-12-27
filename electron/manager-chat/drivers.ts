@@ -8,6 +8,7 @@ import type { ChatJobPatch } from "../../shared/chat-jobs";
 import type { AcpStreamState } from "../../shared/chat-stream-acp";
 import { AcpTerminalError, AcpTerminals, commandLabel, type TerminalSpawn } from "./acp-terminals";
 import { startAcpDriver, type AcpMcpServer } from "./acp-driver";
+import { returnUnsent } from "./unsent";
 import { readOpenCodeShellEnds } from "./opencode-shells";
 import { elicitationResult, type Elicitation } from "../../shared/chat-elicitation";
 import {
@@ -77,8 +78,17 @@ export interface DriverOptions {
 
 export interface ChatDriver {
   compact?(): void;
-  /** The person's message, with any files sent with it. */
-  send(text: string, attachments?: readonly ChatAttachment[]): void;
+  /**
+   * The person's message, with any files sent with it. `id`: its message's;
+   * one the driver still holds when it is interrupted, never given to the
+   * agent, is handed back as `message_returned` with it.
+   */
+  send(text: string, attachments?: readonly ChatAttachment[], id?: string): void;
+  /**
+   * A running turn can't be steered: the engine keeps what is sent meanwhile
+   * in its own saved queue rather than the driver in a private one.
+   */
+  oneAtATime?: boolean;
   /**
    * Cancels any open turn and sends this message immediately (ACP "Send now"
    * escape hatch when a turn cannot be steered mid-flight, e.g. an open
@@ -393,7 +403,7 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
   /** Stopped by Feynest (moved to the terminal, closed): not a failure. */
   let stopping = false;
   let ready = false;
-  const queued: Array<{ text: string; attachments: readonly ChatAttachment[] }> = [];
+  const queued: Array<{ text: string; attachments: readonly ChatAttachment[]; id?: string }> = [];
   const pending = new Map<number, (result: { result?: unknown; error?: { code?: number; message?: string } }) => void>();
   const err = stderrTail();
 
@@ -651,14 +661,15 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
         }
       });
     },
-    send: (text, attachments = []) => {
+    send: (text, attachments = [], id) => {
       if (!ready) {
-        queued.push({ text, attachments });
+        queued.push({ text, attachments, id });
         return;
       }
       void startTurn(text, attachments);
     },
     interrupt: () => {
+      returnUnsent(queued, options.emit);
       if (state.threadId && state.turnId) void request("turn/interrupt", { threadId: state.threadId, turnId: state.turnId });
     },
     answer: (requestId, decision, note) => {
