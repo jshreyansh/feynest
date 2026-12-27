@@ -5,15 +5,13 @@ import { useWaitingHere } from "../attention/waiting";
 import { useMemoryPendingCount } from "../components/MemoryView";
 import { openFolderTool, parseFolderToolId, workdeskArtifactsTool, workdeskMemoryTool } from "../actions/folderTools";
 import { openAllTasks, openUsage } from "../actions/openSession";
-import { ArtifactsIcon, HubIcon, ManagerChatIcon, MemoryIcon, NavigatorIcon, SettingsIcon, TasksIcon, UsageIcon } from "./railIcons";
+import { ArtifactsIcon, ManagerChatIcon, MemoryIcon, NavigatorIcon, SettingsIcon, TasksIcon, UsageIcon } from "./railIcons";
 import { CHROME_INSET, LEFT_RAIL_WIDTH } from "../stores/canvasStore";
 import { useAccountsStore } from "../stores/accountsStore";
 import { TITLE_STRIP_CSS } from "./titleStripHeight";
 import { useSettingsModalStore } from "../stores/settingsModalStore";
-import { useHubStore } from "../stores/hubStore";
 import { useChatDockStore } from "../stores/chatDockStore";
 import { useNeedsYouCount } from "./LiveSessions";
-import { useWaitingElsewhere } from "../attention/waiting";
 import { ViewControls } from "./ViewControls";
 import { formatShortcut, useShortcutStore } from "../stores/shortcutStore";
 import { useT } from "../i18n/useT";
@@ -495,16 +493,10 @@ export function LeftRail() {
   const chatShortcut = useShortcutStore((s) => s.shortcuts.toggleManagerChat);
   const chatLabel = t.rail_chat(formatShortcut(chatShortcut, isMac));
   const needsYou = useNeedsYouCount();
-  const waitingElsewhere = useWaitingElsewhere();
-
 
   const openSettings = useSettingsModalStore((s) => s.openSettings);
   const leavingDeskOpen = useHandoffStore((s) => s.leavingDeskOpen);
   const openLeavingDesk = useHandoffStore((s) => s.openLeavingDesk);
-  const hubOpen = useHubStore((s) => s.open);
-  const toggleHub = useHubStore((s) => s.toggleHub);
-  const hubShortcut = useShortcutStore((s) => s.shortcuts.toggleHub);
-  const hubLabel = t["hub.toolbarLabel"](formatShortcut(hubShortcut, isMac));
   const pinned = useDockStore((s) => s.pinned);
   const allProfiles = useHarnessProfilesStore((s) => s.profiles);
   const allCustomAgents = useCustomAgentsStore((s) => s.agents);
@@ -664,21 +656,7 @@ export function LeftRail() {
           <ViewControls />
         </div>
         <div data-tour="hub" className="flex flex-col items-center gap-0.5">
-        <button
-          className={`${buttonCls} text-[var(--text-muted)]`}
-          // The Hub's outside-click handler exempts this attribute so a click
-          // on its own trigger toggles instead of closing-then-reopening.
-          data-hub-trigger="true"
-          data-open={hubOpen ? "" : undefined}
-          onClick={() => toggleHub()}
-          title={waitingElsewhere > 0 ? `${hubLabel} · ${t["hub.needsYouElsewhere"](waitingElsewhere)}` : hubLabel}
-          aria-label={waitingElsewhere > 0 ? `${hubLabel} · ${t["hub.needsYouElsewhere"](waitingElsewhere)}` : hubLabel}
-          aria-pressed={hubOpen}
-        >
-          <HubIcon notify={waitingElsewhere} />
-          {/* Another workdesk has a task waiting on you; the Hub says which. */}
-          {waitingElsewhere > 0 && !hubOpen && <RailDot color="var(--amber)" />}
-        </button>
+        {/* Global Hub button hidden from the Left Rail for now (approved 27 Dec 2026). */}
         <button
           className={`${buttonCls} text-[var(--text-muted)]`}
           data-open={leavingDeskOpen ? "" : undefined}

@@ -170,9 +170,9 @@ const TOUR_STOPS: readonly TourStop[] = [
   },
   {
     id: "hub",
-    title: "Hub and Settings",
-    body: "Switch workdesks and see who needs you. Settings holds the rest.",
-    mark: ["hub", "settings"],
+    title: "Handoff and Settings",
+    body: "Hand off to your phone when leaving your desk. Settings holds the rest.",
+    mark: ["settings"],
     selectors: ['[data-tour="hub"]'],
     preferredSide: "right",
     padding: 6,
