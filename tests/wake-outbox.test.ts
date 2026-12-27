@@ -11,6 +11,7 @@ import { isTaskWakeStillValid, ManagerNotices, renderTaskWakeLine } from "../ele
 import { TaskStore } from "../electron/task-store.ts";
 import { TaskRunner, type TaskTerminal } from "../electron/task-runner.ts";
 import { parseNewTask } from "../shared/task-ops.ts";
+import * as T from "../shared/task.ts";
 import { ChatEngine } from "../electron/manager-chat/chat-engine.ts";
 import type { ChatEvent } from "../shared/chat-events.ts";
 
@@ -258,6 +259,68 @@ test("ManagerNotices wired to shared WakeOutbox deduplicates task + watch on sam
   assert.equal(told.length, 2, "question and later completion both delivered");
   assert.match(told[1].text, /T-1 “Build feature” is Done/);
   assert.doesNotMatch(told[1].text, /Worker A finished\./, "lower-priority watch dropped for same episode");
+});
+
+test("a queued wake that the user accepted a task is dropped, from the outbox file or the old notices file (T-142)", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval"] });
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "notices-accepted-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  let now = 3_000_000;
+  const store = new TaskStore(path.join(root, "tasks"));
+  const get = (wd: string, id: string) => store.get(wd, id);
+  // One task closed by the user, one by its worker, both handed out by m.
+  const closedBy = (title: string, by: "user" | "terminal:a") => {
+    const id = store.create("w", parseNewTask({ title }), "user").id;
+    store.change("w", id, by, (task, ctx) => T.accept(task, ctx));
+    return store.get("w", id)!;
+  };
+  const accepted = closedBy("Accepted", "user");
+  const finished = closedBy("Finished", "terminal:a");
+  const notice = (task: T.Task) => ({ key: `w/${task.id}|done|${task.closed!.at}`, workdesk: "w", task: task.id, kind: "done" as const, ref: task.closed!.at, to: "m", worker: "a", at: now });
+  const wake = (task: T.Task) => ({ key: notice(task).key, subscriberId: "m", workdesk: "w", source: "task" as const, group: "task" as const, text: `${task.title} is Done`, meta: { taskNotice: notice(task) }, at: now });
+  const recipient: WakeRecipient = { id: "m", name: "Manager", running: true, inChat: true };
+
+  assert.equal(isTaskWakeStillValid(wake(accepted), get), false);
+  assert.equal(renderTaskWakeLine(wake(accepted), recipient, get), null);
+  assert.equal(isTaskWakeStillValid(wake(finished), get), true);
+  assert.match(renderTaskWakeLine(wake(finished), recipient, get)!, /“Finished” is Done/);
+
+  const told: string[] = [];
+  const open = (file: string) =>
+    new WakeOutbox({
+      recipient: async () => recipient,
+      isBusy: () => false,
+      hasDraft: () => false,
+      stillValid: (item) => isTaskWakeStillValid(item, get),
+      renderItem: (item, to) => renderTaskWakeLine(item, to, get),
+      deliver: async (_to, text) => {
+        told.push(text);
+        return { status: "delivered" };
+      },
+      file,
+      now: () => now,
+    });
+
+  // Saved in the outbox by the version before.
+  const outboxFile = path.join(root, "wake-outbox.json");
+  fs.writeFileSync(outboxFile, JSON.stringify({ pending: [wake(accepted), wake(finished)], sent: [] }));
+  const restored = open(outboxFile);
+  t.after(() => restored.stop());
+  assert.equal(restored.waiting("m").length, 2);
+  now += WAKE_COALESCE_MS;
+  await restored.flush();
+  assert.equal(told.length, 1);
+  assert.match(told[0], /“Finished” is Done/);
+  assert.doesNotMatch(told[0], /Accepted/);
+  assert.equal(restored.waiting("m").length, 0);
+
+  // Saved in the notices file from before the outbox: never moved into it.
+  const noticesFile = path.join(root, "manager-notices.json");
+  fs.writeFileSync(noticesFile, JSON.stringify({ pending: [notice(accepted), notice(finished)], sent: [] }));
+  const migrated = open(path.join(root, "wake-outbox-2.json"));
+  const notices = new ManagerNotices({ get, terminal: async () => null, manager: async () => "m", send: async () => ({ status: "delivered" }), outbox: migrated, file: noticesFile, now: () => now });
+  t.after(() => notices.stop());
+  assert.deepEqual(notices.waiting().map((n) => n.task), [finished.id]);
 });
 
 test("ACP Send now cancels open prompt and dispatches the new message immediately", async () => {
