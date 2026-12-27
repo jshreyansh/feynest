@@ -23,6 +23,7 @@ import {
   type WatchUntil,
 } from "../shared/agent-activity";
 import type { NodeEventKind } from "./node-events";
+import type { WakeKind } from "../shared/wake-visibility";
 import type { WakeOutbox } from "./wake-outbox";
 
 /** Wait after a background job exits in case the agent immediately starts a summary turn. */
@@ -340,6 +341,9 @@ export class NodeWatches {
       fail(400, "watch_cycle", `Watching "${targetId}" would create a watch cycle back to you.`);
     }
 
+    // One it closed and is watching again is there again.
+    this.deps.outbox.reopened(subscriberId, targetId);
+
     const now = this.now();
     const ep = this.ensureEpisode(targetId);
     const activity = this.deps.activityOf(targetId);
@@ -529,6 +533,14 @@ export class NodeWatches {
     this.removeWatch(watch);
     this.deps.changed?.();
     return true;
+  }
+
+  /** `subscriberId` closed `targetId` itself: it isn't told of that. Anyone else watching still is. */
+  dropFor(subscriberId: string, targetId: string): number {
+    const own = [...this.watches.values()].filter((w) => w.subscriberId === subscriberId && w.targetId === targetId);
+    for (const w of own) this.removeWatch(w);
+    if (own.length > 0) this.deps.changed?.();
+    return own.length;
   }
 
   /**
@@ -806,6 +818,7 @@ export class NodeWatches {
         group: "watch",
         targetId: watch.targetId,
         text: `${title} (terminal ${watch.targetId}) has produced no output for 10 minutes — still running, not confirmed done (process_only).`,
+        meta: { kind: "silence" satisfies WakeKind, targetTitle: title },
       });
     }, this.processSilenceMs());
     watch.silenceTimer.unref?.();
@@ -846,7 +859,7 @@ export class NodeWatches {
 
   private enqueueWatchWake(
     watch: ActiveWatch,
-    reason: "settled" | "turn_end" | "errored" | "closed" | "waiting_for_human" | "still_running" | "explicit_report" | "didnt_start",
+    reason: Extract<WakeKind, "settled" | "turn_end" | "errored" | "closed" | "waiting_for_human" | "still_running" | "explicit_report" | "didnt_start">,
     episode: number,
     activity: AgentActivity | null,
     detail?: string,
@@ -913,6 +926,7 @@ export class NodeWatches {
       ...(episodeKey ? { episodeKey } : {}),
       targetId: watch.targetId,
       text: line,
+      meta: { kind: reason, targetTitle: title },
     });
   }
 
@@ -997,6 +1011,7 @@ export class NodeWatches {
           group: "watch",
           targetId: w.targetId,
           text: `${ref} was interrupted when Feynest restarted before its watched work finished (status: interrupted, not confirmed done).`,
+          meta: { kind: "interrupted" satisfies WakeKind, targetTitle: w.targetTitle },
         });
         continue;
       }

@@ -19,7 +19,7 @@ import { TaskRows } from "./TaskTray";
 import type { TrayView } from "./taskTrayModel";
 import { useChatWork } from "./useChatWork";
 import { useJobBarUi } from "./useJobBar";
-import { AgentGlyph, ResultError, resultWord } from "./WorkerResultsInline";
+import { AgentGlyph, ResultError, resultText, resultWord } from "./WorkerResultsInline";
 import { WorkdeskLinkCard } from "./WorkdeskLinkCard";
 
 /**
@@ -64,15 +64,15 @@ interface RowAction {
   run: () => void;
 }
 
-/** What can be done with one result: deliver it, make it a task or open that task, put it away. */
-function useResultActions(chat: string, result: DelegationResult | null): { deliver: RowAction[]; rest: RowAction[] } {
+/** What can be done with one result: deliver it, open the task it's on or make it one, put it away. */
+function useResultActions(chat: string, result: DelegationResult | null, workTask: string | null = null): { deliver: RowAction[]; rest: RowAction[] } {
   const t = useT();
   const id = wakeActionId(chat, result?.key);
   const pending = useWakeVisibilityStore((s) => s.pending[id] ?? s.pending[wakeActionId(chat)]);
   if (!result) return { deliver: [], rest: [] };
   const { deliverNow, dismiss, promoteToTask } = useWakeVisibilityStore.getState();
   const busyHold = result.reason === "busy";
-  const taskId = result.promotedTaskId;
+  const taskId = result.taskId ?? workTask;
   const action = (kind: "deliver" | "promote" | "dismiss", label: string, run: () => void, hint?: string): RowAction => ({ id: kind, label, ...(hint ? { hint } : {}), busy: pending === kind, disabled: !!pending, run });
   return {
     deliver:
@@ -91,9 +91,9 @@ function useResultActions(chat: string, result: DelegationResult | null): { deli
         : [],
     rest: [
       ...(taskId
-        ? [{ id: "open", label: t.orch.openTask, busy: false, disabled: false, run: () => openTask(taskId) }]
+        ? [{ id: "open", label: t.orch.openTask, hint: t.orch.openTaskHint, busy: false, disabled: false, run: () => openTask(taskId) }]
         : result.canPromote
-          ? [action("promote", t.orch.promote, () => void promoteToTask(chat, result.key))]
+          ? [action("promote", t.orch.promote, () => void promoteToTask(chat, result.key), t.orch.promoteHint)]
           : []),
       action("dismiss", t.orch.dismiss, () => void dismiss(chat, result.key)),
     ],
@@ -152,7 +152,8 @@ function useWorkActions(chat: string, work: AgentWork, name: string): RowAction[
   const t = useT();
   const { open, failure, result } = work;
   const cancelling = useDelegationsStore((s) => !!open && !!s.cancelling[open.delegationId]);
-  const { deliver, rest } = useResultActions(chat, result);
+  const { deliver, rest } = useResultActions(chat, result, work.taskId);
+  const { taskId } = work;
   return [
     ...deliver,
     // Its agent and conversation stay; only this work stops.
@@ -160,6 +161,7 @@ function useWorkActions(chat: string, work: AgentWork, name: string): RowAction[
       ? [{ id: "cancel", label: t.orch.cancel, aria: t.orch.cancelNamed(name), hint: t.orch.cancelHint, busy: cancelling, disabled: cancelling, run: () => void useDelegationsStore.getState().cancel(open.delegationId) }]
       : []),
     ...rest,
+    ...(failure && !result && taskId ? [{ id: "open", label: t.orch.openTask, hint: t.orch.openTaskHint, busy: false, disabled: false, run: () => openTask(taskId) }] : []),
     ...(failure && !result ? [{ id: "dismiss", label: t.orch.dismiss, busy: false, disabled: false, run: () => useJobBarUi.getState().dismiss(chat, [failure]) }] : []),
   ];
 }
@@ -182,7 +184,7 @@ function MoreResult({ chat, result, name, manager }: { chat: string; result: Del
   return (
     <>
       <div className="tc-agent-extra">
-        <span className="tc-agent-extra-text" title={result.summary}>{`${resultWord(result, manager, t).word} · ${result.summary}`}</span>
+        <span className="tc-agent-extra-text" title={resultText(result, t)}>{`${resultWord(result, manager, t).word} · ${resultText(result, t)}`}</span>
         <span className="tc-row-actions">
           <RowActions actions={[...deliver, ...rest]} name={name} />
         </span>
@@ -208,14 +210,14 @@ function AgentRow({ chat, work, manager, now }: RowProps) {
   const said = result ? resultWord(result, manager, t) : null;
   // How far the news has got is the word for finished work, until the chat has it.
   const byNews = !!result && result.state !== "received" && (state === "finished" || state === "idle" || state === "unknown" || state === "closed");
-  const chip = byNews && said ? said : { word: t.orch.state[state], tone: STATE_TONE[state] };
+  const chip: { word: string; tone: ChipTone; hint?: string } = byNews && said ? said : { word: t.orch.state[state], tone: STATE_TONE[state] };
   const aboutResult = !!result && !(ON_NOW.has(state) && result.state === "received");
   const meta = [
     work.type ? agentShortName(work.type) : null,
     work.since !== null ? t.orch.age(shortAge(now - work.since)) : null,
     work.under > 0 ? t.orch.under(work.under) : null,
     aboutResult && !byNews ? said?.word : null,
-    aboutResult ? result.summary : ON_NOW.has(state) ? null : work.detail,
+    aboutResult ? resultText(result, t) : work.closedOnPurpose ? t.orch.closedOnPurpose : ON_NOW.has(state) ? null : work.detail,
   ].filter(Boolean);
   return (
     <li data-agent={terminalId ?? undefined} data-state={state}>
@@ -226,7 +228,7 @@ function AgentRow({ chat, work, manager, now }: RowProps) {
         meta={meta.length > 0 ? meta.join(" · ") : undefined}
         aria-disabled={work.here ? undefined : true}
         aria-label={[`${name}: ${chip.word}`, ...meta].join(", ")}
-        trailing={<StatusChip tone={chip.tone}>{chip.word}</StatusChip>}
+        trailing={<StatusChip tone={chip.tone} title={chip.hint}>{chip.word}</StatusChip>}
         trailingActions={actions.length > 0 ? <RowActions actions={actions} name={name} /> : undefined}
         onClick={() => {
           if (work.here && terminalId) showTerminalOnCanvas(terminalId);
@@ -247,7 +249,7 @@ function TaskAgentWork({ chat, work, manager }: RowProps) {
   const actions = useWorkActions(chat, work, name);
   const { result } = work;
   if (actions.length === 0 && work.under === 0) return null;
-  const words = [work.failure ? t.orch.state[work.state] : null, work.under > 0 ? t.orch.under(work.under) : null, result ? resultWord(result, manager, t).word : null, result?.summary ?? (work.failure ? work.detail : null)].filter(Boolean).join(" · ");
+  const words = [work.failure ? t.orch.state[work.state] : null, work.under > 0 ? t.orch.under(work.under) : null, result ? resultWord(result, manager, t).word : null, result ? resultText(result, t) : (work.failure ? work.detail : null)].filter(Boolean).join(" · ");
   return (
     <div className="tc-agent-on-task">
       <div className="tc-agent-extra">
@@ -387,9 +389,13 @@ export function Activity({
     if (n > 0) line.push({ key, tone, body, age });
   };
   add(needsYou, "needs", "needs", t.orch.needsYou(needsYou));
-  add(failed, "failed", "failed", <>{t.orch.failing(failed)}{finished === 0 && why}</>, finished === 0 ? heldAge : null);
+  // Why news waits is said once, after the count it's most about.
+  const { updates } = counts;
+  const whyOn = finished > 0 ? "finished" : updates > 0 ? "updates" : "failed";
+  add(failed, "failed", "failed", <>{t.orch.failing(failed)}{whyOn === "failed" && why}</>, whyOn === "failed" ? heldAge : null);
   add(counts.working, "working", "working", t.orch.working(counts.working));
   add(finished, "finished", held ? "waiting" : "done", <>{t.orch.finished(finished)}{why}</>, heldAge);
+  add(updates, "updates", held ? "waiting" : "none", <>{t.orch.updates(updates)}{whyOn === "updates" && why}</>, whyOn === "updates" ? heldAge : null);
   add(linked.items.length, "linked", linked.asleep > 0 ? "waiting" : "none", linked.asleep > 0 ? t.orch.linkedAsleep(linked.asleep) : t.orch.linked(linked.items.length));
   add(counts.starting, "starting", "none", t.orch.starting(counts.starting));
   add(background, "background", "none", t.orch.background(background));

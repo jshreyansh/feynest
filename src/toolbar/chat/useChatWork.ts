@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from "react";
 import { selectDelegations, startDelegations, useDelegationsStore } from "../../stores/delegationsStore";
 import { useProjectStore } from "../../stores/projectStore";
 import { selectWakes, startWakeVisibility, useWakeVisibilityStore } from "../../stores/wakeVisibilityStore";
+import { taskOfTerminal } from "../../../shared/task";
 import { agentNames, agentsIn } from "../../tasks/agentNames";
+import { useTaskStore } from "../../tasks/taskStore";
 import { buildChatWork, delegationResults, type ChatWork, type DelegationResult, type WorkTerminal } from "./chatWorkModel";
 import type { BarView } from "./jobBarModel";
 import { useManagedWorkdesk } from "./useDockAsks";
@@ -60,6 +62,11 @@ export function useChatWork(terminalId: string, tray: TrayView): ChatWorkView {
   useEffect(startDelegations, []);
   const records = useDelegationsStore(useMemo(() => selectDelegations(terminalId), [terminalId]));
   const projects = useProjectStore((s) => s.projects);
+  const tasks = useTaskStore((s) => s.tasks);
+  const taskOf = useMemo(() => {
+    const all = Object.values(tasks);
+    return (id: string) => taskOfTerminal(all, id)?.id ?? null;
+  }, [tasks]);
   const { activity, openAsk } = useAgentFacts();
   const dismissed = useJobBarUi((s) => s.dismissed[terminalId] ?? NONE);
   const managesWorkdesk = useManagedWorkdesk(terminalId);
@@ -81,8 +88,8 @@ export function useChatWork(terminalId: string, tray: TrayView): ChatWorkView {
   const now = Math.max(useTick(some), newest, records[0]?.updatedAt ?? 0);
   const jobs = useJobBar(terminalId, now);
   const work = useMemo(
-    () => buildChatWork({ chat: terminalId, terminals, activity, openAsk, records, wakes, hidden, onTasks: tray.shown, dismissed: new Set(dismissed), now }),
-    [terminalId, terminals, activity, openAsk, records, wakes, hidden, tray.shown, dismissed, now],
+    () => buildChatWork({ chat: terminalId, terminals, activity, openAsk, records, wakes, hidden, onTasks: tray.shown, taskOf, dismissed: new Set(dismissed), now }),
+    [terminalId, terminals, activity, openAsk, records, wakes, hidden, tray.shown, taskOf, dismissed, now],
   );
   return { work, jobs, linked, managesWorkdesk, now };
 }

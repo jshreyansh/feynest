@@ -340,6 +340,15 @@ export function currentTries(task: Pick<Task, "tries">): Try[] {
   return [...by.values()];
 }
 export const activeTries = (task: Pick<Task, "tries">): Try[] => currentTries(task).filter((t) => isActive(t.state));
+/** The task an agent's work is on: one that's open before one that's done, then the newest. */
+export function taskOfTerminal<X extends Pick<Task, "tries" | "closed" | "n">>(tasks: Iterable<X>, terminal: string): X | null {
+  let found: X | null = null;
+  for (const task of tasks) {
+    if (!task.tries.some((t) => t.terminal === terminal)) continue;
+    if (!found || (!!found.closed === !!task.closed ? task.n > found.n : !task.closed)) found = task;
+  }
+  return found;
+}
 export const tryOf = (task: Pick<Task, "tries">, id: string | undefined): Try | null => task.tries.find((t) => t.id === id) ?? null;
 /**
  * Who handed a try out: what the try keeps, or, for one from before it kept it,

@@ -257,11 +257,11 @@ test("the Activity line says a held result, opens to it, and delivers it without
   assert.deepEqual(calls, [["deliver", "mgr", "one"]]);
   assert.equal(JSON.stringify(useChatDraftStore.getState()), draft);
 
-  assert.match(host.textContent!, /Held · draft/);
+  assert.match(host.textContent!, /Waiting on your draft/);
   assert.match(host.textContent!, /one is done/);
   assert.equal(host.querySelector("button button"), null, "no button inside a button");
   calls.length = 0;
-  await act(async () => button(host, "Promote to task")!.click());
+  await act(async () => button(host, "Save as task")!.click());
   await act(async () => button(host, "Dismiss")!.click());
   assert.deepEqual(calls, [["promote", "mgr", "one"], ["dismiss", "mgr", "one"]]);
 
@@ -276,6 +276,32 @@ test("the Activity line says a held result, opens to it, and delivers it without
   assert.match(host.textContent!, /1 finished · paused after Stop/);
   await act(async () => listener!(snap(now + 2, [])));
   assert.equal(host.innerHTML, "", "nothing to say, nothing drawn");
+});
+
+test("a closed agent keeps its name and offers no task; one on the board opens its own", async () => {
+  const { WorkerResultsInline } = await import("../src/toolbar/chat/WorkerResultsInline.tsx");
+  const { useTaskStore } = await import("../src/tasks/taskStore.ts");
+  const now = Date.now();
+  const closed = held("bye", { kind: "closed", targetId: "gone-1", targetTitle: "Fixer", summary: "Fixer (terminal gone-1) closed.", enqueuedAt: now, heldSince: now });
+  await act(async () => listener!(snap(now + 10, [closed])));
+  const { host } = await draw(createElement("div", null, activityOf("mgr"), createElement(WorkerResultsInline, { terminalId: "mgr" })));
+  assert.match(host.textContent!, /1 update · waiting on your draft/);
+  await act(async () => host.querySelector<HTMLButtonElement>("button[aria-expanded]")!.click());
+  const card = host.querySelector(".tc-result-card")!;
+  assert.match(card.textContent!, /Fixer.*It was closed\./);
+  assert.doesNotMatch(host.innerHTML, /terminal gone-1|An agent/);
+  assert.equal(button(host, "Save as task"), undefined);
+  assert.ok(button(host, "Deliver now") && button(host, "Dismiss"), "the real controls stay");
+  assert.ok(host.querySelector(`[title="${en.orch.chipHint.draft}"]`), "the chip says why it waits");
+
+  // Its work is a task on the board: that opens, and no second one is offered.
+  await act(async () => {
+    useTaskStore.setState({ tasks: { k: { id: "k", n: 1, closed: null, tries: [{ terminal: "gone-1" }] } } as never });
+    listener!(snap(now + 11, [{ ...closed, key: "done", kind: "settled", summary: "Fixer (terminal gone-1) finished." }]));
+  });
+  assert.ok(button(host, "Open task"));
+  assert.equal(button(host, "Save as task"), undefined);
+  await act(async () => { useTaskStore.setState({ tasks: {} }); listener!(snap(now + 12, [])); });
 });
 
 // ── c) a turn's work ────────────────────────────────────────────────

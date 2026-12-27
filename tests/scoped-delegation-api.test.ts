@@ -22,7 +22,7 @@ function setup(t: { after(fn: () => void): void }, cap = 8) {
     getWindow: () => null, wireStatePath: path.join(dir, "wire.json"), workerCaps: { terminals: cap, browsers: 8 },
     nodeEvents: { append() {} }, telemetryService: { getTerminalSnapshot: () => null },
     recordDecision() {}, recordAgentPrompt: (p: unknown) => prompts.push(p),
-    watches: { notePromptSent() {}, episodeOf: () => undefined, register: (w: unknown) => { watches.push(w); return { watch_id: `w${watches.length}`, state: "watching", confidence: "full" }; } },
+    watches: { notePromptSent() {}, dropFor: () => 0, episodeOf: () => undefined, register: (w: unknown) => { watches.push(w); return { watch_id: `w${watches.length}`, state: "watching", confidence: "full" }; } },
   } as any);
   const internal = api as any;
   internal.taskTerminal = async (id: string) => terminals.get(id) ?? null;

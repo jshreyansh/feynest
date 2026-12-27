@@ -308,10 +308,10 @@ export function SectionHeader({
 
 export type ChipTone = "neutral" | "ok" | "warn" | "err" | "info" | "live" | "ask" | "error";
 
-export function StatusChip({ tone = "neutral", dot, children }: { tone?: ChipTone; dot?: boolean; children: ReactNode }) {
+export function StatusChip({ tone = "neutral", dot, title, children }: { tone?: ChipTone; dot?: boolean; title?: string; children: ReactNode }) {
   const toneClass = tone === "neutral" ? "" : ` tc-chip-${tone}`;
   return (
-    <span className={`tc-chip${toneClass}`}>
+    <span className={`tc-chip${toneClass}`} title={title}>
       {(dot ?? tone !== "neutral") && <span className="tc-chip-dot" aria-hidden="true" />}
       {children}
     </span>

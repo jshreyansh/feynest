@@ -210,7 +210,7 @@ export class ManagerNotices {
       ...(episodeKey ? { episodeKey } : {}),
       ...(n.worker ? { targetId: n.worker } : {}),
       text: task ? noticeLine(n, task) : n.key,
-      meta: { taskNotice: n },
+      meta: { taskNotice: n, targetTitle: task?.tries.filter((x) => x.terminal === n.worker).at(-1)?.name },
       at: n.at,
     });
   }

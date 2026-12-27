@@ -45,6 +45,20 @@ interface Stopping {
   timer?: ReturnType<typeof setTimeout>;
 }
 
+/** Someone is closing a worker on purpose (close_node). */
+interface Closing {
+  by: string;
+  /** It manages the workdesk: the close ends everyone's work there, not only its own. */
+  manager: boolean;
+}
+
+export interface CloseInProgress {
+  /** It closed. */
+  done(): void;
+  /** It's still open: the close was refused, or went wrong. */
+  failed(): void;
+}
+
 export class DelegationLifecycle {
   private readonly settling = new Map<string, ReturnType<typeof setTimeout>>();
   private readonly stopping = new Map<string, Stopping>();
@@ -52,6 +66,7 @@ export class DelegationLifecycle {
   private readonly holding = new Map<string, { seq: number | undefined; since: number }>();
   /** Follow-ups sent while a turn was on: the turn after it is the subscriber's, not anyone else's. */
   private readonly followUps = new Map<string, { subscriberId: string; afterSeq: number | undefined }>();
+  private readonly closing = new Map<string, Closing>();
   private closed = false;
   private readonly now: () => number;
 
@@ -163,6 +178,29 @@ export class DelegationLifecycle {
     return true;
   }
 
+  /**
+   * An agent is about to close a worker. Its process can end before the close
+   * is answered, so this is said first: from here its end cancels the open
+   * work instead of failing it. Work whose turn had already ended well is
+   * finished, and other agents' work, unless a manager closes it, fails as
+   * it would for any worker that goes away.
+   */
+  beginClose(targetId: string, by: string, manager: boolean): CloseInProgress {
+    if (this.settling.has(targetId)) this.settle(targetId);
+    const mine: Closing = { by, manager };
+    this.closing.set(targetId, mine);
+    const over = () => {
+      if (this.closing.get(targetId) === mine) this.closing.delete(targetId);
+    };
+    return {
+      done: () => {
+        this.cancelClosed(targetId, mine);
+        over();
+      },
+      failed: over,
+    };
+  }
+
   /** A limit was reached: the delegation has failed, and its worker is stopped. */
   guardrailTripped(trip: GuardrailTrip): void {
     this.deps.store.completeAttempt(trip.delegationId, trip.attemptId, { ok: false, error: trip.reason });
@@ -192,6 +230,19 @@ export class DelegationLifecycle {
     for (const id of [...this.stopping.keys()]) this.clearStopping(id);
     this.holding.clear();
     this.followUps.clear();
+    this.closing.clear();
+  }
+
+  private closesFor(closing: Closing | undefined, rec: DelegationRecord): closing is Closing {
+    return !!closing && (closing.manager || rec.subscriberId === closing.by);
+  }
+
+  private cancelClosed(targetId: string, closing: Closing): void {
+    for (const rec of this.active(targetId)) if (this.closesFor(closing, rec)) this.cancelAsClosed(rec, closing);
+  }
+
+  private cancelAsClosed(rec: DelegationRecord, closing: Closing): void {
+    this.deps.store.cancelAttempt(rec.delegationId, rec.subscriberId === closing.by ? "Closed by the agent that handed it the work." : "Closed by the workdesk's manager.", closing.by);
   }
 
   private active(targetId: string): DelegationRecord[] {
@@ -212,6 +263,8 @@ export class DelegationLifecycle {
     this.clearStopping(targetId);
     this.holding.delete(targetId);
     this.followUps.delete(targetId);
+    const closing = this.closing.get(targetId);
+    if (closing) this.cancelClosed(targetId, closing);
     this.deps.store.completeByTarget(targetId, outcome);
   }
 
@@ -261,7 +314,12 @@ export class DelegationLifecycle {
       : outcome === "aborted"
         ? { ok: false, error: "Stopped before it finished." }
         : { ok: true, ...(summary ? { summary } : {}) };
-    for (const rec of due) this.deps.store.completeAttempt(rec.delegationId, rec.attemptId, result);
+    const closing = this.closing.get(targetId);
+    for (const rec of due) {
+      // Closing it cuts its turn short: that isn't a failure of its own.
+      if (!result.ok && this.closesFor(closing, rec)) this.cancelAsClosed(rec, closing);
+      else this.deps.store.completeAttempt(rec.delegationId, rec.attemptId, result);
+    }
     return true;
   }
 
@@ -315,6 +373,8 @@ export function restartWakes(summary: RestartReconcileSummary): Array<Omit<WakeI
     text,
     group: "watch",
     meta: {
+      kind: why === "interrupted" ? "interrupted" : "daemon_exit",
+      targetTitle: rec.targetTitle,
       delegationId: rec.delegationId,
       attemptId: rec.attemptId,
       ...(rec.cwd ? { targetFolder: rec.cwd } : {}),

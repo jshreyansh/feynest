@@ -72,6 +72,8 @@ export interface DelegationRecord {
   reportPath?: string;
   error?: string;
   exitCode?: number | null;
+  /** Cancelled because this agent closed the worker on purpose. */
+  closedBy?: string;
 }
 
 /** What a delegation says about its worker, for `deriveAgentRowState`. Never that it's working. */

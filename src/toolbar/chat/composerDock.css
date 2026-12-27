@@ -463,6 +463,7 @@
 /* The one that says why a result waits, and the task's name, give way first. */
 .tc-act-count[data-count="finished"],
 .tc-act-count[data-count="failed"],
+.tc-act-count[data-count="updates"],
 .tc-act-count[data-count="task"] { flex: 0 1 auto; }
 .tc-act-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tc-act-age { flex: none; font-variant-numeric: tabular-nums; }

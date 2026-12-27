@@ -15,7 +15,7 @@ function harness(t: TestContext, opts: { afterRestart?: () => "survived" } = {})
   let activity: AgentActivity | null = null;
   const watches = new NodeWatches({
     launchId: "l1",
-    outbox: { enqueue: (w: { text: string }) => { woke.push(w.text); } } as unknown as WakeOutbox,
+    outbox: { enqueue: (w: { text: string }) => { woke.push(w.text); }, reopened() {} } as unknown as WakeOutbox,
     activityOf: () => activity,
     titleOf: () => "",
     readReplySummary: () => OLD,
