@@ -4,8 +4,9 @@ import { createClaudeStreamState, parseClaudeLine } from "../shared/chat-stream-
 import { createCodexStreamState, parseCodexMessage } from "../shared/chat-stream-codex";
 import { EMPTY_TRANSCRIPT, replayChat } from "../shared/chat-transcript";
 import type { ChatEvent } from "../shared/chat-events";
+import { mayRelease } from "../shared/chat-outbox";
 import { toThreadMessages } from "../src/toolbar/chat/threadMessages";
-import { contextPercent, formatTokens, lastOutcome, shouldSendQueued } from "../src/toolbar/chat/longRunningModel";
+import { contextPercent, formatTokens, lastOutcome } from "../src/toolbar/chat/longRunningModel";
 
 const line = (value: unknown) => JSON.stringify(value);
 
@@ -129,16 +130,11 @@ test("the transcript: a message sent mid-turn steers it; a new turn drops the la
 });
 
 test("the queue sends when the agent is free and the last turn went well, and holds through a limit until it lifts", () => {
-  const base = { running: false, queued: 1, failure: false, outcome: "success" as const, limited: false, waitUntil: null, now: Date.parse("2026-10-18T10:00:00Z") };
-  assert.equal(shouldSendQueued(base), true);
-  assert.equal(shouldSendQueued({ ...base, running: true }), false);
-  assert.equal(shouldSendQueued({ ...base, queued: 0 }), false);
-  assert.equal(shouldSendQueued({ ...base, outcome: "interrupted" }), false);
-  assert.equal(shouldSendQueued({ ...base, outcome: "error" }), false);
-  assert.equal(shouldSendQueued({ ...base, failure: true }), false);
-  assert.equal(shouldSendQueued({ ...base, limited: true }), false);
-  assert.equal(shouldSendQueued({ ...base, outcome: "error", limited: true, waitUntil: "2026-10-18T16:00:00Z" }), false);
-  assert.equal(shouldSendQueued({ ...base, outcome: "error", limited: true, waitUntil: "2026-10-18T09:59:00Z" }), true);
+  const base = { running: false, asking: false, retrying: false, limited: false, paused: false, waitUntil: null, now: Date.parse("2026-10-18T10:00:00Z") };
+  assert.equal(mayRelease(base), true);
+  for (const held of ["running", "asking", "retrying", "limited", "paused"] as const) assert.equal(mayRelease({ ...base, [held]: true }), false, held);
+  assert.equal(mayRelease({ ...base, paused: true, limited: true, waitUntil: "2026-10-18T16:00:00Z" }), false);
+  assert.equal(mayRelease({ ...base, paused: true, limited: true, waitUntil: "2026-10-18T09:59:00Z" }), true);
   assert.equal(lastOutcome(EMPTY_TRANSCRIPT), null);
   assert.equal(formatTokens(850), "850");
   assert.equal(formatTokens(38_400), "38k");

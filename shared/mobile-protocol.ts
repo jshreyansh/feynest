@@ -17,6 +17,8 @@
 
 import type { ChatJobKind, ChatJobState } from "./chat-jobs";
 import type { PlanStep } from "./chat-events";
+import type { ChatQueue } from "./chat-outbox";
+import type { ChatReactionEmoji } from "./chat-reactions";
 import type { ChatMessage } from "./chat-transcript";
 import type { CloudSurfaceMode, CloudVendor, ObservationV1 } from "./execution-target";
 import type { HostCard, HostGrant, HostPeer } from "./host-protocol";
@@ -719,7 +721,17 @@ export type MobileCommand =
   | { type: "list_notes"; workdeskId: string }
   | { type: "open_chat"; terminalId: string }
   | { type: "list_asks" }
-  | { type: "send"; terminalId: string; text: string; via: Via; attachments?: MobileAttachmentIn[] }
+  /**
+   * `id`: the phone's own for this message (MESSAGE_ID). The Mac keeps it, so a send repeated after a lost answer
+   * is answered and not said twice. `when: "after"`: for when this turn is over, though it could be steered.
+   * `result` ok means the Mac has it saved.
+   */
+  | { type: "send"; terminalId: string; text: string; via: Via; attachments?: MobileAttachmentIn[]; id?: string; when?: "after" }
+  /** A message still waiting on the Mac: sent now, reworded or taken out. */
+  | { type: "queue_change"; terminalId: string; messageId: string; action: "send" | "remove" }
+  | { type: "queue_change"; terminalId: string; messageId: string; action: "edit"; text: string }
+  /** The person's reaction on something the agent said; null takes it away. */
+  | { type: "react"; terminalId: string; messageId: string; emoji: ChatReactionEmoji | null }
   /** A picture the Mac named in a thread message (a ref), sent back as an `image` event. */
   | { type: "get_image"; terminalId: string; ref: MobileImageRef }
   | { type: "interrupt"; terminalId: string }
@@ -822,10 +834,12 @@ export type MobileRefusal =
  * pull_on_wake: signed, single-use, expiring pull requests into a separate worktree on Mac wake.
  * away_summary: short summary on return of what finished, what needs review, and what failed.
  * introduce_peers: a phone paired with two hosts can connect them to each other, and take that back.
+ * chat_queue: `send` takes an id and "after", `queue_change` works, and `chat_queue` says what waits.
+ * chat_reactions: `react` works, and `reaction` says when one changes.
  * usage_relay: compact read-only usage & quota snapshots served over the E2EE channel.
  */
-export type MobileFeature = "task_checks" | "task_ask_kinds" | "chat_settings" | "cloud_sessions" | "pull_on_wake" | "away_summary" | "introduce_peers" | "usage_relay";
-export const MOBILE_FEATURES: readonly MobileFeature[] = ["task_checks", "task_ask_kinds", "chat_settings", "cloud_sessions", "pull_on_wake", "away_summary", "introduce_peers", "usage_relay"];
+export type MobileFeature = "task_checks" | "task_ask_kinds" | "chat_settings" | "cloud_sessions" | "pull_on_wake" | "away_summary" | "introduce_peers" | "usage_relay" | "chat_queue" | "chat_reactions";
+export const MOBILE_FEATURES: readonly MobileFeature[] = ["task_checks", "task_ask_kinds", "chat_settings", "cloud_sessions", "pull_on_wake", "away_summary", "introduce_peers", "usage_relay", "chat_queue", "chat_reactions"];
 
 /** The one choice a finished task takes; anything typed instead sends it back. */
 export const LOOKS_GOOD = "Looks good";
@@ -873,6 +887,11 @@ export type MobileEvent =
   | { type: "thread"; terminalId: string; messages: MobileThreadMessage[]; running: boolean; asks: MobileAsk[]; activity: MobileActivity }
   /** The message that's changing now (the reply being written, or the message just sent), as it stands. */
   | { type: "thread_live"; terminalId: string; message: MobileThreadMessage; running: boolean }
+  /** What waits on the Mac to be sent in this chat: with every `thread`, and as it changes. */
+  | { type: "chat_queue"; terminalId: string; queue: ChatQueue }
+  /** The agent never read this message: out of the thread (it waits in the queue again, or goes once more). */
+  | { type: "message_returned"; terminalId: string; messageId: string }
+  | { type: "reaction"; terminalId: string; messageId: string; by: "user" | "agent"; emoji: ChatReactionEmoji | null }
   | { type: "activity"; terminalId: string; activity: MobileActivity }
   | { type: "image"; terminalId: string; ref: MobileImageRef; mime: string; data: string; width?: number; height?: number }
   | { type: "image_missing"; terminalId: string; ref: MobileImageRef }

@@ -94,6 +94,16 @@ export class ChatAttachments {
     return { ...attachment, id: held.id, ...(held.preview ? { preview: held.preview } : {}) };
   }
 
+  /**
+   * A file on a message that waited in the outbox while Feynest was closed:
+   * viewable again under the id the message has for it.
+   */
+  restore(attachment: ChatAttachment): void {
+    if (!attachment.id || this.held.has(attachment.id)) return;
+    const stat = fs.statSync(attachment.path, { throwIfNoEntry: false });
+    if (stat?.isFile()) this.held.set(attachment.id, { ...attachment, id: attachment.id, size: stat.size });
+  }
+
   /** Removes pasted images older than a week. */
   prune(): void {
     let names: string[];

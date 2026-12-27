@@ -650,3 +650,57 @@ button.tc-result-who:hover .tc-result-name { text-decoration: underline; text-un
   .tc-dock-act-ttitle { display: none; }
   .tc-dock-folded-text { display: none; }
 }
+
+/* ── Reactions (T-147) ────────────────────────────────────────────── */
+.tc-reaction {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--control-sm);
+  min-width: var(--control-sm);
+  padding: 0 4px;
+  font-size: var(--text-sm);
+  line-height: 1;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+}
+button.tc-reaction {
+  cursor: pointer;
+}
+button.tc-reaction:hover {
+  background: var(--fill-hover);
+}
+.tc-reaction[data-chosen] {
+  background: var(--surface-card);
+  border-color: var(--border);
+}
+.tc-reaction[aria-pressed="true"] {
+  background: var(--fill-selected);
+}
+/* In the gap under the message, so showing it moves nothing. */
+.tc-reaction-bar {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 1;
+  display: flex;
+  gap: 1px;
+  padding: 1px;
+  background: var(--surface-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-pill);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--duration-quick) var(--ease-standard);
+}
+[data-msg-id]:hover > .tc-reaction-bar,
+.tc-reaction-bar:focus-within {
+  opacity: 1;
+  pointer-events: auto;
+}
+@media (prefers-reduced-motion: reduce) {
+  .tc-reaction-bar {
+    transition: none;
+  }
+}

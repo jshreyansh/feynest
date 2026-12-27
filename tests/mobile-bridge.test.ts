@@ -907,3 +907,103 @@ test("chat-mode worker approval_request routes as a real MobileApprovalAsk with 
   assert.deepEqual(events(phone, out).at(-1), { type: "result", seq: 3, ok: true });
   assert.deepEqual(answered, [{ requestId: "req-perm", decision: "allow_once" }]);
 });
+
+// ── What waits, sending twice, and reactions (T-147) ──────────────
+
+test("a message is taken once by its id, and can be for after this turn", async () => {
+  const calls: unknown[][] = [];
+  const taken = new Set<string>();
+  const saved: string[] = [];
+  const { bridge, phone, out } = await paired({
+    chat: {
+      running: () => true,
+      busy: () => true,
+      transcript: () => null,
+      send: (...args) => (calls.push(args), args[3]?.id && taken.add(args[3].id), true),
+      accepted: (_id, id) => taken.has(id),
+      interrupt: () => assert.fail("sending never stops the turn"),
+      answer: () => ({ ok: false, reason: "gone" }),
+      answerQuestion: () => ({ ok: false, reason: "gone" }),
+      openAsks: () => [],
+      lastReply: () => "",
+    },
+    saveAttachment: async (name) => (saved.push(name), { id: "h1", name, path: `/held/${name}`, kind: "image" }),
+  });
+  await bridge.refreshManagers();
+  const jpeg = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0x10]).toString("base64");
+  const send: MobileCommand = { type: "send", terminalId: "m1", text: "next", via: "typed", id: "local-1", when: "after", attachments: [{ name: "a", mime: "image/jpeg", data: jpeg }] };
+  await bridge.handleWire(phone.command(send));
+  await bridge.handleWire(phone.command(send));
+  const results = events(phone, out).filter((e) => e.type === "result");
+  assert.deepEqual(results.map((r) => r.type === "result" && r.ok), [true, true], "the second is answered, not refused");
+  assert.equal(calls.length, 1);
+  assert.deepEqual(calls[0][3], { id: "local-1", when: "after" });
+  assert.equal(saved.length, 1, "its photo isn't saved twice");
+  await bridge.handleWire(phone.command({ ...send, id: "../x" }));
+  await bridge.handleWire(phone.command({ ...send, id: "local-2", when: "now" as "after" }));
+  assert.ok(events(phone, out).filter((e) => e.type === "result").every((e) => e.type === "result" && !e.ok));
+  assert.equal(calls.length, 1);
+});
+
+test("the phone changes what waits and reacts, only with what the Mac understands", async () => {
+  const calls: string[] = [];
+  const note = (name: string) => (_id: string, id: string, x?: unknown) => (calls.push([name, id, x].filter((v) => v !== undefined).join(" ")), id !== "gone-1");
+  const { bridge, phone, out } = await paired({
+    chat: {
+      running: () => true,
+      busy: () => true,
+      transcript: () => null,
+      send: () => true,
+      sendQueued: note("send"),
+      removeQueued: note("remove"),
+      editQueued: note("edit"),
+      react: note("react") as BridgeChat["react"],
+      interrupt: () => {},
+      answer: () => ({ ok: false, reason: "gone" }),
+      answerQuestion: () => ({ ok: false, reason: "gone" }),
+      openAsks: () => [],
+      lastReply: () => "",
+    },
+  });
+  await bridge.refreshManagers();
+  const tryIt = async (cmd: unknown) => {
+    await bridge.handleWire(phone.command(cmd as MobileCommand));
+    const r = events(phone, out).find((e) => e.type === "result");
+    return r?.type === "result" && (r.ok ? "ok" : r.refusal);
+  };
+  const q = { type: "queue_change", terminalId: "m1", messageId: "msg-1" };
+  assert.equal(await tryIt({ ...q, action: "send" }), "ok");
+  assert.equal(await tryIt({ ...q, action: "remove" }), "ok");
+  assert.equal(await tryIt({ ...q, action: "edit", text: "better" }), "ok");
+  assert.equal(await tryIt({ type: "react", terminalId: "m1", messageId: "a1", emoji: "👍" }), "ok");
+  assert.equal(await tryIt({ type: "react", terminalId: "m1", messageId: "a1", emoji: null }), "ok");
+  assert.deepEqual(calls, ["send msg-1", "remove msg-1", "edit msg-1 better", "react a1 👍", "react a1 "]);
+  calls.length = 0;
+  assert.equal(await tryIt({ ...q, action: "clear" }), "malformed");
+  assert.equal(await tryIt({ ...q, action: "edit" }), "malformed");
+  assert.equal(await tryIt({ ...q, action: "edit", text: "x".repeat(200_000) }), "too_long");
+  assert.equal(await tryIt({ type: "react", terminalId: "m1", messageId: "a1", emoji: "🔥" }), "malformed");
+  assert.equal(await tryIt({ type: "react", terminalId: "m2", messageId: "a1", emoji: "👍" }), "not_a_chat");
+  assert.equal(await tryIt({ ...q, terminalId: "zz", action: "send" }), "unknown_manager");
+  assert.deepEqual(calls, []);
+  assert.equal(await tryIt({ ...q, messageId: "gone-1", action: "send" }), "failed", "already gone is said, not hidden");
+});
+
+test("the line, a message handed back and reactions reach the phone", async () => {
+  const item = { id: "msg-1", text: "later", at: "2026-12-27T10:00:00Z", when: "after" as const };
+  const transcript = { messages: [], plan: null, jobs: [], queue: { items: [item], paused: "stopped" } } as unknown as ChatTranscript;
+  const { bridge, phone, out, live } = await paired({ transcript });
+  await bridge.refreshManagers();
+  await bridge.handleWire(phone.command({ type: "open_chat", terminalId: "m1" }));
+  const opened = events(phone, out).concat(events(phone, live)).find((e) => e.type === "chat_queue");
+  assert.deepEqual(opened, { type: "chat_queue", terminalId: "m1", queue: { items: [item], paused: "stopped" } });
+  bridge.onChatEvent("m1", { kind: "queue", queue: { items: [] } });
+  bridge.onChatEvent("m1", { kind: "message_returned", id: "msg-1" });
+  bridge.onChatEvent("m1", { kind: "reaction", messageId: "a1", by: "agent", emoji: "👀" });
+  const told = events(phone, out).concat(events(phone, live)).filter((e) => ["chat_queue", "message_returned", "reaction"].includes(e.type));
+  assert.deepEqual(told, [
+    { type: "chat_queue", terminalId: "m1", queue: { items: [] } },
+    { type: "message_returned", terminalId: "m1", messageId: "msg-1" },
+    { type: "reaction", terminalId: "m1", messageId: "a1", by: "agent", emoji: "👀" },
+  ]);
+});

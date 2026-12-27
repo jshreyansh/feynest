@@ -1,7 +1,9 @@
 import { hasRunningChatJobs, settleChatJobsBeforeLeaving } from "./chatJobLifecycle";
 import { resolveLaunchSurface } from "../../shared/agent-capabilities";
 import type { ApprovalDecision, ChatAttachResult, ChatAttachmentInfo, SettleAskResult } from "../../shared/chat-events";
+import type { ChatReactionEmoji } from "../../shared/chat-reactions";
 import type { ViewedImage } from "../../shared/viewed-image";
+import { getTranslations } from "../i18n/useT";
 import { useManagerChatStore } from "../stores/managerChatStore";
 import { useNotificationStore } from "../stores/notificationStore";
 import { useProjectStore } from "../stores/projectStore";
@@ -315,6 +317,61 @@ export function sendToManagerChat(terminalId: string, text: string, attachments:
 /** Interrupts an open ACP prompt and sends immediately, or steers on steering drivers. */
 export function sendNowToManagerChat(terminalId: string, text: string, attachments: readonly ChatAttachmentInfo[] = []): Promise<boolean> {
   return window.feynest.chat.sendNow(terminalId, text, attachments.map((a) => a.id));
+}
+
+/** Keeps a message for after this turn, though the agent could take it now. The main process holds it. */
+export function queueForManagerChat(terminalId: string, text: string, attachments: readonly ChatAttachmentInfo[] = []): Promise<boolean> {
+  return window.feynest.chat.queue(terminalId, text, attachments.map((a) => a.id));
+}
+
+/** A change to what waits, said when it didn't happen: the message had just gone, or can't go. */
+function onQueue(change: Promise<boolean>): Promise<boolean> {
+  return change.then(
+    (ok) => {
+      if (!ok) useNotificationStore.getState().notify("warn", getTranslations().chat_queue_change_failed);
+      return ok;
+    },
+    (error: unknown) => {
+      useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error));
+      return false;
+    },
+  );
+}
+
+/** What was typed under an approval, for when the turn is over. */
+export function queueFollowUp(terminalId: string, text: string): Promise<boolean> {
+  return onQueue(queueForManagerChat(terminalId, text));
+}
+
+/** A waiting message goes now: it steers the running turn, or cuts it short where the agent takes one at a time. */
+export function sendQueuedNow(terminalId: string, id: string): Promise<boolean> {
+  return onQueue(window.feynest.chat.sendQueued(terminalId, id));
+}
+
+export function editQueuedMessage(terminalId: string, id: string, text: string): Promise<boolean> {
+  return onQueue(window.feynest.chat.editQueued(terminalId, id, text));
+}
+
+export function removeQueuedMessage(terminalId: string, id: string): Promise<boolean> {
+  return onQueue(window.feynest.chat.removeQueued(terminalId, id));
+}
+
+/** Out of usage: what waits goes by itself once the limit resets. `again`: said once more when nothing else waits. */
+export async function waitForChatLimit(terminalId: string, until: string | null, again?: string): Promise<void> {
+  // The wait first, so what is put in line can't go before it.
+  if (!(await onQueue(window.feynest.chat.waitForLimit(terminalId, until)))) return;
+  if (again) await onQueue(queueForManagerChat(terminalId, again));
+}
+
+/** The person's reaction on something the agent said; null takes it away. */
+export function reactInChat(terminalId: string, messageId: string, emoji: ChatReactionEmoji | null): Promise<boolean> {
+  return window.feynest.chat.react(terminalId, messageId, emoji).then(
+    (ok) => {
+      if (!ok) useNotificationStore.getState().notify("warn", getTranslations().chat_react_failed);
+      return ok;
+    },
+    () => false,
+  );
 }
 
 /** Reports whether the chat composer currently has unsent text so host wakes hold until sent/cleared. */

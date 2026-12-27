@@ -42,6 +42,8 @@ import { stepFailed, summarizeWork, workRowLabel, workRuns, type WorkPart } from
 import { WorkerResultsInline } from "./WorkerResultsInline";
 import { AgentOrbit } from "../../components/AgentOrbit";
 import { SentAttachments } from "./Attachments";
+import { AgentReaction, ReactionBar } from "./Reactions";
+import { QueuedBubbles } from "./QueuedBubbles";
 import { ChatIdContext, useChatId, ViewedImageCard } from "./ViewedImageCard";
 import { viewedImagePath } from "../../../shared/viewed-image";
 import { usePreferencesStore } from "../../stores/preferencesStore";
@@ -712,6 +714,7 @@ const UserMessage: FC = () => (
     <SteeredLabel />
     <SentAttachments />
     <UserBubble />
+    <AgentReaction />
   </MessageAnchor>
 );
 
@@ -929,7 +932,7 @@ function makeAssistantMessage(): FC {
     const note = useAuiState((s) => (s.message.metadata as { custom?: { note?: boolean } } | undefined)?.custom?.note === true);
     if (note) return <NoteMessage />;
     return (
-      <MessageAnchor className="mb-[18px] flex flex-col gap-1.5">
+      <MessageAnchor className="group/msg relative mb-[18px] flex flex-col gap-1.5">
         <MessagePrimitive.GroupedParts groupBy={groupWork} indicator="never">
           {({ part, children }) => {
             switch (part.type) {
@@ -956,6 +959,7 @@ function makeAssistantMessage(): FC {
             }
           }}
         </MessagePrimitive.GroupedParts>
+        <ReactionBar />
       </MessageAnchor>
     );
   };
@@ -1464,10 +1468,12 @@ export function ChatThread({
             </div>
           )}
           <ThreadPrimitive.Empty>
-            <div className="py-8 text-center text-[length:var(--text-base)] text-[var(--text-muted)]">{emptyText ?? t.chat_empty}</div>
+            <div hidden={transcript.queue.items.length > 0} className="py-8 text-center text-[length:var(--text-base)] text-[var(--text-muted)]">{emptyText ?? t.chat_empty}</div>
           </ThreadPrimitive.Empty>
           <ThreadPrimitive.Messages components={{ UserMessage, AssistantMessage }} />
           {transcript.running && !transcript.failure && !transcript.retry && <WorkingLine agent={agent} transcript={transcript} />}
+          {/* Under the working line: said, saved, and not read yet. */}
+          <QueuedBubbles transcript={transcript} />
           {/* Finished work shows here at once, before the agent has a turn to say so. */}
           {chatId && <WorkerResultsInline terminalId={chatId} />}
         </ThreadPrimitive.Viewport>

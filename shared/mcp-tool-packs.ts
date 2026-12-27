@@ -30,6 +30,7 @@ const CORE_READ_TOOLS = [
   "list_linked_workdesks",
   "ask",
   "send_to_connected",
+  "react_to_message",
 ] as const;
 
 const RESEARCHER_TOOLS = new Set<string>([

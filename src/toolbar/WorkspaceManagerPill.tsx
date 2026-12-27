@@ -31,7 +31,7 @@ import { flyToBounds } from "../utils/panToTerminal";
 import { PILL_GLASS, useComposerBottomOffset } from "./pillChrome";
 import { useLiveTree } from "./LiveSessions";
 import { useTaskOfTerminal } from "../tasks/taskStore";
-import { LimitCard, PlanCard, UsageMeter, useQueue, useQueueSender } from "./chat/LongRunning";
+import { LimitCard, PlanCard, UsageMeter, useQueue } from "./chat/LongRunning";
 import { ComposerDock, dockPlaceholder } from "./chat/ComposerDock";
 import { NeedsYou } from "./chat/NeedsYou";
 import { useDockAsks } from "./chat/useDockAsks";
@@ -42,7 +42,6 @@ import { useContextNotices } from "./TaskControl";
 import { previewLine } from "./sessionReaderModel";
 import { terminalName } from "../actions/terminalLookup";
 import { withMentions } from "../../shared/chat-attachments";
-import type { ChatAttachmentInfo } from "../../shared/chat-events";
 import { useManagerChatStore } from "../stores/managerChatStore";
 import { useChatDraftStore, useChatDraftText } from "../stores/chatDraftStore";
 import { useCanvasGuideStore } from "../board/canvasGuide";
@@ -56,7 +55,9 @@ import {
   hasChatMode,
   canSwitchAgentMode,
   interruptManagerChat,
+  queueForManagerChat,
   sendNowToManagerChat,
+  sendQueuedNow,
   sendToManagerChat,
   setChatDraftState,
   runPendingMove,
@@ -376,13 +377,7 @@ export function WorkspaceManagerPill() {
     // Any user prompt sent to the Manager permanently ends any active first-run tour.
     useOnboardingStore.getState().markFirstPromptSent();
     if (managerTerminal.chatMode) {
-      // Written while it works: queued, to go when the turn ends.
-      const busy = useManagerChatStore.getState().transcripts[sentTerminalId]?.running ?? false;
-      if (busy || (useManagerChatStore.getState().queues[sentTerminalId]?.length ?? 0) > 0) {
-        useManagerChatStore.getState().enqueue(sentTerminalId, text, files);
-        useChatDraftStore.getState().clearDraft(sentTerminalId);
-        return;
-      }
+      // Saved by the main process, which has the agent read it now or puts it in line.
       setSending(true);
       try {
         if (await sendToManagerChat(sentTerminalId, text, files)) {
@@ -615,24 +610,6 @@ export function WorkspaceManagerPill() {
   const chatMode = !!managerTerminal?.chatMode;
   const transcript = useManagerTranscript(chatMode ? managerTerminal!.id : null);
   const chatTerminalId = chatMode ? managerTerminal!.id : null;
-  const sendQueued = useCallback(
-    async (text: string, files?: ChatAttachmentInfo[]) => {
-      if (!chatTerminalId) return false;
-      const ok = await sendToManagerChat(chatTerminalId, text, files);
-      if (!ok) useNotificationStore.getState().notify("warn", t.project_chat_send_not_ready);
-      return ok;
-    },
-    [chatTerminalId, t],
-  );
-  const sendNowQueued = useCallback(
-    async (text: string, files?: ChatAttachmentInfo[]) => {
-      if (!chatTerminalId) return false;
-      const ok = await sendNowToManagerChat(chatTerminalId, text, files);
-      if (!ok) useNotificationStore.getState().notify("warn", t.project_chat_send_not_ready);
-      return ok;
-    },
-    [chatTerminalId, t],
-  );
   const hasComposerDraft = chatMode && (draft.trim().length > 0 || attachments.items.length > 0);
   useEffect(() => {
     if (!chatTerminalId) return;
@@ -645,7 +622,7 @@ export function WorkspaceManagerPill() {
     };
   }, [chatTerminalId]);
   const interruptsOnSendNow = chatMode && !agentSupportsMidTurnSteer(managerTerminal?.type);
-  const sendTypedNow = useCallback(async () => {
+  const sendTyped = useCallback(async (how: typeof sendToManagerChat) => {
     if (!chatTerminalId || sending) return;
     const sentTerminalId = chatTerminalId;
     const text = draft.trim();
@@ -653,7 +630,7 @@ export function WorkspaceManagerPill() {
     if (!text && files.length === 0) return;
     setSending(true);
     try {
-      const ok = await sendNowToManagerChat(sentTerminalId, text, files);
+      const ok = await how(sentTerminalId, text, files);
       if (ok) {
         useChatDraftStore.getState().clearDraft(sentTerminalId);
       } else {
@@ -665,8 +642,9 @@ export function WorkspaceManagerPill() {
       setSending(false);
     }
   }, [chatTerminalId, sending, draft, attachments, t]);
-  useQueueSender(chatTerminalId, transcript, sendQueued);
   const queuedCount = useQueue(chatTerminalId).length;
+  const chatPlaceholder =
+    transcript.running && !interruptsOnSendNow ? t.chat_placeholder_steers : transcript.running || queuedCount > 0 ? t.chat_placeholder_queued : t.project_chat_placeholder;
   useEffect(() => {
     if (chatMode && managerTerminal) void ensureManagerChat(managerTerminal.id);
   }, [chatMode, managerTerminal?.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -677,6 +655,10 @@ export function WorkspaceManagerPill() {
         m.role === "user" && isWorkspaceManagerBriefing(m.text) ? { role: "note" as const, id: m.id, kind: "briefing" as const, text: m.text } : m,
       ),
     [transcript.messages],
+  );
+  const shownTranscript = useMemo(
+    () => ({ ...transcript, messages: chatMessages, queue: { ...transcript.queue, items: transcript.queue.items.filter((i) => !isWorkspaceManagerBriefing(i.text)) } }),
+    [transcript, chatMessages],
   );
   const lastChatReply = useMemo(() => {
     for (let i = transcript.messages.length - 1; i >= 0; i -= 1) {
@@ -932,7 +914,7 @@ export function WorkspaceManagerPill() {
                       void send();
                     }
                   }}
-                  placeholder={running || queuedCount > 0 ? (chatMode ? t.chat_placeholder_queued : t.project_chat_placeholder_running) : t.project_chat_placeholder}
+                  placeholder={chatMode ? chatPlaceholder : running || queuedCount > 0 ? t.project_chat_placeholder_running : t.project_chat_placeholder}
                   className="block max-h-20 w-full resize-none bg-transparent py-0.5 text-[12.5px] leading-snug text-[var(--text-primary)] outline-none placeholder:text-[var(--text-muted)]"
                 />
               </label>
@@ -1320,7 +1302,7 @@ export function WorkspaceManagerPill() {
       {view === "chat" && chatMode && managerTerminal && (
         <ChatThread
           chatId={managerTerminal.id}
-          transcript={{ ...transcript, messages: chatMessages }}
+          transcript={shownTranscript}
           agent={managerTerminal.type}
           onSend={async (text) => {
             await sendToManagerChat(managerTerminal.id, text);
@@ -1530,7 +1512,7 @@ export function WorkspaceManagerPill() {
                 ? dockPlaceholder(
                     managerTerminal.id,
                     managerDock.asks,
-                    running || queuedCount > 0 ? t.chat_placeholder_queued : t.project_chat_placeholder,
+                    chatPlaceholder,
                     t,
                   )
                 : running || queuedCount > 0
@@ -1543,7 +1525,8 @@ export function WorkspaceManagerPill() {
             canSend={(!!draft.trim() || attachments.items.length > 0) && !attachments.busy && !sending}
             running={running && chatMode && pendingMove !== "terminal"}
             onStop={() => void interruptManagerChat(managerTerminal.id)}
-            onSendNow={interruptsOnSendNow ? () => void sendTypedNow() : undefined}
+            onSendNow={interruptsOnSendNow ? () => void sendTyped(sendNowToManagerChat) : undefined}
+            onSendAfter={chatMode && !interruptsOnSendNow ? () => void sendTyped(queueForManagerChat) : undefined}
             behind={
               chatMode ? (
                 <ComposerDock
@@ -1554,11 +1537,7 @@ export function WorkspaceManagerPill() {
                   scrolledUp={scrolledUp}
                   interruptsOnSendNow={interruptsOnSendNow}
                   failureShown={surface !== null}
-                  onSendNow={(text, files) =>
-                    void sendNowQueued(text, files).catch((error: unknown) =>
-                      useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error)),
-                    )
-                  }
+                  onSendNow={(id) => void sendQueuedNow(managerTerminal.id, id)}
                 />
               ) : undefined
             }

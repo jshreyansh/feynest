@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { ArrowUpRight, ChevronDown, ChevronLeft, ChevronRight, Minus } from "lucide-react";
 import { findAgentAdapter } from "../../../shared/agent-adapters";
-import { answerChatQuestion, answerManagerApproval, configureChat } from "../../actions/managerChatMode";
+import { answerChatQuestion, answerManagerApproval, configureChat, queueFollowUp } from "../../actions/managerChatMode";
 import { CanvasAskCard } from "../../board/CanvasAskCard";
 import { wantsTo } from "../../board/canvasRequests";
 import { BrowserAskCard } from "../../browser/BrowserAsk";
@@ -245,7 +245,7 @@ export function NeedsYou({
           onAnswer={(requestId, decision, note) => settleChatAsk(chatAsk, () => answerManagerApproval(chatAsk.terminalId, requestId, decision, note))}
           onPlanMode={(mode) => void configureChat(chatAsk.terminalId, { mode })}
           onSwitchToAuto={targetTranscript && canSwitchToAuto(targetTranscript) ? () => void configureChat(chatAsk.terminalId, { mode: "auto" }) : undefined}
-          onFollowUp={(text) => useManagerChatStore.getState().enqueue(chatAsk.terminalId, text, [])}
+          onFollowUp={(text) => void queueFollowUp(chatAsk.terminalId, text)}
         />
       );
     }

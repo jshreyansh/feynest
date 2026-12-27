@@ -1,4 +1,5 @@
 import type { ChatFailureKind } from "../../../shared/chat-failure";
+import type { ChatReactions } from "../../../shared/chat-reactions";
 import type { ChatMessage, ChatPart, ChatTranscript } from "../../../shared/chat-transcript";
 import { readHostWake, type HostWake } from "../../../shared/wake-message-format";
 import { UNHELD_PREFIX } from "./attachmentPreview";
@@ -57,8 +58,8 @@ export interface ThreadMessage {
   readonly status?: ThreadStatus;
   /** Files sent with a user message: an image carries its picture. */
   readonly attachments?: readonly ThreadAttachment[];
-  /** `steered`: a message sent mid-turn. `note`: a line, not a reply. */
-  readonly metadata?: { readonly custom: { readonly steered?: boolean; readonly note?: boolean } };
+  /** `steered`: a message sent mid-turn. `note`: a line, not a reply. `reactions`: the person's and the agent's. */
+  readonly metadata?: { readonly custom: { readonly steered?: boolean; readonly note?: boolean; readonly reactions?: ChatReactions } };
 }
 
 function asArgs(input: unknown): JsonObject {
@@ -132,7 +133,7 @@ export function toThreadMessages(messages: readonly ChatMessage[]): ThreadMessag
               })),
             }
           : {}),
-        ...(m.steered ? { metadata: { custom: { steered: true } } } : {}),
+        ...(m.steered || m.reactions ? { metadata: { custom: { ...(m.steered ? { steered: true } : {}), ...(m.reactions ? { reactions: m.reactions } : {}) } } } : {}),
       };
       return [...notes, sent];
     }
@@ -165,7 +166,7 @@ export function toThreadMessages(messages: readonly ChatMessage[]): ThreadMessag
     if (m.done && (m.outcome === "interrupted" || m.outcome === "error")) {
       content.push({ type: "data-turn-note", data: { kind: m.outcome, ...(m.error ? { error: m.error } : {}), ...(m.failure ? { failure: m.failure.kind, ...(m.failure.exited ? { exited: true } : {}) } : {}) } });
     }
-    return { id: m.id, role: "assistant", content, status };
+    return { id: m.id, role: "assistant", content, status, ...(m.reactions ? { metadata: { custom: { reactions: m.reactions } } } : {}) };
   });
 }
 

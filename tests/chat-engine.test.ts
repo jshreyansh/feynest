@@ -1782,3 +1782,23 @@ test("interrupting while ACP session/load is in flight drops pre-history queued 
   assert.equal(replayChat(events).messages.length, 0, "cancelled pre-history message should not reappear after history");
   engine.stop("t1");
 });
+
+test("a message sent while Claude asks for approval waits, saved, and joins the turn once it's answered", async () => {
+  const { child, engine, started } = setup("claude");
+  await started;
+  engine.send("t1", "go");
+  child.print({ type: "control_request", request_id: "r1", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "ls" }, tool_use_id: "tu1" } });
+  await tick();
+  const said = () => sentToClaude(child).filter((m) => m.type === "user").length;
+  assert.equal(engine.send("t1", "and the docs", [], { id: "msg-docs" }), true);
+  await tick();
+  assert.equal(said(), 1, "not handed over while it can't read it");
+  const queue = () => replayChat(engine.snapshot("t1")).queue.items.map((i) => i.id);
+  assert.deepEqual(queue(), ["msg-docs"]);
+  engine.answer("t1", "r1", "allow_once");
+  await tick();
+  await tick();
+  assert.equal(said(), 2, "in the same turn, without a Stop");
+  assert.deepEqual(queue(), []);
+  assert.ok(!sentToClaude(child).some((m) => m.request?.subtype === "interrupt"));
+});

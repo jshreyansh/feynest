@@ -4,6 +4,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { ApiServer } from "../electron/api-server.ts";
+import { REACTION_NAMES } from "../shared/chat-reactions.ts";
 import { claude, rig, settle } from "./agent-activity-rig.ts";
 
 // A manager usually runs as a chat, with no PTY. What's sent to it over a
@@ -222,4 +223,21 @@ test("a chat waiting to try a failed turn again takes a question into the turn i
   assert.equal(x.engine.waitingToRetry(x.id), true);
   await x.ask("q1");
   assert.equal(x.asks.active.get(x.id)?.id, "q1", "it took the failed message's place, and isn't behind it");
+});
+
+test("react_to_message puts one of the four reactions on the person's message, only in a chat", async (t) => {
+  const got: string[] = [];
+  let has = true;
+  const s = new ApiServer({
+    getWindow: () => null,
+    chat: { running: (id: string) => id === "mgr", send: () => assert.fail("a reaction is never a message"), react: (id: string, emoji: string) => (got.push(`${id} ${emoji}`), has) },
+  } as unknown as ConstructorParameters<typeof ApiServer>[0]);
+  t.after(() => s.stop?.());
+  const react = (id: string, reaction: unknown) => (s as unknown as { reactFor(id: string, body: unknown): Promise<unknown> }).reactFor(id, { reaction });
+  assert.deepEqual(await react("mgr", Object.keys(REACTION_NAMES)[0]), { ok: true });
+  assert.deepEqual(got, [`mgr ${Object.values(REACTION_NAMES)[0]}`]);
+  await assert.rejects(react("mgr", "toString"), { status: 400, code: "invalid_reaction" });
+  await assert.rejects(react("pty", Object.keys(REACTION_NAMES)[0]), { status: 409, code: "not_a_chat" });
+  has = false;
+  await assert.rejects(react("mgr", Object.keys(REACTION_NAMES)[0]), { status: 409, code: "no_message" });
 });

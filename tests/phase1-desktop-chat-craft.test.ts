@@ -6,7 +6,7 @@ import type { RecentWakeOutcome, HeldWakeEntry, WakeVisibilitySnapshot } from ".
 import type { ChatTranscript } from "../shared/chat-transcript";
 
 /**
- * The desktop chat (Phase 1): the queue after a failed send, the wake store,
+ * The desktop chat (Phase 1): what waits to be sent and reactions, the wake store,
  * the orchestration bar, and a turn's work on one line. The components are
  * the real ones, drawn into jsdom; only pictures and stylesheets, which Vite
  * loads in the app, are left empty here.
@@ -53,8 +53,9 @@ const wakes = {
 
 const { createElement, act } = await import("react");
 const { createRoot } = await import("react-dom/client");
-const { useQueueSender } = await import("../src/toolbar/chat/LongRunning.tsx");
-const { nextQueued } = await import("../src/toolbar/chat/longRunningModel.ts");
+const { QueuedStrip } = await import("../src/toolbar/chat/QueuedStrip.tsx");
+const { LimitCard } = await import("../src/toolbar/chat/LongRunning.tsx");
+const { ComposerBox } = await import("../src/toolbar/chat/Composer.tsx");
 const { useManagerChatStore } = await import("../src/stores/managerChatStore.ts");
 const { useNotificationStore } = await import("../src/stores/notificationStore.ts");
 const { useChatDraftStore } = await import("../src/stores/chatDraftStore.ts");
@@ -67,7 +68,12 @@ const { EMPTY_TRANSCRIPT } = await import("../shared/chat-transcript.ts");
 const { en } = await import("../src/i18n/en.ts");
 const { zh } = await import("../src/i18n/zh.ts");
 // After the stores load: they read the rest of the preload as they start.
-(w as unknown as { feynest: unknown }).feynest = { wakes };
+const chatCalls: unknown[][] = [];
+let chatOk = true;
+const chat = Object.fromEntries(
+  ["queue", "sendQueued", "editQueued", "removeQueued", "waitForLimit", "react"].map((name) => [name, async (...args: unknown[]) => (chatCalls.push([name, ...args]), chatOk)]),
+);
+(w as unknown as { feynest: unknown }).feynest = { wakes, chat };
 
 const roots: Array<{ unmount: () => void }> = [];
 async function draw(element: Parameters<ReturnType<typeof createRoot>["render"]>[0]) {
@@ -90,65 +96,6 @@ const recent = (key: string, over: Partial<RecentWakeOutcome> = {}): RecentWakeO
 });
 const snap = (updatedAt: number, heldList: HeldWakeEntry[], recentList: RecentWakeOutcome[] = [], pausedAfterStop = false): WakeVisibilitySnapshot => ({
   updatedAt, bySubscriber: { mgr: { subscriberId: "mgr", pausedAfterStop, held: heldList, recent: recentList } },
-});
-
-// ── a) the queue ────────────────────────────────────────────────────
-
-test("a rejected send frees the queue: later messages go, the failed one waits for a turn and is kept", async () => {
-  const id = "queue-chat";
-  const sent: string[] = [];
-  let fileGone = true;
-  const send = async (text: string) => {
-    sent.push(text);
-    if (text === "with file" && fileGone) throw new Error("file is gone");
-    return true;
-  };
-  const Probe = ({ transcript }: { transcript: ChatTranscript }) => {
-    useQueueSender(id, transcript, send);
-    return null;
-  };
-  const idle = EMPTY_TRANSCRIPT;
-  const running = { ...idle, running: true };
-  useManagerChatStore.getState().enqueue(id, "with file");
-  useManagerChatStore.getState().enqueue(id, "second");
-  const { render } = await draw(createElement(Probe, { transcript: idle }));
-
-  // Tried once, not over and over, and the next one went without a remount.
-  assert.deepEqual(sent, ["with file", "second"]);
-  assert.deepEqual(useManagerChatStore.getState().queues[id].map((q) => q.text), ["with file"]);
-  assert.ok(JSON.stringify(useNotificationStore.getState()).includes("file is gone"), "the failure is said");
-
-  // The turn "second" started runs and ends: the failed one is tried again.
-  fileGone = false;
-  await render(createElement(Probe, { transcript: running }));
-  assert.equal(sent.length, 2);
-  await render(createElement(Probe, { transcript: { ...idle } }));
-  assert.deepEqual(sent, ["with file", "second", "with file"]);
-  assert.deepEqual(useManagerChatStore.getState().queues[id], []);
-});
-
-test("a lone rejected message isn't retried in a loop, and one queued after it still goes", async () => {
-  const id = "queue-lone";
-  const sent: string[] = [];
-  const send = async (text: string) => {
-    sent.push(text);
-    if (text === "bad") throw new Error("no");
-    return true;
-  };
-  const transcript = EMPTY_TRANSCRIPT;
-  const Probe = () => (useQueueSender(id, transcript, send), null);
-  useManagerChatStore.getState().enqueue(id, "bad");
-  await draw(createElement(Probe));
-  assert.deepEqual(sent, ["bad"]);
-  await act(async () => useManagerChatStore.getState().enqueue(id, "good"));
-  assert.deepEqual(sent, ["bad", "good"]);
-});
-
-test("nextQueued keeps the order and skips what's held back", () => {
-  const q = [{ id: "1" }, { id: "2" }];
-  assert.equal(nextQueued(q, new Set())?.id, "1");
-  assert.equal(nextQueued(q, new Set(["1"]))?.id, "2");
-  assert.equal(nextQueued(q, new Set(["1", "2"])), null);
 });
 
 // ── b) the wake store ───────────────────────────────────────────────
@@ -211,6 +158,109 @@ test("a failed read is kept and said, and cleared by one that works", async () =
   wakes.snapshot = good;
   await store.loadWakes();
   assert.equal(store.useWakeVisibilityStore.getState().loadError, null);
+});
+
+// ── a) what waits, receipts and reactions (T-147) ───────────────────
+
+const at = "2026-12-27T10:00:00.000Z";
+const press = (el: Element | null | undefined) => act(async () => void (el as HTMLElement).click());
+const buttonOf = (host: Element, label: string) => host.querySelector(`button[aria-label="${label}"]`);
+
+test("the queue on screen is the main process's: each change is asked of it, and shown only once it says so", async () => {
+  const id = "host-queue";
+  useManagerChatStore.getState().apply(id, { kind: "queue", queue: { items: [{ id: "msg-one", text: "first", at, when: "next" }, { id: "msg-two", text: "second", at, when: "after" }] } });
+  const { host } = await draw(createElement(QueuedStrip, { terminalId: id, onSendNow: (msg: string) => void chatCalls.push(["now", msg]) }));
+  assert.match(host.textContent!, /first/);
+  chatCalls.length = 0;
+  await press(buttonOf(host, en.chat_queued_send_now));
+  await press(buttonOf(host, en.chat_queued_remove));
+  assert.deepEqual(chatCalls, [["now", "msg-one"], ["removeQueued", id, "msg-one"]]);
+  assert.match(host.textContent!, /first/, "still there until the main process says it's gone");
+  await act(async () => useManagerChatStore.getState().apply(id, { kind: "queue", queue: { items: [{ id: "msg-two", text: "second", at, when: "after" }] } }));
+  assert.doesNotMatch(host.textContent!, /first/);
+});
+
+test("a change the main process turns down is said, not hidden", async () => {
+  const { removeQueuedMessage } = await import("../src/actions/managerChatMode.ts");
+  chatOk = false;
+  assert.equal(await removeQueuedMessage("host-queue", "msg-two"), false);
+  chatOk = true;
+  assert.ok(JSON.stringify(useNotificationStore.getState()).includes(en.chat_queue_change_failed));
+});
+
+test("waiting messages are the person's own bubbles at the end of the thread, each with an honest receipt", async () => {
+  const items = [
+    { id: "msg-aaa", text: "read this next", at, when: "next" as const },
+    { id: "msg-bbb", text: "after that", at, when: "after" as const },
+    { id: "msg-ccc", text: "was it read", at, when: "next" as const, held: "unconfirmed" as const },
+  ];
+  const transcript: ChatTranscript = { ...EMPTY_TRANSCRIPT, running: true, messages: [{ role: "user", id: "u1", text: "go", at }], queue: { items } };
+  const props = { agent: "claude", onSend: async () => {}, onCancel: async () => {} };
+  const { host, render } = await draw(createElement(ChatThread, { ...props, transcript }));
+  const receipts = () => [...host.querySelectorAll("[data-queued-id]")].map((e) => [e.getAttribute("data-queued-id"), e.querySelector("[role=status]")!.textContent]);
+  assert.deepEqual(receipts(), [
+    ["msg-aaa", en.chat_receipt.next],
+    ["msg-bbb", en.chat_receipt.after],
+    ["msg-ccc", en.chat_receipt.unconfirmed],
+  ]);
+  await render(createElement(ChatThread, { ...props, transcript: { ...transcript, queue: { items: items.slice(0, 1), paused: "stopped" } } }));
+  assert.deepEqual(receipts(), [["msg-aaa", en.chat_receipt.paused]]);
+  await render(createElement(ChatThread, { ...props, transcript: { ...transcript, queue: { items: [] } } }));
+  assert.deepEqual(receipts(), []);
+});
+
+test("waiting for a limit sets the wait before the message goes in line", async () => {
+  const id = "limit-chat";
+  const transcript: ChatTranscript = {
+    ...EMPTY_TRANSCRIPT,
+    messages: [{ role: "user", id: "u1", text: "try again later", at }],
+    limit: { status: "limited", resetsAt: new Date(Date.now() + 3_600_000).toISOString() },
+  };
+  const { host } = await draw(createElement(LimitCard, { terminalId: id, transcript, agent: "claude", agentName: "Claude", stuck: [] }));
+  chatCalls.length = 0;
+  await press([...host.querySelectorAll("button")].find((b) => b.textContent!.startsWith("Wait until")));
+  await act(async () => new Promise((r) => setTimeout(r, 0)));
+  assert.deepEqual(chatCalls.map((c) => c[0]), ["waitForLimit", "queue"]);
+  assert.equal(chatCalls[1][2], "try again later");
+});
+
+test("typing while it works: Send, Send after this and Stop are three separate buttons", async () => {
+  const did: string[] = [];
+  const box = {
+    value: "", onChange: () => {}, placeholder: "p", canSend: false, running: true,
+    attachments: { items: [], busy: false, pick() {}, addFiles() {}, addPaths() {}, addScreenshot() {}, remove() {}, clear() {} },
+    onSubmit: () => void did.push("send"), onStop: () => void did.push("stop"), onSendAfter: () => void did.push("after"),
+  };
+  const { host, render } = await draw(createElement(ComposerBox, box));
+  assert.ok(buttonOf(host, en.project_chat_stop), "with nothing typed the last button stops");
+  assert.equal(buttonOf(host, en.chat_send_after), null);
+  await render(createElement(ComposerBox, { ...box, value: "hi", canSend: true }));
+  await press(buttonOf(host, en.project_chat_send));
+  await press(buttonOf(host, en.chat_send_after));
+  await press(buttonOf(host, en.project_chat_stop));
+  assert.deepEqual(did, ["send", "after", "stop"]);
+  await render(createElement(ComposerBox, { ...box, value: "hi", canSend: true, running: false }));
+  assert.equal(buttonOf(host, en.chat_send_after), null);
+  assert.equal(buttonOf(host, en.project_chat_stop), null);
+});
+
+test("reactions: the person's on a finished reply, the agent's under what was sent, none on a past session or a reply still being written", async () => {
+  const said = (done: boolean, reactions?: { user?: "👍" }) => ({ role: "assistant" as const, id: "a1", parts: [{ type: "text" as const, key: "k", text: "Shipped.", done }], done, ...(done ? { outcome: "success" as const } : {}), ...(reactions ? { reactions } : {}) });
+  const user = { role: "user" as const, id: "u1", text: "ship it", at, reactions: { agent: "👀" as const } };
+  const draws = (chatId: string | null, reply: ReturnType<typeof said>) =>
+    createElement(ChatThread, { chatId, agent: "claude", onSend: async () => {}, onCancel: async () => {}, transcript: { ...EMPTY_TRANSCRIPT, messages: [user, reply], running: !reply.done } as ChatTranscript });
+  const { host, render } = await draw(draws("c1", said(true)));
+  assert.equal(host.querySelector(`[role=img][aria-label="${en.chat_reaction_agent(en.chat_reactions["👀"])}"]`)?.textContent, "👀");
+  chatCalls.length = 0;
+  await press(buttonOf(host, en.chat_reactions["👍"]));
+  assert.deepEqual(chatCalls, [["react", "c1", "a1", "👍"]]);
+  await render(draws("c1", said(true, { user: "👍" })));
+  await press(buttonOf(host, en.chat_reaction_remove(en.chat_reactions["👍"])));
+  assert.deepEqual(chatCalls.at(-1), ["react", "c1", "a1", null]);
+  await render(draws("c1", said(false)));
+  assert.equal(host.querySelector(".tc-reaction-bar"), null);
+  await render(draws(null, said(true)));
+  assert.equal(host.querySelector(".tc-reaction-bar"), null);
 });
 
 // ── the bar ─────────────────────────────────────────────────────────

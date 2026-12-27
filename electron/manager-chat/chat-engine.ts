@@ -1109,9 +1109,19 @@ export class ChatEngine {
     return !!session?.driver && !session.control.running && session.control.compaction?.status !== "running";
   }
 
-  /** What was sent while it compacted, or sent now over a running turn, goes in order the moment it can. */
+  /** A turn runs that a message can steer. */
+  private steers(session: ChatSession): session is ChatSession & { driver: ChatDriver } {
+    return !!session.driver && session.control.running && !session.driver.oneAtATime && session.control.compaction?.status !== "running";
+  }
+
+  private asksMidTurn(session: ChatSession): boolean {
+    return session.control.approvals.length > 0 || session.control.questions.some((q) => !q.afterTurn);
+  }
+
+  /** What was sent while it compacted or asked something, or sent now over a running turn, goes in order the moment it can. */
   private releaseUrgent(terminalId: string, session: ChatSession): void {
-    if (session.urgent.size === 0 || !this.isFree(session)) return;
+    if (session.urgent.size === 0) return;
+    if (!this.isFree(session) && !(this.steers(session) && !this.asksMidTurn(session))) return;
     for (const item of this.outbox.of(terminalId).items) {
       if (!session.urgent.has(item.id) || item.held) continue;
       if (session.control.running && session.driver.oneAtATime) break;
@@ -1258,12 +1268,14 @@ export class ChatEngine {
     if (text.trim() === "/compact" && attachments.length === 0) return this.compact(terminalId).ok;
     const item = this.newItem(text, attachments, opts);
     const compacting = this.compacting(terminalId);
-    const working = session.control.running && (opts.when === "after" || !!session.driver.oneAtATime);
+    // Asked something mid-turn, the agent reads nothing until it's answered: this goes the moment it is.
+    const asking = this.steers(session) && this.asksMidTurn(session);
+    const working = asking || (session.control.running && (opts.when === "after" || !!session.driver.oneAtATime));
     // Free, with others about to go: it takes its place behind them.
     const behind = this.nextToGo(terminalId) !== null;
     if (compacting || working || behind) {
       if (!this.accept(terminalId, item, opts)) return false;
-      if (compacting && opts.when !== "after") session.urgent.add(item.id);
+      if ((compacting || asking) && opts.when !== "after") session.urgent.add(item.id);
       if (!opts.fromHost) this.deps.onUserTurn?.(terminalId);
       this.releaseSoon(terminalId);
       return true;
@@ -1387,9 +1399,9 @@ export class ChatEngine {
     return saved;
   }
 
-  /** How many of the person's messages may still be queued. */
-  queueRoom(terminalId: string): number {
-    return MAX_QUEUED - this.outbox.of(terminalId).items.length;
+  /** Whether a message with this id was already taken, so one sent again after a lost answer is only answered again. */
+  accepted(terminalId: string, id: string): boolean {
+    return this.outbox.isRecent(terminalId, id);
   }
 
   /**

@@ -17,38 +17,6 @@ export function lastOutcome(t: ChatTranscript): "success" | "error" | "interrupt
   return null;
 }
 
-/**
- * Whether the first queued message goes now: the agent is free, the last
- * turn finished well (a stopped or failed one leaves the queue to you),
- * and no usage limit holds it, unless the wait for the limit is over. With
- * a question open it waits: sent now, it would be taken as the answer.
- */
-export function shouldSendQueued(input: {
-  running: boolean;
-  /** A question or approval in this chat waits on the person. */
-  asking: boolean;
-  queued: number;
-  failure: boolean;
-  outcome: "success" | "error" | "interrupted" | null;
-  limited: boolean;
-  waitUntil: string | null;
-  now: number;
-}): boolean {
-  if (input.running || input.asking || input.queued === 0 || input.failure) return false;
-  if (input.waitUntil) return input.now >= Date.parse(input.waitUntil);
-  if (input.limited) return false;
-  return input.outcome === "success" || input.outcome === null;
-}
-
-/**
- * Which queued message goes next: the first that isn't held back. One whose
- * send failed is held until a turn has run, so it doesn't fail over and over
- * and the ones behind it still go.
- */
-export function nextQueued<Q extends { id: string }>(queue: readonly Q[], heldBack: ReadonlySet<string>): Q | null {
-  return queue.find((q) => !heldBack.has(q.id)) ?? null;
-}
-
 /** How full the context is, in whole percent, when the window is known. */
 export function contextPercent(context: ChatTranscript["context"]): number | null {
   if (!context?.window) return null;

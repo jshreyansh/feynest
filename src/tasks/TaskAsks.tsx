@@ -5,7 +5,7 @@ import type { ChatQuestion } from "../../shared/chat-events";
 import { GO_AHEAD, canResume, carriesOn, isActive, tryOf, type TaskRequest } from "../../shared/task";
 import { AskButton, AskFoot, AskHead, AskReply, AskWords } from "../components/ask/AskCard";
 import { findTerminal } from "../actions/terminalLookup";
-import { answerChatQuestion, answerManagerApproval, configureChat } from "../actions/managerChatMode";
+import { answerChatQuestion, answerManagerApproval, configureChat, queueFollowUp } from "../actions/managerChatMode";
 import { useManagerChatStore, useManagerTranscript } from "../stores/managerChatStore";
 import { settleChatAsk, useAskStore } from "../stores/askStore";
 import { openAsksOf } from "../toolbar/chat/dockModel";
@@ -212,7 +212,7 @@ export function AgentAsk({ terminal, byName, text, meta }: { terminal: string | 
         onAnswer={(id, decision, note) => settleChatAsk(first, () => answerManagerApproval(first.terminalId, id, decision, note))}
         onPlanMode={(mode) => void configureChat(first.terminalId, { mode })}
         onSwitchToAuto={canSwitchToAuto(transcript) ? () => void configureChat(first.terminalId, { mode: "auto" }) : undefined}
-        onFollowUp={(followUp) => useManagerChatStore.getState().enqueue(first.terminalId, followUp, [])}
+        onFollowUp={(followUp) => void queueFollowUp(first.terminalId, followUp)}
       />
     );
   if (first && first.kind === "question")

@@ -65,6 +65,8 @@ const COMMAND_GRANT: Record<MobileCommand["type"], HostGrant | null> = {
   answer_question: "answer",
   answer_task_request: "answer",
   send: "drive",
+  queue_change: "drive",
+  react: "drive",
   interrupt: "drive",
   start_chat: "drive",
   configure_chat: "drive",

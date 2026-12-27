@@ -8,6 +8,8 @@
  */
 
 import { CHAT_ANSWER_LIMITS, type ApprovalDecision, type ChatAttachment, type ChatAnswers, type ChatEvent, type ChatQuestion, type SettleAskResult } from "../../shared/chat-events";
+import { EMPTY_QUEUE, MESSAGE_ID } from "../../shared/chat-outbox";
+import { isReaction, type ChatReactionEmoji } from "../../shared/chat-reactions";
 import type { ChatTranscript, OpenAsk } from "../../shared/chat-transcript";
 import { buildAwaySummary } from "../../shared/away-summary";
 import {
@@ -71,7 +73,7 @@ import type { PushAlert, PushMeta } from "../../shared/relay-protocol";
 import { approvalAsk, judgeApproval } from "./approval-policy";
 import { hmac, keyFromX963, newPairingCode, newToken, normalisePairingCode, open as openBox, sameMac, seal, sharedKey, verifyFaceId } from "./device-crypto";
 import { grantsOf, type DeviceStore, type PairedDevice } from "./device-store";
-import { activityOf, chatSettingsOf, cleanAttachments, fitSingleMessage, imageSource, offeredChange, threadMessages, trimMessage, type Shot } from "./thread";
+import { activityOf, chatSettingsOf, cleanAttachments, fitSingleMessage, imageSource, offeredChange, threadMessages, trimMessage, type Shot, trimQueue } from "./thread";
 
 export interface ManagerRef {
   terminalId: string;
@@ -124,7 +126,14 @@ export interface BridgeChat {
   running(terminalId: string): boolean;
   busy(terminalId: string): boolean;
   transcript(terminalId: string): ChatTranscript | null;
-  send(terminalId: string, text: string, attachments?: ChatAttachment[]): boolean;
+  /** True once the message is saved, whether it went to the agent or waits. */
+  send(terminalId: string, text: string, attachments?: ChatAttachment[], opts?: { id?: string; when?: "after" }): boolean;
+  /** Whether a message with this id was already taken. */
+  accepted?(terminalId: string, messageId: string): boolean;
+  sendQueued?(terminalId: string, messageId: string): boolean;
+  editQueued?(terminalId: string, messageId: string, text: string): boolean;
+  removeQueued?(terminalId: string, messageId: string): boolean;
+  react?(terminalId: string, messageId: string, emoji: ChatReactionEmoji | null): boolean;
   interrupt(terminalId: string): void;
   answer(terminalId: string, requestId: string, decision: ApprovalDecision, note?: string): SettleAskResult;
   answerQuestion(terminalId: string, requestId: string, answers: ChatAnswers | null): SettleAskResult;
@@ -132,6 +141,11 @@ export interface BridgeChat {
   lastReply(terminalId: string): string | null;
   /** The picture a tool call in this chat looked at (T-80), by the call's id. */
   viewedImage?(terminalId: string, toolCallId: string): string | null;
+}
+
+/** An id from the thread itself: the agent's messages carry ids that aren't MESSAGE_ID. */
+function isMessageId(id: unknown): id is string {
+  return typeof id === "string" && id.length > 0 && id.length <= MOBILE_LIMITS.maxIdChars;
 }
 
 /** A picture, ready for the phone: a JPEG no larger than MOBILE_LIMITS allows, or null when it can't be read. */
@@ -1405,6 +1419,7 @@ export class MobileBridge {
           asks,
           activity: this.activity(m.terminalId),
         });
+        this.tell(device, { type: "chat_queue", terminalId: m.terminalId, queue: trimQueue(transcript?.queue ?? EMPTY_QUEUE) });
         this.tell(device, {
           type: "chat",
           terminalId: m.terminalId,
@@ -1423,6 +1438,10 @@ export class MobileBridge {
         // A photo can go on its own; otherwise there must be words.
         if (typeof cmd.text !== "string" || (!cmd.text.trim() && !pictures?.length)) return this.refuse(device, seq, "malformed");
         if (cmd.text.length > MOBILE_LIMITS.maxTextChars) return this.refuse(device, seq, "too_long");
+        if (cmd.id !== undefined && (typeof cmd.id !== "string" || !MESSAGE_ID.test(cmd.id))) return this.refuse(device, seq, "malformed");
+        if (cmd.when !== undefined && cmd.when !== "after") return this.refuse(device, seq, "malformed");
+        // Sent again because its answer was lost: it's here, and the photos needn't be saved twice.
+        if (cmd.id && this.deps.chat.accepted?.(m.terminalId, cmd.id)) return this.ok(device, seq);
         if (!this.deps.chat.running(m.terminalId)) {
           // Auto-wake dormant chat agents (e.g. an inactive workdesk's manager like Content Factory).
           if (!this.deps.startChat) return this.refuse(device, seq, "not_running");
@@ -1441,8 +1460,34 @@ export class MobileBridge {
             attachments.push(saved);
           }
         }
-        const sent = attachments.length ? this.deps.chat.send(m.terminalId, cmd.text, attachments) : this.deps.chat.send(m.terminalId, cmd.text);
+        const opts = cmd.id || cmd.when ? { ...(cmd.id ? { id: cmd.id } : {}), ...(cmd.when ? { when: cmd.when } : {}) } : undefined;
+        const sent = opts
+          ? this.deps.chat.send(m.terminalId, cmd.text, attachments, opts)
+          : attachments.length ? this.deps.chat.send(m.terminalId, cmd.text, attachments) : this.deps.chat.send(m.terminalId, cmd.text);
         return sent ? this.ok(device, seq) : this.refuse(device, seq, "failed");
+      }
+      case "queue_change": {
+        const m = await this.manager(cmd.terminalId);
+        if (!m) return this.refuse(device, seq, "unknown_manager");
+        if (!m.chat) return this.refuse(device, seq, "not_a_chat");
+        if (!isMessageId(cmd.messageId)) return this.refuse(device, seq, "malformed");
+        const { chat } = this.deps;
+        let done: boolean | undefined;
+        if (cmd.action === "send") done = chat.sendQueued?.(m.terminalId, cmd.messageId);
+        else if (cmd.action === "remove") done = chat.removeQueued?.(m.terminalId, cmd.messageId);
+        else if (cmd.action === "edit") {
+          if (typeof cmd.text !== "string") return this.refuse(device, seq, "malformed");
+          if (cmd.text.length > MOBILE_LIMITS.maxTextChars) return this.refuse(device, seq, "too_long");
+          done = chat.editQueued?.(m.terminalId, cmd.messageId, cmd.text);
+        } else return this.refuse(device, seq, "malformed");
+        return done ? this.ok(device, seq) : this.refuse(device, seq, "failed");
+      }
+      case "react": {
+        const m = await this.manager(cmd.terminalId);
+        if (!m) return this.refuse(device, seq, "unknown_manager");
+        if (!m.chat) return this.refuse(device, seq, "not_a_chat");
+        if (!isMessageId(cmd.messageId) || (cmd.emoji !== null && !isReaction(cmd.emoji))) return this.refuse(device, seq, "malformed");
+        return this.deps.chat.react?.(m.terminalId, cmd.messageId, cmd.emoji) ? this.ok(device, seq) : this.refuse(device, seq, "failed");
       }
       case "get_image": {
         const m = await this.manager(cmd.terminalId);
@@ -1674,6 +1719,15 @@ export class MobileBridge {
         }
         return;
       }
+      case "queue":
+        this.tellAll({ type: "chat_queue", terminalId, queue: trimQueue(event.queue) });
+        return;
+      case "message_returned":
+        this.tellAll({ type: "message_returned", terminalId, messageId: event.id });
+        return;
+      case "reaction":
+        this.tellAll({ type: "reaction", terminalId, messageId: event.messageId, by: event.by, emoji: event.emoji });
+        return;
       case "tool_result":
         this.markLive(terminalId);
         // When a manager spawns a worker, immediately sync workdesks so the phone sees the new agent right away.

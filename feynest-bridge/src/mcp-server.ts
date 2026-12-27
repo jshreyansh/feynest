@@ -662,6 +662,26 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
   );
 
   server.registerTool(
+    "react_to_message",
+    {
+      title: "React to the user's latest message",
+      description:
+        "Puts one light reaction on the last message the user sent you in this chat, so a short acknowledgement needs no reply. thumbs_up: agreed. eyes: seen, looking at it. check: done, settled. heart: really liked it. Use it when a reply would add nothing, and never instead of an answer the user needs. A new reaction replaces your last one on that message. Only works when you run as a Feynest chat.",
+      inputSchema: {
+        reaction: z.enum(["thumbs_up", "eyes", "check", "heart"]).describe("Which reaction to put on the user's latest message."),
+      },
+    },
+    async ({ reaction }) => {
+      const terminalId = getTerminalId();
+      if (!terminalId) {
+        return textResult("Not running inside a Feynest terminal.");
+      }
+      const result = await apiRequest("POST", `/terminal/${encodeURIComponent(terminalId)}/react`, { reaction });
+      return textResult(JSON.stringify(result, null, 2));
+    },
+  );
+
+  server.registerTool(
     "start_task",
     {
       title: "Start recording the context of what you're about to do (manager only; not the task list)",

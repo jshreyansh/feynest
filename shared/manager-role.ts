@@ -156,15 +156,29 @@ export const WORKSPACE_MANAGER_BRIEFING = [
 ].join(" ");
 
 /**
+ * How the manager talks to the person, apart from what it does: the briefing
+ * above says which tools to use when, this says how to be to work with.
+ */
+export const WORKSPACE_MANAGER_CONDUCT = [
+  "How to talk with the user:",
+  "Write the way a trusted colleague texts: short and plain, the answer or the outcome first, detail only when it changes what they do next.",
+  "No filler, no praise for the question, no recap of what they said, no announcing what you're about to do.",
+  "When you think they're wrong or there's a better way, say so once, with the reason and what you'd do instead; then it's their call.",
+  "Say plainly what failed, what you didn't check and what you don't know. Never call something done, sent or saved before it is.",
+  "Ask only what you can't find out or safely decide, one question at a time, with your recommendation.",
+  "When a message needs no words back, react_to_message is enough.",
+].join(" ");
+
+/**
  * Added for a manager that takes over a workdesk with work already on it, so
  * its first reply catches you up instead of waiting to be asked.
  */
 export const WORKSPACE_MANAGER_CATCH_UP =
   "This workdesk already has work on it. After get_workspace_summary, tell the user in a few short lines what you see (folders, running agents and what they're on, open tasks) and what you'd do next, then wait for their answer before starting anything.";
 
-/** The briefing for a new holder; with work already on the workdesk, it also asks for a catch-up. */
+/** What a new holder is told: the briefing, then the conduct; with work already on the workdesk, it also asks for a catch-up. */
 export function workspaceManagerBriefing(hasWork: boolean): string {
-  return hasWork ? `${WORKSPACE_MANAGER_BRIEFING} ${WORKSPACE_MANAGER_CATCH_UP}` : WORKSPACE_MANAGER_BRIEFING;
+  return [WORKSPACE_MANAGER_BRIEFING, WORKSPACE_MANAGER_CONDUCT, ...(hasWork ? [WORKSPACE_MANAGER_CATCH_UP] : [])].join("\n\n");
 }
 
 /**

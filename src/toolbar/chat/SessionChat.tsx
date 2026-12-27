@@ -6,21 +6,22 @@ import { useManagerTranscript } from "../../stores/managerChatStore";
 import {
   ensureManagerChat,
   interruptManagerChat,
+  queueForManagerChat,
   sendNowToManagerChat,
+  sendQueuedNow,
   sendToManagerChat,
   setChatDraftState,
 } from "../../actions/managerChatMode";
 import { useNotificationStore } from "../../stores/notificationStore";
 import { ChatThread } from "./ChatThread";
 import { ComposerSettings } from "./ComposerSettings";
-import { LimitCard, PlanCard, UsageMeter, useQueue, useQueueSender } from "./LongRunning";
+import { LimitCard, PlanCard, UsageMeter } from "./LongRunning";
 import { ComposerBox, useAttachments } from "./Composer";
 import { ComposerDock, dockPlaceholder } from "./ComposerDock";
 import { useDockAsks } from "./useDockAsks";
 import type { ChatAttachmentInfo } from "../../../shared/chat-events";
 
-const notifyFailure = (error: unknown) => useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error));
-import { useManagerChatStore, useTakeChatNote } from "../../stores/managerChatStore";
+import { useTakeChatNote } from "../../stores/managerChatStore";
 import { useChatDraftStore, useChatDraftText } from "../../stores/chatDraftStore";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { chatFontStyle } from "./ChatTextSize";
@@ -43,6 +44,7 @@ export function ChatComposer({
   placeholder,
   onSend,
   onSendNow,
+  onSendAfter,
   onStop,
   compact = false,
   settings,
@@ -57,6 +59,8 @@ export function ChatComposer({
   placeholder: string;
   onSend: (text: string, attachments: ChatAttachmentInfo[]) => Promise<boolean>;
   onSendNow?: (text: string, attachments: ChatAttachmentInfo[]) => Promise<boolean>;
+  /** Keeps it for after the running turn, for an agent a message would steer. */
+  onSendAfter?: (text: string, attachments: ChatAttachmentInfo[]) => Promise<boolean>;
   onStop: () => void;
   compact?: boolean;
   /** The model, effort and mode chips, under the text. */
@@ -119,6 +123,7 @@ export function ChatComposer({
         running={running}
         onStop={onStop}
         onSendNow={onSendNow ? () => void dispatch(onSendNow) : undefined}
+        onSendAfter={onSendAfter ? () => void dispatch(onSendAfter) : undefined}
         behind={behind}
         place={place}
         agent={agent}
@@ -147,41 +152,21 @@ export function SessionChatBody({ terminalId, agent, compact = false }: { termin
   const { asks } = useDockAsks(terminalId);
   const surface = failureSurface(transcript);
   const stuck = ownStuck(asks, terminalId);
-  const queue = useQueue(terminalId);
-  const sendNow = async (text: string, attachments: ChatAttachmentInfo[] = []) => {
-    try {
-      const ok = await sendToManagerChat(terminalId, text, attachments);
-      if (!ok) useNotificationStore.getState().notify("warn", t.project_chat_send_not_ready);
-      return ok;
-    } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      useManagerChatStore.getState().apply(terminalId, { kind: "turn_ended", outcome: "error", error: message });
-      useNotificationStore.getState().notify("warn", message);
-      return false;
-    }
-  };
   const interruptsOnSendNow = !agentSupportsMidTurnSteer(agent);
-  const interruptAndSend = async (text: string, attachments: ChatAttachmentInfo[] = []) => {
+  // The main process has it saved when this is true: read mid-turn where the agent can, in line where it can't.
+  const deliver = (how: typeof sendToManagerChat) => async (text: string, attachments: ChatAttachmentInfo[] = []) => {
     try {
-      const ok = await sendNowToManagerChat(terminalId, text, attachments);
+      const ok = await how(terminalId, text, attachments);
       if (!ok) useNotificationStore.getState().notify("warn", t.project_chat_send_not_ready);
       return ok;
     } catch (error) {
-      const message = error instanceof Error ? error.message : String(error);
-      useManagerChatStore.getState().apply(terminalId, { kind: "turn_ended", outcome: "error", error: message });
-      useNotificationStore.getState().notify("warn", message);
+      useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error));
       return false;
     }
   };
-  // Written while it works: queued, to go when the turn ends.
-  const send = async (text: string, attachments: ChatAttachmentInfo[] = []) => {
-    if (transcript.running || queue.length > 0) {
-      useManagerChatStore.getState().enqueue(terminalId, text, attachments);
-      return true;
-    }
-    return sendNow(text, attachments);
-  };
-  useQueueSender(terminalId, transcript, sendNow);
+  const send = deliver(sendToManagerChat);
+  const sendNow = deliver(sendNowToManagerChat);
+  const sendAfter = deliver(queueForManagerChat);
   return (
     <div className="flex min-h-0 flex-1 flex-col" data-chat-body="" data-chat-surface="" style={chatFontStyle(chatFontScale)}>
       <CloudSessionBar terminalId={terminalId} />
@@ -209,7 +194,8 @@ export function SessionChatBody({ terminalId, agent, compact = false }: { termin
         running={transcript.running}
         placeholder={dockPlaceholder(terminalId, asks, t.reader_message_session, t)}
         onSend={send}
-        onSendNow={interruptsOnSendNow ? interruptAndSend : undefined}
+        onSendNow={interruptsOnSendNow ? sendNow : undefined}
+        onSendAfter={interruptsOnSendNow ? undefined : sendAfter}
         onStop={() => void interruptManagerChat(terminalId)}
         compact={compact}
         agent={agent}
@@ -224,7 +210,7 @@ export function SessionChatBody({ terminalId, agent, compact = false }: { termin
             scrolledUp={scrolledUp}
             interruptsOnSendNow={interruptsOnSendNow}
             failureShown={surface !== null}
-            onSendNow={(text, attachments) => void interruptAndSend(text, attachments).catch(notifyFailure)}
+            onSendNow={(id) => void sendQueuedNow(terminalId, id)}
           />
         }
       />

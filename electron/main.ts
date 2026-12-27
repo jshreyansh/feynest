@@ -262,6 +262,9 @@ import { registerContextIpc } from "./manager-chat/context-ipc";
 import { ChatEngine, chatAgentCommand, chatSettingsChange, type ChatAgent } from "./manager-chat/chat-engine";
 import { FALLBACK_DISABLED } from "../shared/chat-failure";
 import { chatJobStore } from "./manager-chat/job-store";
+import { chatOutboxStore } from "./manager-chat/outbox-store";
+import { chatReactionStore } from "./manager-chat/reaction-store";
+import { isReaction } from "../shared/chat-reactions";
 import { JOB_ID } from "../shared/chat-jobs";
 import { findSessionFile, isSessionFile } from "./manager-chat/session-file";
 import { downloadableFont } from "../shared/font-registry";
@@ -1464,6 +1467,9 @@ const chatEngine = new ChatEngine({
     return child;
   },
   jobState: chatJobStore(path.join(FEYNEST_DIR, "chat-jobs.json"), (line) => console.warn(line)),
+  outbox: chatOutboxStore(path.join(FEYNEST_DIR, "chat-outbox.json"), (line) => console.warn(line)),
+  reactions: chatReactionStore(path.join(FEYNEST_DIR, "chat-reactions.json"), (line) => console.warn(line)),
+  fileExists: (file) => fs.existsSync(file),
   // A background job's output file, as its agent named it (T-3): only its end, only a plain file.
   readTail: async (path, bytes) => {
     try {
@@ -2909,6 +2915,7 @@ const apiServer: ApiServer = new ApiServer({
     steers: (id) => chatEngine.agentOf(id) === "codex",
     waitingToRetry: (id) => chatEngine.waitingToRetry(id),
     lastReply: (id) => chatEngine.lastAssistantReply(id),
+    react: (id, emoji) => chatEngine.reactAsAgent(id, emoji),
   },
   activity: agentActivity,
   watches: nodeWatches,
@@ -6510,6 +6517,25 @@ function setupIpc() {
     chatDrafts.delete(terminalId);
     return chatEngine.sendNow(terminalId, text, attachments);
   });
+  // "After this" and what waits in the chat's outbox (T-147).
+  ipcMain.handle("chat:queue", (event, terminalId: unknown, text: unknown, attachmentIds: unknown) => {
+    if (!isMainWindowSender(event) || !chatId(terminalId) || typeof text !== "string" || text.length > 200_000) return false;
+    const attachments = chatAttachments.resolve(attachmentIds);
+    if (!text.trim() && attachments.length === 0) return false;
+    chatDrafts.delete(terminalId);
+    return chatEngine.queue(terminalId, text, attachments);
+  });
+  const messageId = (value: unknown): value is string => typeof value === "string" && value.length > 0 && value.length <= 200;
+  ipcMain.handle("chat:queue-send", (event, terminalId: unknown, id: unknown) =>
+    isMainWindowSender(event) && chatId(terminalId) && messageId(id) && chatEngine.sendQueued(terminalId, id));
+  ipcMain.handle("chat:queue-edit", (event, terminalId: unknown, id: unknown, text: unknown) =>
+    isMainWindowSender(event) && chatId(terminalId) && messageId(id) && typeof text === "string" && text.length <= 200_000 && chatEngine.editQueued(terminalId, id, text));
+  ipcMain.handle("chat:queue-remove", (event, terminalId: unknown, id: unknown) =>
+    isMainWindowSender(event) && chatId(terminalId) && messageId(id) && chatEngine.removeQueued(terminalId, id));
+  ipcMain.handle("chat:queue-wait", (event, terminalId: unknown, until: unknown) =>
+    isMainWindowSender(event) && chatId(terminalId) && (until === null || (typeof until === "string" && until.length <= 40 && Number.isFinite(Date.parse(until)))) && chatEngine.waitForLimit(terminalId, until));
+  ipcMain.handle("chat:react", (event, terminalId: unknown, id: unknown, emoji: unknown) =>
+    isMainWindowSender(event) && chatId(terminalId) && messageId(id) && (emoji === null || isReaction(emoji)) && chatEngine.react(terminalId, id, emoji));
   ipcMain.handle("chat:set-draft", (event, terminalId: unknown, hasDraft: unknown) => {
     if (!isMainWindowSender(event) || !chatId(terminalId) || typeof hasDraft !== "boolean") return;
     const had = chatDrafts.has(terminalId);
@@ -6728,7 +6754,9 @@ function setupIpc() {
   });
   ipcMain.handle("chat:snapshot", (event, terminalId: unknown) => {
     if (!isMainWindowSender(event) || !chatId(terminalId)) return { running: false, sessionId: null, events: [] };
-    return { running: chatEngine.isRunning(terminalId), sessionId: chatEngine.sessionIdOf(terminalId), events: chatEngine.snapshot(terminalId) };
+    const events = chatEngine.snapshot(terminalId);
+    for (const e of events) if (e.kind === "queue") for (const item of e.queue.items) for (const a of item.attachments ?? []) chatAttachments.restore(a);
+    return { running: chatEngine.isRunning(terminalId), sessionId: chatEngine.sessionIdOf(terminalId), events };
   });
 
   // Handoffs (SHR-62): the canvas says where focus is and when a node
@@ -10191,7 +10219,12 @@ app.whenReady().then(async () => {
         running: (id) => chatEngine.isRunning(id),
         busy: (id) => chatEngine.isBusy(id),
         transcript: (id) => chatEngine.transcriptOf(id),
-        send: (id, text, attachments) => chatEngine.send(id, text, attachments ?? [], { fromHost: true }),
+        send: (id, text, attachments, opts) => chatEngine.send(id, text, attachments ?? [], { ...opts, fromHost: true, fromPhone: true }),
+        accepted: (id, messageId) => chatEngine.accepted(id, messageId),
+        sendQueued: (id, messageId) => chatEngine.sendQueued(id, messageId),
+        editQueued: (id, messageId, text) => chatEngine.editQueued(id, messageId, text),
+        removeQueued: (id, messageId) => chatEngine.removeQueued(id, messageId),
+        react: (id, messageId, emoji) => chatEngine.react(id, messageId, emoji),
         viewedImage: (id, toolCallId) => chatEngine.viewedImage(id, toolCallId),
         interrupt: (id) => chatEngine.interrupt(id),
         answer: (id, requestId, decision, note) => chatEngine.answer(id, requestId, decision, note),

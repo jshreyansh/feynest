@@ -18,7 +18,7 @@ import { findTerminal } from "../actions/terminalLookup";
 import { useAccountsStore } from "../stores/accountsStore";
 import { useCustomAgentsStore } from "../stores/customAgentsStore";
 import { useHarnessProfilesStore } from "../stores/harnessProfilesStore";
-import { useManagerChatStore, useManagerTranscript } from "../stores/managerChatStore";
+import { useManagerTranscript } from "../stores/managerChatStore";
 import { agentIcon } from "../toolbar/agentIcons";
 
 function reasonBadge(reason: HandoffReason): { label: string; color: string } | null {
@@ -101,7 +101,6 @@ function ChatHandoffModal({
 }) {
   const found = useMemo(() => findTerminal(terminalId), [terminalId]);
   const transcript = useManagerTranscript(terminalId);
-  const queued = useManagerChatStore((s) => s.queues[terminalId]);
   const profiles = useHarnessProfilesStore((s) => s.profiles);
   const connections = useHarnessProfilesStore((s) => s.connections);
   const customAgents = useCustomAgentsStore((s) => s.agents);
@@ -147,7 +146,7 @@ function ChatHandoffModal({
         isManager: isManager && takeOverManager,
         reason,
         transcript,
-        queuedMessages: (queued ?? []).map((q) => q.text),
+        queuedMessages: transcript.queue.items.map((q) => q.text),
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [terminalId, reason, takeOverManager],
