@@ -8,10 +8,10 @@ import { AppState } from "react-native";
  * Bump `number`, `tag`, `date`, and `summary` on every EAS OTA publish.
  */
 export const OTA_RELEASE = {
-  number: 71,
-  tag: "1.0.0-ota12",
+  number: 72,
+  tag: "1.0.0-ota13",
   date: "27 Dec 2026",
-  summary: "Usage opens right away with every connected account, its limits and resets on top, then an activity heatmap with streaks, spend, models, projects, and devices",
+  summary: "Permission and stuck requests from your agents now lead to the right next step, and agent updates read as quiet notes in chat instead of messages from you",
 } as const;
 
 export type UpdatePhase = "idle" | "checking" | "downloading" | "ready" | "up-to-date" | "error" | "dev";

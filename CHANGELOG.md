@@ -4,6 +4,19 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.64.1] - 2026-12-27
+
+### Changed
+- **Agent Updates Read as Quiet Notes**: When Feynest tells an agent that another one finished, failed, or needs you, the chat on Mac and iPhone now shows a short, plain note instead of a message that looks like you typed it. Open a note to read the agent's last words.
+- **Save as Task**: **Promote to task** in the Activity tray is now **Save as task**, offered only for finished work that isn't on the board yet. Work that already has a task shows **Open task** instead.
+- **Plainer Activity Tray**: Closed workers keep their name, terminal IDs and tool instructions stay out of the cards, and the reason a result is waiting is said in plain words.
+
+### Fixed
+- **Permission and Stuck Requests on iPhone**: **Go ahead** and **Skip** did nothing useful when a worker was waiting for a permission or had stopped. The phone now approves the real permission (with Face ID when it's risky), or takes you to the agent's chat or terminal, and a stuck worker can be replied to or started over. If the Mac refuses an answer, the phone says why and keeps the request.
+- **Closing a Worker Is No Longer a Failure**: When an agent closes a worker on purpose, its work is marked cancelled instead of **Failed**, and the agent that closed it isn't woken about it. A worker that dies on its own still shows as failed.
+- **Quiet After Looks Good**: Accepting a task with **Looks good** no longer wakes the manager for a reply nobody needed.
+- **Honest Worker Cards on iPhone**: The tray no longer counts failed or stopped jobs as finished, and cards say when a worker is starting or couldn't start.
+
 ## [0.64.0] - 2026-12-27
 
 ### Added
