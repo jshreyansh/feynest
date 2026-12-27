@@ -6,6 +6,7 @@ import { useEffect, useMemo, useState } from "react";
 import Animated, { FadeIn, FadeOut } from "react-native-reanimated";
 import { Modal, Pressable, ScrollView, Share, StyleSheet, Text, TextInput, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { CHAT_REACTIONS, REACTION_MEANING, type ChatReactionEmoji } from "../../../../../shared/chat-reactions";
 import { plainRich, richText, type RichRun } from "../../chat/richText";
 import { GlassSurface, squircle } from "../Glass";
 import { type, useTheme } from "../theme";
@@ -13,6 +14,9 @@ import { type, useTheme } from "../theme";
 export interface FocusedMessage {
   role: "user" | "assistant";
   text: string;
+  /** A finished reply the person can react to. */
+  messageId?: string;
+  reaction?: ChatReactionEmoji;
 }
 
 /**
@@ -26,16 +30,19 @@ export interface FocusedMessage {
  *   offsets slice exactly what's on screen
  * - Selecting something swaps the card's hint for a `Copy | Quote` pill that acts on
  *   just that part. It takes the place of the system callout, which can't offer Quote
- * - Monochrome action menu: Reply · Copy full message · Share (zero emoji reactions)
+ * - Monochrome action menu: Reply · Copy full message · Share
+ * - Four light reactions above it on a finished reply; tapping the one already there takes it back
  */
 export function MessageFocusOverlay({
   message,
   onClose,
   onQuote,
+  onReact,
 }: {
   message: FocusedMessage | null;
   onClose: () => void;
   onQuote: (quotedText: string) => void;
+  onReact?: (emoji: ChatReactionEmoji | null) => void;
 }) {
   const { c, dark } = useTheme();
   const insets = useSafeAreaInsets();
@@ -198,7 +205,31 @@ export function MessageFocusOverlay({
             </View>
           </View>
 
-          {/* Crisp Monochrome Action Menu (zero emoji reactions) */}
+          {onReact && (
+            <GlassSurface radius={22} style={[styles.reactions, { borderColor: c.border }]}>
+              {CHAT_REACTIONS.map((emoji) => {
+                const on = message.reaction === emoji;
+                return (
+                  <Pressable
+                    key={emoji}
+                    onPress={() => {
+                      void Haptics.selectionAsync();
+                      onReact(on ? null : emoji);
+                      onClose();
+                    }}
+                    style={({ pressed }) => [styles.reactionBtn, { backgroundColor: on ? c.accentSoft : "transparent", opacity: pressed ? 0.6 : 1 }]}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: on }}
+                    accessibilityLabel={`React: ${REACTION_MEANING[emoji]}`}
+                  >
+                    <Text style={styles.reactionText}>{emoji}</Text>
+                  </Pressable>
+                );
+              })}
+            </GlassSurface>
+          )}
+
+          {/* Crisp Monochrome Action Menu */}
           <GlassSurface radius={20} style={[styles.menu, { borderColor: c.border }]}>
             <Pressable
               onPress={handleQuote}
@@ -307,6 +338,9 @@ const styles = StyleSheet.create({
     lineHeight: 23,
     padding: 0,
   },
+  reactions: { alignSelf: "flex-start", flexDirection: "row", padding: 4, gap: 2, borderWidth: StyleSheet.hairlineWidth },
+  reactionBtn: { width: 44, height: 44, borderRadius: 22, alignItems: "center", justifyContent: "center" },
+  reactionText: { fontSize: 22 },
   menu: {
     alignSelf: "flex-start",
     minWidth: 216,

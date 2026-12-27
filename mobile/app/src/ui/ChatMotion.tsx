@@ -406,18 +406,19 @@ function CascadeDot({ delay, color, size = 6 }: { delay: number; color: string; 
   return <Animated.View style={[{ width: size, height: size, borderRadius: size / 2, backgroundColor: color }, anim]} />;
 }
 
-export type ReceiptState = "sending" | "waiting" | "delivered" | "working" | "sent" | "seen";
+export type ReceiptState = "sending" | "waiting" | "delivered" | "working" | "sent" | "seen" | "queued" | "steered";
 
 /**
  * Micro delivery receipt beneath the newest user bubble, three honest states:
  * `Sending` (on its way) → `Delivered` (the Mac has it) → `Working` (the agent took it up).
- * Each change crossfades in place. `sent`/`seen` are older names, read as `delivered`.
+ * `Steered`: it went into the turn already running. `queued` (saved on the Mac, waiting there)
+ * says why it waits in the words given. Each change crossfades in place. `sent`/`seen` are older names, read as `delivered`.
  */
-export function DeliveryReceipt({ state }: { state: ReceiptState }) {
+export function DeliveryReceipt({ state, words }: { state: ReceiptState; words?: string }) {
   const { c } = useTheme();
   const onWallpaper = useOnWallpaper();
   const s = state === "sent" || state === "seen" ? "delivered" : state;
-  const label = s === "sending" ? "Sending" : s === "waiting" ? "Waiting for Mac" : s === "working" ? "Working" : "Delivered";
+  const label = words ? words : s === "queued" ? "Saved" : s === "steered" ? "Steered" : s === "sending" ? "Sending" : s === "waiting" ? "Waiting for Mac" : s === "working" ? "Working" : "Delivered";
   const tone = s === "waiting" || onWallpaper ? c.textSecondary : c.textMuted;
 
   // Its own capsule on a wallpaper (symmetric, hairline rim); off it, a bare centred line
@@ -432,7 +433,7 @@ export function DeliveryReceipt({ state }: { state: ReceiptState }) {
       accessibilityLabel={label}
     >
       <Animated.View key={s} entering={FadeIn.duration(220)} exiting={FadeOut.duration(120)} style={styles.receiptMark}>
-        {s === "delivered" ? (
+        {s === "delivered" || s === "queued" || s === "steered" ? (
           <Check size={11} color={tone} strokeWidth={2.6} />
         ) : s === "working" ? (
           <CascadeDot delay={0} color={c.warmAccent} size={5.5} />
@@ -440,7 +441,7 @@ export function DeliveryReceipt({ state }: { state: ReceiptState }) {
           <View style={[styles.receiptDot, { backgroundColor: s === "waiting" ? c.text : c.textMuted, opacity: s === "sending" ? 0.7 : 1 }]} />
         )}
       </Animated.View>
-      <Animated.Text key={`t-${s}`} entering={FadeIn.duration(220)} style={[styles.receiptText, { color: tone }]}>
+      <Animated.Text key={`t-${label}`} entering={FadeIn.duration(220)} style={[styles.receiptText, { color: tone }]}>
         {label}
       </Animated.Text>
     </Animated.View>

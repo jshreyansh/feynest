@@ -198,13 +198,14 @@ export class Relay {
         this.welcomed = true;
         this.backoff = 1;
         this.invite = null; // used up: from now on the room knows this phone
+        // First: they were numbered first, and the Mac drops a number lower than one it has seen.
+        const waiting = this.outbox;
+        this.outbox = [];
+        for (const f of waiting) this.transmit(f);
         this.o.onState({ kind: "live" });
         const macOnline = frame.macOnline === true;
         const macSeenAt = typeof frame.macSeenAt === "number" ? frame.macSeenAt : undefined;
         this.o.onMacOnline(macOnline, macSeenAt);
-        const waiting = this.outbox;
-        this.outbox = [];
-        for (const f of waiting) this.transmit(f);
         this.sendPushToken();
         this.startPinging();
         return;
