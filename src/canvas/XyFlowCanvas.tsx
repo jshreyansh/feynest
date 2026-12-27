@@ -332,7 +332,8 @@ function TerminalRuntimeLayer({
 
 function XyFlowCanvasInner() {
   const t = useT();
-  const viewport = useCanvasStore((state) => state.viewport);
+  // Never subscribe to the viewport here: it would re-render the whole canvas
+  // on every frame of a pan or zoom. Read it with getState() where it's needed.
   const isAnimating = useCanvasStore((state) => state.isAnimating);
   const rightPanelCollapsed = useCanvasStore(
     (state) => state.rightPanelCollapsed,
@@ -617,7 +618,7 @@ function XyFlowCanvasInner() {
 
     if (focusMode.currentKey === null) {
       const visibleRect = getVisibleCanvasWorldRect(
-        viewport,
+        useCanvasStore.getState().viewport,
         rightPanelCollapsed,
         rightPanelWidth,
       );
@@ -1254,7 +1255,7 @@ function XyFlowCanvasInner() {
       <ReactFlow
         className={gridMode ? "tc-xyflow tc-rf-in-grid" : "tc-xyflow"}
         style={{ willChange: isAnimating ? "transform" : undefined }}
-        defaultViewport={toFlowViewport(viewport)}
+        defaultViewport={toFlowViewport(useCanvasStore.getState().viewport)}
         nodes={nodes}
         edges={EMPTY_EDGES}
         nodeTypes={xyflowNodeTypes}

@@ -50,40 +50,103 @@ export interface AntigravityUserPrompt {
   text: string;
 }
 
+/** How far a step log has been read, and the prompts in that part. */
+interface StepLogRead {
+  /** Tells a replaced file from one that grew. */
+  ino: number;
+  size: number;
+  mtimeMs: number;
+  /** Everything before this is read; always the start of a line. */
+  offset: number;
+  /** Lines before `offset`: a step without an index goes by its line. */
+  lines: number;
+  prompts: AntigravityUserPrompt[];
+  /** From a last line still without its newline: read again next time. */
+  unfinished: AntigravityUserPrompt[];
+}
+
+const stepLogReads = new Map<string, StepLogRead>();
+const STEP_LOGS_REMEMBERED = 64;
+const NEWLINE = 0x0a;
+
+function promptOf(line: string, index: number): AntigravityUserPrompt | null {
+  if (!line.includes('"USER_INPUT"')) return null;
+  let step: AgyStep;
+  try {
+    step = JSON.parse(line);
+  } catch {
+    return null;
+  }
+  if (step.type !== "USER_INPUT" || typeof step.content !== "string") return null;
+  const text = typedText(step.content);
+  if (!text) return null;
+  return {
+    step: String(step.step_index ?? index),
+    ...(typeof step.created_at === "string" ? { at: step.created_at } : {}),
+    text,
+  };
+}
+
+/** Bytes `from`..`to` of a file; fewer when it ends sooner. */
+function readBytes(file: string, from: number, to: number): Buffer {
+  const buffer = Buffer.alloc(to - from);
+  const fd = fs.openSync(file, "r");
+  try {
+    let filled = 0;
+    while (filled < buffer.length) {
+      const count = fs.readSync(fd, buffer, filled, buffer.length - filled, from + filled);
+      if (count === 0) break;
+      filled += count;
+    }
+    return buffer.subarray(0, filled);
+  } finally {
+    fs.closeSync(fd);
+  }
+}
+
 /**
  * Prompts typed into an agy conversation, from its step log beside the
  * summaries database. agy has no prompt hook, so telemetry reads these the way
  * it reads OpenCode's user messages: one prompt event per step, so runs record
  * the prompt and keep the session's transcript when the run ends.
+ *
+ * Asked on every session poll, and a long conversation's log is tens of
+ * megabytes, so only what was added since the last read is read.
  */
 export function readAntigravityUserPrompts(summariesDb: string, conversationId: string): AntigravityUserPrompt[] {
-  let raw: string;
+  const file = antigravityTranscriptFile(summariesDb, conversationId);
   try {
-    raw = fs.readFileSync(antigravityTranscriptFile(summariesDb, conversationId), "utf8");
+    const stat = fs.statSync(file);
+    const last = stepLogReads.get(file);
+    if (last && last.ino === stat.ino && last.size === stat.size && last.mtimeMs === stat.mtimeMs) {
+      return [...last.prompts, ...last.unfinished];
+    }
+    // Same size but written again, shorter, or another file: from the start.
+    const grew = last !== undefined && last.ino === stat.ino && stat.size > last.size;
+    const from = grew ? last.offset : 0;
+    const prompts = grew ? last.prompts : [];
+    let lines = grew ? last.lines : 0;
+
+    const added = readBytes(file, from, stat.size);
+    const end = added.lastIndexOf(NEWLINE) + 1;
+    if (end > 0) {
+      for (const line of added.toString("utf8", 0, end - 1).split("\n")) {
+        const prompt = promptOf(line, lines++);
+        if (prompt) prompts.push(prompt);
+      }
+    }
+    const tail = promptOf(added.toString("utf8", end), lines);
+    const unfinished = tail ? [tail] : [];
+
+    stepLogReads.delete(file);
+    stepLogReads.set(file, { ino: stat.ino, size: stat.size, mtimeMs: stat.mtimeMs, offset: from + end, lines, prompts, unfinished });
+    if (stepLogReads.size > STEP_LOGS_REMEMBERED) stepLogReads.delete(stepLogReads.keys().next().value!);
+    return [...prompts, ...unfinished];
   } catch {
+    // No step log yet.
+    stepLogReads.delete(file);
     return [];
   }
-  const prompts: AntigravityUserPrompt[] = [];
-  const lines = raw.split("\n");
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
-    if (!line.includes('"USER_INPUT"')) continue;
-    let step: AgyStep;
-    try {
-      step = JSON.parse(line);
-    } catch {
-      continue;
-    }
-    if (step.type !== "USER_INPUT" || typeof step.content !== "string") continue;
-    const text = typedText(step.content);
-    if (!text) continue;
-    prompts.push({
-      step: String(step.step_index ?? i),
-      ...(typeof step.created_at === "string" ? { at: step.created_at } : {}),
-      text,
-    });
-  }
-  return prompts;
 }
 
 /** Decodes agy's JSON-encoded string values (e.g. `"\"feynest\""`, `"{\"all\":true}"`) inside tool call args. */
@@ -159,7 +222,7 @@ interface SqliteDatabase {
   prepare(sql: string): { get(...params: unknown[]): unknown };
   close(): void;
 }
-type DatabaseSyncCtor = new (file: string, options?: { readonly?: boolean }) => SqliteDatabase;
+type DatabaseSyncCtor = new (file: string, options?: { readOnly?: boolean }) => SqliteDatabase;
 const require = createRequire(import.meta.url);
 
 /** The one folder agy's summaries row names for a conversation, or null when it names none or several. */
@@ -173,7 +236,7 @@ export function antigravityConversationFolder(summariesDb: string, conversationI
   if (typeof DatabaseSync !== "function" || !fs.existsSync(summariesDb)) return null;
   let db: SqliteDatabase | null = null;
   try {
-    db = new DatabaseSync(summariesDb, { readonly: true });
+    db = new DatabaseSync(summariesDb, { readOnly: true });
     const row = db
       .prepare("SELECT workspace_uris FROM conversation_summaries WHERE conversation_id = ? LIMIT 1")
       .get(conversationId) as { workspace_uris?: unknown } | undefined;

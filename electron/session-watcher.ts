@@ -35,7 +35,7 @@ interface SqliteDatabase {
 
 type DatabaseSyncCtor = new (
   filePath: string,
-  options?: { readonly?: boolean },
+  options?: { readOnly?: boolean },
 ) => SqliteDatabase;
 
 const require = createRequire(import.meta.url);
@@ -100,7 +100,7 @@ function resolveCodexSessionFileFromStateDb(
 
   let db: SqliteDatabase | null = null;
   try {
-    db = new DatabaseSync(dbPath, { readonly: true });
+    db = new DatabaseSync(dbPath, { readOnly: true });
     const row = db
       .prepare(
         `
@@ -146,7 +146,7 @@ export function readCodexThreadTitle(sessionId: string, homeDir = os.homedir()):
   if (!DatabaseSync) return null;
   let db: SqliteDatabase | null = null;
   try {
-    db = new DatabaseSync(dbPath, { readonly: true });
+    db = new DatabaseSync(dbPath, { readOnly: true });
     const row = db
       .prepare("SELECT name, first_user_message FROM threads WHERE id = ? LIMIT 1")
       .get(sessionId) as { name?: unknown; first_user_message?: unknown } | undefined;

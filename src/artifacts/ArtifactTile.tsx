@@ -1,4 +1,4 @@
-import { useCallback } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { Maximize2, X } from "lucide-react";
 import { internetAllowed } from "../../shared/artifacts";
 import { formatFileSize } from "../../shared/file-tiles";
@@ -9,15 +9,18 @@ import { useT } from "../i18n/useT";
 import { useArtifactAt } from "../stores/artifactsStore";
 import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
 import { useFileTileStore } from "../stores/fileTileStore";
+import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
+import { useNearScreen } from "../canvas/useNearScreen";
 import { openNodeFullScreen } from "../workdesk/workdeskModeSwitch";
 import { ArtifactFrame, ArtifactGlyph, SandboxPill, editorName, useAgo } from "./ArtifactFrame";
+import { markPageUsed, registerPage, setPageWanted, useLivePagesStore } from "./livePages";
 import "./artifacts.css";
 
 /**
  * An artifact on the canvas (docs/architecture/artifacts.md, piece 7): a
  * file tile for its artifact.json, showing its page live in the sandbox.
- * The header drags; the page is for using (nodrag, nowheel). Zoomed out,
- * its thumbnail stands in for the page.
+ * The header drags; the page is for using (nodrag, nowheel). Zoomed out, or
+ * while its page isn't loaded (livePages.ts), its thumbnail stands in.
  */
 export function ArtifactTileNode({ tileId, path }: { tileId: string; path: string }) {
   const t = useT();
@@ -31,6 +34,13 @@ export function ArtifactTileNode({ tileId, path }: { tileId: string; path: strin
     },
     [tileId],
   );
+  const previewRef = useRef<HTMLDivElement>(null);
+  const gridMode = useWorkdeskViewStore((s) => s.mode === "grid");
+  const near = useNearScreen(tile);
+  const live = useLivePagesStore((s) => tileId in s.live);
+  useEffect(() => registerPage(tileId, () => isPlaying(previewRef.current?.querySelector("webview"))), [tileId]);
+  const wanted = !!artifact && near && !far && !gridMode;
+  useEffect(() => setPageWanted(tileId, wanted), [tileId, wanted]);
   const edited = useAgo(artifact?.modified ?? 0);
   if (!tile) return null;
   const open = () => openNodeFullScreen({ kind: "file", path });
@@ -93,7 +103,7 @@ export function ArtifactTileNode({ tileId, path }: { tileId: string; path: strin
             <X size={12} strokeWidth={1.8} aria-hidden="true" />
           </button>
         </div>
-        <div className="nodrag nowheel art-preview" data-scene-box-select-block>
+        <div ref={previewRef} className="nodrag nowheel art-preview" data-scene-box-select-block onFocusCapture={() => markPageUsed(tileId)}>
           {!artifact && settled && (
             <div className="art-empty">
               <b>{t.art.missing}</b>
@@ -101,8 +111,9 @@ export function ArtifactTileNode({ tileId, path }: { tileId: string; path: strin
             </div>
           )}
           {!artifact && !settled && <div className="art-empty">{t.loading}</div>}
-          {artifact && far && artifact.thumbnail && <img className="art-thumbimg" src={artifact.thumbnail} alt="" draggable={false} />}
-          {artifact && !far && <ArtifactFrame artifact={artifact} stamp={stamp} />}
+          {artifact && (far || !live) && artifact.thumbnail && <img className="art-thumbimg" src={artifact.thumbnail} alt="" draggable={false} />}
+          {artifact && !live && !artifact.thumbnail && <div className="art-empty"><ArtifactGlyph size={22} /></div>}
+          {artifact && live && <ArtifactFrame artifact={artifact} stamp={stamp} hidden={far && !!artifact.thumbnail} />}
           {artifact && <SandboxPill online={internetAllowed(artifact.manifest)} />}
         </div>
         {artifact && m && (
@@ -116,6 +127,15 @@ export function ArtifactTileNode({ tileId, path }: { tileId: string; path: strin
       </div>
     </>
   );
+}
+
+/** Whether a page is playing sound. A page still loading can't say, and isn't. */
+function isPlaying(page: Element | null | undefined): boolean {
+  try {
+    return (page as (Element & { isCurrentlyAudible?: () => boolean }) | null | undefined)?.isCurrentlyAudible?.() ?? false;
+  } catch {
+    return false;
+  }
 }
 
 /** One dot a version, the last ten. */

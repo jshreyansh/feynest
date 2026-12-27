@@ -81,7 +81,9 @@ const FAR_SCALE = 0.5;
 function SessionChatModeBody({ terminalId, agent, title, place }: { terminalId: string; agent: string; title: string; place: string }) {
   const t = useT();
   const transcript = useManagerTranscript(terminalId);
-  const scale = useCanvasStore((s) => s.viewport.scale);
+  const far = useCanvasStore((s) => s.viewport.scale < FAR_SCALE);
+  // Only the far view sizes itself by the zoom; near, the chat doesn't re-render with it.
+  const scale = useCanvasStore((s) => (s.viewport.scale < FAR_SCALE ? s.viewport.scale : 1));
   const rootRef = useRef<HTMLDivElement>(null);
   // After a restart its agent isn't running: start it again on the same session.
   useEffect(() => {
@@ -98,7 +100,6 @@ function SessionChatModeBody({ terminalId, agent, title, place }: { terminalId: 
     return () => window.removeEventListener(FOCUS_CHAT_TILE_EVENT, onRequest);
   }, [terminalId]);
 
-  const far = scale < FAR_SCALE;
   const needsYou = transcript.approvals.length > 0 || transcript.questions.length > 0;
   const failed = !needsYou && !transcript.running && !!(transcript.problem || transcript.failure);
   const reconnecting = !needsYou && !failed && transcript.running && !!transcript.retry;
