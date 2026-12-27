@@ -387,6 +387,8 @@ export const en = {
   chat_compacted: "Earlier turns summarized",
   chat_compacted_from: (tokens: string) => `Earlier turns summarized · from ${tokens} tokens`,
   chat_background_report: "Background job reported",
+  chat_wake_updates: (n: number) => `${n} updates from its agents`,
+  chat_wake_reminded: (n: number) => `Feynest reminded the agent of ${n} open ${n === 1 ? "item" : "items"}`,
   chat_placeholder_queued: "Message the manager… (queued until its turn ends)",
   chat_context: "Context",
   chat_context_hint: "When it fills up, the agent summarizes earlier turns to make room.",

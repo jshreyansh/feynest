@@ -1,5 +1,6 @@
 import type { ChatMessage, ChatPart } from "../../../../shared/chat-transcript";
 import type { MobileAsk } from "../../../../shared/mobile-protocol";
+import { hostWakeSummary, hostWakeView, readHostWake, withoutTerminalIds } from "../../../../shared/wake-message-format";
 import { askedView, isAskedTool, withoutAnswerEchoes, type AskedView } from "../../../../src/toolbar/chat/askedModel";
 import { spawnedTerminalId, workerSpawn } from "../../../../src/toolbar/chat/threadMessages";
 import { currentPhase, toolPhase, type Phase } from "../../../../src/toolbar/chat/workingPhase";
@@ -76,7 +77,7 @@ export type PhonePart =
   /** A picture on this phone that's on its way (a file:// uri, which assistant-ui's own image part won't take). */
   | { readonly type: "data-photo"; readonly data: { readonly uri: string; readonly width: number; readonly height: number } }
   | { readonly type: "data-turn-note"; readonly data: { readonly kind: "interrupted" | "error"; readonly error?: string } }
-  | { readonly type: "data-note"; readonly data: { readonly text: string } };
+  | { readonly type: "data-note"; readonly data: { readonly text: string; readonly details?: string } };
 
 export interface PhoneMessage {
   readonly id: string;
@@ -87,6 +88,8 @@ export interface PhoneMessage {
   readonly metadata?: {
     readonly custom: {
       readonly note?: boolean;
+      /** Feynest woke the agent with this: it begins a turn, as a message from the person does. */
+      readonly wake?: boolean;
       readonly steered?: boolean;
       /** User message answering an interactive question card. */
       readonly answered?: boolean;
@@ -307,10 +310,10 @@ function assistantParts(parts: readonly AnyPart[], running: boolean, durationMs?
           data: {
             key: p.key,
             agent: spawn.agent,
-            title: spawn.title,
+            title: withoutTerminalIds(spawn.title).trim(),
             terminalId: tid,
             status: p.status,
-            ...(p.status === "error" && p.output ? { error: oneLine(p.output, 160) ?? undefined } : {}),
+            ...(p.status === "error" && p.output ? { error: oneLine(withoutTerminalIds(p.output), 160) ?? undefined } : {}),
           },
         });
         return;
@@ -399,12 +402,26 @@ export function phoneMessages(chat: Pick<ChatView, "messages" | "pending" | "run
 
   visible.forEach((m, i) => {
     if (m.role === "user") {
+      const host = readHostWake(m.text, !!m.attachments?.length);
+      const text = host ? host.rest : m.text;
+      host?.wakes.forEach((wake, n) => {
+        const { details } = hostWakeView(wake);
+        out.push({
+          // The person's words keep the message's id when there are any.
+          id: n === 0 && !text && !m.attachments?.length ? m.id : `${m.id}:wake-${n}`,
+          role: "assistant",
+          content: [{ type: "data-note", data: { text: hostWakeSummary(wake), ...(details ? { details } : {}) } }],
+          createdAt: m.at ? new Date(m.at) : undefined,
+          status: { type: "complete", reason: "stop" },
+          metadata: { custom: { note: true, wake: true } },
+        });
+      });
       const pictures: PhonePart[] = (m.attachments ?? []).filter((a) => a.kind === "image" && a.id).map((a) => ({ type: "data-picture", data: { ref: a.id! } }));
-      if (pictures.length > 0 || m.text.trim()) {
+      if (pictures.length > 0 || text.trim()) {
         out.push({
           id: m.id,
           role: "user",
-          content: [...pictures, ...(m.text ? [{ type: "text" as const, text: m.text }] : [])],
+          content: [...pictures, ...(text ? [{ type: "text" as const, text }] : [])],
           createdAt: m.at ? new Date(m.at) : undefined,
           ...(m.steered ? { metadata: { custom: { steered: true } } } : {}),
         });

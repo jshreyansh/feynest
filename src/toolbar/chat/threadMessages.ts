@@ -1,5 +1,6 @@
 import type { ChatFailureKind } from "../../../shared/chat-failure";
 import type { ChatMessage, ChatPart, ChatTranscript } from "../../../shared/chat-transcript";
+import { readHostWake, type HostWake } from "../../../shared/wake-message-format";
 import { UNHELD_PREFIX } from "./attachmentPreview";
 
 /**
@@ -30,6 +31,8 @@ export type ThreadPart =
   | { readonly type: "data-briefing"; readonly data: { readonly text: string } }
   /** A line before a turn the agent took on its own: a background job reported. */
   | { readonly type: "data-background"; readonly data: { readonly text?: string } }
+  /** Feynest woke the agent: a worker finished, a task needs the person. */
+  | { readonly type: "data-wake"; readonly data: HostWake }
   | { readonly type: "data-allowed"; readonly data: { readonly text?: string } }
   | { readonly type: "data-notice"; readonly data: { readonly text?: string; readonly tone?: "info" | "warn"; readonly code?: "stale_model" | "fallback_model"; readonly model?: string; readonly from?: string; readonly auto?: boolean } };
 
@@ -85,7 +88,7 @@ function toPart(part: ChatPart): ThreadPart | null {
 }
 
 /**
- * Which note a note message is: "briefing", "background" or "compacted".
+ * Which note a note message is: "briefing", "background", "wake" or "compacted".
  * toThreadMessages gives its part as `data-<kind>`, and assistant-ui hands
  * it to the view as `{ type: "data", name: <kind> }`.
  */
@@ -96,12 +99,26 @@ export function noteKind(part: { type?: string; name?: string } | undefined): st
 }
 
 export function toThreadMessages(messages: readonly ChatMessage[]): ThreadMessage[] {
-  return messages.map((m) => {
+  return messages.flatMap((m): ThreadMessage | ThreadMessage[] => {
     if (m.role === "user") {
-      return {
+      const host = readHostWake(m.text, !!m.attachments?.length);
+      const text = host ? host.rest : m.text;
+      const notes = (host?.wakes ?? []).map(
+        (wake, n): ThreadMessage => ({
+          // The person's words keep the message's id when there are any.
+          id: n === 0 && !text && !m.attachments?.length ? m.id : `${m.id}:wake-${n}`,
+          role: "assistant",
+          content: [{ type: "data-wake", data: wake }],
+          createdAt: new Date(m.at),
+          status: { type: "complete", reason: "stop" },
+          metadata: { custom: { note: true } },
+        }),
+      );
+      if (host && !text && !m.attachments?.length) return notes;
+      const sent: ThreadMessage = {
         id: m.id,
         role: "user",
-        content: m.text ? [{ type: "text", text: m.text }] : [],
+        content: text ? [{ type: "text", text }] : [],
         createdAt: new Date(m.at),
         ...(m.attachments?.length
           ? {
@@ -117,6 +134,7 @@ export function toThreadMessages(messages: readonly ChatMessage[]): ThreadMessag
           : {}),
         ...(m.steered ? { metadata: { custom: { steered: true } } } : {}),
       };
+      return [...notes, sent];
     }
     if (m.role === "note") {
       return {

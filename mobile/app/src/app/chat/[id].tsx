@@ -1,7 +1,7 @@
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { router, useLocalSearchParams } from "expo-router";
-import { ArrowDown, ArrowUpRight, Check, Copy, MessageSquare, PanelLeft, RotateCw, Trash2, X } from "lucide-react-native";
+import { ArrowDown, ArrowUpRight, Check, ChevronDown, ChevronUp, Copy, MessageSquare, PanelLeft, RotateCw, Trash2, X } from "lucide-react-native";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, AppState, BackHandler, FlatList, Keyboard, Pressable, StyleSheet, Text, useWindowDimensions, View, type LayoutChangeEvent } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
@@ -394,7 +394,10 @@ export default function ChatScreen() {
 
   const entries = useMemo<ListEntry[]>(() => {
     let lastUserIdx = -1;
+    // The latest turn began here: with the person's message, or with Feynest waking the agent.
+    let lastTurnIdx = -1;
     for (let i = messages.length - 1; i >= 0; i--) {
+      if (lastTurnIdx < 0 && startsTurn(messages[i])) lastTurnIdx = i;
       if (messages[i].role === "user") {
         lastUserIdx = i;
         break;
@@ -412,7 +415,7 @@ export default function ChatScreen() {
         // In the thread: the reply below speaks for itself, so the receipt bows out.
         else if (pending !== "failed" && i === messages.length - 1) receipt = chatRunning ? "working" : "delivered";
       }
-      const entry: ListEntry = { message: m, timestamp, receipt, historical: m.role === "assistant" && i < lastUserIdx };
+      const entry: ListEntry = { message: m, timestamp, receipt, historical: m.role === "assistant" && i < lastTurnIdx };
       const watched = watchedMs[m.id];
       if (watched) entry.durationMs = watched;
       return entry;
@@ -1692,11 +1695,13 @@ export default function ChatScreen() {
   );
 }
 
+const startsTurn = (m: PhoneMessage) => m.role === "user" || m.metadata?.custom.wake === true;
+
 /** The work behind the newest reply, combining chronological segments for the Steps sheet & live status. */
 function lastWork(messages: PhoneMessage[]): WorkSummary | null {
   for (let i = messages.length - 1; i >= 0; i--) {
     const m = messages[i];
-    if (m.role === "user") return null;
+    if (startsTurn(m)) return null;
     const works = m.content.filter(
       (p): p is Extract<PhoneMessage["content"][number], { type: "data-work" }> => p.type === "data-work",
     );
@@ -1883,6 +1888,37 @@ const UserRow = memo(function UserRow({
   );
 });
 
+/** A line from Feynest, not a reply. One with more to say opens on a tap. */
+function NoteText({ text, details, color }: { text: string; details?: string; color: string }) {
+  const [open, setOpen] = useState(false);
+  if (!details) return <Text style={[styles.note, { color }]}>{text}</Text>;
+  const Chevron = open ? ChevronUp : ChevronDown;
+  return (
+    <View style={{ gap: 6 }}>
+      <Pressable
+        onPress={() => {
+          void Haptics.selectionAsync();
+          setOpen((v) => !v);
+        }}
+        hitSlop={10}
+        style={({ pressed }) => [styles.noteToggle, { opacity: pressed ? 0.6 : 1 }]}
+        accessibilityRole="button"
+        accessibilityState={{ expanded: open }}
+        accessibilityLabel={text}
+        accessibilityHint={open ? "Hides the details" : "Shows the details"}
+      >
+        <Text style={[styles.note, { color, flexShrink: 1 }]}>{text}</Text>
+        <Chevron size={13} color={color} />
+      </Pressable>
+      {open && (
+        <Text style={[styles.note, styles.noteDetails, { color }]} selectable>
+          {details}
+        </Text>
+      )}
+    </View>
+  );
+}
+
 const AssistantRow = memo(function AssistantRow({
   message,
   terminalId,
@@ -2021,9 +2057,7 @@ const AssistantRow = memo(function AssistantRow({
                 onWallpaper && [styles.noteWrapWallpaper, { backgroundColor: alpha(c.bg, 0.58), borderColor: c.borderSubtle }],
               ]}
             >
-              <Text style={[styles.note, { color: onWallpaper ? c.textSecondary : c.textMuted }]}>
-                {part.data.text}
-              </Text>
+              <NoteText text={part.data.text} details={part.data.details} color={onWallpaper ? c.textSecondary : c.textMuted} />
             </View>
           ) : null,
         )
@@ -2137,7 +2171,7 @@ const AssistantRow = memo(function AssistantRow({
                 <View style={{ flex: 1, gap: 2 }}>
                   <View style={styles.workerTitleRow}>
                     <Text style={[styles.workerTitle, { color: c.text }]} numberOfLines={1}>
-                      Started worker · {displayAgent}
+                      {`${w.status === "error" ? "Couldn't start worker" : w.status === "running" ? "Starting worker" : "Started worker"}${w.agent ? ` · ${displayAgent}` : ""}`}
                     </Text>
                     {w.status === "done" ? (
                       <Check size={13} color={c.green} strokeWidth={2.5} />
@@ -2219,9 +2253,7 @@ const AssistantRow = memo(function AssistantRow({
                       return <Picture key={`pic-${part.data.ref}-${idx}`} terminalId={terminalId} refName={part.data.ref} />;
                     case "data-note":
                       return (
-                        <Text key={`n-${idx}`} style={[styles.note, { color: c.textMuted }]}>
-                          {part.data.text}
-                        </Text>
+                        <NoteText key={`n-${idx}`} text={part.data.text} details={part.data.details} color={c.textMuted} />
                       );
                     case "data-turn-note":
                       return (
@@ -2390,6 +2422,8 @@ const styles = StyleSheet.create({
     paddingVertical: 5,
   },
   note: { fontSize: type.caption, textAlign: "center", lineHeight: 17 },
+  noteToggle: { flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 4 },
+  noteDetails: { textAlign: "left" },
   turnNotePill: {
     flexDirection: "row",
     alignItems: "center",
