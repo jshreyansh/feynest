@@ -279,6 +279,10 @@ export interface MobileTaskDetail extends MobileTaskSummary {
     byName: string;
     text: string;
     why?: string;
+    /** The agent's own last words when it stopped (for `stuck` requests). */
+    said?: string;
+    /** Terminal ID of the agent this request came from, when known. */
+    terminalId?: string;
     at: string;
     multi?: boolean;
     options?: Array<{ label: string; detail?: string; recommended?: boolean }>;
@@ -812,6 +816,7 @@ export type MobileRefusal =
 
 /**
  * task_checks: words sent about finished work accept it or send it back.
+ * task_ask_kinds: taskAsksForTerminal excludes non-question allow/stuck requests and task detail includes request terminalId/said.
  * chat_settings: a chat's model, effort and mode can be seen and changed.
  * cloud_sessions: vendor Cloud sessions can be started from the phone while the Mac is awake.
  * pull_on_wake: signed, single-use, expiring pull requests into a separate worktree on Mac wake.
@@ -819,8 +824,8 @@ export type MobileRefusal =
  * introduce_peers: a phone paired with two hosts can connect them to each other, and take that back.
  * usage_relay: compact read-only usage & quota snapshots served over the E2EE channel.
  */
-export type MobileFeature = "task_checks" | "chat_settings" | "cloud_sessions" | "pull_on_wake" | "away_summary" | "introduce_peers" | "usage_relay";
-export const MOBILE_FEATURES: readonly MobileFeature[] = ["task_checks", "chat_settings", "cloud_sessions", "pull_on_wake", "away_summary", "introduce_peers", "usage_relay"];
+export type MobileFeature = "task_checks" | "task_ask_kinds" | "chat_settings" | "cloud_sessions" | "pull_on_wake" | "away_summary" | "introduce_peers" | "usage_relay";
+export const MOBILE_FEATURES: readonly MobileFeature[] = ["task_checks", "task_ask_kinds", "chat_settings", "cloud_sessions", "pull_on_wake", "away_summary", "introduce_peers", "usage_relay"];
 
 /** The one choice a finished task takes; anything typed instead sends it back. */
 export const LOOKS_GOOD = "Looks good";

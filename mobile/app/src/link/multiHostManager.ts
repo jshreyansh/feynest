@@ -374,8 +374,14 @@ export class MultiHostManager {
       .filter((d) => d.macId !== activeId)
       .reduce((sum, d) => sum + d.waitingCount, 0);
 
+    const notice =
+      base.notice ??
+      [...this.sessions.values()].map((s) => s.link.getState().notice).find((n): n is string => !!n) ??
+      null;
+
     const state: MultiLinkState = {
       ...base,
+      notice,
       paired: pairedWithAlias,
       devices,
       activeDeviceId: activeId,
@@ -919,7 +925,7 @@ export class MultiHostManager {
       this.emit();
       return;
     }
-    this.activeLink()?.clearNotice();
+    for (const { link } of this.sessions.values()) link.clearNotice();
   }
 
   loadDevState(patch: Partial<MultiLinkState>): void {
@@ -1027,11 +1033,13 @@ export class MultiHostManager {
     return (macId ? this.linkFor(macId) : this.activeLink())?.replyTask(workdeskId, taskId, text, via) ?? false;
   }
 
-  answerTaskRequest(workdeskId: string, taskId: string, requestId: string, text: string, via: Via = "tap", macId?: string): void {
+  answerTaskRequest(workdeskId: string, taskId: string, requestId: string, text: string, via: Via = "tap", macId?: string): boolean {
     if (this.demoState) {
       const key = `${workdeskId}|${taskId}`;
       const detail = this.demoState.taskDetails[key];
       if (detail?.task) {
+        const req = detail.task.requests.find((r) => r.id === requestId);
+        if (req?.kind === "allow" || req?.kind === "stuck") return false;
         this.demoState = {
           ...this.demoState,
           taskDetails: {
@@ -1041,9 +1049,9 @@ export class MultiHostManager {
         };
         this.emit();
       }
-      return;
+      return true;
     }
-    (macId ? this.linkFor(macId) : this.activeLink())?.answerTaskRequest(workdeskId, taskId, requestId, text, via);
+    return (macId ? this.linkFor(macId) : this.activeLink())?.answerTaskRequest(workdeskId, taskId, requestId, text, via) ?? false;
   }
 
   completeTask(workdeskId: string, taskId: string, done: boolean, macId?: string): boolean {
@@ -1231,8 +1239,8 @@ export class MultiHostManager {
     return link.confirmPullOnWake(intent);
   }
 
-  startChat(terminalId: string): Promise<void> {
-    const link = this.activeLink();
+  startChat(terminalId: string, macId?: string): Promise<void> {
+    const link = macId ? this.linkFor(macId) : this.activeLink();
     if (!link) return Promise.reject(new Error("No paired Mac is active."));
     return link.startChat(terminalId);
   }
@@ -1362,20 +1370,20 @@ export class MultiHostManager {
     this.emit();
   }
 
-  deny(ask: MobileApprovalAsk, via: Via): void {
+  deny(ask: MobileApprovalAsk, via: Via, macId?: string): void {
     if (this.demoState) {
       this.resolveDemoAsk(ask, `Permission denied in Sample Workdesk (\`${ask.toolName}\`).`);
       return;
     }
-    this.activeLink()?.deny(ask, via);
+    (macId ? this.linkFor(macId) : this.activeLink())?.deny(ask, via);
   }
 
-  allowByTap(ask: MobileApprovalAsk): Promise<boolean> {
+  allowByTap(ask: MobileApprovalAsk, macId?: string): Promise<boolean> {
     if (this.demoState) {
       this.resolveDemoAsk(ask, `Approved once in Sample Workdesk (\`${ask.readBack}\`). When paired to a real Mac, risky actions confirm with Face ID.`);
       return Promise.resolve(true);
     }
-    return this.activeLink()?.allowByTap(ask) ?? Promise.resolve(false);
+    return (macId ? this.linkFor(macId) : this.activeLink())?.allowByTap(ask) ?? Promise.resolve(false);
   }
 
   prepareVoiceAllow(ask: MobileApprovalAsk): Promise<{ readBack: string; token: string }> {
@@ -1388,13 +1396,13 @@ export class MultiHostManager {
     this.activeLink()?.allowByVoice(ask, token, transcript);
   }
 
-  answer(ask: MobileQuestionAsk, answers: Record<string, string[]> | null, via: Via): void {
+  answer(ask: MobileQuestionAsk, answers: Record<string, string[]> | null, via: Via, macId?: string): void {
     if (this.demoState) {
       const chosen = answers ? Object.values(answers).flat().join(", ") : "Dismissed";
       this.resolveDemoAsk(ask, `Recorded your sample answer: **${chosen || "Confirmed"}**.`);
       return;
     }
-    this.activeLink()?.answer(ask, answers, via);
+    (macId ? this.linkFor(macId) : this.activeLink())?.answer(ask, answers, via);
   }
 
   requestImage(terminalId: string, ref: string): void {

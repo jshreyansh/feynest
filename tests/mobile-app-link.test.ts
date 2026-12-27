@@ -14,8 +14,9 @@ import { readPairLink } from "../mobile/app/src/link/pairLink.ts";
 import { connectUrl, helloSigningString, Relay, type Socket } from "../mobile/app/src/link/relay.ts";
 import { liveStatus, phoneMessages } from "../mobile/app/src/chat/phoneThread.ts";
 import { canSettle, chatWorkers, emptyInbox, isFinished, isWaiting, isWorking, threadStatus } from "../mobile/app/src/chat/threadInboxModel.ts";
+import { isTaskBoardAsk, resolveTaskRequest } from "../mobile/app/src/ui/workdesk/taskRequestModel.ts";
 import { workdesksFrom } from "../electron/mobile-bridge/service.ts";
-import { LOOKS_GOOD, pairInviteLink, saysLooksGood, taskAskId } from "../shared/mobile-protocol.ts";
+import { LOOKS_GOOD, pairInviteLink, saysLooksGood, taskAskId, type MobileThread } from "../shared/mobile-protocol.ts";
 
 // The Expo app's link to the Mac, run against the Mac's real bridge. The
 // keys here are node:crypto ones doing what the Swift module does in the
@@ -993,4 +994,330 @@ test("an older Mac isn't asked to change anything", async () => {
   const p = await pairedPhone();
   (p.link as unknown as { handle(e: MobileEvent): void }).handle({ type: "hello", macName: "Studio Mac", version: 1 });
   await assert.rejects(p.link.configureChat("m1", { model: "haiku" }), /Update Feynest on your Mac/);
+});
+
+// ── allow & stuck task requests: honest routing, refusals, and older Mac compat ──
+
+test("resolveTaskRequest routes chat allow to live approvals (with Face ID), PTY allow to honest terminal actions, and stuck to stuck recovery", () => {
+  const chatWorker: MobileThread = {
+    terminalId: "w-chat",
+    workdeskId: "w1",
+    workdeskName: "Feynest",
+    name: "Notice Fixer",
+    agent: "claude",
+    isManager: false,
+    chat: true,
+    canChat: true,
+    running: true,
+    busy: false,
+    openAsks: 1,
+  };
+  const ptyWorker: MobileThread = {
+    terminalId: "w-pty",
+    workdeskId: "w1",
+    workdeskName: "Feynest",
+    name: "PTY Fixer",
+    agent: "claude",
+    isManager: false,
+    chat: false,
+    canChat: true,
+    running: true,
+    busy: false,
+    terminalActivity: "waiting",
+    openAsks: 0,
+  };
+  const plainTerminal: MobileThread = {
+    terminalId: "w-term",
+    workdeskId: "w1",
+    workdeskName: "Feynest",
+    name: "Shell",
+    agent: "terminal",
+    isManager: false,
+    chat: false,
+    canChat: false,
+    running: true,
+    busy: false,
+    openAsks: 0,
+  };
+  const riskyApproval: MobileApprovalAsk = {
+    kind: "approval",
+    terminalId: "w-chat",
+    requestId: "perm-1",
+    at: "2026-12-27T05:00:00Z",
+    toolName: "Bash",
+    readBack: "Run the command: git push origin main",
+    detail: '{"command":"git push origin main"}',
+    risk: "push_main",
+    allowVia: ["face_id"],
+  };
+  const safeApproval: MobileApprovalAsk = {
+    kind: "approval",
+    terminalId: "w-chat",
+    requestId: "perm-2",
+    at: "2026-12-27T05:00:00Z",
+    toolName: "Bash",
+    readBack: "Run the command: pnpm test",
+    detail: '{"command":"pnpm test"}',
+    risk: null,
+    allowVia: ["voice", "tap"],
+  };
+  const taskBase = { id: "t143", workdeskId: "w1", ownerTerminalId: "w-pty" };
+
+  // 1. Chat worker with risky live approval -> live_approval with needsFaceId: true.
+  const chatRisky = resolveTaskRequest(
+    { id: "r-allow", kind: "allow", byName: "Notice Fixer", text: "Wants permission", terminalId: "w-chat", at: "" },
+    { task: taskBase, asks: [riskyApproval], threads: [chatWorker, ptyWorker] },
+  );
+  assert.equal(chatRisky.mode, "live_approval");
+  if (chatRisky.mode === "live_approval") {
+    assert.equal(chatRisky.approval.requestId, "perm-1");
+    assert.equal(chatRisky.needsFaceId, true);
+    assert.equal(chatRisky.terminalId, "w-chat");
+  }
+
+  // 2. Older Mac without req.terminalId still resolves chat worker by name to live safe approval.
+  const olderMacChat = resolveTaskRequest(
+    { id: "r-allow", kind: "allow", byName: "Notice Fixer", text: "Wants permission", at: "" },
+    { task: taskBase, asks: [safeApproval], threads: [chatWorker, ptyWorker] },
+  );
+  assert.equal(olderMacChat.mode, "live_approval");
+  if (olderMacChat.mode === "live_approval") {
+    assert.equal(olderMacChat.approval.requestId, "perm-2");
+    assert.equal(olderMacChat.needsFaceId, false);
+  }
+
+  // 3. PTY worker with canChat: true -> terminal_permission with canOpenThread + canSwitchToChat.
+  const ptyAllow = resolveTaskRequest(
+    { id: "r-pty", kind: "allow", byName: "PTY Fixer", text: "Wants permission in terminal", terminalId: "w-pty", at: "" },
+    { task: taskBase, asks: [], threads: [chatWorker, ptyWorker] },
+  );
+  assert.equal(ptyAllow.mode, "terminal_permission");
+  if (ptyAllow.mode === "terminal_permission") {
+    assert.equal(ptyAllow.isChatThread, false);
+    assert.equal(ptyAllow.canOpenThread, true);
+    assert.equal(ptyAllow.canSwitchToChat, true);
+    assert.equal(ptyAllow.terminalId, "w-pty");
+  }
+
+  // 4. Plain terminal with canChat: false -> terminal_permission with canSwitchToChat: false.
+  const termAllow = resolveTaskRequest(
+    { id: "r-term", kind: "allow", byName: "Shell", text: "Waiting", terminalId: "w-term", at: "" },
+    { task: taskBase, asks: [], threads: [plainTerminal] },
+  );
+  assert.equal(termAllow.mode, "terminal_permission");
+  if (termAllow.mode === "terminal_permission") {
+    assert.equal(termAllow.canSwitchToChat, false);
+  }
+
+  // 5. Stuck request -> mode "stuck" (never a question form).
+  const stuck = resolveTaskRequest(
+    { id: "r-stuck", kind: "stuck", byName: "PTY Fixer", text: "It stopped without saying it finished", said: "All done", terminalId: "w-pty", at: "" },
+    { task: taskBase, asks: [], threads: [ptyWorker] },
+  );
+  assert.equal(stuck.mode, "stuck");
+  if (stuck.mode === "stuck") {
+    assert.equal(stuck.terminalId, "w-pty");
+    assert.equal(stuck.canOpenThread, true);
+  }
+
+  // 6. Real task questions remain decide / approve / check, and isTaskBoardAsk distinguishes taskreq: asks.
+  assert.equal(resolveTaskRequest({ id: "r-d", kind: "decide", byName: "Agent", text: "Pick one", at: "" }, { task: taskBase, asks: [], threads: [] }).mode, "decide");
+  assert.equal(resolveTaskRequest({ id: "r-a", kind: "approve", byName: "Agent", text: "Proceed?", at: "" }, { task: taskBase, asks: [], threads: [] }).mode, "approve");
+  assert.equal(resolveTaskRequest({ id: "r-c", kind: "check", byName: "Agent", text: "Done", at: "" }, { task: taskBase, asks: [], threads: [] }).mode, "check");
+  assert.equal(isTaskBoardAsk({ kind: "question", requestId: taskAskId("w1", "t143") }), true);
+  assert.equal(isTaskBoardAsk({ kind: "question", requestId: "chat-q-1" }), false);
+  assert.equal(isTaskBoardAsk({ kind: "approval", requestId: "perm-1" }), false);
+});
+
+test("MacLink blocks answerTaskRequest on allow/stuck locally and surfaces refusals while restoring task detail", async () => {
+  const sentAnswers: Array<{ requestId: string; text: string }> = [];
+  const taskWithAllowAndDecide: MobileTaskDetail = {
+    id: "t143",
+    n: 143,
+    workdeskId: "w1",
+    title: "Fix allow cards",
+    column: "needs",
+    priority: "high",
+    kind: "bug",
+    partsDone: 0,
+    partsTotal: 0,
+    doneWhenTotal: 0,
+    doneWhenChecked: 0,
+    openRequests: 3,
+    activeAgents: ["Notice Fixer"],
+    ownerTerminalId: "w-pty",
+    updatedAt: "2026-12-27T05:00:00Z",
+    body: "",
+    leaveAlone: "",
+    doneWhen: [],
+    parts: [],
+    requests: [
+      { id: "r-allow", kind: "allow", byName: "Notice Fixer", text: "Wants permission in terminal", terminalId: "w-pty", at: "2026-12-27T05:00:00Z" },
+      { id: "r-stuck", kind: "stuck", byName: "Notice Fixer", text: "Stopped unexpectedly", terminalId: "w-pty", at: "2026-12-27T05:01:00Z" },
+      { id: "r-decide", kind: "decide", byName: "Notice Fixer", text: "Use dark theme?", at: "2026-12-27T05:02:00Z" },
+    ],
+    decisions: [],
+    report: null,
+    messages: [],
+  };
+
+  const p = await pairedPhone({
+    taskDetail: () => taskWithAllowAndDecide,
+    workdeskTasks: () => [taskWithAllowAndDecide],
+    answerTaskRequest: async (req) => {
+      sentAnswers.push({ requestId: req.requestId, text: req.text });
+      return { ok: false, refusal: "failed", detail: "That question was already withdrawn" };
+    },
+  });
+
+  p.link.loadTaskDetail("w1", "t143");
+  await settle();
+  assert.equal(p.link.getState().taskDetails["w1|t143"]?.task?.requests.length, 3);
+
+  // Guarded locally: allow and stuck never send answer_task_request and show a clear notice.
+  assert.equal(p.link.answerTaskRequest("w1", "t143", "r-allow", "Go ahead", "tap"), false);
+  assert.match(p.link.getState().notice ?? "", /permission/i);
+  p.link.clearNotice();
+  assert.equal(p.link.answerTaskRequest("w1", "t143", "r-stuck", "Go ahead", "tap"), false);
+  assert.match(p.link.getState().notice ?? "", /stuck/i);
+  p.link.clearNotice();
+  assert.equal(sentAnswers.length, 0);
+  assert.equal(p.link.getState().taskDetails["w1|t143"]?.task?.requests.length, 3);
+
+  // When a real answer_task_request IS refused by the Mac, the detail surfaces in notice AND taskDetail reloads to restore the request.
+  assert.equal(p.link.answerTaskRequest("w1", "t143", "r-decide", "Yes", "tap"), true);
+  assert.equal(p.link.getState().taskDetails["w1|t143"]?.task?.requests.length, 2, "optimistically removed while in flight");
+  await settle();
+  assert.equal(sentAnswers.length, 1);
+  assert.equal(p.link.getState().notice, "That question was already withdrawn");
+  assert.equal(p.link.getState().taskDetails["w1|t143"]?.task?.requests.length, 3, "restored from Mac after refusal");
+});
+
+test("MacLink strips fake allow/stuck taskreq asks emitted by older Macs once task detail is loaded", async () => {
+  const olderMacTask: MobileTaskDetail = {
+    id: "t143",
+    n: 143,
+    workdeskId: "w1",
+    title: "Older Mac task",
+    column: "needs",
+    priority: "high",
+    kind: "bug",
+    partsDone: 0,
+    partsTotal: 0,
+    doneWhenTotal: 0,
+    doneWhenChecked: 0,
+    openRequests: 2,
+    activeAgents: ["Notice Fixer"],
+    ownerTerminalId: "w-pty",
+    updatedAt: "2026-12-27T05:00:00Z",
+    body: "",
+    leaveAlone: "",
+    doneWhen: [],
+    parts: [],
+    requests: [
+      { id: "r-allow", kind: "allow", byName: "Notice Fixer", text: "Wants permission in terminal", at: "2026-12-27T05:00:00Z" },
+      { id: "r-stuck", kind: "stuck", byName: "Notice Fixer", text: "Stopped", at: "2026-12-27T05:01:00Z" },
+    ],
+    decisions: [],
+    report: null,
+    messages: [],
+  };
+
+  const p = await pairedPhone({
+    taskDetail: () => olderMacTask,
+  });
+  const old = p.link as unknown as { handle(e: MobileEvent): void };
+  // Older Mac advertises task_checks, but NOT task_ask_kinds.
+  old.handle({ type: "hello", macName: "Older Mac", version: 1, features: ["task_checks"] });
+  // Older Mac erroneously pushes fake Go ahead/Don't question asks for allow & stuck onto m1.
+  old.handle({
+    type: "asks",
+    asks: [
+      {
+        kind: "question",
+        terminalId: "m1",
+        requestId: taskAskId("w1", "t143"),
+        at: "2026-12-27T05:00:00Z",
+        secret: false,
+        questions: [
+          {
+            id: "r-allow",
+            header: "T-143 · 1/2",
+            question: "Wants permission in terminal",
+            options: [{ label: "Go ahead", recommended: true }, { label: "Don't" }],
+            multiSelect: false,
+            allowOther: true,
+            kind: "question",
+          },
+          {
+            id: "r-stuck",
+            header: "T-143 · 2/2",
+            question: "Stopped",
+            options: null,
+            multiSelect: false,
+            allowOther: true,
+            kind: "question",
+          },
+        ],
+      },
+    ],
+  });
+
+  // MacLink automatically fetches get_task, learns r-allow and r-stuck aren't questions, and strips the fake ask!
+  await settle();
+  assert.equal(p.link.getState().asks.length, 0);
+  assert.equal(p.link.chat("m1").asks.length, 0);
+  assert.equal(p.link.getState().managers.find((m) => m.terminalId === "m1")?.openAsks ?? 0, 0);
+});
+
+test("chat-mode worker live approval on a task answers via answer_approval (respecting Face ID) without calling answer_task_request", async () => {
+  const taskAnswers: string[] = [];
+  const p = await pairedPhone({
+    workdesks: async () => [
+      {
+        workdeskId: "w1",
+        name: "Tacit dev",
+        active: true,
+        managerId: "m1",
+        folders: [{ folderId: "f1", projectName: "tacit", isPrimary: true }],
+        threads: [
+          { terminalId: "m1", workdeskId: "w1", workdeskName: "Tacit dev", name: "Manager", agent: "claude", chat: true, isManager: true },
+          { terminalId: "w-chat", workdeskId: "w1", workdeskName: "Tacit dev", name: "Notice Fixer", agent: "claude", chat: true, isManager: false, parentTerminalId: "m1", origin: "agent" },
+        ],
+        noteCount: 0,
+      },
+    ],
+    answerTaskRequest: async (req) => (taskAnswers.push(req.requestId), { ok: true }),
+  });
+  await settle();
+
+  p.asks.push({
+    key: "w-chat:perm-9",
+    terminalId: "w-chat",
+    requestId: "perm-9",
+    at: "2026-12-27T05:00:00Z",
+    blocking: true,
+    kind: "approval",
+    approval: { requestId: "perm-9", toolName: "Bash", input: { command: "rm -rf dist" } },
+  });
+  p.link.refresh();
+  await settle();
+
+  const liveAsk = p.link.getState().asks.find((a): a is MobileApprovalAsk => a.kind === "approval" && a.terminalId === "w-chat");
+  assert.ok(liveAsk, "chat-mode worker approval arrives in state.asks");
+  assert.equal(liveAsk.risk, "delete");
+
+  // Face ID cancelled -> nothing allowed and notice surfaced.
+  p.keys.faceIdOk = false;
+  assert.equal(await p.link.allowByTap(liveAsk), false);
+  assert.match(p.link.getState().notice ?? "", /Face ID/i);
+  assert.equal(p.answered.length, 0);
+
+  // Face ID succeeds -> settles via answer_approval on w-chat, never answer_task_request.
+  p.keys.faceIdOk = true;
+  p.link.clearNotice();
+  assert.equal(await p.link.allowByTap(liveAsk), true);
+  await settle();
+  assert.deepEqual(p.answered, ["perm-9:allow_once"]);
+  assert.deepEqual(taskAnswers, []);
 });

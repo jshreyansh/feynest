@@ -346,7 +346,7 @@ import {
   toMobileWorkdeskLinkMessage,
   toMobileWorkdeskLinkTarget,
 } from "./mobile-bridge/workdesk-data";
-import { activeTries, isLive, reopen as reopenTask } from "../shared/task";
+import { activeTries, canResume, currentTries, isLive, reopen as reopenTask } from "../shared/task";
 import { saysLooksGood } from "../shared/mobile-protocol";
 import { resolveArtifactFile, thumbnailPath } from "./artifact-store";
 import { MOBILE_LIMITS } from "../shared/mobile-protocol";
@@ -10008,11 +10008,17 @@ app.whenReady().then(async () => {
       answerTaskRequest: async ({ workdeskId, taskId, requestId, text }) => {
         try {
           const task = taskStore.get(workdeskId, taskId);
-          const check = task?.requests.find((r) => r.id === requestId && r.kind === "check" && !r.answer);
-          if (task && check) {
+          const req = task?.requests.find((r) => r.id === requestId && !r.answer);
+          if (task && req?.kind === "allow") {
+            return { ok: false, refusal: "failed", detail: "Approve this permission in the agent's chat or terminal on your Mac." };
+          }
+          if (task && req?.kind === "stuck") {
+            return { ok: false, refusal: "failed", detail: "This agent is stuck — open its chat, reply to the task, or start it over." };
+          }
+          if (task && req?.kind === "check") {
             // Finished work isn't a question: words about it accept it or send it back, as on the Mac's own card.
             if (saysLooksGood(text)) return { ok: true, task: toMobileTaskDetail(await taskRunner.close(workdeskId, taskId, "done", "user")) };
-            const at = task.tries.find((t) => t.id === check.try);
+            const at = task.tries.find((t) => t.id === req.try);
             if (!at) return { ok: false, refusal: "failed", detail: "Nobody is on that task to send it back to." };
             const back = await taskRunner.handOver({ workdesk: workdeskId, id: taskId, terminal: at.terminal, part: at.part, note: text, how: "queue", elsewhere: true, by: "user" });
             return { ok: true, task: toMobileTaskDetail(back.task) };
@@ -10051,9 +10057,13 @@ app.whenReady().then(async () => {
       },
       replyTask: async ({ workdeskId, taskId, text }) => {
         try {
-          // Said to whoever is on it: without a try, it would only be kept on the task.
+          // Said to whoever is on it (live, or stuck in a resumable state): without a try, it would only be kept on the task.
           const task = taskStore.get(workdeskId, taskId);
-          const on = task?.closed ? undefined : task && activeTries(task).filter((t) => isLive(t.state)).at(-1);
+          const on = task?.closed
+            ? undefined
+            : task &&
+              (activeTries(task).filter((t) => isLive(t.state)).at(-1) ??
+                currentTries(task).filter((t) => canResume(t.state)).at(-1));
           const saved = await taskRunner.say(workdeskId, taskId, text, "user", "You", on?.id);
           return { ok: true, task: toMobileTaskDetail(saved) };
         } catch (err) {

@@ -37,6 +37,7 @@ import { isFinished, isTerminalThread, isWaiting, isWorking, terminalActivityOf 
 import { macLink, useLink } from "../../link/app";
 import { RISK_LABEL } from "../../link/words";
 import { askKeyOf } from "../../voice/signalPool";
+import { isTaskBoardAsk } from "../workdesk/taskRequestModel";
 import { AgentLogo, AgentOrbit } from "../AgentLogo";
 import { GlassSurface, squircle } from "../Glass";
 import { cleanManagerName, stripMarkdown, type, useTheme } from "../theme";
@@ -1236,6 +1237,7 @@ function QuestionCard({
   };
 
   const canSendInline = isSingle && stepReady;
+  const isTaskAsk = isTaskBoardAsk(ask);
 
   return (
     <Card>
@@ -1410,7 +1412,17 @@ function QuestionCard({
 
       {!tapSends && !(otherFocused && isSingle) && (
         <View style={styles.actions}>
-          <Button label="Skip" onPress={skip} />
+          {isTaskAsk ? (
+            <Button
+              label="Later"
+              onPress={() => {
+                void Haptics.selectionAsync();
+                onCollapse();
+              }}
+            />
+          ) : (
+            <Button label="Skip" onPress={skip} />
+          )}
           <View style={{ flex: 1 }} />
           {!isSingle && safeStep > 0 && (
             <Button
