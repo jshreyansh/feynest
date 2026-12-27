@@ -275,16 +275,37 @@ test("a worker the manager opened that took the task itself: the manager is told
   assert.equal(x.told[0].to, "m");
 });
 
-test("checked, then accepted by the user: the manager hears both, the second as accepted", async (t) => {
+test("checked, then accepted by the user: the manager hears the check, and nothing more (T-142)", async (t) => {
+  const x = world(t as unknown as Ctx);
+  const task = x.make("Look at it", { doneWhen: ["It opens"] });
+  await x.handOut(task.id);
+  await x.runner.agentFinish("a", task.id, { summary: "Did it" });
+  await x.later();
+  assert.equal(x.told.length, 1);
+  assert.match(x.told[0].text, /T-1 “Look at it” finished and is in Needs you/);
+  x.store.change("w", task.id, "user", (t, ctx) => T.accept(t, ctx));
+  assert.equal(T.columnOf(x.get(task.id)), "done");
+  assert.equal(x.notices.waiting().length, 0, "nothing queued");
+  await x.later();
+  x.restart();
+  await x.later(RETRY_MS);
+  assert.equal(x.told.length, 1);
+});
+
+test("an old pending notice that the user accepted a task is dropped after upgrade (T-142)", async (t) => {
   const x = world(t as unknown as Ctx);
   const task = x.make("Look at it", { doneWhen: ["It opens"] });
   await x.handOut(task.id);
   await x.runner.agentFinish("a", task.id, { summary: "Did it" });
   await x.later();
   x.store.change("w", task.id, "user", (t, ctx) => T.accept(t, ctx));
+  const ref = x.get(task.id).closed!.at;
+  fs.writeFileSync(x.file, JSON.stringify({ sent: [], pending: [{ key: "old-done", workdesk: "w", task: task.id, kind: "done", ref, to: "m", at: x.w.now }] }));
+  x.restart();
+  assert.equal(x.notices.waiting().length, 1, "loaded from the old file");
   await x.later();
-  assert.equal(x.told.length, 2);
-  assert.match(x.told[1].text, /T-1 “Look at it” is Done: the user accepted it\.$/);
+  assert.equal(x.told.length, 1, "only the check");
+  assert.equal(x.notices.waiting().length, 0);
 });
 
 test("successive command approvals stay in Needs you without manager chat prompts (T-94)", async (t) => {

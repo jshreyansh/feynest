@@ -69,13 +69,20 @@ function. The runner doesn't have to remember to call it. It produces:
 
 | Event | When | Line |
 |---|---|---|
-| `done` | the task closes as Done | `T-n “…” is Done: <worker> finished it. get_task T-n for the report.` (or "the user accepted it") |
+| `done` | its worker closes the task as Done, with nothing for the user to check | `T-n “…” is Done: <worker> finished it. get_task T-n for the report.` |
 | `check` | finished, waits for the user to check it | `… finished and is in Needs you: the user checks it (why). get_task …` |
 | `decide` / `approve` | the worker asked the user | `… <worker> asked the user to decide: “question”. It's in Needs you.` |
 | `stuck` | ended without a report, quiet too long, out of usage, failed, terminal closed, never got the brief, interrupted | `… <worker> is stuck: Its terminal closed. It's in Needs you; get_task …` |
 Command permission waits (`allow`) remain in the worker/task Needs you UI and
 `wait_for_nodes`, but do not send a manager-chat prompt (T-94). Each new command
 previously created another prompt and interrupted the manager repeatedly.
+
+The user accepting a task ("Looks good") is silent too (T-142). The manager was
+already told when the task came to Needs you (`check`), and accepting it is only
+a sign-off, so a second message cost a whole manager turn for nothing. Whatever
+follows a task (`then` links, episode memory) runs off the task store's
+`changed` event, not this message. A `done` notice for an accepted task that an
+older version left queued is dropped, not sent.
 
 Every way into Needs you is a new request on the task, so "moves to Needs you"
 means "a request appeared". Requests asked by the recipient itself are skipped.
@@ -115,7 +122,7 @@ for the user's words.
 for one terminal goes as one message: a single line, or a short list. Just
 before sending, each notice is checked again. A notice whose request is gone
 (a permission already given, a question withdrawn) or whose Done was reopened
-is dropped. This stops a permission prompt that comes and goes from producing
+or was the user's own acceptance is dropped. This stops a permission prompt that comes and goes from producing
 a message.
 
 **Durability and de-duplication.** Pending notices and the keys already sent
@@ -164,7 +171,10 @@ one notice is lost; the task itself is saved and shows on the board.
   - a restart keeps pending notices and doesn't repeat sent ones;
   - legacy tries resolved from history;
   - give-up after 24 h;
-  - accepted after check.
+  - accepted after check: the check is told, the acceptance isn't;
+  - an acceptance queued by an older version is dropped.
+- `tests/wake-outbox.test.ts` covers the same drop for wakes saved in the shared
+  outbox, and for old notices moved into it.
 - `tests/api-server-chat-delivery.test.ts` runs a real `ApiServer` with a
   stubbed chat. It covers wire and task delivery into a chat, a busy chat
   reported as queued, a compacting chat refused with a reason, and when an

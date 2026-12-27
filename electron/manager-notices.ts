@@ -76,6 +76,9 @@ const one = (s: string, max = 160) => {
   return all.length <= max ? all : `${all.slice(0, max).replace(/\s+\S*$/, "")}…`;
 };
 
+/** The user signed it off ("Looks good"): nothing left for whoever handed it out to do. */
+const acceptedByUser = (task: Task | null) => task?.closed?.as === "done" && task.closed.by === "user";
+
 /** What a saved change means for whoever handed the task out. Pure. */
 export function noticesOf({ before, task }: Pick<TaskChange, "before" | "task">, now: number): Notice[] {
   const out: Notice[] = [];
@@ -92,8 +95,9 @@ export function noticesOf({ before, task }: Pick<TaskChange, "before" | "task">,
   if (task.closed?.as === "done" && before && !before.closed) {
     const tryId = task.report?.try ?? task.tries.at(-1)?.id;
     const h = handerOf(tryId);
-    // Closed by the one who handed it out: it knows.
-    if (h && task.closed.by !== `terminal:${h.to}`) out.push({ ...base, key: `${task.workdesk}/${task.id}|done|${task.closed.at}`, kind: "done", ref: task.closed.at, to: h.to, worker: h.worker });
+    // Closed by the one who handed it out: it knows. Accepted by the user
+    // ("Looks good"): a sign-off, and it heard the check already.
+    if (h && !acceptedByUser(task) && task.closed.by !== `terminal:${h.to}`) out.push({ ...base, key: `${task.workdesk}/${task.id}|done|${task.closed.at}`, kind: "done", ref: task.closed.at, to: h.to, worker: h.worker });
   }
   const had = new Set((before?.requests ?? []).map((r) => r.id));
   for (const r of task.requests) {
@@ -105,10 +109,10 @@ export function noticesOf({ before, task }: Pick<TaskChange, "before" | "task">,
   return out;
 }
 
-/** Still true now: a request still open, a task still done. */
+/** Still worth telling now: a request still open, a task still done and not by the user's own sign-off. */
 function stillTrue(n: Notice, task: Task | null): boolean {
   if (!task) return false;
-  if (n.kind === "done") return task.closed?.as === "done" && task.closed.at === n.ref;
+  if (n.kind === "done") return task.closed?.as === "done" && task.closed.at === n.ref && !acceptedByUser(task);
   return task.requests.some((r) => r.id === n.ref);
 }
 
@@ -148,7 +152,7 @@ export function noticeLine(n: Notice, task: Task): string {
   const report = `get_task T-${task.n} for the report.`;
   switch (n.kind) {
     case "done":
-      return task.closed?.by === "user" ? `${name} is Done: the user accepted it.` : `${name} is Done: ${who} finished it. ${report}`;
+      return `${name} is Done: ${who} finished it. ${report}`;
     case "check":
       return `${name} finished and is in Needs you: the user checks it${r?.why ? ` (${one(r.why, 120)})` : ""}. ${report}`;
     case "decide":
@@ -184,7 +188,7 @@ export class ManagerNotices {
     if (this.deps.outbox && this.pending.length > 0) {
       // Migrate any legacy pending notices into the unified wake outbox.
       for (const n of this.pending) {
-        if (n.kind === "allow") {
+        if (n.kind === "allow" || (n.kind === "done" && acceptedByUser(this.deps.get(n.workdesk, n.task)))) {
           this.sent.add(n.key);
           continue;
         }
