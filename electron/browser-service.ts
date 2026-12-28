@@ -748,6 +748,12 @@ export class BrowserService {
   private readonly evalDirtyPages = new Set<number>();
   /** Tiles currently filling a secret: ALL agent reads and writes are refused while locked. */
   private readonly secretLocks = new Set<string>();
+  private readonly secretLockEpochs = new Map<string, number>();
+
+  private acquireSecretLock(cardId: string): void {
+    this.secretLocks.add(cardId);
+    this.secretLockEpochs.set(cardId, (this.secretLockEpochs.get(cardId) ?? 0) + 1);
+  }
   /** In-flight read-only operations per tile so exclusive secret fills drain them first. */
   private readonly activeReads = new Map<string, Set<Promise<unknown>>>();
   private askCounter = 0;
@@ -1283,6 +1289,18 @@ export class BrowserService {
     return cardId ? this.secretLocks.has(cardId) : false;
   }
 
+  isSecretLocked(cardId: string): boolean {
+    return this.secretLocks.has(cardId);
+  }
+
+  getSecretLockEpoch(cardId: string): number {
+    return this.secretLockEpochs.get(cardId) ?? 0;
+  }
+
+  isDriven(cardId: string): boolean {
+    return this.state(cardId).driver !== null || (this.activeReads.get(cardId)?.size ?? 0) > 0;
+  }
+
   /** Called by Electron main ONLY on a genuine top-level `did-navigate`. */
   markPageNavigated(pageId: number): void {
     this.evalDirtyPages.delete(pageId);
@@ -1612,7 +1630,7 @@ export class BrowserService {
       }
 
       // Lock out ALL agent reads/screenshots/evals/acts AND drain any in-flight reads/pictures first.
-      this.secretLocks.add(cardId);
+      this.acquireSecretLock(cardId);
       const releaseWindow = this.deps.holdWindowActive?.();
       const entry = actor !== "user" ? this.actions.start(cardId, actor, "sign_in", [`Sign in to ${summary.site} as ${summary.username}`], urlOf(page)) : null;
       let outcome: SignInOutcome = { status: "failed", reason: "unexpected", site: summary.site, username: summary.username };
@@ -1822,7 +1840,7 @@ export class BrowserService {
 
       // Pause agents on this tile while the person autofills and submits.
       this.hold(cardId, "user", USER_HOLD_MS);
-      this.secretLocks.add(cardId);
+      this.acquireSecretLock(cardId);
       try {
         await this.drainReadersAndPictures(cardId);
         page.focus?.();

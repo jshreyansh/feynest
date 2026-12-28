@@ -1,6 +1,4 @@
-import { en } from "./i18n/en";
-import { zh } from "./i18n/zh";
-import { useLocaleStore } from "./stores/localeStore";
+import { getTranslations } from "./i18n/useT";
 import { useProjectStore } from "./stores/projectStore";
 import { snapshotState } from "./snapshotState";
 import {
@@ -9,8 +7,7 @@ import {
 } from "./stores/snapshotHistoryStore";
 
 function dict() {
-  const locale = useLocaleStore.getState().locale;
-  return locale === "zh" ? { ...en, ...zh } : en;
+  return getTranslations();
 }
 
 interface CountStats {

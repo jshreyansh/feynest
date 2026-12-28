@@ -334,7 +334,8 @@ import {
   stopAutoUpdater,
 } from "./auto-updater";
 import {
-  initAuth,
+  initAuthSync,
+  verifyAuthInBackground,
   login,
   logout,
   getAuthUser,
@@ -518,12 +519,24 @@ import { migrateFromTacit } from "./rename-migration";
 import { ArtifactService } from "./artifacts";
 import {
   ARTIFACT_SCHEME_PRIVILEGES,
+  artifactPartitionForWorkdesk,
+  createArtifactSandboxRegistry,
   guardArtifactContents,
-  installArtifactSandbox,
   installArtifactThumbnails,
+  isArtifactPartition,
   isArtifactSession,
   prepareArtifactWebview,
+  type ArtifactSandboxRegistry,
 } from "./artifact-sandbox";
+import {
+  PAPER_SCHEME_PRIVILEGES,
+  PaperSnapshotStore,
+  installPaperProtocol,
+} from "./paper-protocol";
+import {
+  SurfaceLifecycleController,
+  registerSurfaceLifecycleIpc,
+} from "./surface-lifecycle";
 import { captureArtifact, captureThumbnail } from "./artifact-capture";
 import { checkArtifact } from "./artifact-check";
 import { exportArtifact } from "./artifact-export";
@@ -627,6 +640,8 @@ protocol.registerSchemesAsPrivileged([
   // Artifacts' pages, each its own origin, in a sandbox of their own
   // (electron/artifact-sandbox.ts). No bypassCSP: their CSP holds.
   ARTIFACT_SCHEME_PRIVILEGES,
+  // Living Paper main-process snapshots (electron/paper-protocol.ts).
+  PAPER_SCHEME_PRIVILEGES,
 ]);
 const skipLock = isDev || !!process.env.FEYNEST_SKIP_LOCK;
 const gotLock = skipLock || app.requestSingleInstanceLock();
@@ -800,6 +815,8 @@ statePersistence.onPlacesChanged = () => artifactService.syncWatches();
 const artifactViewersDir = path.join(__dirname, "artifact-viewers");
 const artifactKitDir = path.join(__dirname, "artifact-kit");
 let artifactSandboxSession: Electron.Session | null = null;
+let artifactSandboxes: ArtifactSandboxRegistry | null = null;
+let surfaceLifecycle: SurfaceLifecycleController | null = null;
 const artifactThumbnail = async (key: string): Promise<boolean> => {
   const found = artifactService.lookup(key);
   if (!found || !artifactSandboxSession) return false;
@@ -3777,9 +3794,9 @@ const TITLE_STRIP_HEIGHT = 28;
   });
 
   mainWindow.webContents.on("will-attach-webview", (event, webPreferences, params) => {
-    // An artifact's page: its own sandbox, no preload, none of a browser
+    // An artifact's page: its own per-workdesk sandbox, no preload, none of a browser
     // tile's handling (electron/artifact-sandbox.ts).
-    if (webPreferences.partition === ARTIFACT_PARTITION) {
+    if (isArtifactPartition(webPreferences.partition)) {
       if (!prepareArtifactWebview(webPreferences, params)) event.preventDefault();
       return;
     }
@@ -6356,6 +6373,18 @@ function setupIpc() {
     return readFeatherweightFlagsFromDisk({ feynestDir: FEYNEST_DIR });
   });
 
+  if (surfaceLifecycle) {
+    registerSurfaceLifecycleIpc({
+      ipcMain,
+      controller: surfaceLifecycle,
+      isAppSender: isMainWindowSender,
+      ensureArtifactPartition: (workdeskId) => {
+        artifactSandboxes?.getSession(workdeskId);
+        return { partition: artifactPartitionForWorkdesk(workdeskId) };
+      },
+    });
+  }
+
   // Feynest on the phone: only the app's own window turns it on, pairs or removes a phone.
   ipcMain.handle("mobile:status", (event) => (isMainWindowSender(event) ? mobileService?.status() ?? null : null));
   ipcMain.handle("mobile:set-enabled", async (event, on: unknown) => {
@@ -6749,6 +6778,8 @@ function setupIpc() {
     wakeOutbox.forgetSubscriber(terminalId);
     agentActivity.closing(terminalId);
     chatEventBatcher.forget(terminalId, () => chatEngine.forget(terminalId));
+    apiServer.forgetTerminal(terminalId);
+    telemetryService.unregisterTerminal(terminalId);
   });
   // One background job of the chat's agent (T-3): only a job id the chat holds, for that chat.
   ipcMain.handle("chat:stop-job", (event, terminalId: unknown, jobId: unknown) => {
@@ -9494,10 +9525,25 @@ app.whenReady().then(async () => {
   // roots. Renderer constructs URLs as tc-attachment://local/<abs-path>;
   // handler decodes pathname back to a real path and streams the file via
   // Electron's net.fetch.
-  artifactSandboxSession = installArtifactSandbox({
+  artifactSandboxes = createArtifactSandboxRegistry({
     lookup: (key) => artifactService.lookup(key),
+    lookupForWorkdesk: (workdeskId, key) => artifactService.lookupForWorkdesk(workdeskId, key),
     viewersDir: artifactViewersDir,
     kitDir: artifactKitDir,
+  });
+  artifactSandboxSession = artifactSandboxes.getSession(null);
+  const paperStore = new PaperSnapshotStore({
+    storageDir: path.join(app.getPath("userData"), "surface-papers"),
+  });
+  installPaperProtocol(session.defaultSession, paperStore);
+  surfaceLifecycle = new SurfaceLifecycleController({
+    paperStore,
+    guards: {
+      isSecretLocked: (tileId) => apiServer.browser.isSecretLocked(tileId.replace(/^browser:/, "")),
+      getSecretLockEpoch: (tileId) => apiServer.browser.getSecretLockEpoch(tileId.replace(/^browser:/, "")),
+      hasActiveDownload: (wcId) => pageEvents.since(wcId, 0).some((e) => e.kind === "download" && e.state === "progressing"),
+      isAgentActive: (tileId) => apiServer.browser.isDriven(tileId.replace(/^browser:/, "")),
+    },
   });
   installArtifactThumbnails(session.defaultSession, {
     lookup: (key) => artifactService.lookup(key),
@@ -9880,47 +9926,13 @@ app.whenReady().then(async () => {
     hookSocketPath = null;
     console.error("[HookReceiver] Startup disabled:", error);
   }
-  let previousSessionHistoryScope = new Map<string, string>();
-  sessionScanner.start((sessions) => {
-    const nextSessionHistoryScope = buildSessionHistoryScope(sessions);
-    const { projectDirs, invalidatedFilePaths } = diffSessionHistoryScopes(
-      previousSessionHistoryScope,
-      nextSessionHistoryScope,
-    );
-    previousSessionHistoryScope = nextSessionHistoryScope;
-    for (const filePath of invalidatedFilePaths) {
-      invalidateSessionIndexForFile(filePath);
-    }
-
-    publishSessionList();
-    emitSessionHistoryChanged({
-      reason: "session_scan_changed",
-      projectDirs,
-    });
-  });
-  ensureCliLinks();
-  syncCliIntegrationOnStartup({
-    autoRegisterEnabled: readCliIntegrationState().autoRegister,
-    cliRegistered: isCliRegistered(getCliDir()),
-    safeAppLocation: isAppLocationSafeForCliRegistration({
-      platform: process.platform,
-      isPackaged: app.isPackaged,
-      exePath: app.getPath("exe"),
-      isInApplicationsFolder:
-        process.platform === "darwin" && typeof app.isInApplicationsFolder === "function"
-          ? app.isInApplicationsFolder()
-          : undefined,
-    }),
-    registerCli: () => registerCli(getCliDir()),
-    ensureSkills: ensureSkillInstalled,
-    persistAutoRegisterEnabled: (enabled) => {
-      writeCliIntegrationState({ autoRegister: enabled });
-    },
-  });
+  // Instant local auth hydrate (<5 ms, zero network I/O); network verification
+  // runs non-blocking after createWindow() via deferAuthAfterWindow: true.
+  initAuthSync();
   setupIpc();
       },
       authInit: async () => {
-        await initAuth();
+        await verifyAuthInBackground();
       },
       windowCreate: () => {
         // Before the window opens: workers that outlived the last launch get their
@@ -9931,6 +9943,45 @@ app.whenReady().then(async () => {
         createWindow();
       },
       postWindowServices: () => {
+        let previousSessionHistoryScope = new Map<string, string>();
+        sessionScanner.start((sessions) => {
+          const nextSessionHistoryScope = buildSessionHistoryScope(sessions);
+          const { projectDirs, invalidatedFilePaths } = diffSessionHistoryScopes(
+            previousSessionHistoryScope,
+            nextSessionHistoryScope,
+          );
+          previousSessionHistoryScope = nextSessionHistoryScope;
+          for (const filePath of invalidatedFilePaths) {
+            invalidateSessionIndexForFile(filePath);
+          }
+
+          publishSessionList();
+          emitSessionHistoryChanged({
+            reason: "session_scan_changed",
+            projectDirs,
+          });
+        }, { deferInitialScan: true });
+        setImmediate(() => {
+          ensureCliLinks();
+          syncCliIntegrationOnStartup({
+            autoRegisterEnabled: readCliIntegrationState().autoRegister,
+            cliRegistered: isCliRegistered(getCliDir()),
+            safeAppLocation: isAppLocationSafeForCliRegistration({
+              platform: process.platform,
+              isPackaged: app.isPackaged,
+              exePath: app.getPath("exe"),
+              isInApplicationsFolder:
+                process.platform === "darwin" && typeof app.isInApplicationsFolder === "function"
+                  ? app.isInApplicationsFolder()
+                  : undefined,
+            }),
+            registerCli: () => registerCli(getCliDir()),
+            ensureSkills: ensureSkillInstalled,
+            persistAutoRegisterEnabled: (enabled) => {
+              writeCliIntegrationState({ autoRegister: enabled });
+            },
+          });
+        });
         // Reads this Mac's logs once things have settled, in short turns, so Usage opens with its numbers
         // here and on the phone.
         setTimeout(() => void prewarmUsage(), USAGE_PREWARM_DELAY_MS).unref();
@@ -10405,7 +10456,7 @@ app.whenReady().then(async () => {
       },
     },
     {
-      deferAuthAfterWindow: false,
+      deferAuthAfterWindow: true,
       onPhaseComplete: (timing) => {
         renderDiagnostics.recordMainEvent("startup_phase", {
           phase: timing.phase,

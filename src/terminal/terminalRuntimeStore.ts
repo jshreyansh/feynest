@@ -60,10 +60,8 @@ import { buildFontFamily } from "./fontRegistry";
 import { createPtyResizer, type PtyResizer } from "./ptyResizer";
 import { DEFAULT_PTY_SIZE, validPtySize, type PtySize } from "../../shared/pty-size";
 import type { TerminalAttachment } from "../../shared/terminal-attach";
-import { useLocaleStore } from "../stores/localeStore";
+import { getTranslations } from "../i18n/useT";
 import { isRegisteredAppShortcutEvent } from "../stores/shortcutStore";
-import { en } from "../i18n/en";
-import { zh } from "../i18n/zh";
 import type { TerminalTelemetrySnapshot } from "../../shared/telemetry";
 import {
   CLI_DETECTION_MAX_ATTEMPTS,
@@ -218,7 +216,6 @@ type XtermRuntimeModule = typeof xtermModule & {
   default?: { Terminal?: XtermTerminalConstructor };
 };
 
-const dictionaries = { en, zh } as const;
 const SPAWN_STAGGER_MS = 150;
 const TERMINAL_PARKING_ROOT_ID = "tc-terminal-runtime-parking-root";
 
@@ -329,8 +326,7 @@ export const useTerminalRuntimeStore = create<TerminalRuntimeStoreState>(
 );
 
 function getT() {
-  const locale = useLocaleStore.getState().locale;
-  return { ...en, ...dictionaries[locale] };
+  return getTranslations();
 }
 
 function updateRuntimeSnapshot(

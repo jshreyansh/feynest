@@ -1,6 +1,4 @@
-import { en } from "../i18n/en";
-import { zh } from "../i18n/zh";
-import { useLocaleStore } from "../stores/localeStore";
+import { getTranslations } from "../i18n/useT";
 import { useNotificationStore } from "../stores/notificationStore";
 import { useProjectStore } from "../stores/projectStore";
 import { confirmAsync } from "../components/ui/confirmAsync";
@@ -13,8 +11,7 @@ import { confirmAsync } from "../components/ui/confirmAsync";
  * start there) or Remove (take it off the workdesk).
  */
 
-const dictionaries = { en, zh } as const;
-const getT = () => ({ ...en, ...dictionaries[useLocaleStore.getState().locale] });
+const getT = () => getTranslations();
 
 /** Whether each folder is there, asked once per launch and per relocation. */
 const checked = new Map<string, Promise<boolean>>();

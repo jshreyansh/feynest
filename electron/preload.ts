@@ -2459,4 +2459,35 @@ contextBridge.exposeInMainWorld("feynest", {
         import("../shared/featherweight-flags").FeatherweightFlagsSnapshot
       >,
   },
+  surfaces: {
+    capturePaper: (args: {
+      workdeskId: string;
+      tileId: string;
+      webContentsId: number;
+      maxWidth?: number;
+      maxHeight?: number;
+      targetCssWidth?: number;
+      targetCssHeight?: number;
+      devicePixelRatio?: number;
+      quality?: number;
+      theme?: "dark" | "light";
+    }) => ipcRenderer.invoke("surface:capture-paper", args),
+    setLifecycleState: (args: {
+      tileId: string;
+      webContentsId: number;
+      state: "active" | "frozen";
+    }) => ipcRenderer.invoke("surface:set-lifecycle-state", args),
+    getGuardSignals: (args: { tileId: string; webContentsId?: number }) =>
+      ipcRenderer.invoke("surface:get-guard-signals", args),
+    getPaper: (args: { workdeskId: string; tileId: string }) =>
+      ipcRenderer.invoke("surface:get-paper", args),
+    deletePaper: (args: { workdeskId: string; tileId: string }) =>
+      ipcRenderer.invoke("surface:delete-paper", args) as Promise<boolean>,
+    clearWorkdesk: (workdeskId: string) =>
+      ipcRenderer.invoke("surface:clear-workdesk", workdeskId) as Promise<number>,
+    ensureArtifactPartition: (workdeskId: string) =>
+      ipcRenderer.invoke("surface:ensure-artifact-partition", workdeskId) as Promise<{
+        partition: string;
+      }>,
+  },
 });

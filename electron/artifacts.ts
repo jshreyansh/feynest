@@ -446,6 +446,14 @@ export class ArtifactService {
     return e ? { dir: e.dir, manifest: e.manifest } : null;
   }
 
+  /** Workdesk-scoped lookup (Audit 1): returns the artifact only if it belongs to `workdeskId`. */
+  lookupForWorkdesk(workdeskId: string, key: string): { dir: string; manifest: ArtifactManifest } | null {
+    const keys = this.byWorkdesk.get(workdeskId);
+    if (!keys || !keys.has(key)) return null;
+    const e = this.entries.get(key);
+    return e ? { dir: e.dir, manifest: e.manifest } : null;
+  }
+
   summary(key: string): ArtifactSummary | null {
     const e = this.entries.get(key);
     return e ? toSummary(e) : null;
@@ -549,6 +557,12 @@ export class ArtifactService {
           modified: manifest.updatedAt ?? 0,
         });
         this.entries.set(entry.key, entry);
+        let wdKeys = this.byWorkdesk.get(id);
+        if (!wdKeys) {
+          wdKeys = new Set<string>();
+          this.byWorkdesk.set(id, wdKeys);
+        }
+        wdKeys.add(entry.key);
         return toSummary(entry);
       }
     }

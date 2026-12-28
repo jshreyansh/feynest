@@ -620,7 +620,7 @@ describe("Featherweight Wave 0 (T0) — Startup Phases & Modular Seams", () => {
 
     const mainSrc = fs.readFileSync(path.join(REPO_ROOT, "electron/main.ts"), "utf8");
     assert.match(mainSrc, /runStartupPhases\(/);
-    assert.match(mainSrc, /deferAuthAfterWindow:\s*false/);
+    assert.match(mainSrc, /deferAuthAfterWindow:\s*true/);
     assert.match(mainSrc, /ipcMain\.handle\("featherweight:get-flags"/);
     assert.match(mainSrc, /if\s*\(!isMainWindowSender\(event\)\)\s*throw new Error\("Invalid featherweight flags sender"\)/);
 

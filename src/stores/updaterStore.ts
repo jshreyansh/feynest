@@ -2,9 +2,7 @@ import { create } from "zustand";
 import type { UpdateEventInfo } from "../types";
 import type { UpdateCheckOutcome } from "../../shared/updater-types";
 import { useNotificationStore } from "./notificationStore";
-import { useLocaleStore } from "./localeStore";
-import { en } from "../i18n/en";
-import { zh } from "../i18n/zh";
+import { getTranslations } from "../i18n/useT";
 
 export type UpdateStatus = "idle" | "checking" | "downloading" | "ready" | "error";
 
@@ -106,8 +104,7 @@ export function initUpdaterListeners(): () => void {
   if (window.feynest.updater.onLocationWarning) {
     cleanups.push(
       window.feynest.updater.onLocationWarning(() => {
-        const locale = useLocaleStore.getState().locale;
-        const dict = locale === "zh" ? { ...en, ...zh } : en;
+        const dict = getTranslations();
         useNotificationStore
           .getState()
           .notify("warn", dict.update_location_warning);

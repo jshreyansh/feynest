@@ -2324,6 +2324,52 @@ export interface FeynestAPI {
       import("../../shared/featherweight-flags").FeatherweightFlagsSnapshot
     >;
   };
+  surfaces?: {
+    capturePaper: (args: {
+      workdeskId: string;
+      tileId: string;
+      webContentsId: number;
+      maxWidth?: number;
+      maxHeight?: number;
+      targetCssWidth?: number;
+      targetCssHeight?: number;
+      devicePixelRatio?: number;
+      quality?: number;
+      theme?: "dark" | "light";
+    }) => Promise<{
+      ok: boolean;
+      blocked?: boolean;
+      reasons?: string[];
+      placeholder?: "redacted" | "live-busy";
+      message?: string;
+      url: string | null;
+      width?: number;
+      height?: number;
+      bytes?: number;
+      decodedRgbaBytes?: number;
+      capturedAt?: number;
+      version?: number;
+    } | null>;
+    setLifecycleState: (args: {
+      tileId: string;
+      webContentsId: number;
+      state: "active" | "frozen";
+    }) => Promise<{ ok: boolean; mode: string; reasons?: string[] }>;
+    getGuardSignals: (args: { tileId: string; webContentsId?: number }) => Promise<unknown>;
+    getPaper: (args: { workdeskId: string; tileId: string }) => Promise<{
+      workdeskId: string;
+      tileId: string;
+      version: number;
+      url: string;
+      width: number;
+      height: number;
+      bytes: number;
+      capturedAt: number;
+    } | null>;
+    deletePaper: (args: { workdeskId: string; tileId: string }) => Promise<boolean>;
+    clearWorkdesk: (workdeskId: string) => Promise<number>;
+    ensureArtifactPartition: (workdeskId: string) => Promise<{ partition: string }>;
+  };
   cloud: {
     getProfiles: () => Promise<
       Record<
