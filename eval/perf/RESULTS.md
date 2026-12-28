@@ -154,3 +154,23 @@ in turns on the same Mac (M3, 16 GB). `break` twice each, `stress` four times ea
 - 3 of the 15 runs never got past the app starting, on both versions. Cause not
   found; nine starts in a row afterwards were fine. Checkouts that link the same
   `node_modules` also share, and keep rewriting, Vite's cache there.
+
+## 29 Dec 2026: Wave 0 Featherweight Baseline (T-162 / Track T1)
+
+`node eval/perf/weight-bench.mjs --mode all --runs 3 --replay-rounds 6 --out eval/perf/baselines/wave0-main.json`
+on merged `main` (`d48c2a1c`, `0.65.1`, production `pnpm build` run under Electron 41.2.1 with an isolated temp profile and `--use-mock-keychain`; macOS M3, 16 GB RAM, `speedCheck=207 ms`). Every timed run passed the `stall-probe.mjs` steadiness check (15/15 steady, worst background stall 2–22 ms ≤ 50 ms). `~/.feynest`, `/Applications/Feynest.app`, and `feynest://` LaunchServices registration were untouched.
+
+| Metric | Wave 0 median (min–max, 3 runs) | Breakdown / notes | Sec 4.4 target |
+|---|---|---|---|
+| Empty workdesk, total footprint | **558.3 MB** (556.3–587.2) | main 91, window 78, GPU 361, webviews/notch 21, helpers 7.2 | ≤ 380 MB (T5, T11) |
+| Heavy load (3 chats × 150 tools + 4 browsers + 6 artifacts) | **850.4 MB** (847.3–861.5) | main 120, window 132, GPU 395, webviews 195, helpers 8.4; 9 live webviews; agent CLIs 48 MB excluded | ≤ 700 W1 / ≤ 550 W2 (T6) |
+| Second start, first pixels / usable (signed out) | **497 ms** / **666 ms** (491–516 / 653–670) | Warm profile, no saved auth session | ≤ 700 ms (T11, T0) |
+| Second start, first pixels / usable (signed in, offline) | **23,696 ms** / **23,851 ms** (23,668–23,705) | Expired mock `auth.json` + local stalling auth endpoint (1,500 ms stall); Supabase retries 7× while `await initAuth()` blocks `createWindow()` (+23.2 s) | ≤ 700 ms (T11, T0) |
+| Window code loaded at start (`dist/assets/main-*.js`) | **3.92 MB** (3,924,633 B) | Eager JS w/ modulepreload 4.20 MB; total renderer JS 5.40 MB; CSS 468.3 KB | ≤ 2.5 MB (T5) |
+| Main process static entry (`dist-electron/main*.js`) | **4.55 MB** (4,546,962 B) | Total `dist-electron/*.js,*.cjs` 6.79 MB | — (T10, T11) |
+| Accelerated replay (6 rounds × 3 chats + desk switches) | **+15 MB** window / **122 MB** main after | Main delta +13 MB; workdesk return median **53.5 ms** (51.75–55.55) | ≤ +150 MB / main ≤ 180 MB / return ≤ 150 ms (T7, T11) |
+| Transcript compression (synthetic 3-session corpus) | **1.35 MB → 0.40 MB zstd (3.36×)** | gzip 0.86 MB (1.57×); SHA-256 byte-for-byte restore verified (`roundTripExact=true`) | ≤ 1.0 GB real corpus, exact restore (T9) |
+
+Saved machine-readable baseline: `eval/perf/baselines/wave0-main.json`.
+Gate usage: `node eval/perf/weight-bench.mjs --mode all --runs 3 --gate eval/perf/baselines/wave0-main.json --wave 1` (or `--input <report.json> --gate eval/perf/baselines/wave0-main.json`).
+
