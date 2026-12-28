@@ -134,21 +134,28 @@ static char *xstrndup(const char *s, size_t n) {
   return p;
 }
 
+#define BUF_MMAP_THRESHOLD (128U * 1024U)
+#define BUF_PAGE_SIZE 16384U
+
 typedef struct {
   char *data;
   size_t len;
   size_t cap;
+  bool is_mmap;
 } buf_t;
 
 static void buf_free(buf_t *b) {
-  size_t old_cap = b->cap;
-  free(b->data);
+  if (b->data) {
+    if (b->is_mmap) {
+      munmap(b->data, b->cap);
+    } else {
+      free(b->data);
+    }
+  }
   b->data = NULL;
   b->len = 0;
   b->cap = 0;
-  if (old_cap >= 512U * 1024U) {
-    malloc_zone_pressure_relief(NULL, 0);
-  }
+  b->is_mmap = false;
 }
 
 static void buf_free_secure(buf_t *b) {
@@ -158,8 +165,26 @@ static void buf_free_secure(buf_t *b) {
 
 static void buf_reserve(buf_t *b, size_t extra) {
   if (b->len + extra + 1 <= b->cap) return;
+  size_t need = b->len + extra + 1;
   size_t cap = b->cap ? b->cap : 256;
-  while (cap < b->len + extra + 1) cap *= 2;
+  while (cap < need) cap *= 2;
+  if (cap >= BUF_MMAP_THRESHOLD) {
+    cap = (cap + BUF_PAGE_SIZE - 1U) & ~(size_t)(BUF_PAGE_SIZE - 1U);
+    void *mem = mmap(NULL, cap, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (mem == MAP_FAILED) abort();
+    if (b->data && b->len > 0) {
+      memcpy(mem, b->data, b->len);
+    }
+    ((char *)mem)[b->len] = '\0';
+    if (b->data) {
+      if (b->is_mmap) munmap(b->data, b->cap);
+      else free(b->data);
+    }
+    b->data = (char *)mem;
+    b->cap = cap;
+    b->is_mmap = true;
+    return;
+  }
   b->data = xrealloc(b->data, cap);
   b->cap = cap;
 }
@@ -976,7 +1001,15 @@ static void pipe_ring_free(pipe_ring_t *r) {
   if (r->bytes && r->bytes_alloc > 0) {
     munmap(r->bytes, r->bytes_alloc);
   }
-  free(r->entries);
+  if (r->entries && r->entries_alloc > 0) {
+    size_t ebytes = r->entries_alloc * sizeof *r->entries;
+    if (ebytes >= BUF_MMAP_THRESHOLD) {
+      size_t msz = (ebytes + BUF_PAGE_SIZE - 1U) & ~(size_t)(BUF_PAGE_SIZE - 1U);
+      munmap(r->entries, msz);
+    } else {
+      free(r->entries);
+    }
+  }
   memset(r, 0, sizeof *r);
 }
 
@@ -1022,11 +1055,28 @@ static void pipe_ring_grow_bytes(pipe_ring_t *r, size_t needed) {
 static void pipe_ring_grow_entries(pipe_ring_t *r) {
   if (r->entries_count < r->entries_alloc) return;
   size_t next = r->entries_alloc ? r->entries_alloc * 2 : 32;
-  pipe_entry_t *ne = xmalloc(next * sizeof *ne);
+  size_t next_bytes = next * sizeof(pipe_entry_t);
+  pipe_entry_t *ne = NULL;
+  if (next_bytes >= BUF_MMAP_THRESHOLD) {
+    size_t msz = (next_bytes + BUF_PAGE_SIZE - 1U) & ~(size_t)(BUF_PAGE_SIZE - 1U);
+    void *mem = mmap(NULL, msz, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANON, -1, 0);
+    if (mem == MAP_FAILED) abort();
+    ne = (pipe_entry_t *)mem;
+  } else {
+    ne = xmalloc(next_bytes);
+  }
   for (size_t i = 0; i < r->entries_count; i++) {
     ne[i] = r->entries[(r->entries_head + i) % r->entries_alloc];
   }
-  free(r->entries);
+  if (r->entries && r->entries_alloc > 0) {
+    size_t old_bytes = r->entries_alloc * sizeof(pipe_entry_t);
+    if (old_bytes >= BUF_MMAP_THRESHOLD) {
+      size_t msz = (old_bytes + BUF_PAGE_SIZE - 1U) & ~(size_t)(BUF_PAGE_SIZE - 1U);
+      munmap(r->entries, msz);
+    } else {
+      free(r->entries);
+    }
+  }
   r->entries = ne;
   r->entries_alloc = next;
   r->entries_head = 0;
