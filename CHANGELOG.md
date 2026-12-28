@@ -4,6 +4,16 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.65.1] - 2026-12-28
+
+### Fixed
+- **No More Hanging While Agents Write**: With several agents writing in long chats, Feynest could stop responding for 10 seconds or more. It now stays responsive, including with browser tiles open, the canvas moving, or while you switch workdesks.
+- **Long Turns Draw at Once**: A turn with a hundred or more tool calls shows right away instead of holding the window up.
+- **Closed Chats Free Their Memory**: Closing a chat while its agent is writing no longer leaves its record behind.
+- **New Worktrees Don't Freeze the App**: Making or removing an agent's own worktree runs in the background.
+- **Lighter Browser Tiles**: Pages that change all the time are read far less often.
+- **No "write EPIPE" Error**: Feynest no longer shows this error when the terminal it was started from has closed.
+
 ## [0.65.0] - 2026-12-27
 
 ### Added
