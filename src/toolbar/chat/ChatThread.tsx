@@ -83,7 +83,7 @@ const TEXT_REST = 15;
 
 /** The text to draw now: the latest, or for a reply long enough to be slow, the latest every so often. It always ends on the latest. */
 function useSteadyText(latest: string, cost: { readonly current: number }): string {
-  const [, drawAgain] = useReducer((n: number) => n + 1, 0);
+  const [tries, drawAgain] = useReducer((n: number) => n + 1, 0);
   const drawn = useRef({ text: latest, at: 0 });
   const rest = cost.current < QUICK_TEXT_MS ? 0 : cost.current * TEXT_REST;
   if (drawn.current.text !== latest && performance.now() - drawn.current.at >= rest) drawn.current = { text: latest, at: performance.now() };
@@ -92,7 +92,7 @@ function useSteadyText(latest: string, cost: { readonly current: number }): stri
     if (text === latest) return;
     const timer = setTimeout(drawAgain, Math.max(0, drawn.current.at + rest - performance.now()) + 1);
     return () => clearTimeout(timer);
-  }, [text, latest, rest]);
+  }, [text, latest, rest, tries]);
   return text;
 }
 
@@ -110,8 +110,10 @@ const TextPart: FC<{ text: string }> = memo(function TextPart({ text: latest }) 
     cost.current = performance.now() - from;
     return made;
   }, [text, t]);
-  // React draws the first text; after that only what changed is replaced.
-  const [first] = useState(html);
+  // React draws the first text; after that only what changed is replaced. The
+  // object must stay the same one: React writes the HTML again for a new one,
+  // which would put the first text back.
+  const [first] = useState({ __html: html });
   const box = useRef<HTMLDivElement>(null);
   const holds = useRef(html);
   useLayoutEffect(() => {
@@ -132,7 +134,7 @@ const TextPart: FC<{ text: string }> = memo(function TextPart({ text: latest }) 
         const id = link.getAttribute("href")!.slice(NODE_CHIP_HREF.length);
         showTerminalOnCanvas(id);
       }}
-      dangerouslySetInnerHTML={{ __html: first }}
+      dangerouslySetInnerHTML={first}
     />
   );
 });

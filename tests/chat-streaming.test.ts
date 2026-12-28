@@ -156,7 +156,7 @@ test("a closing chat sends nothing more, and the others keep what they had", () 
 });
 
 test("a chat drawn as it's written ends up the same as one drawn from its record", async () => {
-  for (let seed = 100; seed < 106; seed++) {
+  for (let seed = 100; seed < 116; seed++) {
     const r = random(seed);
     const events = conversation(seed);
     let transcript = EMPTY_TRANSCRIPT;
@@ -173,6 +173,21 @@ test("a chat drawn as it's written ends up the same as one drawn from its record
     while (at < a.length && a[at] === b[at]) at++;
     assert.ok(a === b, `seed ${seed}, first difference:\n live ${a.slice(at - 80, at + 160)}\nfresh ${b.slice(at - 80, at + 160)}`);
   }
+});
+
+test("a redraw that changes nothing visible keeps the text, and the elements before it", async () => {
+  const reply = (text: string) => replayChat([{ kind: "user_message", id: "u", text: "go", at: "2026-12-28T10:00:00Z" }, { kind: "block_start", key: "k", block: "text" }, { kind: "text_delta", key: "k", text }]);
+  const { host, render } = await draw(reply("First paragraph.\n\nSec"));
+  const kept = [...host.querySelectorAll("p")].find((p) => p.textContent === "First paragraph.");
+  assert.ok(kept);
+  const settle = () => act(async () => { await new Promise((done) => setTimeout(done, 400)); });
+  await render(reply("First paragraph.\n\nSecond one, whole."));
+  await settle();
+  assert.match(host.textContent ?? "", /Second one, whole\./);
+  await render(reply("First paragraph.\n\nSecond one, whole.\n\n"));
+  await settle();
+  assert.match(host.textContent ?? "", /Second one, whole\./, "blank lines don't bring the first text back");
+  assert.ok(host.contains(kept), "the paragraph before is still the same element");
 });
 
 test("messages that didn't change keep their object, so nothing redraws them", () => {
