@@ -5,7 +5,12 @@ import electron from "vite-plugin-electron";
 import renderer from "vite-plugin-electron-renderer";
 import fs from "fs";
 import path from "path";
-import { build as esbuild, context as esbuildCtx, type Plugin as EsbuildPlugin } from "esbuild";
+import {
+  build as esbuild,
+  context as esbuildCtx,
+  transform as esbuildTransform,
+  type Plugin as EsbuildPlugin,
+} from "esbuild";
 import { ensureCliLauncher } from "./electron/cli-launchers";
 import { buildConnector } from "./feynest-bridge/native/build.mjs";
 import { buildWorkerDaemonHelper } from "./electron/worker-daemon/native/build.mjs";
@@ -33,7 +38,7 @@ function buildPreload(entry: string, outfile: string, extraExternal: string[] = 
         const ctx = await esbuildCtx(opts);
         await ctx.watch();
       } else {
-        await esbuild(opts);
+        await esbuild({ ...opts, minify: true, target: "node20" });
       }
     },
   };
@@ -113,7 +118,7 @@ function buildCli(): Plugin {
         const ctx = await esbuildCtx(opts);
         await ctx.watch();
       } else {
-        await esbuild(opts);
+        await esbuild({ ...opts, minify: true, target: "node20" });
       }
     },
   };
@@ -156,7 +161,7 @@ function buildAxiom(): Plugin {
         const ctx = await esbuildCtx(opts);
         await ctx.watch();
       } else {
-        await esbuild(opts);
+        await esbuild({ ...opts, minify: true, target: "node20" });
       }
     },
   };
@@ -181,7 +186,7 @@ function buildBrowse(): Plugin {
         const ctx = await esbuildCtx(opts);
         await ctx.watch();
       } else {
-        await esbuild(opts);
+        await esbuild({ ...opts, minify: true, target: "node20" });
       }
     },
   };
@@ -218,7 +223,7 @@ function buildFeynestBridge(): Plugin {
         const ctx = await esbuildCtx(opts);
         await ctx.watch();
       } else {
-        await esbuild(opts);
+        await esbuild({ ...opts, minify: true });
       }
     },
   };
@@ -259,7 +264,7 @@ function buildAgentShims(): Plugin {
           await ctx.watch();
         }
       } else {
-        await Promise.all(buildOptions.map((opts) => esbuild(opts)));
+        await Promise.all(buildOptions.map((opts) => esbuild({ ...opts, minify: true, target: "node20" })));
       }
     },
   };
@@ -362,7 +367,64 @@ function buildWorkerDaemonNative(): Plugin {
   };
 }
 
-export default defineConfig({
+const MINIFIED_LEADING_IMPORT_RE =
+  /^import(?:(["'][^"'\r\n]+["'])|([^"';\r\n]+?)from(["'][^"'\r\n]+["']));?/;
+
+/**
+ * Restores a single space and newline on esbuild-minified leading static
+ * `import` statements (`import"./chunk.js";` -> `import "./chunk.js";\n`) so
+ * static-import scanners (`eval/perf/weight-bench.mjs` `resolveStaticJsImports`
+ * and `scripts/check-package-size.cjs`) continue tracing every chunk and
+ * external dependency accurately while keeping the entire chunk body minified.
+ */
+function formatLeadingStaticImports(code: string): string {
+  let offset = 0;
+  const formatted: string[] = [];
+  while (offset < code.length) {
+    const match = MINIFIED_LEADING_IMPORT_RE.exec(code.slice(offset));
+    if (!match) break;
+    offset += match[0].length;
+    if (match[1]) {
+      formatted.push(`import ${match[1]};\n`);
+    } else {
+      const clause = match[2].replace(/\*as\b/g, "* as").trim();
+      formatted.push(`import ${clause} from ${match[3]};\n`);
+    }
+  }
+  if (formatted.length === 0) return code;
+  return `${formatted.join("")}${code.slice(offset)}`;
+}
+
+/**
+ * Vite disables `minifyWhitespace` on `build.lib` ES-module outputs (`isEsLibBuild`)
+ * to preserve pure annotations for downstream bundlers. Electron's main process
+ * is an application entry, not a published library, so running an esbuild
+ * minify pass in production builds shrinks `dist-electron/main-*.js` by ~1.5 MB
+ * (~32%) while preserving readable leading static `import` lines.
+ */
+function minifyElectronEsmChunks(): Plugin {
+  return {
+    name: "minify-electron-esm-chunks",
+    apply: "build",
+    async generateBundle(_options, bundle) {
+      if (this.meta.watchMode) return;
+      for (const item of Object.values(bundle)) {
+        if (item.type !== "chunk" || !item.fileName.endsWith(".js")) continue;
+        const result = await esbuildTransform(item.code, {
+          loader: "js",
+          format: "esm",
+          target: "node20",
+          minify: true,
+        });
+        item.code = formatLeadingStaticImports(result.code);
+      }
+    },
+  };
+}
+
+export default defineConfig(({ command }) => {
+  const isBuild = command === "build";
+  return {
   plugins: [
     react(),
     tailwindcss(),
@@ -408,6 +470,7 @@ export default defineConfig({
                 return null;
               },
             },
+            ...(isBuild ? [minifyElectronEsmChunks()] : []),
           ],
           resolve: {
             alias: {
@@ -417,6 +480,7 @@ export default defineConfig({
           },
           build: {
             outDir: "dist-electron",
+            ...(isBuild ? { minify: "esbuild" as const } : {}),
             rollupOptions: {
               external: ["node-pty", "adm-zip", "@anthropic-ai/sdk", "ws"],
             },
@@ -464,4 +528,5 @@ export default defineConfig({
       },
     },
   },
+  };
 });

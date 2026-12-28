@@ -3,10 +3,12 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { createHash } = require('node:crypto');
 const memoryEnginePackage = require('./check-memory-engine-package.cjs');
+const pruneElectronLocales = require('./prune-electron-locales.cjs');
 const packageSize = require('./check-package-size.cjs');
 const { checkPackagedConnector, checkPackagedWorkerDaemonHelper } = require('./check-hardening-package.cjs');
 module.exports = async function afterPack(context) {
   await memoryEnginePackage(context);
+  await pruneElectronLocales(context);
   await packageSize(context);
   checkPackagedConnector(context);
   checkPackagedWorkerDaemonHelper(context);
