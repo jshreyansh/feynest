@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { useLocaleStore } from "../src/stores/localeStore.ts";
+import { ensureLocaleLoaded } from "../src/i18n/useT.ts";
 import { useNotificationStore } from "../src/stores/notificationStore.ts";
 import { checkForUpdates, initUpdaterListeners, useUpdaterStore } from "../src/stores/updaterStore.ts";
 
@@ -125,9 +126,10 @@ test("initUpdaterListeners drives the download state through ready", () => {
   }
 });
 
-test("location warnings notify in the active locale and cleanup unsubscribes listeners", () => {
+test("location warnings notify in the active locale and cleanup unsubscribes listeners", async () => {
   resetStores();
   useLocaleStore.setState({ locale: "zh" });
+  await ensureLocaleLoaded("zh");
   const bridge = installUpdaterBridge();
   const cleanup = initUpdaterListeners();
 

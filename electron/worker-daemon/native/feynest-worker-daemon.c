@@ -65,7 +65,7 @@ extern char **environ;
 #define MAX_LINE_BYTES (4U * 1024U * 1024U)
 #define DEFAULT_MAX_STDIN_QUEUE_BYTES (4U * 1024U * 1024U)
 #define DEFAULT_MAX_CLIENT_BACKLOG (4U * 1024U * 1024U)
-#define MAX_CLIENT_BACKLOG_HARD (16U * 1024U * 1024U)
+#define MAX_CLIENT_BACKLOG_HARD (8U * 1024U * 1024U)
 #define DEFAULT_REPLAY_BYTES 190000U
 #define REPLAY_CARRY_BYTES 64U
 #define MAX_READ_PER_TICK 65536U
@@ -1570,16 +1570,25 @@ static void client_flush(client_t *c) {
     if (c->close_after_write) c->dead = true;
   } else if (c->out_off > 65536 && c->out_off > c->out_buf.len / 2) {
     size_t rem = c->out_buf.len - c->out_off;
-    memmove(c->out_buf.data, c->out_buf.data + c->out_off, rem);
-    c->out_buf.len = rem;
+    if (c->out_buf.cap > 1024U * 1024U && rem < 256U * 1024U) {
+      buf_t shrunk = {0};
+      buf_add(&shrunk, c->out_buf.data + c->out_off, rem);
+      buf_free(&c->out_buf);
+      c->out_buf = shrunk;
+    } else {
+      memmove(c->out_buf.data, c->out_buf.data + c->out_off, rem);
+      c->out_buf.len = rem;
+    }
     c->out_off = 0;
   }
 }
 
 static void client_send_raw(client_t *c, const char *json, size_t len) {
   if (c->dead) return;
-  if (client_pending_bytes(c) > g_max_backlog_hard) {
+  if (client_pending_bytes(c) + len + 1 > g_max_backlog_hard) {
     c->dead = true;
+    buf_free(&c->out_buf);
+    c->out_off = 0;
     return;
   }
   buf_add(&c->out_buf, json, len);
@@ -2021,8 +2030,10 @@ static void publish_pipe_chunk(
       /* Pipe backpressure: NEVER silently drop frames or send \033c.
        * Disconnect stalled clients (no write progress >= 100ms or over hard cap)
        * so they cleanly reconnect via attach(afterSeq). */
-      if (pending > g_max_backlog_hard || mono_ms() - c->last_write_mono >= 100) {
+      if (pending + len > g_max_backlog_hard || mono_ms() - c->last_write_mono >= 100) {
         c->dead = true;
+        buf_free(&c->out_buf);
+        c->out_off = 0;
         continue;
       }
     }
@@ -3822,7 +3833,13 @@ int main(int argc, char **argv) {
       long long v = strtoll(argv[++i], NULL, 10);
       if (v > 0) {
         g_max_backlog = (size_t)v;
-        g_max_backlog_hard = g_max_backlog > MAX_CLIENT_BACKLOG_HARD ? g_max_backlog : MAX_CLIENT_BACKLOG_HARD;
+        size_t scaled = g_max_backlog <= SIZE_MAX / 4 ? g_max_backlog * 4 : MAX_CLIENT_BACKLOG_HARD;
+        if (scaled < 512U * 1024U) scaled = 512U * 1024U;
+        if (g_max_backlog > MAX_CLIENT_BACKLOG_HARD) {
+          g_max_backlog_hard = g_max_backlog;
+        } else {
+          g_max_backlog_hard = scaled < MAX_CLIENT_BACKLOG_HARD ? scaled : MAX_CLIENT_BACKLOG_HARD;
+        }
       }
     }
   }
