@@ -17,14 +17,17 @@ import type { BrowserAsk } from "../../shared/browser-permission";
 /** Agents on the open workdesk waiting at their terminal or chat, by terminal id. */
 export function useAgentsWaitingIds(): string[] {
   const projects = useProjectStore((s) => s.projects);
-  const runtimeTerminals = useTerminalRuntimeStore((s) => s.terminals);
+  // One string, so a terminal's output or tools change nothing here.
+  const atTerminal = useTerminalRuntimeStore((s) =>
+    Object.entries(s.terminals).flatMap(([id, { telemetry }]) => (telemetry?.pty_alive && telemetry.turn_state === "awaiting_input" ? [id] : [])).join("\n"),
+  );
   const asks = useChatAsks();
   const ids = useMemo(() => {
-    const telemetry = new Map(Object.entries(runtimeTerminals).map(([id, runtime]) => [id, runtime.telemetry]));
+    const telemetry = new Map(atTerminal.split("\n").map((id) => [id, { pty_alive: true, turn_state: "awaiting_input" as const }]));
     // A chat waits on you with a permission or a question of its own pending.
     const chats = new Set(Object.keys(asks));
     return agentsWaitingIds(projects.flatMap((p) => p.worktrees.flatMap((w) => w.terminals)), telemetry, chats);
-  }, [projects, runtimeTerminals, asks]);
+  }, [projects, atTerminal, asks]);
   // The same list keeps the same identity, so what's built on it doesn't redo itself on every byte of output.
   return useStableList(ids);
 }

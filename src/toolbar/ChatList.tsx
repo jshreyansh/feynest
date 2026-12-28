@@ -68,7 +68,7 @@ import { NavNotes } from "./NavNotes";
 import { NavRemoteHosts } from "../remote/NavRemoteHosts";
 import { foldedFolderLiveCount, partitionQuietWorktrees } from "./worktreeQuietModel";
 
-import { useChatAsks, useManagerChatStore } from "../stores/managerChatStore";
+import { aboutChats, useChatAsks, useManagerChatStore } from "../stores/managerChatStore";
 import { useAskStore, useOpenAsksOnStart } from "../stores/askStore";
 import { useCanvasRequestStore } from "../board/canvasRequests";
 import { useTaskStore } from "../tasks/taskStore";
@@ -195,6 +195,16 @@ function saveFolderOpenOverrides(workdeskId: string, overrides: Record<string, b
   } catch {}
 }
 
+/** What a chat's row shows of it: a chat that only goes on writing redraws nothing here. */
+const chatRowsOf = aboutChats((chat) => ({
+  seed: turnSeed(chat),
+  snippet: threadLastSnippet(chat),
+  at: threadLastActivityAt(undefined, chat),
+  capabilities: chat.capabilities,
+  settings: chat.settings,
+  model: chat.model,
+}));
+
 export function ChatList() {
   useCloudHydration();
   const t = useT();
@@ -212,7 +222,7 @@ export function ChatList() {
   });
   // Subscribe once for the whole navigator, using the same ask rules as the dock.
   useOpenAsksOnStart();
-  const transcripts = useManagerChatStore((s) => s.transcripts);
+  const chatRows = useManagerChatStore(chatRowsOf);
   const chatAsks = useChatAsks();
   const earlyAsks = useManagerChatStore((s) => s.earlyAsks);
   const readingAsks = useAskStore((s) => s.reading);
@@ -643,16 +653,16 @@ export function ChatList() {
                       const type = types.get(item.terminalId) ?? "";
                       const state = liveStatus(item, opened[openedKey(item.terminalId)]);
                       const detail = rowDetails.get(item.terminalId);
-                      const transcript = transcripts[item.terminalId];
-                      const word = workingWord(transcript ? turnSeed(transcript) : item.turnStartedAt ?? item.terminalId, t.chat_working_words);
+                      const chat = chatRows[item.terminalId];
+                      const word = workingWord(chat ? chat.seed : item.turnStartedAt ?? item.terminalId, t.chat_working_words);
                       const taskText = detail?.task ? `T-${detail.task.n} · ${detail.part?.text ?? detail.task.title} · ${item.worktreeName}` : "";
                       const doneText = detail?.task?.report?.summary || detail?.task?.title;
                       const customId = customAgentIds.get(item.terminalId);
                       const customAgent = customId ? customAgents.find((a) => a.id === customId) : undefined;
                       const fallbackAgent = customAgent?.name ?? findAgentAdapter(type)?.displayName ?? type;
-                      const modelLabel = threadModelLabel({ transcript, fallbackAgent });
-                      const snippet = doneText || threadLastSnippet(transcript);
-                      const activityAt = threadLastActivityAt(item.activityAt, transcript);
+                      const modelLabel = threadModelLabel({ transcript: chat, fallbackAgent });
+                      const snippet = doneText || chat?.snippet;
+                      const activityAt = item.activityAt || chat?.at;
                       const ageText = threadAge(activityAt, now);
                       const statusContent = item.state === "attention" && detail?.ask
                         ? <span className="truncate text-[var(--amber)]">{rowAskText(detail.ask, t)}</span>

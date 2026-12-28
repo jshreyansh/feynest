@@ -38,6 +38,7 @@ import { todoPlan } from "../../../shared/chat-stream-claude";
 import { CompactedDivider, PlanSteps } from "./LongRunning";
 import { formatElapsed, playfulWord, turnSeed, turnStartedAt, waitsOnYou } from "./workingModel";
 import { activeStep, currentPhase, isPlayful, phaseKey, toolPhase, PLAYFUL_AFTER_MS, PLAYFUL_EVERY_MS, type Phase } from "./workingPhase";
+import { LazyMessages, LazyMessagesContext, RECENT } from "./lazyMessages";
 import { patchHtml } from "./patchHtml";
 import { runRows, stepFailed, summarizeWork, workRowLabel, workRuns, type WorkPart } from "./workRowModel";
 import { WorkerResultsInline } from "./WorkerResultsInline";
@@ -96,6 +97,11 @@ function useSteadyText(latest: string, cost: { readonly current: number }): stri
   return text;
 }
 
+/** What was last on screen, by its Markdown: a chat you come back to doesn't make it all again. */
+const lastShown = new Map<string, string>();
+const MOST_SHOWN = 400;
+const LONGEST_SHOWN = 20_000;
+
 /**
  * Markdown, with terminal ids drawn as chips that read as the terminal's
  * name; clicking one shows it on the canvas.
@@ -104,12 +110,24 @@ const TextPart: FC<{ text: string }> = memo(function TextPart({ text: latest }) 
   const t = useT();
   const cost = useRef(0);
   const text = useSteadyText(latest, cost);
-  const html = useMemo(() => {
+  const { markdown, html } = useMemo(() => {
     const from = performance.now();
-    const made = renderChatMarkdown(linkNodeIds(text, (id) => describeTerminal(id, t.chat_node_closed)));
+    const markdown = linkNodeIds(text, (id) => describeTerminal(id, t.chat_node_closed));
+    const html = lastShown.get(markdown) ?? renderChatMarkdown(markdown);
     cost.current = performance.now() - from;
-    return made;
+    return { markdown, html };
   }, [text, t]);
+  const shown = useRef({ markdown, html });
+  useLayoutEffect(() => {
+    shown.current = { markdown, html };
+  }, [markdown, html]);
+  useEffect(() => () => {
+    const { markdown, html } = shown.current;
+    if (markdown.length > LONGEST_SHOWN) return;
+    lastShown.delete(markdown);
+    lastShown.set(markdown, html);
+    if (lastShown.size > MOST_SHOWN) lastShown.delete(lastShown.keys().next().value!);
+  }, []);
   // React draws the first text; after that only what changed is replaced. The
   // object must stay the same one: React writes the HTML again for a new one,
   // which would put the first text back.
@@ -724,10 +742,23 @@ function prettyJson(text: string): string {
 
 /** Each message carries its id, so a reader can jump to it. */
 function MessageAnchor({ children, className }: PropsWithChildren<{ className: string }>) {
+  const lazy = useContext(LazyMessagesContext);
   const id = useAuiState((s) => s.message.id);
+  const index = useAuiState((s) => s.message.index);
+  const past = useAuiState((s) => s.message.index < s.thread.messages.length - RECENT);
+  const [drawn, setDrawn] = useState(() => !lazy || lazy.drawsAtOnce(index));
+  // `auto`: the height it last had here comes before the one it started with.
+  const [style] = useState(() => (lazy ? { containIntrinsicBlockSize: `auto ${lazy.heightOf(id, index)}px` } : undefined));
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (!drawn && lazy && box.current) return lazy.wait(id, box.current, () => setDrawn(true));
+  }, [drawn, lazy, id]);
+  useLayoutEffect(() => {
+    if (lazy && box.current) return lazy.watch(id, box.current);
+  }, [lazy, id]);
   return (
-    <MessagePrimitive.Root className={className} data-msg-id={id}>
-      {children}
+    <MessagePrimitive.Root ref={box} className={className} style={style} data-msg-id={id} data-past={past || !drawn}>
+      {drawn ? children : null}
     </MessagePrimitive.Root>
   );
 }
@@ -1442,15 +1473,23 @@ export function ChatThread({
   const start = Math.max(0, all.length - shown);
   const messages = useMemo(() => (start > 0 ? all.slice(start) : all), [all, start]);
   const viewportRef = useRef<HTMLDivElement>(null);
-  // Earlier messages drawn above keep what you were reading in place.
-  const keepFrom = useRef<number | null>(null);
-  useLayoutEffect(() => {
-    const viewport = viewportRef.current;
-    if (viewport && keepFrom.current !== null) viewport.scrollTop += viewport.scrollHeight - keepFrom.current;
-    keepFrom.current = null;
-  }, [start]);
+  const lazy = useMemo(() => new LazyMessages(chatId), [chatId]);
+  useMemo(() => lazy.show(messages, start), [lazy, messages, start]);
+  useLayoutEffect(() => (viewportRef.current ? lazy.attach(viewportRef.current) : undefined), [lazy]);
   const showEarlier = () => {
-    keepFrom.current = viewportRef.current?.scrollHeight ?? null;
+    // What you were reading keeps its place. The earlier messages appear a
+    // moment after this component draws, so it's put back as they do.
+    const viewport = viewportRef.current;
+    const first = viewport?.querySelector("[data-msg-id]");
+    if (viewport && first) {
+      const from = first.getBoundingClientRect().top;
+      const added = new MutationObserver(() => {
+        if (viewport.querySelector("[data-msg-id]") === first) return;
+        added.disconnect();
+        if (first.isConnected) viewport.scrollTop += first.getBoundingClientRect().top - from;
+      });
+      added.observe(viewport, { childList: true, subtree: true });
+    }
     setShown((n) => n + THREAD_PAGE);
   };
   useEffect(() => {
@@ -1458,11 +1497,29 @@ export function ChatThread({
     const index = all.findIndex((m) => m.id === reveal.id);
     if (index < 0) return;
     if (index < start) setShown(all.length - index);
+    const viewport = viewportRef.current;
+    const message = () => viewport?.querySelector(`[data-msg-id="${CSS.escape(reveal.id)}"]`);
+    // Messages passed on the way may turn out taller or shorter: land on it,
+    // unless you scrolled somewhere yourself meanwhile.
+    const land = () => {
+      stay();
+      message()?.scrollIntoView({ block: "start" });
+    };
+    const stay = () => {
+      viewport?.removeEventListener("scrollend", land);
+      for (const by of ["wheel", "pointerdown", "keydown"]) window.removeEventListener(by, stay, true);
+    };
     // After the frame that draws it.
-    const frame = requestAnimationFrame(() =>
-      viewportRef.current?.querySelector(`[data-msg-id="${CSS.escape(reveal.id)}"]`)?.scrollIntoView({ block: "start", behavior: "smooth" }),
-    );
-    return () => cancelAnimationFrame(frame);
+    const frame = requestAnimationFrame(() => {
+      lazy.drawNow(reveal.id);
+      viewport?.addEventListener("scrollend", land);
+      for (const by of ["wheel", "pointerdown", "keydown"]) window.addEventListener(by, stay, { capture: true, passive: true });
+      message()?.scrollIntoView({ block: "start", behavior: "smooth" });
+    });
+    return () => {
+      cancelAnimationFrame(frame);
+      stay();
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reveal?.id, reveal?.seq, start]);
   // Sent (or briefed), and nothing back yet: the agent's first event makes
@@ -1498,6 +1555,7 @@ export function ChatThread({
     <ChatIdContext.Provider value={chatId}>
     <TurnTimesContext.Provider value={turnTimes}>
     <RepeatedNoteContext.Provider value={repeatedNote}>
+    <LazyMessagesContext.Provider value={lazy}>
     <AssistantRuntimeProvider runtime={runtime}>
       <ThreadPrimitive.Root
         data-chat-surface=""
@@ -1540,6 +1598,7 @@ export function ChatThread({
         </ThreadPrimitive.Viewport>
       </ThreadPrimitive.Root>
     </AssistantRuntimeProvider>
+    </LazyMessagesContext.Provider>
     </RepeatedNoteContext.Provider>
     </TurnTimesContext.Provider>
     </ChatIdContext.Provider>

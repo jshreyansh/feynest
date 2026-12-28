@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { create } from "zustand";
+import { shallow } from "zustand/shallow";
 import type { ChatEventItem } from "../../shared/chat-event-batch";
 import type { ChatEvent } from "../../shared/chat-events";
 import { EMPTY_TRANSCRIPT, reduceChat, replayChat, type ChatTranscript, type OpenAsk } from "../../shared/chat-transcript";
@@ -54,6 +55,10 @@ function earlyAfter(early: Record<string, EarlyAsks>, terminalId: string, event:
 const recorded = new Map<string, number>();
 /** Chats whose tile is gone. What was already on its way when it closed would bring the chat back for good. */
 const closed = new Set<string>();
+/** Only what was on its way can still arrive, so the latest closed ones are enough. */
+export const CLOSED_KEPT = 200;
+/** The latest group that came, of any chat: they come in order, so none before it is missing. */
+let heard = 0;
 /** Chats whose record is on its way, with what came meanwhile. */
 const loading = new Map<string, Set<ChatEventItem[]>>();
 
@@ -86,24 +91,36 @@ export const useManagerChatStore = create<ManagerChatStore>((set, get) => ({
   applyAll: (items) => {
     for (const item of items) loading.get(item.terminalId)?.forEach((came) => came.push(item));
     set((state) => {
-      const transcripts = { ...state.transcripts };
-      let earlyAsks = state.earlyAsks;
+      let { transcripts, earlyAsks } = state;
       for (const { terminalId, event, seq } of items) {
+        if (seq !== undefined && seq > heard) heard = seq;
         if (closed.has(terminalId)) continue;
         if (seq !== undefined && seq <= (recorded.get(terminalId) ?? 0)) continue;
-        transcripts[terminalId] = reduceChat(transcripts[terminalId] ?? EMPTY_TRANSCRIPT, event);
+        const was = transcripts[terminalId];
+        const now = reduceChat(was ?? EMPTY_TRANSCRIPT, event);
+        if (now !== was) {
+          if (transcripts === state.transcripts) transcripts = { ...transcripts };
+          transcripts[terminalId] = now;
+        }
         earlyAsks = earlyAfter(earlyAsks, terminalId, event);
       }
-      return { transcripts, earlyAsks };
+      return transcripts === state.transcripts && earlyAsks === state.earlyAsks ? state : { transcripts, earlyAsks };
     });
   },
   hydrate: (terminalId, events, seq, since = []) => {
     closed.delete(terminalId);
-    if (seq !== undefined) recorded.set(terminalId, seq);
+    // A record without a number can't say which groups it holds: it stands as
+    // it is, and an earlier record's number no longer says anything.
+    if (seq === undefined) recorded.delete(terminalId);
+    else recorded.set(terminalId, seq);
+    const missed = seq === undefined ? [] : since.filter((item) => (item.seq ?? 0) > seq);
     set((state) => {
-      const { [terminalId]: _early, ...earlyAsks } = state.earlyAsks;
-      let transcript = replayChat(events);
-      for (const item of since) if (seq !== undefined && (item.seq ?? 0) > seq) transcript = reduceChat(transcript, item.event);
+      let { earlyAsks } = state;
+      if (terminalId in earlyAsks) {
+        const { [terminalId]: _early, ...rest } = earlyAsks;
+        earlyAsks = rest;
+      }
+      const transcript = missed.reduce((t, item) => reduceChat(t, item.event), replayChat(events));
       return { transcripts: { ...state.transcripts, [terminalId]: transcript }, earlyAsks };
     });
   },
@@ -120,7 +137,9 @@ export const useManagerChatStore = create<ManagerChatStore>((set, get) => ({
       return { earlyAsks };
     }),
   drop: (terminalId) => {
+    closed.delete(terminalId);
     closed.add(terminalId);
+    if (closed.size > CLOSED_KEPT) closed.delete(closed.values().next().value!);
     recorded.delete(terminalId);
     loading.delete(terminalId);
     set((state) => {
@@ -147,6 +166,30 @@ export function forgetManagerChat(terminalId: string): void {
 
 export function usePendingManagerMove(terminalId: string | null): "terminal" | "chat" | null {
   return useManagerChatStore((s) => (terminalId ? s.pendingMoves[terminalId] : undefined) ?? null);
+}
+
+/**
+ * A selector for something small about each chat. Its result is the same
+ * object until that changes for one of them, so what shows it isn't drawn
+ * again for every piece of text.
+ */
+export function aboutChats<T>(of: (transcript: ChatTranscript) => T): (state: Pick<ManagerChatStore, "transcripts">) => Record<string, T> {
+  let from: Record<string, ChatTranscript> = {};
+  let made: Record<string, T> = {};
+  return ({ transcripts }) => {
+    if (transcripts === from) return made;
+    const next: Record<string, T> = {};
+    for (const [id, transcript] of Object.entries(transcripts)) {
+      if (id in made && from[id] === transcript) next[id] = made[id];
+      else {
+        const now = of(transcript);
+        next[id] = id in made && shallow(made[id], now) ? made[id] : now;
+      }
+    }
+    from = transcripts;
+    if (!shallow(made, next)) made = next;
+    return made;
+  };
 }
 
 let asksOf: { transcripts: Record<string, ChatTranscript>; asks: Record<string, EarlyAsks> } | null = null;
@@ -190,15 +233,21 @@ export function useTakeChatNote(terminalId: string | null, setDraft: (update: (d
 /**
  * Shows a chat from main's record. Text that arrives around it, just before or
  * just after, is neither shown twice nor lost, whichever comes first.
+ *
+ * With `keep`, a chat the window has followed since its last record stays as it
+ * is when the new one says nothing more: going back to a workdesk needn't build
+ * and draw its chats a second time. Not after starting an agent, which can
+ * begin a new record without a word.
  */
-export async function loadChat(terminalId: string): Promise<{ running: boolean; sessionId: string | null }> {
+export async function loadChat(terminalId: string, { keep = false } = {}): Promise<{ running: boolean; sessionId: string | null }> {
   const came: ChatEventItem[] = [];
   const waiting = loading.get(terminalId) ?? new Set();
   loading.set(terminalId, waiting.add(came));
   try {
     const record = await window.feynest.chat.snapshot(terminalId);
     // Unless its tile was closed meanwhile.
-    if (loading.get(terminalId) === waiting) useManagerChatStore.getState().hydrate(terminalId, record.events, record.seq, came);
+    const followed = keep && record.seq !== undefined && recorded.has(terminalId) && record.seq <= Math.max(heard, recorded.get(terminalId)!);
+    if (loading.get(terminalId) === waiting && !followed) useManagerChatStore.getState().hydrate(terminalId, record.events, record.seq, came);
     return record;
   } finally {
     waiting.delete(came);

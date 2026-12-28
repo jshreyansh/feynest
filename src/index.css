@@ -1626,6 +1626,24 @@ a.tc-kbd[data-dragover="true"] {
   cursor: default;
 }
 
+/* A chat in a tile is read and copied from like one in a panel; only the
+   tile's own bar drags it (T-157). */
+.react-flow__node [data-chat-surface],
+.react-flow__node .tc-chat-md {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* Earlier messages are laid out and painted only near the view, and hold
+   their last height otherwise (T-159). One in use may draw outside its box:
+   the reactions under it, a menu. */
+[data-msg-id][data-past="true"] {
+  content-visibility: auto;
+}
+[data-msg-id][data-past="true"]:is(:hover, :focus-within) {
+  content-visibility: visible;
+}
+
 /* An agent's message in chat: body text bright enough to read for long,
    lists that show their bullets and numbers, links that look like links
    with their site beside them, and tables with rules and a header row. */

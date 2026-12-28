@@ -34,7 +34,10 @@ const { createRoot } = await import("react-dom/client");
 const { ChatThread } = await import("../src/toolbar/chat/ChatThread.tsx");
 const { toThreadMessages } = await import("../src/toolbar/chat/threadMessages.ts");
 const { patchHtml } = await import("../src/toolbar/chat/patchHtml.ts");
-const { useManagerChatStore, chatAsks, loadChat } = await import("../src/stores/managerChatStore.ts");
+const { AgentOrbit } = await import("../src/components/AgentOrbit.tsx");
+const { firstDrawn, guessHeight, RECENT } = await import("../src/toolbar/chat/lazyMessages.ts");
+const { telemetryById } = await import("../src/terminal/terminalTelemetry.ts");
+const { useManagerChatStore, aboutChats, chatAsks, loadChat, CLOSED_KEPT } = await import("../src/stores/managerChatStore.ts");
 
 const roots: Array<{ unmount: () => void }> = [];
 after(async () => {
@@ -96,7 +99,8 @@ function conversation(seed: number, turns = 4): ChatEvent[] {
 const drawn = (host: Element) => {
   const copy = host.cloneNode(true) as Element;
   copy.querySelectorAll("svg, [role=status], [role=status] ~ *").forEach((el) => el.remove());
-  return copy.innerHTML.replace(/ (id|aria-controls|aria-labelledby|for)="[^"]*"/g, "");
+  // The height a message holds its place with is a guess from when it first showed.
+  return copy.innerHTML.replace(/ (id|aria-controls|aria-labelledby|for)="[^"]*"/g, "").replace(/contain-intrinsic-block-size: [^;]*;/g, "");
 };
 
 test("grouped events give the same chats as one by one, with interleaved chats and any timing", () => {
@@ -153,6 +157,24 @@ test("a closing chat sends nothing more, and the others keep what they had", () 
   assert.deepEqual(sent.map((i) => [i.terminalId, i.event.kind]), [["a", "text_delta"], ["b", "text_delta"]]);
   batcher.push("a", { kind: "session", sessionId: "new" } as ChatEvent);
   assert.equal(sent.length, 3, "the same tile can hold a chat again");
+});
+
+test("what a closing chat still held is dropped, and the others' text keeps its order", () => {
+  const sent: ChatEventItem[][] = [];
+  const batcher = new ChatEventBatcher((items) => sent.push(items), () => 0);
+  const say = (id: string, text: string) => batcher.push(id, { kind: "text_delta", key: "k", text });
+  say("a", "first");
+  for (const [id, text] of [["a", "1"], ["b", "2"], ["a", "3"], ["c", "4"], ["b", "5"]]) say(id, text);
+  assert.equal(sent.length, 1);
+  batcher.forget("a", () => say("a", "stopping"));
+  assert.deepEqual(sent.slice(1).map((items) => items.map((i) => [i.terminalId, (i.event as { text: string }).text])), [[["b", "25"], ["c", "4"]]]);
+  say("a", "again");
+  batcher.flush();
+  assert.deepEqual(sent.at(-1)!.map((i) => i.terminalId), ["a"], "the same tile can hold a chat again");
+  const before = sent.length;
+  say("a", "held");
+  batcher.forget("a", () => {});
+  assert.equal(sent.length, before, "nothing left to send: no empty group");
 });
 
 test("a chat drawn as it's written ends up the same as one drawn from its record", async () => {
@@ -216,6 +238,49 @@ test("changing text in place gives exactly what writing it whole would", () => {
   assert.equal(box.firstChild, kept, "what's before the change stays the same element");
 });
 
+test("what you selected in a block that is being written stays selected", () => {
+  const cases: Array<[string, string, string, string]> = [
+    ["a paragraph", "<p>one</p><p>some words he</p>", "<p>one</p><p>some words here, and <b>more</b></p><p>next</p>", "p:last-of-type"],
+    ["a list", "<ul><li>first</li><li>second it</li></ul>", "<ul><li>first</li><li>second item</li><li>third</li></ul>", "li:nth-child(2)"],
+    ["a code block", '<pre><code class="language-ts">const a = 1;\ncon</code></pre>', '<pre><code class="language-ts">const a = 1;\nconst b = 2;\n</code></pre>', "code"],
+    ["a table", "<table><tbody><tr><td>cell one</td><td>ce</td></tr></tbody></table>", "<table><tbody><tr><td>cell one</td><td>cell two</td></tr><tr><td>x</td></tr></tbody></table>", "td"],
+  ];
+  for (const [name, before, after, at] of cases) {
+    const box = document.body.appendChild(document.createElement("div"));
+    patchHtml(box, before);
+    const block = box.querySelector(at)!, text = block.firstChild as Text;
+    const selection = document.getSelection()!;
+    selection.setBaseAndExtent(text, 1, text, 6);
+    const chosen = selection.toString();
+    assert.equal(chosen.length, 5);
+    patchHtml(box, after);
+    assert.equal(box.innerHTML, after, name);
+    assert.ok(box.contains(block), `${name}: the same element`);
+    assert.equal(selection.toString(), chosen, name);
+    assert.equal(selection.anchorNode, text, name);
+    box.remove();
+  }
+  // Text can change before what's selected as well: a link's name, a mark that closed.
+  const box = document.body.appendChild(document.createElement("div"));
+  box.innerHTML = "<p>old name, then words</p>";
+  const text = box.querySelector("p")!.firstChild as Text;
+  document.getSelection()!.setBaseAndExtent(text, 15, text, 20);
+  assert.equal(document.getSelection()!.toString(), "words");
+  patchHtml(box, "<p>a newer name, then words</p>");
+  assert.equal(document.getSelection()!.toString(), "words");
+  box.remove();
+});
+
+test("changing attributes and kinds of node in place gives what writing it whole would", () => {
+  const box = document.createElement("div");
+  for (const html of ['<ol start="2"><li>a</li></ol>', "<ol><li>a</li></ol>", '<ul class="x"><li>a</li></ul>', '<p><input type="checkbox" disabled=""> todo</p>', '<p><input type="checkbox" checked="" disabled=""> todo</p>', "text", "<!--c-->", "<p>x</p>", ""]) {
+    const whole = document.createElement("div");
+    whole.innerHTML = html;
+    patchHtml(box, html);
+    assert.ok(box.isEqualNode(whole), `${box.innerHTML} for ${html}`);
+  }
+});
+
 test("a step you opened stays open while its run goes on", async () => {
   const call = (n: number): ChatEvent[] => [
     { kind: "block_start", key: `k${n}`, block: "tool", toolCallId: `c${n}`, toolName: "Read" },
@@ -250,8 +315,10 @@ test("who waits on you keeps its object while agents only write", () => {
   s.getState().applyAll([{ terminalId: "a", event: { kind: "block_start", key: "k", block: "text" } }, { terminalId: "b", event: { kind: "approval_request", requestId: "r", toolName: "Bash", input: {} } }]);
   const asks = chatAsks(s.getState().transcripts);
   assert.deepEqual(Object.keys(asks), ["b"]);
+  const early = s.getState().earlyAsks;
   s.getState().applyAll([{ terminalId: "a", event: { kind: "text_delta", key: "k", text: "hi" } }]);
   assert.equal(chatAsks(s.getState().transcripts), asks);
+  assert.equal(s.getState().earlyAsks, early, "the dock and the lists read this one too");
   s.getState().applyAll([{ terminalId: "b", event: { kind: "approval_settled", requestId: "r" } as ChatEvent }]);
   assert.deepEqual(chatAsks(s.getState().transcripts), {});
 });
@@ -301,4 +368,133 @@ test("text on its way to a chat that was just closed doesn't bring it back, and 
   assert.ok(!("gone" in useManagerChatStore.getState().transcripts));
   s.hydrate("gone", conversation(1), 1);
   assert.ok(useManagerChatStore.getState().transcripts.gone.messages.length > 0);
+});
+
+test("events that change nothing leave the chats, and whoever reads them, alone", () => {
+  const s = useManagerChatStore;
+  s.getState().hydrate("still", conversation(2), 50);
+  s.getState().drop("shut");
+  let told = 0;
+  const stop = s.subscribe(() => told++);
+  const before = s.getState();
+  s.getState().applyAll([]);
+  s.getState().applyAll([{ terminalId: "still", event: { kind: "text_delta", key: "k", text: "in the record already" }, seq: 50 }, { terminalId: "shut", event: { kind: "text_delta", key: "k", text: "late" }, seq: 51 }]);
+  assert.equal(s.getState(), before);
+  assert.equal(told, 0);
+  const others = s.getState().transcripts.still;
+  s.getState().applyAll([{ terminalId: "new", event: { kind: "block_start", key: "k", block: "text" }, seq: 52 }]);
+  assert.equal(told, 1);
+  assert.equal(s.getState().transcripts.still, others);
+  stop();
+});
+
+test("a record without a number stands as it is, and text after it isn't mistaken for text it holds", () => {
+  const s = useManagerChatStore.getState();
+  const said: ChatEvent[] = [{ kind: "block_start", key: "k", block: "text" }, { kind: "text_delta", key: "k", text: "one" }];
+  const more = (text: string, seq?: number): ChatEventItem => ({ terminalId: "plain", event: { kind: "text_delta", key: "k", text }, seq });
+  s.hydrate("plain", said, 100);
+  s.hydrate("plain", said, undefined, [more(" twice", 101), more(" twice")]);
+  assert.deepEqual(useManagerChatStore.getState().transcripts.plain, replayChat(said));
+  s.applyAll([more(" two", 7)]);
+  assert.deepEqual(useManagerChatStore.getState().transcripts.plain, replayChat([...said, more(" two").event]));
+});
+
+test("only the latest closed chats are remembered as closed", () => {
+  const s = useManagerChatStore.getState();
+  const late = (terminalId: string): ChatEventItem => ({ terminalId, event: { kind: "block_start", key: "k", block: "text" } });
+  for (let i = 0; i <= CLOSED_KEPT; i++) s.drop(`c${i}`);
+  s.applyAll([late("c1"), late(`c${CLOSED_KEPT}`)]);
+  assert.ok(!("c1" in useManagerChatStore.getState().transcripts) && !(`c${CLOSED_KEPT}` in useManagerChatStore.getState().transcripts));
+  s.applyAll([late("c0")]);
+  assert.ok("c0" in useManagerChatStore.getState().transcripts, "the oldest gave up its place");
+  s.drop("c0");
+});
+
+test("coming back to a chat the window followed keeps it as it is; one it missed something of is loaded again", async () => {
+  const s = useManagerChatStore;
+  const events = conversation(5);
+  let seq = 1e10;
+  const answer = (list: ChatEvent[], at: number | undefined) => ((window as unknown as { feynest: unknown }).feynest = { chat: { snapshot: async () => ({ running: true, sessionId: "x", events: list, seq: at }) } });
+  const held = () => s.getState().transcripts.back;
+  answer(events, seq);
+  await loadChat("back", { keep: true });
+  assert.deepEqual(held(), replayChat(events), "the first time it's loaded");
+  const more: ChatEvent = { kind: "user_message", id: "m", text: "more", at: "2026-12-28T10:00:00Z" };
+  s.getState().applyAll([{ terminalId: "back", event: more, seq: ++seq }]);
+  const followed = held();
+  answer([...events, more], seq);
+  assert.equal((await loadChat("back", { keep: true })).running, true);
+  assert.equal(held(), followed, "nothing new: the same object");
+  await loadChat("back");
+  assert.notEqual(held(), followed, "asked for in full: loaded");
+  const missed: ChatEvent = { ...more, id: "m2" };
+  answer([...events, more, missed], seq + 1);
+  await loadChat("back", { keep: true });
+  assert.deepEqual(held(), replayChat([...events, more, missed]));
+  const kept = held();
+  answer(events, undefined);
+  await loadChat("back", { keep: true });
+  assert.notEqual(held(), kept, "a record without a number is always taken");
+});
+
+test("lists that show a little of each chat, or of each terminal, hear only of that", () => {
+  const rows = aboutChats((c) => ({ running: c.running, first: c.messages.length }));
+  const writing = replayChat([{ kind: "user_message", id: "u", text: "go", at: "2026-12-28T10:00:00Z" }, { kind: "block_start", key: "k", block: "text" }]);
+  const other = replayChat(conversation(9));
+  const before = rows({ transcripts: { a: writing, b: other } });
+  const wrote = reduceChat(writing, { kind: "text_delta", key: "k", text: "words" });
+  assert.notEqual(wrote, writing);
+  assert.equal(rows({ transcripts: { a: wrote, b: other } }), before);
+  const asked = rows({ transcripts: { a: reduceChat(wrote, { kind: "user_message", id: "u2", text: "and", at: "2026-12-28T10:00:00Z" }), b: other } });
+  assert.notEqual(asked, before);
+  assert.equal(asked.b, before.b);
+  assert.deepEqual(Object.keys(rows({ transcripts: { b: other } })), ["b"]);
+
+  type Terminals = Parameters<typeof telemetryById>[0];
+  const telemetry = { pty_alive: true };
+  const terminals = (preview: string, of: object | null = telemetry) => ({ t: { telemetry: of, preview } }) as unknown as Terminals;
+  const first = telemetryById(terminals("a"));
+  assert.equal(telemetryById(terminals("b")), first);
+  assert.notEqual(telemetryById(terminals("b", null)), first);
+});
+
+test("the working icon changes nothing but styles, so the chat isn't measured for it", async () => {
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
+  roots.push(root);
+  await act(async () => root.render(createElement(AgentOrbit, { children: createElement("i") } as never)));
+  assert.equal(host.querySelectorAll("rect").length, 6);
+  const seen: MutationRecord[] = [];
+  const observer = new MutationObserver((records) => seen.push(...records));
+  observer.observe(host, { childList: true, attributes: true, characterData: true, subtree: true });
+  await act(async () => { await new Promise((done) => setTimeout(done, 400)); });
+  assert.ok(seen.length > 0, "it moves");
+  await act(async () => root.render(createElement(AgentOrbit, { still: true, children: createElement("i") } as never)));
+  observer.disconnect();
+  assert.deepEqual(seen.filter((m) => m.attributeName !== "style").map((m) => `${m.type} ${m.attributeName}`), []);
+});
+
+test("a long chat starts from what fills its view, and draws the rest a moment later", async () => {
+  const events: ChatEvent[] = [];
+  for (let n = 0; n < 30; n++) events.push({ kind: "user_message", id: `q${n}`, text: `Question ${n}`, at: "2026-12-28T10:00:00Z" }, { kind: "block_start", key: `k${n}`, block: "text" }, { kind: "text_delta", key: `k${n}`, text: `Answer ${n}. ${"Words that take up room. ".repeat(60)}` }, { kind: "block_done", key: `k${n}` }, { kind: "turn_ended", outcome: "success", durationMs: 1000 });
+  const { host } = await draw(replayChat(events));
+  const all = [...host.querySelectorAll<HTMLElement>("[data-msg-id]")];
+  const empty = () => all.filter((el) => !el.firstElementChild);
+  assert.equal(all.length, 40, "every message has its place at once");
+  assert.ok(empty().length > 20, `only ${empty().length} waited`);
+  assert.ok(all.slice(-RECENT).every((el) => el.firstElementChild && el.dataset.past === "false"));
+  assert.ok(all.every((el) => /auto \d+px/.test(el.style.getPropertyValue("contain-intrinsic-block-size") || el.getAttribute("style") || "")), "each holds a height");
+  assert.ok(empty().every((el) => el.dataset.past === "true"));
+  for (let i = 0; i < 80 && empty().length; i++) await act(async () => { await new Promise((done) => setTimeout(done, 100)); });
+  assert.equal(empty().length, 0);
+  assert.match(all[0].textContent ?? "", /Question 10/);
+});
+
+test("how much of a chat is drawn at once goes by the room there is", () => {
+  assert.equal(firstDrawn(40, () => 100, 1000), 30);
+  assert.equal(firstDrawn(40, () => 5000, 1000), 38, "never fewer than the last two");
+  assert.equal(firstDrawn(3, () => 10, 1000), 0);
+  assert.equal(firstDrawn(0, () => 10, 1000), 0);
+  const text = (t: string) => ({ content: [{ type: "text" as const, text: t }] }) as Parameters<typeof guessHeight>[0];
+  assert.ok(guessHeight(text("a\n".repeat(20))) > guessHeight(text("a")) * 5);
 });

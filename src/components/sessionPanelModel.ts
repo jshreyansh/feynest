@@ -424,7 +424,7 @@ function computeStatusSummary(
 
 export function buildProjectTree(
   projects: ProjectData[],
-  telemetryByTerminalId: Map<
+  telemetryByTerminalId: ReadonlyMap<
     string,
     TerminalTelemetrySnapshot | null | undefined
   >,
@@ -542,7 +542,7 @@ export function buildProjectTree(
 
 export function buildCanvasTerminalSections(
   projects: ProjectData[],
-  telemetryByTerminalId: Map<
+  telemetryByTerminalId: ReadonlyMap<
     string,
     TerminalTelemetrySnapshot | null | undefined
   >,

@@ -67,6 +67,9 @@ export class ChatEventBatcher {
    * would bring its record back for good.
    */
   forget(terminalId: string, closing: () => void): void {
+    this.held = this.held.filter((item) => item.terminalId !== terminalId);
+    // The others' places moved: they go now, which starts the list again.
+    this.latest.clear();
     this.flush();
     this.closed.add(terminalId);
     try {
