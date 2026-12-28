@@ -407,42 +407,88 @@ export interface SendOptions {
 /** Events kept per chat; the oldest go first. Deltas are merged, so this is a long conversation. */
 const MAX_EVENTS = 20_000;
 
-/** Adds an event, merging it into the last one when both are deltas of the same block. */
+export const MAX_CHAT_EVENT_BYTES = 8 * 1024 * 1024;
+export const MAX_CHAT_SINGLE_EVENT_BYTES = 256 * 1024;
+const eventBytes = new WeakMap<ChatEvent[], number>();
+// Include the array separator; the surrounding array needs one more byte.
+const sizeOf = (event: ChatEvent) => Buffer.byteLength(JSON.stringify(event), "utf8") + 1;
+
+/** Bound displayed content while leaving protocol ids, approvals and settings intact. */
+export function boundChatEvent<T extends ChatEvent>(event: T): T {
+  if (!["tool_result", "text_delta", "thinking_delta", "tool_input_delta", "block_done"].includes(event.kind) || sizeOf(event) <= MAX_CHAT_SINGLE_EVENT_BYTES) return event;
+  let limit = 8192;
+  const shrink = (value: unknown): unknown => {
+    if (typeof value === "string") return value.length > limit ? value.slice(0, limit) + "\n[truncated for memory budget]" : value;
+    if (Array.isArray(value)) return value.slice(0, Math.min(32, limit)).map(shrink);
+    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).slice(0, Math.min(32, limit)).map(([k,v]) => [k, shrink(v)]));
+    return value;
+  };
+  const trim = (): T => {
+    if (event.kind === "tool_result") return { ...event, output: shrink(event.output) } as T;
+    if (event.kind === "text_delta" || event.kind === "thinking_delta") return { ...event, text: shrink(event.text) } as T;
+    if (event.kind === "tool_input_delta") return { ...event, json: shrink(event.json) } as T;
+    if (event.kind === "block_done") return { ...event, ...(event.text !== undefined ? { text: shrink(event.text) } : {}), ...(event.input !== undefined ? { input: shrink(event.input) } : {}) } as T;
+    return event;
+  };
+  let bounded = trim();
+  while (sizeOf(bounded) > MAX_CHAT_SINGLE_EVENT_BYTES && limit > 1) {
+    limit = Math.max(1, Math.floor(limit / 4));
+    bounded = trim();
+  }
+  return bounded;
+}
+function replaceEvents(events: ChatEvent[], at: number, count: number, ...added: ChatEvent[]): void {
+  const bounded = added.map(boundChatEvent);
+  const removed = events.splice(at, count, ...bounded);
+  eventBytes.set(events, (eventBytes.get(events) ?? 0) - removed.reduce((n,e) => n + sizeOf(e), 0) + bounded.reduce((n,e) => n + sizeOf(e), 0));
+}
 export function appendEvent(events: ChatEvent[], event: ChatEvent): void {
+  if (!eventBytes.has(events)) eventBytes.set(events, events.reduce((n,e) => n + sizeOf(e), 0));
+  appendEventInner(events, boundChatEvent(event));
+  while ((eventBytes.get(events) ?? 0) + 1 > MAX_CHAT_EVENT_BYTES && events.length) replaceEvents(events, 0, 1);
+}
+function boundedHistory(history: ChatEvent[]): ChatEvent[] {
+  const events: ChatEvent[] = [];
+  for (const event of history) appendEvent(events, event);
+  return events;
+}
+
+/** Adds an event, merging it into the last one when both are deltas of the same block. */
+function appendEventInner(events: ChatEvent[], event: ChatEvent): void {
   if (event.kind === "usage") {
     const at = events.findIndex((e) => e.kind === "usage" && e.usage.id === event.usage.id);
-    if (at >= 0) { events[at] = event; return; }
+    if (at >= 0) { replaceEvents(events, at, 1, event); return; }
   }
   if (event.kind === "message_returned") {
     const at = events.findIndex((e) => e.kind === "user_message" && e.id === event.id);
-    if (at >= 0) events.splice(at, 1);
+    if (at >= 0) replaceEvents(events, at, 1);
     return;
   }
   if (event.kind === "reaction") {
     const at = events.findIndex((e) => e.kind === "reaction" && e.messageId === event.messageId && e.by === event.by);
-    if (at >= 0) events.splice(at, 1);
+    if (at >= 0) replaceEvents(events, at, 1);
   }
   const last = events[events.length - 1];
   if (event.kind === "retry" && last?.kind === "retry") {
-    events[events.length - 1] = event;
+    replaceEvents(events, events.length - 1, 1, event);
     return;
   }
   if (last && last.kind === event.kind && "key" in last && "key" in event && last.key === event.key) {
     if (event.kind === "text_delta" && last.kind === "text_delta") {
-      events[events.length - 1] = { ...last, text: last.text + event.text };
+      replaceEvents(events, events.length - 1, 1, { ...last, text: last.text + event.text });
       return;
     }
     if (event.kind === "thinking_delta" && last.kind === "thinking_delta") {
-      events[events.length - 1] = { ...last, text: last.text + event.text };
+      replaceEvents(events, events.length - 1, 1, { ...last, text: last.text + event.text });
       return;
     }
     if (event.kind === "tool_input_delta" && last.kind === "tool_input_delta") {
-      events[events.length - 1] = { ...last, json: last.json + event.json };
+      replaceEvents(events, events.length - 1, 1, { ...last, json: last.json + event.json });
       return;
     }
   }
-  events.push(event);
-  if (events.length > MAX_EVENTS) events.splice(0, events.length - MAX_EVENTS);
+  replaceEvents(events, events.length, 0, event);
+  if (events.length > MAX_EVENTS) replaceEvents(events, 0, events.length - MAX_EVENTS);
 }
 
 function reduceControl(view: ChatTranscript, event: ChatEvent): ChatTranscript {
@@ -580,7 +626,7 @@ export class ChatEngine {
         const history = await this.deps.loadHistory(request.agent, session.sessionId, request.profileId, session.accountId);
         if (!ownsSession()) return;
         if (history) {
-          session.events = history.map(asSaid);
+          session.events = boundedHistory(history.map(asSaid));
           session.control = session.events.reduce(reduceControl, EMPTY_TRANSCRIPT);
           this.settleWithHistory(request.terminalId, session);
         }
@@ -714,7 +760,8 @@ export class ChatEngine {
       this.takeBack(terminalId, session, event.id);
       return;
     }
-    if (event.kind === "history") event = { ...event, events: event.events.map(asSaid) };
+    if (event.kind === "history") event = { ...event, events: boundedHistory(event.events.map(asSaid)) };
+    else event = boundChatEvent(event);
     const cloud = this.deps.cloudRegistry?.get(terminalId);
     if (cloud?.location.kind === "vendor_cloud") {
       if (event.kind === "session") this.deps.cloudRegistry?.update(terminalId, { cloudSessionId: event.sessionId });
@@ -843,7 +890,7 @@ export class ChatEngine {
       }
       // Replaces the conversation held; what the agent said about itself stays.
       const incoming = new Set(event.events.map((e) => e.kind));
-      session.events = [...event.events, ...session.events.filter((e) => KEPT_ACROSS_HISTORY.has(e.kind) && !(incoming.has(e.kind) && (e.kind === "context" || e.kind === "context_controls")))];
+      session.events = boundedHistory([...event.events, ...session.events.filter((e) => KEPT_ACROSS_HISTORY.has(e.kind) && !(incoming.has(e.kind) && (e.kind === "context" || e.kind === "context_controls")))]);
       // What was said before is over, however the record of it ends: the same
       // as the chat shows it (reduceChat's "history").
       session.control = { ...session.events.reduce(reduceControl, EMPTY_TRANSCRIPT), running: false, approvals: [] };
@@ -859,7 +906,7 @@ export class ChatEngine {
           }),
         };
       }
-      this.deps.onEvent(terminalId, event);
+      this.deps.onEvent(terminalId, { ...event, events: [...session.events] });
       if (pendingBeforeHistory.length > 0) {
         const replayedIds = new Set(
           event.events.filter((e): e is Extract<ChatEvent, { kind: "user_message" }> => e.kind === "user_message").map((e) => e.id),
@@ -886,10 +933,11 @@ export class ChatEngine {
     const cutOff = session.control.running;
     event = this.watchTurn(terminalId, session, event);
     if (event.kind === "turn_ended" && !event.housekeeping) {
-      const dropOutcome: AskOutcome = event.outcome === "success" ? "expired" : "cancelled";
+      const succeeded = event.outcome === "success";
+      const dropOutcome: AskOutcome = succeeded ? "expired" : "cancelled";
       this.settleOpenLedger(
         session,
-        (e) => e.kind === "approval" || !e.afterTurn || event.outcome !== "success",
+        (e) => e.kind === "approval" || !e.afterTurn || !succeeded,
         dropOutcome,
       );
       session.ended = endedAs(event);
@@ -899,7 +947,7 @@ export class ChatEngine {
     }
     session.control = reduceControl(session.control, event);
     appendEvent(session.events, event);
-    this.deps.onEvent(terminalId, event);
+    this.deps.onEvent(terminalId, boundChatEvent(event));
     if (event.kind === "capabilities") {
       this.dropStaleModel(terminalId, session, event.models);
       if (cloud?.location.kind !== "vendor_cloud") {

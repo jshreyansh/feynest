@@ -1,3 +1,4 @@
+import { flushChatStateFiles } from "../electron/manager-chat/chat-state-file";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
@@ -95,7 +96,7 @@ const settle = async (n = 12) => {
 
 function tmp(t: { after: (fn: () => void) => void }): string {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-outbox-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  t.after(async () => { await flushChatStateFiles(); fs.rmSync(dir, { recursive: true, force: true }); });
   return dir;
 }
 
@@ -131,8 +132,9 @@ test("ACP: messages sent mid-turn wait saved in the queue, and go one at a time 
   await settle();
   for (const text of ["two", "three", "four"]) assert.equal(engine.send("t1", text), true);
   assert.deepEqual(waiting(), ["two", "three", "four"]);
+  await flushChatStateFiles();
   const saved = JSON.parse(fs.readFileSync(path.join(dir, "outbox.json"), "utf8"));
-  assert.deepEqual(saved.chats.t1.items.map((i: any) => i.text), ["two", "three", "four"], "on disk before the send is answered");
+  assert.deepEqual(saved.chats.t1.items.map((i: any) => i.text), ["two", "three", "four"], "on disk after the coalesced write is flushed");
   for (let i = 0; i < 4; i++) {
     acp.say("ok");
     await settle();
@@ -190,6 +192,7 @@ test("Stop keeps the queue for the person, across a restart, until a turn goes t
   first.engine.stopAll("restart");
 
   const acp2 = new Acp();
+  await flushChatStateFiles();
   const second = open(dir, "opencode", acp2);
   assert.deepEqual(second.waiting(), ["two", "three"], "shown before the agent is even started");
   await second.start("ses_1");
@@ -216,6 +219,7 @@ test("Feynest dies mid-turn: what waited goes on by itself; the message being re
   await settle();
   // Nothing said yet, and Feynest is killed: no exit is ever recorded.
   const copy = path.join(dir, "after-crash.json");
+  await flushChatStateFiles();
   fs.copyFileSync(path.join(dir, "outbox.json"), copy);
 
   const unread = new Acp();
@@ -225,6 +229,7 @@ test("Feynest dies mid-turn: what waited goes on by itself; the message being re
   assert.deepEqual(a.view().queue.items.map((i) => [i.text, i.held]), [["one", "unconfirmed"]]);
   assert.deepEqual(unread.prompts(), ["two"], "never sent twice, never dropped");
 
+  await flushChatStateFiles();
   fs.copyFileSync(path.join(dir, "outbox.json"), copy);
   const read = new Acp();
   read.history = [{ sessionUpdate: "user_message_chunk", content: { type: "text", text: "one" } }, { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hm" } }];
@@ -349,6 +354,7 @@ test("the same id sent again is the same message, also after a restart", async (
   claude.end();
   await settle();
   engine.stop("t1");
+  await flushChatStateFiles();
   const again = open(dir, "claude", new Claude());
   assert.equal(again.engine.send("t1", "hi", [], opts), true);
   assert.deepEqual(again.waiting(), []);
@@ -456,6 +462,7 @@ test("reactions: kept across a restart, told to the agent once with the next mes
     { kind: "turn_ended", outcome: "success" },
     { kind: "user_message", id: "h2", text: told, at: "2026-12-27T09:01:00Z" },
   ];
+  await flushChatStateFiles();
   const again = open(dir, "claude", new Claude(), { loadHistory: async () => history });
   await again.start("s1");
   const { messages } = again.view();

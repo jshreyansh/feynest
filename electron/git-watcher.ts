@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { execSync } from "node:child_process";
+import { execFile } from "node:child_process";
 
 const DIFF_SIGNAL_FILES = new Set(["HEAD", "index"]);
 const LOG_SIGNAL_FILES = new Set([
@@ -26,6 +26,7 @@ interface GitWatchState {
   diffTimer: NodeJS.Timeout | null;
   logTimer: NodeJS.Timeout | null;
   isGitRepo: boolean;
+  resolution: AbortController | null;
 }
 
 function isRelevantGitSignal(name: string | null): boolean {
@@ -42,6 +43,8 @@ export class GitFileWatcher {
   private states = new Map<string, GitWatchState>();
   private lastMtimes = new Map<string, number>();
 
+  constructor(private readonly gitCommand = "git", private readonly timeoutMs = 5000) {}
+
   watch(worktreePath: string, callbacks: GitWatchCallbacks): void {
     if (this.states.has(worktreePath)) return;
 
@@ -53,6 +56,7 @@ export class GitFileWatcher {
       diffTimer: null,
       logTimer: null,
       isGitRepo: false,
+      resolution: null,
     };
 
     this.states.set(worktreePath, state);
@@ -60,11 +64,7 @@ export class GitFileWatcher {
       callbacks.onPresenceChanged?.(isGitRepo);
     });
 
-    const initialIsRepo = this.resolveGitDir(worktreePath) !== null;
-    if (initialIsRepo) {
-      state.isGitRepo = true;
-      this.startGitDirectoryWatch(worktreePath);
-    }
+    void this.refreshPresenceState(worktreePath, () => {});
   }
 
   watchGitPresence(
@@ -91,6 +91,7 @@ export class GitFileWatcher {
     const state = this.states.get(worktreePath);
     if (!state) return;
 
+    state.resolution?.abort();
     state.gitDirWatcher?.close();
     state.presenceWatcher?.close();
     if (state.diffTimer) clearTimeout(state.diffTimer);
@@ -110,14 +111,19 @@ export class GitFileWatcher {
     }
   }
 
-  private refreshPresenceState(
+  private async refreshPresenceState(
     worktreePath: string,
     callback: (isGitRepo: boolean) => void,
   ) {
     const state = this.states.get(worktreePath);
     if (!state) return;
 
-    const gitDir = this.resolveGitDir(worktreePath);
+    state.resolution?.abort();
+    const resolution = new AbortController();
+    state.resolution = resolution;
+    const gitDir = await this.resolveGitDir(worktreePath, resolution.signal);
+    if (this.states.get(worktreePath) !== state || state.resolution !== resolution) return;
+    state.resolution = null;
     const nextIsRepo = gitDir !== null;
     if (nextIsRepo === state.isGitRepo) {
       return;
@@ -138,12 +144,12 @@ export class GitFileWatcher {
 
   private startGitDirectoryWatch(
     worktreePath: string,
-    resolvedGitDir?: string,
+    resolvedGitDir: string,
   ) {
     const state = this.states.get(worktreePath);
     if (!state) return;
 
-    const gitDir = resolvedGitDir ?? this.resolveGitDir(worktreePath);
+    const gitDir = resolvedGitDir;
     if (!gitDir) return;
 
     state.gitDirWatcher?.close();
@@ -203,20 +209,15 @@ export class GitFileWatcher {
     }, 500);
   }
 
-  private resolveGitDir(worktreePath: string): string | null {
-    try {
-      let gitDir = execSync("git rev-parse --git-dir", {
-        cwd: worktreePath,
-        encoding: "utf-8",
-        stdio: ["pipe", "pipe", "pipe"],
-      }).trim();
-      if (!path.isAbsolute(gitDir)) {
-        gitDir = path.resolve(worktreePath, gitDir);
-      }
-      return gitDir;
-    } catch {
-      return null;
-    }
+  private resolveGitDir(worktreePath: string, signal: AbortSignal): Promise<string | null> {
+    return new Promise((resolve) => {
+      execFile(this.gitCommand, ["rev-parse", "--git-dir"], {
+        cwd: worktreePath, encoding: "utf8", timeout: this.timeoutMs, killSignal: "SIGKILL", signal,
+      }, (error, stdout) => {
+        const dir = stdout.trim();
+        resolve(error || !dir ? null : path.resolve(worktreePath, dir));
+      });
+    });
   }
 
   private recordMtime(worktreePath: string, gitDir: string, name: string) {

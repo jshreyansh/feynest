@@ -6,6 +6,22 @@ export const BROWSER_SOFT_LIVE_LIMIT = 6;
 /** Minimum idle time (ms) before an off-screen/hidden browser card can be discarded. */
 export const BROWSER_IDLE_DISCARD_MS = 5 * 60_000;
 
+export function browserMemoryPolicy(memory?: { totalBytes: number; availableBytes: number }) {
+  const low = !!memory && memory.totalBytes > 0 && memory.totalBytes <= 8 * 1024 ** 3;
+  const pressure = !!memory && memory.totalBytes > 0 && memory.availableBytes / memory.totalBytes < 0.12;
+  return { maxLive: pressure ? 2 : low ? 4 : BROWSER_SOFT_LIVE_LIMIT,
+    idleMs: pressure ? 30_000 : low ? 120_000 : BROWSER_IDLE_DISCARD_MS };
+}
+let memorySnapshot: { totalBytes: number; availableBytes: number } | undefined;
+let lastMemoryRead = 0;
+function currentMemoryPolicy() {
+  if (typeof window !== "undefined" && window.feynest?.app?.getMemoryInfo && Date.now() - lastMemoryRead > 15_000) {
+    lastMemoryRead = Date.now();
+    void window.feynest.app.getMemoryInfo().then(info => { memorySnapshot = info; }).catch(error => { memorySnapshot = undefined; console.warn("[BrowserDiscard] memory info unavailable; using default limits", error); });
+  }
+  return browserMemoryPolicy(memorySnapshot);
+}
+
 export interface DiscardedBrowserSnapshot {
   thumbnail: string | null;
   discardedAt: number;
@@ -33,8 +49,9 @@ export interface DiscardPolicyInput {
  * agent-driven/held, connected-tab, or recently-used (`< idleMs`) cards.
  */
 export function selectDiscardCandidates(input: DiscardPolicyInput): string[] {
-  const maxLive = input.maxLive ?? BROWSER_SOFT_LIVE_LIMIT;
-  const idleMs = input.idleMs ?? BROWSER_IDLE_DISCARD_MS;
+  const policy = currentMemoryPolicy();
+  const maxLive = input.maxLive ?? policy.maxLive;
+  const idleMs = input.idleMs ?? policy.idleMs;
 
   const liveEmbedded: BrowserCardData[] = [];
   for (const card of input.cards) {
