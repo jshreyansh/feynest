@@ -130,3 +130,27 @@ every list that watches chats. The window fell behind and answered nothing.
 
 Still over the gate's limits: coming back to a workdesk with three long chats is
 one pause of about 0.3 s, mostly the browser laying them out.
+
+## 29 Dec 2026: coming back to a workdesk, T-159
+
+`chat-stress-bench.mjs break` and `stress`, the version before (cfd035b8) and after
+in turns on the same Mac (M3, 16 GB). `break` twice each, `stress` four times each.
+
+| | Before | After |
+|---|---|---|
+| Back to a workdesk with 3 long chats | 282–309 ms | 80–122 ms (median 90) |
+| Switching while 3 write: CPU / slowest answer | 62–65% / 163–182 ms | 41–42% / 56–59 ms |
+| Same, longest script | 133–135 ms | 51–56 ms (limit 50: still just over) |
+| 3 agents writing: CPU / longest gap between frames | 34–35% / 33–50 ms | 31–35% / 34–50 ms |
+| + 4 browser tiles, canvas moving (steady runs) | 54–57% / 66–83 ms | 52–56% / 50–67 ms |
+
+- Earlier messages are laid out only near the view (`content-visibility`), and a
+  chat you come back to draws its last few first (`lazyMessages.ts`). A chat whose
+  record is already up to date isn't loaded again.
+- One of 12 returns took over 120 ms (122).
+- Not judged, as the Mac itself stalled: the last `stress` step in one run before
+  (7.7 s) and two after (0.4 and 0.7 s; the window read 72% and 95% there). One
+  run after read 5.1% idle against a limit of 5%; the others 1.6–2.8%.
+- 3 of the 15 runs never got past the app starting, on both versions. Cause not
+  found; nine starts in a row afterwards were fine. Checkouts that link the same
+  `node_modules` also share, and keep rewriting, Vite's cache there.

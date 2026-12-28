@@ -102,7 +102,10 @@ export function NeedsYou({
   const drafts = useAskStore((s) => s.drafts);
   const sending = useAskStore((s) => (front ? !!s.sending[front.key] : false));
   const problem = useAskStore((s) => (front ? s.problems[front.key] ?? null : null));
-  const targetTranscript = useManagerChatStore((s) => (front?.terminal ? s.transcripts[front.terminal] : undefined));
+  const offersAuto = useManagerChatStore((s) => {
+    const asker = front?.terminal ? s.transcripts[front.terminal] : undefined;
+    return !!asker && canSwitchToAuto(asker);
+  });
   const [jumpOpen, setJumpOpen] = useState(false);
   const [focusCard, setFocusCard] = useState(false);
   const [jumpIdx, setJumpIdx] = useState(0);
@@ -243,7 +246,7 @@ export function NeedsYou({
           problem={problem}
           onAnswer={(requestId, decision, note) => settleChatAsk(chatAsk, () => answerManagerApproval(chatAsk.terminalId, requestId, decision, note))}
           onPlanMode={(mode) => void configureChat(chatAsk.terminalId, { mode })}
-          onSwitchToAuto={targetTranscript && canSwitchToAuto(targetTranscript) ? () => void configureChat(chatAsk.terminalId, { mode: "auto" }) : undefined}
+          onSwitchToAuto={offersAuto ? () => void configureChat(chatAsk.terminalId, { mode: "auto" }) : undefined}
           onFollowUp={(text) => void queueFollowUp(chatAsk.terminalId, text)}
         />
       );

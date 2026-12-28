@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { useSessionStore } from "../stores/sessionStore";
 import { useProjectStore } from "../stores/projectStore";
-import { useTerminalRuntimeStore } from "../terminal/terminalRuntimeStore";
+import { useTelemetryById } from "../terminal/terminalTelemetry";
 import { useCompletionSeenStore } from "../stores/completionSeenStore";
 import { useAgentActivityStore } from "../stores/agentActivityStore";
 import { buildCanvasTerminalSections, buildProjectTree } from "../components/sessionPanelModel";
@@ -19,15 +19,13 @@ export function useLiveTree() {
   const liveSessions = useSessionStore((s) => s.liveSessions);
   const historySessions = useSessionStore((s) => s.historySessions);
   const projects = useProjectStore((s) => s.projects);
-  const runtimeTerminals = useTerminalRuntimeStore((s) => s.terminals);
+  const telemetry = useTelemetryById();
   const activityMirror = useAgentActivityStore((s) => s.mirror);
   const seenTerminalIds = useCompletionSeenStore((s) => s.seenTerminalIds);
   const waiting = useWaitingAgents();
   return useMemo(() => {
     const sessionsById = new Map<string, (typeof liveSessions)[number]>();
     for (const session of [...historySessions, ...liveSessions]) sessionsById.set(session.sessionId, session);
-    const telemetry = new Map<string, (typeof runtimeTerminals)[string]["telemetry"]>();
-    for (const [id, runtime] of Object.entries(runtimeTerminals)) telemetry.set(id, runtime.telemetry);
     const activityById = activityMirror?.byId;
     const sections = buildCanvasTerminalSections(projects, telemetry, sessionsById, activityById);
     const tree = buildProjectTree(projects, telemetry, sessionsById, seenTerminalIds, activityById);
@@ -42,7 +40,7 @@ export function useLiveTree() {
             }
     }
     return { attention: sections.attention, tree: tree.projects, stashed: tree.stashed, seenTerminalIds };
-  }, [projects, runtimeTerminals, activityMirror, liveSessions, historySessions, seenTerminalIds, waiting]);
+  }, [projects, telemetry, activityMirror, liveSessions, historySessions, seenTerminalIds, waiting]);
 }
 
 /**

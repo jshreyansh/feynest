@@ -13,7 +13,7 @@ import { CanvasEmptyState } from "../components/CanvasEmptyState";
 import { JobCount } from "../toolbar/chat/JobBar";
 import { FolderBar } from "./FolderBar";
 import { Dropdown, StatusChip } from "../components/ui/parts";
-import { useTerminalRuntimeStore } from "../terminal/terminalRuntimeStore";
+import { useTelemetryById } from "../terminal/terminalTelemetry";
 import { useAgentActivityStore } from "../stores/agentActivityStore";
 import { useBrowserCardStore } from "../stores/browserCardStore";
 import { useBrowserTabState } from "../stores/browserTabStateStore";
@@ -41,7 +41,6 @@ import { agentIcon } from "../toolbar/agentIcons";
 import { useCustomAgentsStore } from "../stores/customAgentsStore";
 import { findAgentAdapter } from "../../shared/agent-adapters";
 import { readTerminalTail } from "../terminal/terminalRegistry";
-import type { TerminalTelemetrySnapshot } from "../../shared/telemetry";
 import type { ChatTranscript } from "../../shared/chat-transcript";
 import { cleanTailLines } from "./terminalTail";
 import { useBrowserSnapshots } from "./browserSnapshots";
@@ -107,6 +106,8 @@ function StatusLabel({ card, now, t }: { card: TerminalCard; now: number; t: Dic
   if (card.state === "done") return <StatusChip>{t.workdesk_state_done}</StatusChip>;
   return <span className="text-[var(--text-secondary)]">{t.workdesk_state_idle}</span>;
 }
+
+const NO_CHATS: Record<string, ChatTranscript> = {};
 
 function lastReply(transcript: ChatTranscript | undefined): string[] {
   if (!transcript) return [];
@@ -297,7 +298,7 @@ export function WorkdeskView() {
   const tasksTab = useWorkdeskViewStore((s) => s.tasksTab);
   const usageTab = useWorkdeskViewStore((s) => s.usageTab);
   const projects = useProjectStore((s) => s.projects);
-  const runtimeTerminals = useTerminalRuntimeStore((s) => s.terminals);
+  const telemetry = useTelemetryById();
   const activityMirror = useAgentActivityStore((s) => s.mirror);
   const browserCards = useBrowserCardStore((s) => s.cards);
   const identities = useIdentityStore((s) => s.identities);
@@ -305,14 +306,13 @@ export function WorkdeskView() {
   const notes = useNotes();
   const canvases = useCanvasRegistryStore((s) => s.canvases);
   const activeCanvasId = useCanvasRegistryStore((s) => s.activeCanvasId);
-  const transcripts = useManagerChatStore((s) => s.transcripts);
   const leftInset = useLeftChromeInset();
   const leftShift = useLeftChromeShift();
   const [tails, setTails] = useState<Record<string, string[]>>({});
   const fileTiles = useFileTiles();
   const [now, setNow] = useState(() => Date.now());
   const waiting = useWaitingAgents();
-  const failedKey = Object.entries(transcripts).filter(([, chat]) => chat.failure || chat.problem).map(([id]) => id).sort().join("\n");
+  const failedKey = useManagerChatStore((s) => Object.entries(s.transcripts).flatMap(([id, chat]) => (chat.failure || chat.problem ? [id] : [])).sort().join("\n"));
   const failed = useMemo(() => new Set(failedKey ? failedKey.split("\n") : []), [failedKey]);
   // Tasks whose agent asked to change a drawing while on them.
   const { byTask } = useCanvasRequestsByTask(tasks);
@@ -323,8 +323,6 @@ export function WorkdeskView() {
 
   const managerTerminalId = (canvases.find((c) => c.id === activeCanvasId) ?? canvases[0])?.workspaceManagerTerminalId ?? null;
   const sections = useMemo(() => {
-    const telemetry = new Map<string, TerminalTelemetrySnapshot | null | undefined>();
-    for (const [id, runtime] of Object.entries(runtimeTerminals)) telemetry.set(id, runtime.telemetry);
     const identityNames: Record<string, string> = {};
     for (const [id, identity] of Object.entries(identities)) identityNames[id] = identity.name;
     return buildWorkdeskSections({
@@ -340,7 +338,7 @@ export function WorkdeskView() {
       waiting,
       failed,
     });
-  }, [activityMirror, projects, runtimeTerminals, browserCards, identities, tasks, drawingAsks, notes, managerTerminalId, waiting, failed]);
+  }, [activityMirror, projects, telemetry, browserCards, identities, tasks, drawingAsks, notes, managerTerminalId, waiting, failed]);
 
   // The cards' last lines, read from each terminal's screen while the grid shows.
   const terminalIds = useMemo(
@@ -372,6 +370,9 @@ export function WorkdeskView() {
   }, [activeCanvasId, loadPanels]);
   const tree = useMemo(() => keepLeaves(panels, (key) => cardOf.has(key)), [panels, cardOf]);
   const openCard: TabCard | null = (openNode && !panelsOf(tree).includes(tabKey(openNode)) && cardOf.get(tabKey(openNode))) || null;
+  // The cards' last lines of a chat, followed only while the cards show.
+  const overviewShown = mode === "grid" && !openCard;
+  const transcripts = useManagerChatStore((s) => (overviewShown ? s.transcripts : NO_CHATS));
   // A node closed while its tab was open, or was the last one: back to the
   // overview. One just added may not be listed yet, so only a node that was
   // seen counts as closed.
@@ -468,7 +469,7 @@ export function WorkdeskView() {
   const needsCloseConfirmation = (card: WorkdeskCard): boolean => {
     if (card.kind === "terminal") {
       if (card.isManager) return true;
-      const chatRunning = Boolean(transcripts[card.id]?.running);
+      const chatRunning = Boolean(useManagerChatStore.getState().transcripts[card.id]?.running);
       const activeTurn = card.state === "active";
       const awaitingInput = card.attentionReason === "awaiting_input" || waiting.has(card.id);
       return chatRunning || activeTurn || awaitingInput;

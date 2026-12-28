@@ -293,7 +293,7 @@ export function cancelManagerMove(terminalId: string): void {
  * the same session.
  */
 export async function ensureManagerChat(terminalId: string): Promise<void> {
-  const { running } = await loadChat(terminalId);
+  const { running } = await loadChat(terminalId, { keep: true });
   if (!running) await startTerminalChat(terminalId);
 }
 
