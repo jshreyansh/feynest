@@ -30,6 +30,7 @@ import { useBoardDraft } from "./boardDraft";
 import { rerouteBroken } from "./boardReroute";
 import { bounds, cssColor } from "./boardModel";
 import { boardTargetLookup } from "./boardTargets";
+import { wakeBoardLayer } from "./boardActivitySignal";
 
 export interface AgentOp {
   id: string;
@@ -106,6 +107,7 @@ function animate(drawn: BoardElement[], author: AgentAuthor): void {
   });
   const cursor: AgentCursor = { key: boardId("cur"), name: author.name, color: cssColor(CURSOR_COLORS[author.agent] ?? "ink"), stops, total: drawn.length * step + 900 };
   useAgentOps.setState((s) => ({ cursors: [...s.cursors, cursor] }));
+  wakeBoardLayer();
 }
 export const cursorDone = (key: string): void => useAgentOps.setState((s) => ({ cursors: s.cursors.filter((c) => c.key !== key) }));
 

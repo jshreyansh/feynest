@@ -13,6 +13,7 @@ import type { BoardElement } from "../types/board";
 import { buildChanges, type AgentAuthor } from "./agentDraw";
 import { showDrawing } from "./agentOps";
 import { canvasTiles, pictureOfElements } from "./boardForAgents";
+import { wakeBoardLayer } from "./boardActivitySignal";
 
 interface CanvasRequestStore {
   requests: CanvasRequest[];
@@ -48,6 +49,7 @@ let started = false;
 
 function take(list: CanvasRequest[]): void {
   useCanvasRequestStore.setState((x) => ({ requests: list, pin: list.some((r) => r.id === x.pin) ? x.pin : null, shown: list.some((r) => r.id === x.shown) ? x.shown : null }));
+  if (list.length > 0) wakeBoardLayer();
   // Its agent was closed: nobody's waiting for the answer.
   for (const r of list) if (r.workdesk === activeWorkdesk() && !findTerminal(r.terminalId)) void window.feynest.canvasRequests.drop(r.id);
 }

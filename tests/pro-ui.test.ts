@@ -12,6 +12,7 @@ import { registerProIpc } from "../electron/pro-client/ipc";
 import { PlanAccountSettings, PlanAccountView, formatMoney, formatStored } from "../src/components/PlanAccountSettings";
 import { useProStore } from "../src/stores/proStore";
 import { useLocaleStore } from "../src/stores/localeStore";
+import { ensureLocaleLoaded } from "../src/i18n/useT";
 import { proWords as en } from "../src/i18n/pro.en";
 import { proWords as zh } from "../src/i18n/pro.zh";
 import { DAY, activeSummary, grantOf, proUsage, summaryOf } from "./pro-cloud-fake";
@@ -28,7 +29,8 @@ const signedIn = (summary: BillingSummaryV1 | null, over: Partial<ProState> = {}
 const banner = (code: RecoveryBannerV1["code"], severity: RecoveryBannerV1["severity"], deadline: number | null, count = 0): RecoveryBannerV1 => ({ code, severity, title: "SERVER", message: "SERVER", actions: [], deadline, offloaded: { count, bytes: count * 1_500_000 } });
 /** Static rendering reads a store's first state, so the language is set there. */
 const speak = (locale: "en" | "zh") => {
-  Object.assign(useLocaleStore.getInitialState(), { locale });
+  const { loadedLocales, loadedDictionaries } = useLocaleStore.getState();
+  Object.assign(useLocaleStore.getInitialState(), { locale, loadedLocales, loadedDictionaries });
   useLocaleStore.setState({ locale });
 };
 speak("en");
@@ -174,7 +176,7 @@ test("words: Chinese covers everything, no dashes or sparkle, and only design to
   for (const [, name] of files[2].matchAll(/var\((--[\w-]+)\)/g)) assert.ok(css.includes(`${name}:`), `${name} is defined`);
 });
 
-test("Chinese: every plan state reads in Chinese, with only names left in Latin letters", () => {
+test("Chinese: every plan state reads in Chinese, with only names left in Latin letters", async () => {
   const phone = device({ deviceId: "d2", name: "iPhone", kind: "phone", enrollment: "untrusted", current: false });
   const soon = NOW + 5 * DAY;
   const states: Record<string, ProState> = {
@@ -193,6 +195,7 @@ test("Chinese: every plan state reads in Chinese, with only names left in Latin 
     refunded: signedIn(summaryOf({ status: "export_only", store: "paddle" }), { refundedRenewing: { store: "paddle", renewsAt: soon } }),
   };
   const names = /Feynest|Claude|Codex|Pro|Paddle|Apple|Google|GitHub|App|Store|Studio|Mac|iPhone|Watch|QR|Alina|GB|MB|B/g;
+  await ensureLocaleLoaded("zh");
   speak("zh");
   try {
     for (const [name, state] of Object.entries(states)) {
