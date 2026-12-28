@@ -1,13 +1,28 @@
-import { BrowserWindow, type Session } from "electron";
+import * as electron from "electron";
+import type { Session } from "electron";
 import { artifactPageUrl, type ArtifactManifest } from "../shared/artifacts";
 import { writeThumbnail } from "./artifact-store";
-import { guardArtifactContents } from "./artifact-sandbox";
+import { guardArtifactContents, isArtifactSession } from "./artifact-sandbox";
+import {
+  PAPER_DEFAULT_JPEG_QUALITY,
+  PAPER_MAX_HEIGHT,
+  PAPER_MAX_WIDTH,
+  encodePaperNativeImage,
+  type NativeImageLike,
+} from "./paper-protocol";
+import {
+  evaluateCaptureGuard,
+  type CaptureGuardDecision,
+  type SurfaceGuardSignals,
+} from "./surface-lifecycle";
 
 /**
  * Pictures of an artifact (docs/architecture/artifacts.md, piece 12): drawn
- * offscreen in the artifacts' own sandboxed session, never in the app's
- * window, one at a time. The thumbnail goes to `.versions/thumb.png`;
- * screenshot_artifact gets the full-size picture back.
+ * offscreen in the workdesk's own artifact sandboxed session, never in the
+ * app's default window session, one at a time. The thumbnail goes to
+ * `.versions/thumb.png`; screenshot_artifact gets the full-size picture back;
+ * Living Paper captures bounded `<= 1280x960` JPEGs directly into main's
+ * `PaperSnapshotStore`.
  */
 
 export interface CaptureOptions {
@@ -17,20 +32,102 @@ export interface CaptureOptions {
   version?: number;
   /** How long to let it settle after load: media decoding, charts animating. */
   settleMs?: number;
+  /** Optional capture guard signals; if blocked, capture refuses cleanly. */
+  guardSignals?: Partial<SurfaceGuardSignals>;
+  /**
+   * When true, refuses to capture unless `ses` is an installed artifact sandbox
+   * session (`isArtifactSession(ses)`), preventing accidental `defaultSession` use.
+   */
+  requireArtifactSession?: boolean;
+}
+
+export interface ArtifactPaperCaptureResult {
+  ok: true;
+  jpeg: Buffer;
+  width: number;
+  height: number;
+  decodedRgbaBytes: number;
+  bytes: number;
+}
+
+export interface ArtifactPaperCaptureBlocked {
+  ok: false;
+  blocked: true;
+  guard: Exclude<CaptureGuardDecision, { allowed: true }>;
 }
 
 let queue: Promise<unknown> = Promise.resolve();
 
-export function captureArtifact(ses: Session, key: string, manifest: ArtifactManifest, opts: CaptureOptions = {}): Promise<Buffer> {
+export function captureArtifact(
+  ses: Session,
+  key: string,
+  manifest: ArtifactManifest,
+  opts: CaptureOptions = {},
+): Promise<Buffer> {
+  if (opts.requireArtifactSession && !isArtifactSession(ses)) {
+    return Promise.reject(new Error("Artifact capture requires an installed artifact sandbox session"));
+  }
+  if (opts.guardSignals) {
+    const decision = evaluateCaptureGuard(opts.guardSignals);
+    if (!decision.allowed) {
+      return Promise.reject(new Error(decision.message));
+    }
+  }
   const run = queue.then(() => captureNow(ses, key, manifest, opts));
   queue = run.catch(() => {});
   return run;
 }
 
+/**
+ * Captures an artifact offscreen into a Living Paper bounded JPEG
+ * (`<= 1280x960`, `<= 4.9 MB` decoded RGBA, quality ~82), respecting the
+ * Living Paper capture guard matrix and artifact sandbox session boundary.
+ */
+export async function captureArtifactPaper(
+  ses: Session,
+  key: string,
+  manifest: ArtifactManifest,
+  opts: CaptureOptions & { quality?: number } = {},
+): Promise<ArtifactPaperCaptureResult | ArtifactPaperCaptureBlocked> {
+  if (opts.guardSignals) {
+    const guard = evaluateCaptureGuard(opts.guardSignals);
+    if (!guard.allowed) {
+      return { ok: false, blocked: true, guard };
+    }
+  }
+  const width = Math.min(PAPER_MAX_WIDTH, Math.max(320, Math.round(opts.width ?? PAPER_MAX_WIDTH)));
+  const height = Math.min(PAPER_MAX_HEIGHT, Math.max(240, Math.round(opts.height ?? 800)));
+  const png = await captureArtifact(ses, key, manifest, {
+    ...opts,
+    width,
+    height,
+    guardSignals: undefined,
+  });
+  const img = electron.nativeImage.createFromBuffer(png) as unknown as NativeImageLike;
+  const backdropRgb: readonly [number, number, number] =
+    opts.theme === "light" ? [255, 255, 255] : [26, 25, 24];
+  const encoded = encodePaperNativeImage(
+    img,
+    {
+      createFromBitmap: (buf, size) => electron.nativeImage.createFromBitmap(buf, size) as unknown as NativeImageLike,
+    },
+    {
+      maxWidth: PAPER_MAX_WIDTH,
+      maxHeight: PAPER_MAX_HEIGHT,
+      quality: opts.quality ?? PAPER_DEFAULT_JPEG_QUALITY,
+      backdropRgb,
+    },
+  );
+  if (!encoded) {
+    throw new Error("The artifact paper snapshot was empty");
+  }
+  return { ok: true, ...encoded };
+}
+
 async function captureNow(ses: Session, key: string, manifest: ArtifactManifest, opts: CaptureOptions): Promise<Buffer> {
   const width = Math.max(320, Math.min(2560, Math.round(opts.width ?? 1280)));
   const height = Math.max(240, Math.min(2560, Math.round(opts.height ?? 800)));
-  const win = new BrowserWindow({
+  const win = new electron.BrowserWindow({
     show: false,
     width,
     height,
@@ -76,8 +173,7 @@ async function captureNow(ses: Session, key: string, manifest: ArtifactManifest,
 export async function captureThumbnail(ses: Session, key: string, dir: string, manifest: ArtifactManifest): Promise<boolean> {
   try {
     const png = await captureArtifact(ses, key, manifest, { width: 1280, height: 800, theme: "dark" });
-    const { nativeImage } = await import("electron");
-    const small = nativeImage.createFromBuffer(png).resize({ width: 640, quality: "good" }).toPNG();
+    const small = electron.nativeImage.createFromBuffer(png).resize({ width: 640, quality: "good" }).toPNG();
     await writeThumbnail(dir, small);
     return true;
   } catch (err) {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef } from "react";
+import { useCallback, useEffect, useMemo, useRef } from "react";
 import { Maximize2, X } from "lucide-react";
 import { internetAllowed } from "../../shared/artifacts";
 import { formatFileSize } from "../../shared/file-tiles";
@@ -8,19 +8,28 @@ import { FILE_TILE_MIN, removeFileTile } from "../files/fileTileActions";
 import { useT } from "../i18n/useT";
 import { useArtifactAt } from "../stores/artifactsStore";
 import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
+import { useCanvasStore } from "../stores/canvasStore";
 import { useFileTileStore } from "../stores/fileTileStore";
 import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import { useNearScreen } from "../canvas/useNearScreen";
 import { openNodeFullScreen } from "../workdesk/workdeskModeSwitch";
+import { createHoverWakeController } from "../surfaces/hoverWake";
+import { PinLiveButton, SurfacePaperOverlay } from "../surfaces/SurfacePaperOverlay";
+import {
+  artifactSurfaceId,
+  hydrateLivingPaperFlag,
+  useSurfaceLeaseStore,
+} from "../surfaces/surfaceLeaseStore";
 import { ArtifactFrame, ArtifactGlyph, SandboxPill, editorName, useAgo } from "./ArtifactFrame";
 import { markPageUsed, registerPage, setPageWanted, useLivePagesStore } from "./livePages";
 import "./artifacts.css";
 
 /**
  * An artifact on the canvas (docs/architecture/artifacts.md, piece 7): a
- * file tile for its artifact.json, showing its page live in the sandbox.
- * The header drags; the page is for using (nodrag, nowheel). Zoomed out, or
- * while its page isn't loaded (livePages.ts), its thumbnail stands in.
+ * file tile for its artifact.json, showing its page live in its workdesk's
+ * isolated sandbox. The header drags; the page is for using (nodrag, nowheel).
+ * Zoomed out, or while its page isn't leased (Living Paper / livePages.ts),
+ * its paper snapshot / thumbnail stands in.
  */
 export function ArtifactTileNode({ tileId, path }: { tileId: string; path: string }) {
   const t = useT();
@@ -28,6 +37,16 @@ export function ArtifactTileNode({ tileId, path }: { tileId: string; path: strin
   const tile = useFileTileStore((s) => s.tiles[tileId]);
   const workdeskId = useCanvasRegistryStore((s) => s.activeCanvasId);
   const { artifact, stamp, settled } = useArtifactAt(workdeskId, path);
+  const surfaceId = artifactSurfaceId(tileId);
+  const livingPaper = useSurfaceLeaseStore((s) => s.livingPaperEnabled);
+  const surface = useSurfaceLeaseStore((s) => s.surfaces[surfaceId]);
+  const pinned = useSurfaceLeaseStore((s) => Boolean(s.pinnedIds[surfaceId]));
+  const redactedReason = useSurfaceLeaseStore((s) => s.redactedReasons[surfaceId] ?? null);
+
+  useEffect(() => {
+    void hydrateLivingPaperFlag();
+  }, []);
+
   const handleResizeEnd = useCallback(
     (_e: unknown, p: { x: number; y: number; width: number; height: number }) => {
       useFileTileStore.getState().update(tileId, { x: Math.round(p.x), y: Math.round(p.y), w: Math.round(p.width), h: Math.round(p.height) });
@@ -37,10 +56,69 @@ export function ArtifactTileNode({ tileId, path }: { tileId: string; path: strin
   const previewRef = useRef<HTMLDivElement>(null);
   const gridMode = useWorkdeskViewStore((s) => s.mode === "grid");
   const near = useNearScreen(tile);
-  const live = useLivePagesStore((s) => tileId in s.live);
+  const legacyLive = useLivePagesStore((s) => tileId in s.live);
   useEffect(() => registerPage(tileId, () => isPlaying(previewRef.current?.querySelector("webview"))), [tileId]);
   const wanted = !!artifact && near && !far && !gridMode;
   useEffect(() => setPageWanted(tileId, wanted), [tileId, wanted]);
+
+  // Register artifact tile in the unified Living Paper lease broker.
+  useEffect(() => {
+    if (!artifact) return;
+    const unregister = useSurfaceLeaseStore.getState().registerSurface({
+      surfaceId,
+      kind: "artifact",
+      workdeskId: workdeskId ?? "default",
+      initialState: near && !far && !gridMode ? "live" : "paper",
+      snapshot: {
+        snapshotPath: artifact.thumbnail,
+        capturedAt: artifact.modified || null,
+        url: artifact.url,
+      },
+    });
+    return unregister;
+    // Re-register only when tile identity / workdesk changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [surfaceId, workdeskId, artifact?.key]);
+
+  // Keep unsaved-artifact protection and thumbnail metadata synced into the broker.
+  useEffect(() => {
+    if (!artifact) return;
+    const store = useSurfaceLeaseStore.getState();
+    store.markUnsavedInput(surfaceId, Boolean(artifact.unsaved));
+    if (artifact.thumbnail && !store.surfaces[surfaceId]?.snapshot.snapshotPath) {
+      store.updateSnapshot(surfaceId, {
+        snapshotPath: artifact.thumbnail,
+        capturedAt: artifact.modified || null,
+      });
+    }
+  }, [surfaceId, artifact?.unsaved, artifact?.thumbnail, artifact?.modified]);
+
+  // Failsafe timer so waking never stalls behind the paper overlay (> 1,000 ms).
+  const surfaceState = livingPaper
+    ? (surface?.state ?? "paper")
+    : legacyLive
+      ? "live"
+      : "paper";
+  useEffect(() => {
+    if (!livingPaper || surfaceState !== "waking") return;
+    const timer = window.setTimeout(() => {
+      useSurfaceLeaseStore.getState().markSurfaceLive(surfaceId);
+    }, 1_000);
+    return () => window.clearTimeout(timer);
+  }, [livingPaper, surfaceState, surfaceId]);
+
+  const hoverWake = useMemo(
+    () =>
+      createHoverWakeController({
+        canWake: () => !far && !gridMode && !useCanvasStore.getState().isAnimating,
+        onWake: () => {
+          useSurfaceLeaseStore.getState().wakeSurface(surfaceId, "hover");
+        },
+      }),
+    [far, gridMode, surfaceId],
+  );
+  useEffect(() => () => hoverWake.cancel(), [hoverWake]);
+
   const edited = useAgo(artifact?.modified ?? 0);
   if (!tile) return null;
   const open = () => openNodeFullScreen({ kind: "file", path });
@@ -48,6 +126,21 @@ export function ArtifactTileNode({ tileId, path }: { tileId: string; path: strin
   const title = m?.title ?? path.split("/").slice(-2, -1)[0] ?? path;
   const who = artifact ? editorName(artifact, t.art.person) : undefined;
   const folderRel = artifact ? `artifacts/${artifact.dir.split("/").pop()}` : "";
+
+  const live = livingPaper
+    ? surfaceState === "live" || surfaceState === "pinned" || surfaceState === "waking" || surfaceState === "frozen"
+    : legacyLive;
+  const surfaceLeased = livingPaper
+    ? surfaceState === "live" || surfaceState === "pinned" || surfaceState === "waking"
+    : legacyLive;
+  const showPaperOverlay =
+    livingPaper &&
+    !!artifact &&
+    !far &&
+    (surfaceState === "paper" || surfaceState === "waking" || surfaceState === "frozen");
+  const paperUrl = surface?.snapshot.snapshotPath ?? artifact?.thumbnail ?? null;
+  const paperCapturedAt = surface?.snapshot.capturedAt ?? artifact?.modified ?? null;
+
   return (
     <>
       <TileResizer minWidth={FILE_TILE_MIN.w} minHeight={FILE_TILE_MIN.h} onResizeEnd={handleResizeEnd} />
@@ -57,7 +150,14 @@ export function ArtifactTileNode({ tileId, path }: { tileId: string; path: strin
           <TileMoveSurface onOpen={open} />
         </>
       )}
-      <div className="art-tile flex h-full w-full flex-col overflow-hidden rounded-lg border" data-record-node={`file:${tile.id}`} data-artifact-tile={artifact?.key ?? ""}>
+      <div
+        className="art-tile flex h-full w-full flex-col overflow-hidden rounded-lg border"
+        data-record-node={`file:${tile.id}`}
+        data-artifact-tile={artifact?.key ?? ""}
+        data-surface-tile="1"
+        data-surface-state={surfaceState}
+        data-surface-leased={surfaceLeased ? "true" : "false"}
+      >
         <div
           className="art-th @container"
           data-scene-box-select-block
@@ -72,6 +172,13 @@ export function ArtifactTileNode({ tileId, path }: { tileId: string; path: strin
           {m && <span className="art-meta @max-[380px]:hidden">{formatFileSize(m.size)} · {t.art.versionN(m.version)}</span>}
           {artifact?.unsaved && <span className="art-unsaved" title={t.art.unsavedHint} />}
           <span className="flex-1" />
+          {livingPaper && artifact && (
+            <PinLiveButton
+              className="nodrag"
+              pinned={pinned}
+              onToggle={() => useSurfaceLeaseStore.getState().togglePinLive(surfaceId)}
+            />
+          )}
           <button
             type="button"
             className="nodrag art-ib"
@@ -103,7 +210,17 @@ export function ArtifactTileNode({ tileId, path }: { tileId: string; path: strin
             <X size={12} strokeWidth={1.8} aria-hidden="true" />
           </button>
         </div>
-        <div ref={previewRef} className="nodrag nowheel art-preview" data-scene-box-select-block onFocusCapture={() => markPageUsed(tileId)}>
+        <div
+          ref={previewRef}
+          className="nodrag nowheel art-preview"
+          data-scene-box-select-block
+          onFocusCapture={() => markPageUsed(tileId)}
+          onPointerDownCapture={() => {
+            if (livingPaper && surfaceState === "frozen") {
+              useSurfaceLeaseStore.getState().wakeSurface(surfaceId, "focus", { immediateLive: true });
+            }
+          }}
+        >
           {!artifact && settled && (
             <div className="art-empty">
               <b>{t.art.missing}</b>
@@ -111,9 +228,42 @@ export function ArtifactTileNode({ tileId, path }: { tileId: string; path: strin
             </div>
           )}
           {!artifact && !settled && <div className="art-empty">{t.loading}</div>}
-          {artifact && (far || !live) && artifact.thumbnail && <img className="art-thumbimg" src={artifact.thumbnail} alt="" draggable={false} />}
-          {artifact && !live && !artifact.thumbnail && <div className="art-empty"><ArtifactGlyph size={22} /></div>}
-          {artifact && live && <ArtifactFrame artifact={artifact} stamp={stamp} hidden={far && !!artifact.thumbnail} />}
+          {!livingPaper && artifact && (far || !live) && artifact.thumbnail && (
+            <img className="art-thumbimg" src={artifact.thumbnail} alt="" draggable={false} />
+          )}
+          {!livingPaper && artifact && !live && !artifact.thumbnail && (
+            <div className="art-empty"><ArtifactGlyph size={22} /></div>
+          )}
+          {livingPaper && artifact && far && artifact.thumbnail && (
+            <img className="art-thumbimg" src={artifact.thumbnail} alt="" draggable={false} />
+          )}
+          {artifact && live && (
+            <ArtifactFrame
+              artifact={artifact}
+              stamp={stamp}
+              workdeskId={workdeskId}
+              hidden={(far && !!artifact.thumbnail) || (livingPaper && surfaceState === "frozen")}
+              onDomReady={() => {
+                if (livingPaper) useSurfaceLeaseStore.getState().markSurfaceLive(surfaceId);
+              }}
+            />
+          )}
+          {showPaperOverlay && (
+            <SurfacePaperOverlay
+              state={surfaceState}
+              title={title}
+              paperUrl={paperUrl}
+              capturedAt={paperCapturedAt}
+              redactedReason={redactedReason}
+              kind="artifact"
+              onWakeClick={() => {
+                useSurfaceLeaseStore.getState().wakeSurface(surfaceId, "focus");
+              }}
+              onPointerEnter={(e) => hoverWake.onPointerEnter(e.clientX, e.clientY)}
+              onPointerMove={(e) => hoverWake.onPointerMove(e.clientX, e.clientY)}
+              onPointerLeave={() => hoverWake.onPointerLeave()}
+            />
+          )}
           {artifact && <SandboxPill online={internetAllowed(artifact.manifest)} />}
         </div>
         {artifact && m && (

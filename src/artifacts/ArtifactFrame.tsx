@@ -1,9 +1,18 @@
 import { useEffect, useRef, useState } from "react";
-import { ARTIFACT_PARTITION, artifactPageUrl, isSafeRelativePath, viewerFor, type ArtifactSummary } from "../../shared/artifacts";
+import { artifactPageUrl, isSafeRelativePath, viewerFor, type ArtifactSummary } from "../../shared/artifacts";
 import { BOARD_HANDOFF_PREFIX, type BoardCommentHandoff } from "../../shared/board";
 import { useT } from "../i18n/useT";
 import { PebbleIcon } from "../icons/pebbles/PebbleIcon";
 import { useThemeStore } from "../stores/themeStore";
+import { getSurfacePaperBridge } from "../surfaces/paperBridge";
+import {
+  ensureWorkdeskPartitionOnce,
+  isArtifactPartitionEnsured,
+  resetEnsuredArtifactPartitionsForTests,
+  resolveArtifactWebviewPartition,
+} from "./artifactPartition";
+
+export { isArtifactPartitionEnsured, resetEnsuredArtifactPartitionsForTests };
 
 type WebviewElement = HTMLElement & { reload: () => void };
 
@@ -47,29 +56,84 @@ export function parseBoardHandoff(message: string): BoardCommentHandoff | null {
 }
 
 /**
- * An artifact's page, live: a `<webview>` on its own partition, served by
- * the feynest-artifact scheme (electron/artifact-sandbox.ts). Main gives it
- * no preload and no Node, keeps it to its own folder, and blocks the
- * internet unless the person allowed it. `stamp` moves on when its files
- * change, and the page reloads. A Design Board's page has no preload either:
- * a comment sent from it arrives as a console message, for `onBoardHandoff`.
+ * An artifact's page, live: a `<webview>` on its workdesk's isolated sandbox
+ * partition, served by the feynest-artifact scheme (electron/artifact-sandbox.ts).
+ * Main gives it no preload and no Node, keeps it to its own folder and workdesk,
+ * and blocks the internet unless the person allowed it. `stamp` moves on when
+ * its files change, and the page reloads. A Design Board's page has no preload
+ * either: a comment sent from it arrives as a console message, for `onBoardHandoff`.
  */
-export function ArtifactFrame({ artifact, stamp, version, className, hidden, onBoardHandoff }: { artifact: ArtifactSummary; stamp: number; version?: number; className?: string; /** Kept loaded, not shown. */ hidden?: boolean; onBoardHandoff?: (payload: BoardCommentHandoff) => void }) {
+export function ArtifactFrame({
+  artifact,
+  stamp,
+  version,
+  className,
+  hidden,
+  workdeskId,
+  partition,
+  onDomReady,
+  onBoardHandoff,
+}: {
+  artifact: ArtifactSummary;
+  stamp: number;
+  version?: number;
+  className?: string;
+  /** Kept loaded, not shown. */
+  hidden?: boolean;
+  /** Workdesk owning this artifact (used for Audit 1 per-workdesk partition isolation). */
+  workdeskId?: string | null;
+  /** Explicit partition override. */
+  partition?: string;
+  /** Called once `<webview>` finishes `dom-ready` (used by Living Paper `waking -> live`). */
+  onDomReady?: () => void;
+  onBoardHandoff?: (payload: BoardCommentHandoff) => void;
+}) {
   const theme = useThemeStore((s) => s.theme);
   const ref = useRef<WebviewElement | null>(null);
   const ready = useRef(false);
+  const onDomReadyRef = useRef(onDomReady);
+  onDomReadyRef.current = onDomReady;
+  const effectivePartition = resolveArtifactWebviewPartition(workdeskId, { explicitPartition: partition });
   const src = artifactPageUrl(artifact.key, artifact.manifest, { theme, version });
+  const ensureFn = workdeskId ? getSurfacePaperBridge()?.ensureArtifactPartition : undefined;
+  const needsPartitionEnsure = Boolean(
+    workdeskId && typeof ensureFn === "function" && !isArtifactPartitionEnsured(effectivePartition),
+  );
+  const [partitionReady, setPartitionReady] = useState<boolean>(() => !needsPartitionEnsure);
+  const readyToMount = partitionReady && !needsPartitionEnsure;
+
   useEffect(() => {
+    if (!workdeskId || typeof ensureFn !== "function" || isArtifactPartitionEnsured(effectivePartition)) {
+      setPartitionReady(true);
+      return;
+    }
+    let cancelled = false;
+    setPartitionReady(false);
+    void ensureWorkdeskPartitionOnce(workdeskId, effectivePartition, ensureFn).then((ok) => {
+      if (!cancelled && ok) setPartitionReady(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [workdeskId, effectivePartition, ensureFn]);
+
+  useEffect(() => {
+    if (!readyToMount) return;
     const el = ref.current;
     if (!el) return;
-    const onReady = () => { ready.current = true; };
+    const onReady = () => {
+      ready.current = true;
+      onDomReadyRef.current?.();
+    };
     el.addEventListener("dom-ready", onReady);
     return () => el.removeEventListener("dom-ready", onReady);
-  }, []);
+  }, [effectivePartition, readyToMount]);
+
   const isBoard = viewerFor(artifact.manifest.entry) === "board";
   const handoff = useRef(onBoardHandoff);
   handoff.current = onBoardHandoff;
   useEffect(() => {
+    if (!readyToMount) return;
     const el = ref.current;
     if (!el || !isBoard) return;
     const onConsole = (e: Event) => {
@@ -81,21 +145,44 @@ export function ArtifactFrame({ artifact, stamp, version, className, hidden, onB
     };
     el.addEventListener("console-message", onConsole);
     return () => el.removeEventListener("console-message", onConsole);
-  }, [isBoard]);
+  }, [isBoard, effectivePartition, readyToMount]);
+
   // Its files changed: the same address, read again.
   const first = useRef(true);
   useEffect(() => {
     if (first.current) { first.current = false; return; }
     if (ready.current && version === undefined) ref.current?.reload();
   }, [stamp, version]);
+
+  if (!readyToMount) {
+    return (
+      <div
+        className={className ?? "h-full w-full"}
+        data-artifact-partition-pending={effectivePartition}
+        style={{
+          backgroundColor: "var(--surface-pane)",
+          visibility: hidden ? "hidden" : undefined,
+          pointerEvents: hidden ? "none" : undefined,
+        }}
+      />
+    );
+  }
+
   return (
     <webview
+      key={effectivePartition}
       ref={ref as React.Ref<HTMLElement>}
       src={src}
-      partition={ARTIFACT_PARTITION}
+      partition={effectivePartition}
       className={className ?? "h-full w-full"}
       data-artifact-frame={artifact.key}
-      style={{ border: "none", backgroundColor: theme === "light" ? "#ffffff" : "#1a1918", colorScheme: "normal", visibility: hidden ? "hidden" : undefined }}
+      style={{
+        border: "none",
+        backgroundColor: "var(--surface-pane)",
+        colorScheme: "normal",
+        visibility: hidden ? "hidden" : undefined,
+        pointerEvents: hidden ? "none" : undefined,
+      }}
     />
   );
 }

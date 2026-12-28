@@ -1,0 +1,878 @@
+import { create } from "zustand";
+import { DEFAULT_FEATHERWEIGHT_FLAGS } from "../../shared/featherweight-flags";
+import {
+  canSurfaceAnimate,
+  computeSurfaceBudgetPolicy,
+  createDefaultSurfaceSnapshot,
+  createNoopSurfaceLeaseBroker,
+  DEFAULT_UNIFIED_SURFACE_LIVE_BUDGET,
+  isSurfaceProtectedFromDiscard,
+  selectSurfaceEvictions,
+  type AcquireSurfaceLeaseOptions,
+  type RegisterSurfaceInput,
+  type SurfaceBudgetPolicy,
+  type SurfaceEvictionDecision,
+  type SurfaceKind,
+  type SurfaceLeaseBroker,
+  type SurfaceLeaseFilter,
+  type SurfaceLeaseReason,
+  type SurfaceLeaseRecord,
+  type SurfaceLifecycleState,
+  type SurfaceMemorySample,
+  type SurfaceSnapshotMeta,
+} from "../../shared/surface-lease";
+import { fetchLivingPaperFlag, isInlineDataUrl } from "./paperBridge";
+
+/**
+ * Unified Living Paper Surface Lease Broker & Renderer Store
+ * (Featherweight Feynest Wave 1 — Track T6).
+ *
+ * Wraps `shared/surface-lease.ts` behind the `livingPaper` feature flag
+ * (`shared/featherweight-flags.ts`, defaulting to `false` for exact legacy
+ * behavior until explicitly enabled):
+ *
+ * - Single shared 4-page live pool (`maxLivePages = 4`) across BOTH managed
+ *   browsers (`browser:<id>`) and artifacts (`artifact:<id>`).
+ * - Protects pinned, focused, active-audio/media, download, auth/secret-locked,
+ *   unsaved-form, and active-agent surfaces from eviction.
+ * - Even when `pinnedCount >= maxLive`, pinned tiles stay live and 1 active
+ *   unpinned interactive slot remains available for the focused tile.
+ * - Never retains base64 `data:` URLs in Zustand/renderer heap when Living
+ *   Paper is active (only `feynest-paper://` / `feynest-artifact://` URLs).
+ * - Exposes `isSurfaceLeased(surfaceId)` (`data-surface-leased="true|false"`)
+ *   and `canAnimate(surfaceId)` so Wave 2 Track T8 Stillness-by-Default plugs
+ *   directly into this store.
+ */
+
+export const LIVING_PAPER_MAX_LIVE_PAGES = DEFAULT_UNIFIED_SURFACE_LIVE_BUDGET;
+
+export function browserSurfaceId(cardId: string): string {
+  return `browser:${cardId}`;
+}
+
+export function artifactSurfaceId(tileId: string): string {
+  return `artifact:${tileId}`;
+}
+
+export interface LivingPaperBrokerOptions {
+  /** Override budget ceilings (e.g. `maxLive: 4`, `maxFrozen: 2` or `0`). */
+  budgetOverrides?: Partial<Omit<SurfaceBudgetPolicy, "pressureLevel">>;
+  /**
+   * When true, immediate eviction on pool overflow demotes evicted live tiles
+   * directly to `"paper"` (unmounting `<webview>` immediately) when `maxFrozen === 0`,
+   * or transitions `live -> frozen` and `frozen -> paper` when `maxFrozen > 0`.
+   */
+  preferFreezeBeforePaper?: boolean;
+  /** Clock override for deterministic tests. */
+  now?: () => number;
+  /** Optional memory telemetry reader. */
+  getMemory?: () => SurfaceMemorySample | undefined;
+}
+
+function sanitizeSnapshotPatch(
+  patch: Partial<SurfaceSnapshotMeta>,
+  rejectInlineDataUrls: boolean,
+): Partial<SurfaceSnapshotMeta> {
+  if (!rejectInlineDataUrls || patch.snapshotPath === undefined) return patch;
+  if (isInlineDataUrl(patch.snapshotPath)) {
+    return { ...patch, snapshotPath: null };
+  }
+  return patch;
+}
+
+/**
+ * Concrete unified `SurfaceLeaseBroker` implementation shared by browsers and
+ * artifacts under one 4-page live budget.
+ */
+export class LivingPaperLeaseBroker implements SurfaceLeaseBroker {
+  private readonly records = new Map<string, SurfaceLeaseRecord>();
+  private readonly projectedIds = new Set<string>();
+  private readonly listeners = new Set<() => void>();
+  private readonly budgetOverrides: Partial<Omit<SurfaceBudgetPolicy, "pressureLevel">>;
+  private readonly preferFreezeBeforePaper: boolean;
+  private readonly clock: () => number;
+  private readonly getMemory?: () => SurfaceMemorySample | undefined;
+
+  constructor(opts: LivingPaperBrokerOptions = {}) {
+    this.budgetOverrides = opts.budgetOverrides ?? {};
+    this.preferFreezeBeforePaper = opts.preferFreezeBeforePaper ?? false;
+    this.clock = opts.now ?? Date.now;
+    this.getMemory = opts.getMemory;
+  }
+
+  private notify(): void {
+    for (const fn of [...this.listeners]) fn();
+  }
+
+  private isLiveSlotState(state: SurfaceLifecycleState): boolean {
+    return state === "live" || state === "waking" || state === "pinned";
+  }
+
+  private isProtected(rec: SurfaceLeaseRecord): boolean {
+    return this.projectedIds.has(rec.surfaceId) || isSurfaceProtectedFromDiscard(rec);
+  }
+
+  setProjected(surfaceId: string, projected: boolean, now = this.clock()): SurfaceLeaseRecord | null {
+    if (projected) {
+      this.projectedIds.add(surfaceId);
+      const rec = this.records.get(surfaceId);
+      if (!rec) return null;
+      const nextState: SurfaceLifecycleState = rec.state === "pinned" ? "pinned" : "live";
+      const reasons = rec.reasons.includes("focus") ? rec.reasons : [...rec.reasons, "focus" as const];
+      const next: SurfaceLeaseRecord = {
+        ...rec,
+        state: nextState,
+        reasons,
+        leasedAt: rec.leasedAt ?? now,
+        lastInteractedAt: now,
+        snapshot: rec.snapshot.stale ? { ...rec.snapshot, stale: false } : rec.snapshot,
+      };
+      this.records.set(surfaceId, next);
+      this.enforcePoolCap(surfaceId, now);
+      this.notify();
+      return this.records.get(surfaceId) ?? next;
+    }
+    const existed = this.projectedIds.delete(surfaceId);
+    if (existed) this.notify();
+    return this.records.get(surfaceId) ?? null;
+  }
+
+  isProjected(surfaceId: string): boolean {
+    return this.projectedIds.has(surfaceId);
+  }
+
+  register(input: RegisterSurfaceInput): () => void {
+    const now = input.now ?? this.clock();
+    const initialState: SurfaceLifecycleState = input.initialState ?? "paper";
+    const snapshotPatch = sanitizeSnapshotPatch(input.snapshot ?? {}, true);
+    const record: SurfaceLeaseRecord = {
+      surfaceId: input.surfaceId,
+      kind: input.kind,
+      workdeskId: input.workdeskId,
+      state: initialState,
+      reasons: initialState === "pinned" ? ["pinned"] : [],
+      snapshot: createDefaultSurfaceSnapshot(snapshotPatch),
+      leasedAt: this.isLiveSlotState(initialState) ? now : null,
+      lastInteractedAt: now,
+      headless: false,
+      hasUnsavedInput: false,
+    };
+    this.records.set(input.surfaceId, record);
+    if (this.isLiveSlotState(initialState)) {
+      this.enforcePoolCap(input.surfaceId, now);
+    }
+    this.notify();
+    return () => {
+      this.projectedIds.delete(input.surfaceId);
+      if (this.records.delete(input.surfaceId)) {
+        this.notify();
+      }
+    };
+  }
+
+  acquireLease(
+    surfaceId: string,
+    reason: SurfaceLeaseReason,
+    opts: AcquireSurfaceLeaseOptions = {},
+  ): SurfaceLeaseRecord | null {
+    const rec = this.records.get(surfaceId);
+    if (!rec) return null;
+    const now = opts.now ?? this.clock();
+    const reasons = rec.reasons.includes(reason) ? rec.reasons : [...rec.reasons, reason];
+    const nextState: SurfaceLifecycleState =
+      reason === "pinned" || reasons.includes("pinned") ? "pinned" : "live";
+
+    const next: SurfaceLeaseRecord = {
+      ...rec,
+      state: nextState,
+      reasons,
+      leasedAt: rec.leasedAt ?? now,
+      lastInteractedAt: now,
+      headless: opts.headless ?? rec.headless,
+      snapshot: rec.snapshot.stale ? { ...rec.snapshot, stale: false } : rec.snapshot,
+    };
+    this.records.set(surfaceId, next);
+    this.enforcePoolCap(surfaceId, now);
+    this.notify();
+    return this.records.get(surfaceId) ?? next;
+  }
+
+  /**
+   * Starts waking a `"paper"` surface (`paper -> waking`) while claiming a slot
+   * in the unified 4-page pool immediately (evicting oldest unprotected tiles).
+   */
+  beginWake(
+    surfaceId: string,
+    reason: SurfaceLeaseReason,
+    opts: AcquireSurfaceLeaseOptions = {},
+  ): SurfaceLeaseRecord | null {
+    const rec = this.records.get(surfaceId);
+    if (!rec) return null;
+    const now = opts.now ?? this.clock();
+    const reasons = rec.reasons.includes(reason) ? rec.reasons : [...rec.reasons, reason];
+
+    // Frozen/live/pinned tiles wake synchronously to live/pinned; paper transitions via waking.
+    const nextState: SurfaceLifecycleState =
+      reason === "pinned" || reasons.includes("pinned")
+        ? "pinned"
+        : rec.state === "paper"
+          ? "waking"
+          : "live";
+
+    const next: SurfaceLeaseRecord = {
+      ...rec,
+      state: nextState,
+      reasons,
+      leasedAt: rec.leasedAt ?? now,
+      lastInteractedAt: now,
+      headless: opts.headless ?? rec.headless,
+    };
+    this.records.set(surfaceId, next);
+    this.enforcePoolCap(surfaceId, now);
+    this.notify();
+    return this.records.get(surfaceId) ?? next;
+  }
+
+  /** Completes `waking -> live` (or preserves `pinned`). */
+  markLive(surfaceId: string, now = this.clock()): SurfaceLeaseRecord | null {
+    const rec = this.records.get(surfaceId);
+    if (!rec) return null;
+    const nextState: SurfaceLifecycleState = rec.reasons.includes("pinned") ? "pinned" : "live";
+    if (rec.state === nextState && !rec.snapshot.stale) return rec;
+    const next: SurfaceLeaseRecord = {
+      ...rec,
+      state: nextState,
+      leasedAt: rec.leasedAt ?? now,
+      lastInteractedAt: now,
+      snapshot: { ...rec.snapshot, stale: false },
+    };
+    this.records.set(surfaceId, next);
+    this.notify();
+    return next;
+  }
+
+  releaseLease(
+    surfaceId: string,
+    reason: SurfaceLeaseReason,
+    now = this.clock(),
+  ): SurfaceLeaseRecord | null {
+    const rec = this.records.get(surfaceId);
+    if (!rec) return null;
+    const reasons = rec.reasons.filter((r) => r !== reason);
+    const nextState: SurfaceLifecycleState = reasons.includes("pinned")
+      ? "pinned"
+      : rec.state === "pinned"
+        ? "live"
+        : rec.state;
+    const next: SurfaceLeaseRecord = {
+      ...rec,
+      state: nextState,
+      reasons,
+      leasedAt: reasons.length > 0 ? rec.leasedAt : null,
+      lastInteractedAt: now,
+      headless: reasons.includes("agent_active") ? rec.headless : false,
+    };
+    this.records.set(surfaceId, next);
+    this.notify();
+    return next;
+  }
+
+  pin(surfaceId: string, pinned: boolean, now = this.clock()): SurfaceLeaseRecord | null {
+    return pinned
+      ? this.acquireLease(surfaceId, "pinned", { now })
+      : this.releaseLease(surfaceId, "pinned", now);
+  }
+
+  markUnsavedInput(surfaceId: string, hasUnsavedInput: boolean): void {
+    const rec = this.records.get(surfaceId);
+    if (!rec || rec.hasUnsavedInput === hasUnsavedInput) return;
+    const reasons = hasUnsavedInput
+      ? rec.reasons.includes("unsaved_form")
+        ? rec.reasons
+        : [...rec.reasons, "unsaved_form" as const]
+      : rec.reasons.filter((r) => r !== "unsaved_form");
+    this.records.set(surfaceId, { ...rec, hasUnsavedInput, reasons });
+    this.notify();
+  }
+
+  updateSnapshot(surfaceId: string, patch: Partial<SurfaceSnapshotMeta>): void {
+    const rec = this.records.get(surfaceId);
+    if (!rec) return;
+    const clean = sanitizeSnapshotPatch(patch, true);
+    this.records.set(surfaceId, {
+      ...rec,
+      snapshot: { ...rec.snapshot, ...clean },
+    });
+    this.notify();
+  }
+
+  markStale(surfaceId: string, stale = true): void {
+    const rec = this.records.get(surfaceId);
+    if (!rec || rec.snapshot.stale === stale) return;
+    this.records.set(surfaceId, {
+      ...rec,
+      snapshot: { ...rec.snapshot, stale },
+    });
+    this.notify();
+  }
+
+  /** Transitions a live surface to `"frozen"` (preserving DOM) unless protected. */
+  freezeSurface(surfaceId: string): boolean {
+    const rec = this.records.get(surfaceId);
+    if (!rec || rec.state !== "live") return false;
+    if (this.isProtected(rec)) return false;
+    this.records.set(surfaceId, {
+      ...rec,
+      state: "frozen",
+      reasons: [],
+      leasedAt: null,
+      headless: false,
+    });
+    this.notify();
+    return true;
+  }
+
+  /** Demotes an unprotected live/frozen surface to `"paper"` (unmounting `<webview>`). */
+  demoteToPaper(surfaceId: string, snapshotPatch?: Partial<SurfaceSnapshotMeta>): boolean {
+    const rec = this.records.get(surfaceId);
+    if (!rec || rec.state === "paper") return false;
+    if (this.isProtected(rec)) return false;
+    const clean = snapshotPatch ? sanitizeSnapshotPatch(snapshotPatch, true) : {};
+    this.records.set(surfaceId, {
+      ...rec,
+      state: "paper",
+      reasons: [],
+      leasedAt: null,
+      headless: false,
+      snapshot: { ...rec.snapshot, ...clean, stale: true },
+    });
+    this.notify();
+    return true;
+  }
+
+  getSurface(surfaceId: string): SurfaceLeaseRecord | undefined {
+    return this.records.get(surfaceId);
+  }
+
+  listSurfaces(filter?: SurfaceLeaseFilter): SurfaceLeaseRecord[] {
+    const out: SurfaceLeaseRecord[] = [];
+    for (const rec of this.records.values()) {
+      if (filter?.kind && rec.kind !== filter.kind) continue;
+      if (filter?.workdeskId && rec.workdeskId !== filter.workdeskId) continue;
+      if (filter?.state && rec.state !== filter.state) continue;
+      out.push(rec);
+    }
+    return out;
+  }
+
+  getBudget(memory?: SurfaceMemorySample): SurfaceBudgetPolicy {
+    return computeSurfaceBudgetPolicy(memory ?? this.getMemory?.(), this.budgetOverrides);
+  }
+
+  /**
+   * Enforces the unified `maxLive` pool cap immediately when a tile wakes or
+   * registers live, evicting oldest unprotected live tiles (browsers & artifacts
+   * jointly) while preserving pinned tiles + at least 1 active unpinned slot.
+   */
+  private enforcePoolCap(
+    protectSurfaceId: string | null,
+    now: number,
+    memory?: SurfaceMemorySample,
+  ): SurfaceEvictionDecision {
+    const policy = this.getBudget(memory);
+    const all = [...this.records.values()];
+    const active = all.filter((r) => this.isLiveSlotState(r.state));
+    const pinnedOrProjectedCount = active.filter(
+      (r) => r.state === "pinned" || this.projectedIds.has(r.surfaceId),
+    ).length;
+    // Allow at least 1 unpinned interactive slot even when pinned/projected >= maxLive.
+    const effectiveLimit = Math.max(policy.maxLive, pinnedOrProjectedCount + 1);
+    const excess = active.length - effectiveLimit;
+    if (excess <= 0) return { freeze: [], paper: [] };
+
+    const candidates = active
+      .filter(
+        (r) =>
+          r.surfaceId !== protectSurfaceId &&
+          r.state === "live" &&
+          !this.isProtected(r) &&
+          !r.reasons.includes("focus"),
+      )
+      .sort((a, b) => a.lastInteractedAt - b.lastInteractedAt);
+
+    // If still over budget after evicting unfocused tiles, evict oldest non-protected
+    // focused tiles too (except the newly-woken tile).
+    const secondary =
+      candidates.length < excess
+        ? active
+            .filter(
+              (r) =>
+                r.surfaceId !== protectSurfaceId &&
+                r.state === "live" &&
+                !this.isProtected(r) &&
+                r.reasons.includes("focus"),
+            )
+            .sort((a, b) => a.lastInteractedAt - b.lastInteractedAt)
+        : [];
+
+    const victims = [...candidates, ...secondary].slice(0, excess);
+    const freeze: string[] = [];
+    const paper: string[] = [];
+    const useFreeze = this.preferFreezeBeforePaper && policy.maxFrozen > 0;
+
+    for (const victim of victims) {
+      if (useFreeze) {
+        this.records.set(victim.surfaceId, {
+          ...victim,
+          state: "frozen",
+          reasons: [],
+          leasedAt: null,
+          headless: false,
+        });
+        freeze.push(victim.surfaceId);
+      } else {
+        this.records.set(victim.surfaceId, {
+          ...victim,
+          state: "paper",
+          reasons: [],
+          leasedAt: null,
+          headless: false,
+          snapshot: { ...victim.snapshot, stale: true },
+        });
+        paper.push(victim.surfaceId);
+      }
+    }
+
+    // If frozen pool exceeds maxFrozen, demote oldest unprotected frozen tiles to paper.
+    if (useFreeze) {
+      const frozen = [...this.records.values()]
+        .filter((r) => r.state === "frozen" && !this.isProtected(r))
+        .sort((a, b) => a.lastInteractedAt - b.lastInteractedAt);
+      const frozenExcess = frozen.length - policy.maxFrozen;
+      if (frozenExcess > 0) {
+        for (const f of frozen.slice(0, frozenExcess)) {
+          this.records.set(f.surfaceId, {
+            ...f,
+            state: "paper",
+            reasons: [],
+            leasedAt: null,
+            headless: false,
+            snapshot: { ...f.snapshot, stale: true },
+          });
+          paper.push(f.surfaceId);
+        }
+      }
+    }
+
+    void now;
+    return { freeze, paper };
+  }
+
+  reconcile(now = this.clock(), memory?: SurfaceMemorySample): SurfaceEvictionDecision {
+    const policy = this.getBudget(memory);
+    const records = [...this.records.values()];
+    const decision = selectSurfaceEvictions(records, policy, now);
+    const freezeSet = new Set<string>(decision.freeze);
+    const paperSet = new Set<string>(decision.paper);
+
+    let changed = false;
+    for (const id of decision.freeze) {
+      const rec = this.records.get(id);
+      if (!rec || this.isProtected(rec)) {
+        freezeSet.delete(id);
+        continue;
+      }
+      if (this.preferFreezeBeforePaper && policy.maxFrozen > 0) {
+        this.records.set(id, {
+          ...rec,
+          state: "frozen",
+          reasons: [],
+          leasedAt: null,
+          headless: false,
+        });
+      } else {
+        this.records.set(id, {
+          ...rec,
+          state: "paper",
+          reasons: [],
+          leasedAt: null,
+          headless: false,
+          snapshot: { ...rec.snapshot, stale: true },
+        });
+        freezeSet.delete(id);
+        paperSet.add(id);
+      }
+      changed = true;
+    }
+
+    for (const id of decision.paper) {
+      const rec = this.records.get(id);
+      if (!rec || this.isProtected(rec)) {
+        paperSet.delete(id);
+        continue;
+      }
+      this.records.set(id, {
+        ...rec,
+        state: "paper",
+        reasons: [],
+        leasedAt: null,
+        headless: false,
+        snapshot: { ...rec.snapshot, stale: true },
+      });
+      changed = true;
+    }
+
+    // Also enforce immediate pool cap if live count still exceeds policy.maxLive.
+    const capDecision = this.enforcePoolCap(null, now, memory);
+    for (const id of capDecision.freeze) {
+      freezeSet.add(id);
+      changed = true;
+    }
+    for (const id of capDecision.paper) {
+      paperSet.add(id);
+      changed = true;
+    }
+
+    if (changed) this.notify();
+    return { freeze: [...freezeSet], paper: [...paperSet] };
+  }
+
+  canAnimate(surfaceId: string): boolean {
+    return canSurfaceAnimate(this.records.get(surfaceId));
+  }
+
+  subscribe(listener: () => void): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+}
+
+// ── Reactive Zustand Store Wrapping the Active Broker ────────────────────────
+
+let activeLivingPaperBroker = new LivingPaperLeaseBroker({
+  budgetOverrides: { maxLive: LIVING_PAPER_MAX_LIVE_PAGES, maxFrozen: 2 },
+  preferFreezeBeforePaper: false,
+});
+let noopFallbackBroker = createNoopSurfaceLeaseBroker({ legacyAlwaysAnimate: true });
+let flagHydrationStarted = false;
+
+export function getActiveSurfaceBroker(): SurfaceLeaseBroker {
+  return useSurfaceLeaseStore.getState().livingPaperEnabled
+    ? activeLivingPaperBroker
+    : noopFallbackBroker;
+}
+
+function snapshotRecordMap(broker: SurfaceLeaseBroker): Record<string, SurfaceLeaseRecord> {
+  const map: Record<string, SurfaceLeaseRecord> = {};
+  for (const rec of broker.listSurfaces()) {
+    map[rec.surfaceId] = rec;
+  }
+  return map;
+}
+
+export interface SurfaceLeaseStoreState {
+  /** Gated by `shared/featherweight-flags.ts` `livingPaper` (defaults `false`). */
+  livingPaperEnabled: boolean;
+  /** Snapshot of all registered surfaces for reactive selectors. */
+  surfaces: Record<string, SurfaceLeaseRecord>;
+  /** Pinned surface IDs (preserved across re-registrations). */
+  pinnedIds: Record<string, true>;
+  /** Currently Grid-projected browser surface IDs (protected from eviction). */
+  projectedIds: Record<string, true>;
+  /** Surfaces whose snapshot capture was blocked by `secretLocks` or auth flows. */
+  redactedReasons: Record<string, string>;
+  /** Set `livingPaper` enabled state (used on flag hydration & tests / instant rollback). */
+  setLivingPaperEnabled: (enabled: boolean) => void;
+  /** Hydrates `livingPaper` flag once from `window.feynest.featherweight.getFlags()`. */
+  hydrateFlag: () => Promise<boolean>;
+  registerSurface: (input: RegisterSurfaceInput) => () => void;
+  wakeSurface: (
+    surfaceId: string,
+    reason: SurfaceLeaseReason,
+    opts?: AcquireSurfaceLeaseOptions & { immediateLive?: boolean },
+  ) => SurfaceLeaseRecord | null;
+  markSurfaceLive: (surfaceId: string, now?: number) => SurfaceLeaseRecord | null;
+  releaseSurfaceLease: (
+    surfaceId: string,
+    reason: SurfaceLeaseReason,
+    now?: number,
+  ) => SurfaceLeaseRecord | null;
+  setPinLive: (surfaceId: string, pinned: boolean, now?: number) => SurfaceLeaseRecord | null;
+  togglePinLive: (surfaceId: string, now?: number) => boolean;
+  setProjected: (surfaceId: string, projected: boolean, now?: number) => SurfaceLeaseRecord | null;
+  setGuardReason: (
+    surfaceId: string,
+    reason: SurfaceLeaseReason,
+    active: boolean,
+    now?: number,
+  ) => void;
+  markUnsavedInput: (surfaceId: string, hasUnsavedInput: boolean) => void;
+  updateSnapshot: (surfaceId: string, patch: Partial<SurfaceSnapshotMeta>) => void;
+  setRedacted: (surfaceId: string, reason: string | null) => void;
+  demoteToPaper: (surfaceId: string, snapshotPatch?: Partial<SurfaceSnapshotMeta>) => boolean;
+  freezeSurface: (surfaceId: string) => boolean;
+  reconcile: (now?: number, memory?: SurfaceMemorySample) => SurfaceEvictionDecision;
+  canAnimate: (surfaceId: string) => boolean;
+  isSurfaceLeased: (surfaceId: string) => boolean;
+  resetForTests: (opts?: LivingPaperBrokerOptions & { enabled?: boolean }) => void;
+}
+
+export const useSurfaceLeaseStore = create<SurfaceLeaseStoreState>((set, get) => {
+  const sync = () => {
+    const broker = get().livingPaperEnabled ? activeLivingPaperBroker : noopFallbackBroker;
+    set({ surfaces: snapshotRecordMap(broker) });
+  };
+
+  return {
+    livingPaperEnabled: DEFAULT_FEATHERWEIGHT_FLAGS.livingPaper,
+    surfaces: {},
+    pinnedIds: {},
+    projectedIds: {},
+    redactedReasons: {},
+
+    setLivingPaperEnabled: (enabled) => {
+      if (get().livingPaperEnabled === enabled) return;
+      set({
+        livingPaperEnabled: enabled,
+        surfaces: snapshotRecordMap(enabled ? activeLivingPaperBroker : noopFallbackBroker),
+      });
+    },
+
+    hydrateFlag: async () => {
+      if (flagHydrationStarted) return get().livingPaperEnabled;
+      flagHydrationStarted = true;
+      const enabled = await fetchLivingPaperFlag();
+      get().setLivingPaperEnabled(enabled);
+      return enabled;
+    },
+
+    registerSurface: (input) => {
+      const isPinned = Boolean(get().pinnedIds[input.surfaceId]);
+      const isProjected = Boolean(get().projectedIds[input.surfaceId]);
+      const livingInitial: SurfaceLifecycleState = isPinned
+        ? "pinned"
+        : isProjected
+          ? "live"
+          : input.initialState ?? "paper";
+      const unsubLiving = activeLivingPaperBroker.register({
+        ...input,
+        initialState: livingInitial,
+      });
+      const unsubNoop = noopFallbackBroker.register({
+        ...input,
+        initialState: "live",
+      });
+      if (isPinned) {
+        activeLivingPaperBroker.pin(input.surfaceId, true, input.now);
+      }
+      if (isProjected) {
+        activeLivingPaperBroker.setProjected(input.surfaceId, true, input.now);
+      }
+      sync();
+      return () => {
+        unsubLiving();
+        unsubNoop();
+        set((s) => {
+          const hasRedacted = input.surfaceId in s.redactedReasons;
+          const hasProjected = input.surfaceId in s.projectedIds;
+          if (!hasRedacted && !hasProjected) return s;
+          const { [input.surfaceId]: _goneR, ...redactedReasons } = s.redactedReasons;
+          const { [input.surfaceId]: _goneP, ...projectedIds } = s.projectedIds;
+          return { redactedReasons, projectedIds };
+        });
+        sync();
+      };
+    },
+
+    wakeSurface: (surfaceId, reason, opts = {}) => {
+      const enabled = get().livingPaperEnabled;
+      const rec = enabled
+        ? opts.immediateLive
+          ? activeLivingPaperBroker.acquireLease(surfaceId, reason, opts)
+          : activeLivingPaperBroker.beginWake(surfaceId, reason, opts)
+        : noopFallbackBroker.acquireLease(surfaceId, reason, opts);
+      sync();
+      return rec;
+    },
+
+    markSurfaceLive: (surfaceId, now) => {
+      const rec = get().livingPaperEnabled
+        ? activeLivingPaperBroker.markLive(surfaceId, now)
+        : noopFallbackBroker.getSurface(surfaceId) ?? null;
+      sync();
+      return rec;
+    },
+
+    releaseSurfaceLease: (surfaceId, reason, now) => {
+      const broker = get().livingPaperEnabled ? activeLivingPaperBroker : noopFallbackBroker;
+      const rec = broker.releaseLease(surfaceId, reason, now);
+      sync();
+      return rec;
+    },
+
+    setPinLive: (surfaceId, pinned, now) => {
+      set((s) => {
+        if (pinned) {
+          if (s.pinnedIds[surfaceId]) return s;
+          return { pinnedIds: { ...s.pinnedIds, [surfaceId]: true as const } };
+        }
+        if (!(surfaceId in s.pinnedIds)) return s;
+        const { [surfaceId]: _gone, ...pinnedIds } = s.pinnedIds;
+        return { pinnedIds };
+      });
+      const rec = get().livingPaperEnabled
+        ? activeLivingPaperBroker.pin(surfaceId, pinned, now)
+        : noopFallbackBroker.pin(surfaceId, pinned, now);
+      sync();
+      return rec;
+    },
+
+    togglePinLive: (surfaceId, now) => {
+      const next = !get().pinnedIds[surfaceId];
+      get().setPinLive(surfaceId, next, now);
+      return next;
+    },
+
+    setProjected: (surfaceId, projected, now) => {
+      set((s) => {
+        if (projected) {
+          if (s.projectedIds[surfaceId]) return s;
+          return { projectedIds: { ...s.projectedIds, [surfaceId]: true as const } };
+        }
+        if (!(surfaceId in s.projectedIds)) return s;
+        const { [surfaceId]: _gone, ...projectedIds } = s.projectedIds;
+        return { projectedIds };
+      });
+      const rec = activeLivingPaperBroker.setProjected(surfaceId, projected, now);
+      sync();
+      return rec;
+    },
+
+    setGuardReason: (surfaceId, reason, active, now) => {
+      const broker = get().livingPaperEnabled ? activeLivingPaperBroker : noopFallbackBroker;
+      if (active) {
+        broker.acquireLease(surfaceId, reason, { now });
+      } else {
+        broker.releaseLease(surfaceId, reason, now);
+      }
+      sync();
+    },
+
+    markUnsavedInput: (surfaceId, hasUnsavedInput) => {
+      activeLivingPaperBroker.markUnsavedInput(surfaceId, hasUnsavedInput);
+      noopFallbackBroker.markUnsavedInput(surfaceId, hasUnsavedInput);
+      sync();
+    },
+
+    updateSnapshot: (surfaceId, patch) => {
+      activeLivingPaperBroker.updateSnapshot(surfaceId, patch);
+      noopFallbackBroker.updateSnapshot(surfaceId, patch);
+      // A fresh valid protocol URL clears prior redaction; null does not.
+      if (patch.snapshotPath && !isInlineDataUrl(patch.snapshotPath)) {
+        set((s) => {
+          if (!(surfaceId in s.redactedReasons)) return s;
+          const { [surfaceId]: _gone, ...redactedReasons } = s.redactedReasons;
+          return { redactedReasons };
+        });
+      }
+      sync();
+    },
+
+    setRedacted: (surfaceId, reason) => {
+      if (reason) {
+        // Never keep a stale snapshot picture when a surface is redacted.
+        activeLivingPaperBroker.updateSnapshot(surfaceId, { snapshotPath: null, stale: true });
+      }
+      set((s) => {
+        if (!reason) {
+          if (!(surfaceId in s.redactedReasons)) return s;
+          const { [surfaceId]: _gone, ...redactedReasons } = s.redactedReasons;
+          return { redactedReasons };
+        }
+        if (s.redactedReasons[surfaceId] === reason) return s;
+        return { redactedReasons: { ...s.redactedReasons, [surfaceId]: reason } };
+      });
+      sync();
+    },
+
+    demoteToPaper: (surfaceId, snapshotPatch) => {
+      if (!get().livingPaperEnabled) return false;
+      const ok = activeLivingPaperBroker.demoteToPaper(surfaceId, snapshotPatch);
+      if (ok) sync();
+      return ok;
+    },
+
+    freezeSurface: (surfaceId) => {
+      if (!get().livingPaperEnabled) return false;
+      const ok = activeLivingPaperBroker.freezeSurface(surfaceId);
+      if (ok) sync();
+      return ok;
+    },
+
+    reconcile: (now, memory) => {
+      if (!get().livingPaperEnabled) return { freeze: [], paper: [] };
+      const decision = activeLivingPaperBroker.reconcile(now, memory);
+      sync();
+      return decision;
+    },
+
+    canAnimate: (surfaceId) => {
+      const broker = get().livingPaperEnabled ? activeLivingPaperBroker : noopFallbackBroker;
+      return broker.canAnimate(surfaceId);
+    },
+
+    isSurfaceLeased: (surfaceId) => {
+      if (!get().livingPaperEnabled) return true;
+      const rec = activeLivingPaperBroker.getSurface(surfaceId);
+      if (!rec) return false;
+      return rec.state === "live" || rec.state === "pinned" || rec.state === "waking";
+    },
+
+    resetForTests: (opts = {}) => {
+      flagHydrationStarted = false;
+      activeLivingPaperBroker = new LivingPaperLeaseBroker({
+        budgetOverrides: opts.budgetOverrides ?? {
+          maxLive: LIVING_PAPER_MAX_LIVE_PAGES,
+          maxFrozen: 2,
+        },
+        preferFreezeBeforePaper: opts.preferFreezeBeforePaper ?? false,
+        now: opts.now,
+        getMemory: opts.getMemory,
+      });
+      noopFallbackBroker = createNoopSurfaceLeaseBroker({ legacyAlwaysAnimate: true });
+      set({
+        livingPaperEnabled: opts.enabled ?? DEFAULT_FEATHERWEIGHT_FLAGS.livingPaper,
+        surfaces: {},
+        pinnedIds: {},
+        projectedIds: {},
+        redactedReasons: {},
+      });
+    },
+  };
+});
+
+/** Convenience helper for checking if Living Paper is currently active. */
+export function isLivingPaperEnabled(): boolean {
+  return useSurfaceLeaseStore.getState().livingPaperEnabled;
+}
+
+export function setLivingPaperEnabled(enabled: boolean): void {
+  useSurfaceLeaseStore.getState().setLivingPaperEnabled(enabled);
+}
+
+export function hydrateLivingPaperFlag(): Promise<boolean> {
+  return useSurfaceLeaseStore.getState().hydrateFlag();
+}
+
+export function formatSurfaceAge(capturedAt: number | null, now = Date.now()): string {
+  if (!capturedAt || !Number.isFinite(capturedAt)) return "Snapshot";
+  const sec = Math.max(0, Math.round((now - capturedAt) / 1000));
+  if (sec < 60) return "Snapshot · now";
+  const min = Math.round(sec / 60);
+  if (min < 60) return `Snapshot · ${min}m`;
+  const hrs = Math.round(min / 60);
+  if (hrs < 24) return `Snapshot · ${hrs}h`;
+  return `Snapshot · ${Math.round(hrs / 24)}d`;
+}

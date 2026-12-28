@@ -524,7 +524,7 @@ function Loaded({ artifact, stamp, onClose, embedded }: { artifact: ArtifactSumm
               <button type="button" onClick={() => setViewing(null)}>{w.backToLive}</button>
             </div>
           )}
-          <ArtifactFrame key={viewing ?? "live"} artifact={artifact} stamp={stamp} version={viewing ?? undefined} onBoardHandoff={(c) => void boardComment(c)} />
+          <ArtifactFrame key={viewing ?? "live"} artifact={artifact} stamp={stamp} version={viewing ?? undefined} workdeskId={useCanvasRegistryStore.getState().activeCanvasId} onBoardHandoff={(c) => void boardComment(c)} />
           <SandboxPill online={online} />
         </div>
       </div>

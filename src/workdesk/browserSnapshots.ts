@@ -1,5 +1,12 @@
 import { useEffect, useState } from "react";
 import { getBrowserWebview } from "../canvas/browserWebviewRegistry";
+import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
+import {
+  browserSurfaceId,
+  isLivingPaperEnabled,
+  useSurfaceLeaseStore,
+} from "../surfaces/surfaceLeaseStore";
+import { getSurfacePaperBridge, isProtocolPaperUrl } from "../surfaces/paperBridge";
 
 /** Max width for overview preview thumbnails (px). */
 export const BROWSER_THUMBNAIL_MAX_WIDTH = 640;
@@ -14,14 +21,15 @@ export interface CapturableImage {
 }
 
 /**
- * Downscales a captured page image and encodes it as a data URL.
+ * Downscales a captured page image and encodes it as a data URL for legacy
+ * (pre-Living Paper) callers.
  *
- * IMPORTANT: Never call `toJPEG()`, `toPNG()`, or `toBitmap()` on a `NativeImage`
- * inside Electron's renderer (`contextIsolation: true, nodeIntegration: false`):
- * those methods allocate a Node `Buffer` via `node::Buffer::Copy().ToLocalChecked()`
- * without a Node environment and fatally crash the renderer (`SIGTRAP` /
- * `V8 error: Empty MaybeLocal (v8::ToLocalChecked)`), which `try/catch` cannot catch.
- * `resize()` + `toDataURL()` only allocates V8 strings and is safe in sandboxed renderers.
+ * IMPORTANT: Never call NativeImage binary buffer encoders (`toJPEG`, `toPNG`,
+ * `toBitmap`) inside Electron's sandboxed renderer (`contextIsolation: true,
+ * nodeIntegration: false`) because they allocate a Node Buffer without a Node
+ * environment and fatally crash the renderer (`SIGTRAP`). When Living Paper is
+ * enabled, snapshots are captured in main process and served via
+ * `feynest-paper://` instead of retaining base64 strings in renderer memory.
  */
 export function encodeBrowserThumbnail(
   image: CapturableImage,
@@ -39,12 +47,81 @@ export function encodeBrowserThumbnail(
 }
 
 /**
- * Live pictures of browser pages for the workdesk view: each browser's
- * webview captured on a single-flight loop with bounded concurrency while
- * the view shows. The page itself stays on the canvas: moving a webview
- * reloads its page.
+ * Live pictures of browser pages for the workdesk view and Living Paper:
+ * - When `livingPaper` is active:
+ *   1. Reuses any existing `feynest-paper://` URL for `paper`/`frozen` tiles
+ *      without waking or re-capturing them.
+ *   2. Delegates live captures to main (`window.feynest.surfaces.capturePaper`)
+ *      so JPEG bytes stay in main's bounded LRU store (ZERO base64 in renderer)
+ *      and capture guards (`secretLocks`, audio, downloads, agent lease) are
+ *      enforced cleanly.
+ * - When `livingPaper` is disabled (default): preserves exact legacy behavior.
  */
 export async function captureBrowser(id: string): Promise<string | null> {
+  if (isLivingPaperEnabled()) {
+    const surfaceStore = useSurfaceLeaseStore.getState();
+    const sid = browserSurfaceId(id);
+    if (surfaceStore.redactedReasons[sid]) {
+      return null;
+    }
+    const existing = surfaceStore.surfaces[sid];
+    if (
+      existing &&
+      (existing.state === "paper" || existing.state === "frozen") &&
+      isProtocolPaperUrl(existing.snapshot.snapshotPath)
+    ) {
+      return existing.snapshot.snapshotPath;
+    }
+
+    const webview = getBrowserWebview(id);
+    if (!webview) {
+      return isProtocolPaperUrl(existing?.snapshot.snapshotPath)
+        ? existing!.snapshot.snapshotPath
+        : null;
+    }
+
+    const bridge = getSurfacePaperBridge();
+    if (bridge?.capturePaper) {
+      try {
+        const webContentsId = (webview as unknown as { getWebContentsId?: () => number }).getWebContentsId?.();
+        if (typeof webContentsId === "number" && Number.isSafeInteger(webContentsId)) {
+          const workdeskId = useCanvasRegistryStore.getState().activeCanvasId ?? "default";
+          const res = await bridge.capturePaper({
+            workdeskId,
+            tileId: sid,
+            webContentsId,
+            devicePixelRatio: typeof window !== "undefined" ? window.devicePixelRatio : 1.5,
+          });
+          if (!res) return null;
+          if (res.blocked) {
+            if (res.placeholder === "redacted") {
+              surfaceStore.setRedacted(sid, res.reasons?.[0] ?? "secret_lock");
+            }
+            return null;
+          }
+          if (res.ok && isProtocolPaperUrl(res.url)) {
+            surfaceStore.updateSnapshot(sid, {
+              snapshotPath: res.url,
+              capturedAt: res.capturedAt ?? Date.now(),
+              width: res.width,
+              height: res.height,
+              stale: false,
+            });
+            return res.url;
+          }
+          return null;
+        }
+      } catch (error) {
+        console.warn(`[workdesk] main paper capture failed for ${id}:`, error);
+        return null;
+      }
+    }
+    // Under Living Paper without a wired main bridge, never leak base64 strings into the surface store.
+    return isProtocolPaperUrl(existing?.snapshot.snapshotPath)
+      ? existing!.snapshot.snapshotPath
+      : null;
+  }
+
   const webview = getBrowserWebview(id);
   // A browser driving a Chrome tab through the extension has no webview here.
   if (!webview) return null;
