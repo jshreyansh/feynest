@@ -534,7 +534,7 @@ contextBridge.exposeInMainWorld("feynest", {
       ipcRenderer.invoke("chat:open-job-tile", terminalId, jobId) as Promise<{ ok: boolean; id?: string; reason?: string }>,
     forget: (terminalId: string) => ipcRenderer.invoke("chat:forget", terminalId) as Promise<void>,
     snapshot: (terminalId: string) =>
-      ipcRenderer.invoke("chat:snapshot", terminalId) as Promise<{ running: boolean; sessionId: string | null; events: ChatEvent[] }>,
+      ipcRenderer.invoke("chat:snapshot", terminalId) as Promise<{ running: boolean; sessionId: string | null; events: ChatEvent[]; seq?: number }>,
     onEvent: (callback: (payload: { terminalId: string; event: ChatEvent }) => void) => {
       const listener = (_event: Electron.IpcRendererEvent, items: ChatEventItem[]) => items.forEach((item) => callback(item));
       ipcRenderer.on("chat:events", listener);

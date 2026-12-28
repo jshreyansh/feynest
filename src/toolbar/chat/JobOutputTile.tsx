@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { Square } from "lucide-react";
-import { useManagerChatStore, useManagerTranscript } from "../../stores/managerChatStore";
+import { loadChat, useManagerChatStore, useManagerTranscript } from "../../stores/managerChatStore";
 import { useNotificationStore } from "../../stores/notificationStore";
 import { useT } from "../../i18n/useT";
 import { lastLines } from "./jobBarModel";
@@ -14,13 +14,9 @@ export function JobOutputTile({ source }: { source: { terminalId: string; jobId:
   const pre = useRef<HTMLPreElement>(null);
   const follow = useRef(true);
   useEffect(() => {
-    let active = true;
     if (!useManagerChatStore.getState().transcripts[source.terminalId]) {
-      void window.feynest.chat.snapshot(source.terminalId).then((snapshot) => {
-        if (active) useManagerChatStore.getState().hydrate(source.terminalId, snapshot.events);
-      }).catch(() => useNotificationStore.getState().notify("warn", t.jobBar.outputGone));
+      void loadChat(source.terminalId).catch(() => useNotificationStore.getState().notify("warn", t.jobBar.outputGone));
     }
-    return () => { active = false; };
   }, [source.terminalId, t]);
   const running = job?.state === "running";
   useEffect(() => {

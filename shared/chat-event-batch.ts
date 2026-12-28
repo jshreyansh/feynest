@@ -3,6 +3,8 @@ import type { ChatEvent } from "./chat-events";
 export interface ChatEventItem {
   terminalId: string;
   event: ChatEvent;
+  /** Which group it was sent in, counted over all chats. */
+  seq?: number;
 }
 
 /** At most this often does the window hear about text and tool calls: 10 times a second, over all chats together. */
@@ -26,8 +28,9 @@ function joined(a: ChatEvent, b: ChatEvent): ChatEvent | null {
  * second; it fell behind and stopped answering for seconds (T-154). The first
  * piece after a pause goes at once, so a reply still starts right away.
  *
- * Whoever hands the window a chat's whole record must `flush()` first: a piece
- * still held here is already in the record, and would be shown twice.
+ * Whoever hands the window a chat's whole record must `flush()` first and send
+ * `sent` along: a group and a record can overtake each other on the way, and
+ * the number tells the window which groups the record already holds.
  */
 export class ChatEventBatcher {
   private held: ChatEventItem[] = [];
@@ -36,6 +39,8 @@ export class ChatEventBatcher {
   private readonly closed = new Set<string>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private sentAt = Number.NEGATIVE_INFINITY;
+  /** The number of the latest group sent. */
+  sent = 0;
 
   constructor(
     private readonly send: (items: ChatEventItem[]) => void,
@@ -79,6 +84,7 @@ export class ChatEventBatcher {
     this.held = [];
     this.latest.clear();
     this.sentAt = this.now();
-    this.send(items);
+    const seq = ++this.sent;
+    this.send(items.map((item) => ({ ...item, seq })));
   }
 }

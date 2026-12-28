@@ -34,7 +34,7 @@ const { createRoot } = await import("react-dom/client");
 const { ChatThread } = await import("../src/toolbar/chat/ChatThread.tsx");
 const { toThreadMessages } = await import("../src/toolbar/chat/threadMessages.ts");
 const { patchHtml } = await import("../src/toolbar/chat/patchHtml.ts");
-const { useManagerChatStore, chatAsks } = await import("../src/stores/managerChatStore.ts");
+const { useManagerChatStore, chatAsks, loadChat } = await import("../src/stores/managerChatStore.ts");
 
 const roots: Array<{ unmount: () => void }> = [];
 after(async () => {
@@ -254,4 +254,40 @@ test("who waits on you keeps its object while agents only write", () => {
   assert.equal(chatAsks(s.getState().transcripts), asks);
   s.getState().applyAll([{ terminalId: "b", event: { kind: "approval_settled", requestId: "r" } as ChatEvent }]);
   assert.deepEqual(chatAsks(s.getState().transcripts), {});
+});
+
+test("a chat loaded mid-reply shows every letter once, whichever way its record and its text cross", async () => {
+  for (let seed = 1; seed <= 200; seed++) {
+    const r = random(seed);
+    const id = `load-${seed}`;
+    const events = conversation(seed, 2);
+    // Main's side: a record, and what goes to the window, each on its own road.
+    const record: ChatEvent[] = [];
+    const road: ChatEventItem[][] = [];
+    let clock = 0;
+    const batcher = new ChatEventBatcher((items) => road.push(items), () => clock);
+    let answer: (() => void) | null = null;
+    (window as unknown as { feynest: unknown }).feynest = {
+      chat: {
+        snapshot: () => {
+          batcher.flush();
+          const got = { running: true, sessionId: null, events: [...record], seq: batcher.sent };
+          return new Promise((done) => { answer = () => done(got); });
+        },
+      },
+    };
+    const deliver = () => { const items = road.shift(); if (items) useManagerChatStore.getState().applyAll(items); };
+    let load: Promise<unknown> | null = null;
+    const loadAt = r.below(events.length), answerAt = loadAt + r.below(12);
+    for (let i = 0; i < events.length || i <= answerAt; i++) {
+      if (events[i]) { record.push(events[i]); batcher.push(id, events[i]); }
+      clock += r.below(60);
+      if (i === loadAt) load = loadChat(id);
+      if (i === answerAt) { answer!(); await load; }
+      while (road.length && r.next() < 0.6) deliver();
+    }
+    batcher.flush();
+    while (road.length) deliver();
+    assert.deepEqual(useManagerChatStore.getState().transcripts[id], replayChat(events), `seed ${seed}`);
+  }
 });

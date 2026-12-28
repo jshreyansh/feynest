@@ -7,7 +7,7 @@
  * packaged app's.
  *
  *   env -u FEYNEST_PORT_FILE -u FEYNEST_SOCKET -u FEYNEST_TERMINAL_ID -u FEYNEST_TERMINAL_TOKEN -u CLAUDECODE \
- *     node eval/perf/chat-stress-bench.mjs [stress|tools|huge|leaks|soak] [--profile]
+ *     node eval/perf/chat-stress-bench.mjs [stress|tools|huge|leaks|break|soak] [--profile]
  *
  * `stress` is the gate: it fails when the window uses 60% of a core or more,
  * runs for over 50 ms without a break, or takes over 100 ms to answer.
@@ -49,7 +49,11 @@ const cpuSeconds = (pids) => {
   return out;
 };
 
+/** How fast this Mac is right now: about 450 ms on an M3 with nothing else going on. Figures of a slow moment don't compare. */
+const speed = () => { const t = performance.now(); let x = 0; for (let i = 0; i < 3e8; i++) x += i % 7; return x && Math.round(performance.now() - t); };
+
 async function main() {
+  console.log("speed check ms", speed());
   h.makeRepo();
   fs.writeFileSync(path.join(h.home, ".local/bin/claude"), `#!/bin/sh\nexec ${JSON.stringify(process.execPath)} ${JSON.stringify(path.join(HERE, "fake-streaming-claude.mjs"))} "$@"\n`, { mode: 0o755 });
   await h.launch("run");
@@ -74,7 +78,7 @@ async function main() {
     const m = await metrics();
     return { ...memory(), heap: Math.round(m.JSHeapUsedSize / 1e6), nodes: m.Nodes, listeners: m.JSEventListeners };
   };
-  const chats = (expr) => ev(`(async () => { const S = (await import("/src/stores/managerChatStore.ts")).useManagerChatStore; const P = (await import("/src/stores/projectStore.ts")).useProjectStore; const C = (await import("/src/stores/canvasStore.ts")).useCanvasStore; const B = (await import("/src/stores/browserCardStore.ts")).useBrowserCardStore; ${expr} })()`);
+  const chats = (expr) => ev(`(async () => { const S = (await import("/src/stores/managerChatStore.ts")).useManagerChatStore; const P = (await import("/src/stores/projectStore.ts")).useProjectStore; const C = (await import("/src/stores/canvasStore.ts")).useCanvasStore; const B = (await import("/src/stores/browserCardStore.ts")).useBrowserCardStore; const R = (await import("/src/stores/canvasRegistryStore.ts")).useCanvasRegistryStore; ${expr} })()`);
 
   const ids = [], sessions = [];
   /** Letters each chat shows so far, so a phase can prove its agents were really writing. */
@@ -195,6 +199,89 @@ async function main() {
     const left = await chats(count);
     console.log("chats closed", JSON.stringify(await settled()));
     check("closed chats leave nothing behind", left === 0, left);
+  } else if (mode === "break") {
+    // Things done to the app while its agents write.
+    const everyone = (seconds) => Promise.all(ids.map((id) => say(id, `stream 30 ${seconds}`)));
+    /** What the window holds of each chat must be what main's record gives. */
+    const matches = () => chats(`const { replayChat } = await import("/shared/chat-transcript.ts"); const text = (t) => (t?.messages ?? []).map((m) => (m.parts ?? []).map((p) => p.text ?? "").join("|") + (m.text ?? "")).join("\\n");
+      return Promise.all(${JSON.stringify(ids)}.map(async (id) => { const s = await window.feynest.chat.snapshot(id); await new Promise((r) => setTimeout(r, 50)); const a = text(S.getState().transcripts[id]), b = text(replayChat(s.events)); if (a === b && a.length > 1000) return true; let i = 0; while (i < a.length && a[i] === b[i]) i++;
+        return { window: a.length, record: b.length, at: i, windowHas: a.slice(i - 20, i + 60), recordHas: b.slice(i - 20, i + 60), events: s.events.length, messages: [S.getState().transcripts[id]?.messages.length, replayChat(s.events).messages.length] }; }));`);
+    const same = async (name) => { const got = await matches(); check(`${name}: chats match their record`, got.every((x) => x === true), got); };
+    const site = http.createServer((q, r) => r.writeHead(200, { "content-type": "text/html" }).end(`<!doctype html><p>${q.url}</p>`.repeat(50))).listen(0, "127.0.0.1");
+    await new Promise((r) => site.on("listening", r));
+    const guests = pages().length;
+    const results = [];
+    const all = process.env.ONLY !== "switch";
+    if (all) results.push(await measure("tiles opened and closed", 7, CHATS, async () => {
+      await everyone(7);
+      for (let round = 0; round < 3; round++) {
+        await ev(`(() => { window.__tiles = [0,1,2,3].map((i) => window.__tcApi.addBrowserCard("http://127.0.0.1:${site.address().port}/${round}-" + i, i * 820, 900)); return 1; })()`);
+        await wait(1300);
+        await chats(`for (const id of Object.keys(B.getState().cards)) B.getState().removeCard(id); return 1;`);
+        await wait(300);
+      }
+    }));
+    for (const id of ids) await quiet(id);
+    await same("tiles");
+    await until("closed tiles' processes gone", () => pages().length <= guests + 1, 10_000).catch(() => {});
+    check("closed tiles leave no processes", pages().length <= guests + 1, `${guests} before, ${pages().length} after`);
+
+    const first = await ev("window.__tcApi.getActiveCanvasId()");
+    await chats(`R.getState().createCanvas("Other"); return 1;`);
+    await wait(600);
+    const other = await ev("window.__tcApi.getActiveCanvasId()");
+    check("a second workdesk is open", other !== first);
+    await chats(`setTimeout(() => R.getState().switchCanvas(${JSON.stringify(first)}), 0); return 1;`);
+    await wait(600);
+    results.push(await measure("workdesks switched", 7, CHATS, async () => {
+      await everyone(7);
+      for (let i = 0; i < 12; i++) {
+        await chats(`setTimeout(() => { const t = performance.now(); R.getState().switchCanvas(${JSON.stringify(i % 2 ? first : other)}); requestAnimationFrame(() => requestAnimationFrame(() => (window.__switches ??= []).push(Math.round(performance.now() - t)))); }, 0); return 1;`);
+        await wait(400);
+      }
+    }));
+    console.log("switches ms", await ev("JSON.stringify(window.__switches)"));
+    check("every switch happened", (await ev("window.__switches.length")) === 12);
+    for (const id of ids) await quiet(id);
+    await same("switching");
+
+    if (!all) return site.close();
+
+    // A question while the others write.
+    await Promise.all(ids.slice(1).map((id) => say(id, "stream 30 4")));
+    await wait(500);
+    const t = performance.now();
+    await say(ids[0], "ask");
+    await until("the question shown", () => chats(`return (S.getState().transcripts[${JSON.stringify(ids[0])}]?.approvals ?? []).length > 0;`), 5000, 10);
+    console.log("a question shows after ms", Math.round(performance.now() - t));
+    const request = await chats(`return S.getState().transcripts[${JSON.stringify(ids[0])}].approvals[0].requestId;`);
+    await ev(`window.feynest.chat.answer(${JSON.stringify(ids[0])}, ${JSON.stringify(request)}, "allow_once")`).then((r) => console.log("answer taken", JSON.stringify(r)));
+    await wait(500);
+    console.log("then", await chats(`return JSON.stringify(S.getState().transcripts[${JSON.stringify(ids[0])}].messages.slice(-2)).slice(-500);`));
+    await until("the answer reached the agent", () => chats(`return JSON.stringify(S.getState().transcripts[${JSON.stringify(ids[0])}].messages.at(-1)).includes("answered allow");`), 5000, 20);
+    check("a question asked and answered while others write", true);
+    for (const id of ids) await quiet(id);
+
+    // The window reloaded in the middle of three replies.
+    await everyone(7);
+    await wait(1500);
+    await send("Page.reload");
+    await wait(1500);
+    await until("the window back", () => ev("!!window.__tcApi").catch(() => false), 20_000);
+    await until("the chats back", () => chats(`return ${JSON.stringify(ids)}.every((id) => (S.getState().transcripts[id]?.messages.length ?? 0) > 5);`).catch(() => false), 15_000);
+    console.log("writing again after the reload", JSON.stringify(await letters()));
+    for (const id of ids) await quiet(id);
+    await same("reload, nothing doubled or missing");
+
+    // A chat closed in the middle of its reply.
+    await everyone(5);
+    await wait(1200);
+    await chats(`setTimeout(() => { for (const p of P.getState().projects) for (const w of p.worktrees) for (const t of [...w.terminals]) if (t.id === ${JSON.stringify(ids[0])}) P.getState().removeTerminal(p.id, w.id, t.id); }, 0); return 1;`);
+    await wait(2500);
+    check("a chat closed mid-reply stays closed", await chats(`return !(${JSON.stringify(ids[0])} in S.getState().transcripts);`));
+    for (const id of ids.slice(1)) await quiet(id);
+    for (const r of results) { check(`${r.name}: window under 60%`, r.window < 60, `${r.window}%`); check(`${r.name}: answers within 100 ms`, r.answersMs <= 100, `${r.answersMs} ms`); check(`${r.name}: no script over 50 ms`, r.maxTask <= 50, `${r.maxTask} ms`); }
+    site.close();
   } else if (mode === "soak") {
     const minutes = Number(process.env.MINUTES) || 5;
     for (let m = 1; m <= minutes; m++) {
@@ -231,6 +318,7 @@ function hottest(profile) {
 const limit = setTimeout(async () => { console.error(`Stopped at the ${LIMIT_S} s limit`); await h.stop(); process.exit(1); }, LIMIT_S * 1000);
 let broke = false;
 try { await main(); } catch (error) { broke = true; console.error(error?.stack ?? error); }
+console.log("speed check ms", speed());
 clearTimeout(limit);
 await h.stop();
 fs.rmSync(h.RUN, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 });

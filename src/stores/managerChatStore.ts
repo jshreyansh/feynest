@@ -16,7 +16,8 @@ interface ManagerChatStore {
   apply: (terminalId: string, event: ChatEvent) => void;
   /** Several events in one change, so what shows them draws once. */
   applyAll: (items: readonly ChatEventItem[]) => void;
-  hydrate: (terminalId: string, events: ChatEvent[]) => void;
+  /** Replaces a chat with its record. `seq` is the latest group in it; `since` came while it was on its way. */
+  hydrate: (terminalId: string, events: ChatEvent[], seq?: number, since?: readonly ChatEventItem[]) => void;
   drop: (terminalId: string) => void;
   /**
    * What was already waiting in chats this window has no record of, after a
@@ -49,6 +50,11 @@ function earlyAfter(early: Record<string, EarlyAsks>, terminalId: string, event:
   return questions.length + approvals.length > 0 ? { ...rest, [terminalId]: { questions, approvals } } : rest;
 }
 
+/** Up to which group each chat's record already held everything: those may still arrive after it. */
+const recorded = new Map<string, number>();
+/** Chats whose record is on its way, with what came meanwhile. */
+const loading = new Map<string, Set<ChatEventItem[]>>();
+
 export const useManagerChatStore = create<ManagerChatStore>((set, get) => ({
   transcripts: {},
   pendingMoves: {},
@@ -75,21 +81,28 @@ export const useManagerChatStore = create<ManagerChatStore>((set, get) => ({
       return { pendingMoves: to ? { ...rest, [terminalId]: to } : rest };
     }),
   apply: (terminalId, event) => get().applyAll([{ terminalId, event }]),
-  applyAll: (items) =>
+  applyAll: (items) => {
+    for (const item of items) loading.get(item.terminalId)?.forEach((came) => came.push(item));
     set((state) => {
       const transcripts = { ...state.transcripts };
       let earlyAsks = state.earlyAsks;
-      for (const { terminalId, event } of items) {
+      for (const { terminalId, event, seq } of items) {
+        if (seq !== undefined && seq <= (recorded.get(terminalId) ?? 0)) continue;
         transcripts[terminalId] = reduceChat(transcripts[terminalId] ?? EMPTY_TRANSCRIPT, event);
         earlyAsks = earlyAfter(earlyAsks, terminalId, event);
       }
       return { transcripts, earlyAsks };
-    }),
-  hydrate: (terminalId, events) =>
+    });
+  },
+  hydrate: (terminalId, events, seq, since = []) => {
+    if (seq !== undefined) recorded.set(terminalId, seq);
     set((state) => {
       const { [terminalId]: _early, ...earlyAsks } = state.earlyAsks;
-      return { transcripts: { ...state.transcripts, [terminalId]: replayChat(events) }, earlyAsks };
-    }),
+      let transcript = replayChat(events);
+      for (const item of since) if (seq !== undefined && (item.seq ?? 0) > seq) transcript = reduceChat(transcript, item.event);
+      return { transcripts: { ...state.transcripts, [terminalId]: transcript }, earlyAsks };
+    });
+  },
   earlyAsks: {},
   hydrateAsks: (asks) =>
     set(() => {
@@ -102,14 +115,17 @@ export const useManagerChatStore = create<ManagerChatStore>((set, get) => ({
       }
       return { earlyAsks };
     }),
-  drop: (terminalId) =>
+  drop: (terminalId) => {
+    recorded.delete(terminalId);
+    loading.delete(terminalId);
     set((state) => {
       if (!(terminalId in state.transcripts) && !(terminalId in state.pendingMoves) && !(terminalId in state.earlyAsks)) return state;
       const { [terminalId]: _dropped, ...rest } = state.transcripts;
       const { [terminalId]: _move, ...moves } = state.pendingMoves;
       const { [terminalId]: _early, ...earlyAsks } = state.earlyAsks;
       return { transcripts: rest, pendingMoves: moves, earlyAsks };
-    }),
+    });
+  },
 }));
 
 /**
@@ -164,4 +180,23 @@ export function useTakeChatNote(terminalId: string | null, setDraft: (update: (d
     const taken = useManagerChatStore.getState().takeNote(terminalId);
     if (taken) setDraft((draft) => (draft ? `${draft}\n${taken}` : taken));
   }, [terminalId, note, setDraft]);
+}
+
+/**
+ * Shows a chat from main's record. Text that arrives around it, just before or
+ * just after, is neither shown twice nor lost, whichever comes first.
+ */
+export async function loadChat(terminalId: string): Promise<{ running: boolean; sessionId: string | null }> {
+  const came: ChatEventItem[] = [];
+  const waiting = loading.get(terminalId) ?? new Set();
+  loading.set(terminalId, waiting.add(came));
+  try {
+    const record = await window.feynest.chat.snapshot(terminalId);
+    // Unless its tile was closed meanwhile.
+    if (loading.get(terminalId) === waiting) useManagerChatStore.getState().hydrate(terminalId, record.events, record.seq, came);
+    return record;
+  } finally {
+    waiting.delete(came);
+    if (waiting.size === 0 && loading.get(terminalId) === waiting) loading.delete(terminalId);
+  }
 }

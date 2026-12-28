@@ -6762,11 +6762,11 @@ function setupIpc() {
   });
   ipcMain.handle("chat:snapshot", (event, terminalId: unknown) => {
     if (!isMainWindowSender(event) || !chatId(terminalId)) return { running: false, sessionId: null, events: [] };
-    // What's still held is in the record too: sent after it, it would show twice.
+    // What's still held is in the record too; `seq` tells the window so.
     chatEventBatcher.flush();
     const events = chatEngine.snapshot(terminalId);
     for (const e of events) if (e.kind === "queue") for (const item of e.queue.items) for (const a of item.attachments ?? []) chatAttachments.restore(a);
-    return { running: chatEngine.isRunning(terminalId), sessionId: chatEngine.sessionIdOf(terminalId), events };
+    return { running: chatEngine.isRunning(terminalId), sessionId: chatEngine.sessionIdOf(terminalId), events, seq: chatEventBatcher.sent };
   });
 
   // Handoffs (SHR-62): the canvas says where focus is and when a node

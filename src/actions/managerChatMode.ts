@@ -4,7 +4,7 @@ import type { ApprovalDecision, ChatAttachResult, ChatAttachmentInfo, SettleAskR
 import type { ChatReactionEmoji } from "../../shared/chat-reactions";
 import type { ViewedImage } from "../../shared/viewed-image";
 import { getTranslations } from "../i18n/useT";
-import { useManagerChatStore } from "../stores/managerChatStore";
+import { loadChat, useManagerChatStore } from "../stores/managerChatStore";
 import { useNotificationStore } from "../stores/notificationStore";
 import { useProjectStore } from "../stores/projectStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
@@ -137,8 +137,7 @@ export async function startTerminalChat(terminalId: string): Promise<boolean> {
   }
   // Starting read the session's history from the agent's record: the chat
   // shows it, including what was said in the terminal.
-  const snapshot = await window.feynest.chat.snapshot(terminalId);
-  useManagerChatStore.getState().hydrate(terminalId, snapshot.events);
+  await loadChat(terminalId);
   return true;
 }
 
@@ -294,9 +293,8 @@ export function cancelManagerMove(terminalId: string): void {
  * the same session.
  */
 export async function ensureManagerChat(terminalId: string): Promise<void> {
-  const snapshot = await window.feynest.chat.snapshot(terminalId);
-  useManagerChatStore.getState().hydrate(terminalId, snapshot.events);
-  if (!snapshot.running) await startTerminalChat(terminalId);
+  const { running } = await loadChat(terminalId);
+  if (!running) await startTerminalChat(terminalId);
 }
 
 /**

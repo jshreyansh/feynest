@@ -149,7 +149,7 @@ import { launchCloudTerminal } from "./actions/cloudLaunch";
 import { cloudOpensInChat } from "./stores/cloudExecutionStore";
 import { isCloudCreateProven } from "../shared/execution-target";
 import { seatManager, workdeskHasWork } from "./actions/managerSeat";
-import { useManagerChatStore } from "./stores/managerChatStore";
+import { loadChat, useManagerChatStore } from "./stores/managerChatStore";
 import { findAgentAdapter } from "../shared/agent-adapters";
 import { workspaceManagerBriefing } from "../shared/manager-role";
 import { initAccountsStore } from "./stores/accountsStore";
@@ -1528,8 +1528,7 @@ export function App() {
               if (!result.ok) {
                 return { ok: false, refusal: "failed", detail: result.error ?? "Couldn't start that chat." };
               }
-              const snapshot = await window.feynest.chat.snapshot(terminalId);
-              useManagerChatStore.getState().hydrate(terminalId, snapshot.events);
+              await loadChat(terminalId);
               window.feynest?.mobile?.notifyWorkdesksChanged?.();
               return { ok: true };
             }

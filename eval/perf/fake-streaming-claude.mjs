@@ -3,6 +3,7 @@
 //   stream <pieces a second> <seconds> [letters a piece] [letters at once first]   text, as a model streams it
 //   tools <count> [output letters] [calls a second]        tool calls with results
 //   huge <letters>                                         one tool result of that size
+//   ask                                                    asks to run a command, and says what was answered
 import readline from "node:readline";
 import { randomUUID } from "node:crypto";
 import { markdown } from "./fake-session.mjs";
@@ -19,6 +20,7 @@ if (!args.includes("-p")) {
   const out = (o) => process.stdout.write(`${JSON.stringify({ ...o, session_id: session })}\n`);
   const wait = (ms) => new Promise((r) => setTimeout(r, ms));
   let turnNo = 0;
+  const asked = new Map();
   const turn = async (line) => {
     const id = `msg_${process.pid}_${++turnNo}`;
     const [cmd, a, b, c, d] = line.trim().split(/\s+/);
@@ -44,6 +46,13 @@ if (!args.includes("-p")) {
     } else if (cmd === "tools") {
       for (let i = 0; i < Number(a); i++) { call(i, Number(b) || 1000); if (Number(c)) await wait(1000 / Number(c)); }
     } else if (cmd === "huge") call(0, Number(a));
+    else if (cmd === "ask") {
+      const request_id = randomUUID();
+      const answer = new Promise((r) => asked.set(request_id, r));
+      out({ type: "control_request", request_id, request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "echo asked" }, tool_use_id: `${id}_ask` } });
+      const got = await answer;
+      out({ type: "assistant", message: { id: `${id}_t`, role: "assistant", model: "fake", content: [{ type: "text", text: `answered ${got?.behavior}` }] } });
+    }
     else out({ type: "assistant", message: { id: `${id}_t`, role: "assistant", model: "fake", content: [{ type: "text", text: "ok" }] } });
     out({ type: "result", subtype: "success", is_error: false, result: "", duration_ms: 5 });
   };
@@ -52,6 +61,7 @@ if (!args.includes("-p")) {
     let m;
     try { m = JSON.parse(raw); } catch { return; }
     if (m.type === "control_request") out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: m.request?.subtype === "initialize" ? { commands: [], models: [] } : {} } });
+    else if (m.type === "control_response") asked.get(m.response?.request_id)?.(m.response?.response);
     else if (m.type === "user") {
       const c = m.message?.content;
       last = last.then(() => turn(typeof c === "string" ? c : (c ?? []).map((p) => p?.text ?? "").join("\n")));

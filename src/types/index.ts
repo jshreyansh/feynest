@@ -957,7 +957,8 @@ export interface FeynestAPI {
     openJobTile: (terminalId: string, jobId: string) => Promise<{ ok: boolean; id?: string; reason?: string }>;
     /** The manager's terminal was closed: stops its chat agent and drops the chat. */
     forget: (terminalId: string) => Promise<void>;
-    snapshot: (terminalId: string) => Promise<{ running: boolean; sessionId: string | null; events: ChatEvent[] }>;
+    /** `seq` is the latest group of `onEvents` the record holds. Show it with `loadChat`, which minds the order. */
+    snapshot: (terminalId: string) => Promise<{ running: boolean; sessionId: string | null; events: ChatEvent[]; seq?: number }>;
     onEvent: (callback: (payload: { terminalId: string; event: ChatEvent }) => void) => () => void;
     /** The same events as they're sent, several at a time: for drawing them in one go. */
     onEvents: (callback: (items: ChatEventItem[]) => void) => () => void;
