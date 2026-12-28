@@ -65,7 +65,7 @@ extern char **environ;
 #define MAX_LINE_BYTES (4U * 1024U * 1024U)
 #define DEFAULT_MAX_STDIN_QUEUE_BYTES (4U * 1024U * 1024U)
 #define DEFAULT_MAX_CLIENT_BACKLOG (4U * 1024U * 1024U)
-#define MAX_CLIENT_BACKLOG_HARD (8U * 1024U * 1024U)
+#define MAX_CLIENT_BACKLOG_HARD (6U * 1024U * 1024U)
 #define DEFAULT_REPLAY_BYTES 190000U
 #define REPLAY_CARRY_BYTES 64U
 #define MAX_READ_PER_TICK 65536U
@@ -1590,6 +1590,12 @@ static void client_send_raw(client_t *c, const char *json, size_t len) {
     buf_free(&c->out_buf);
     c->out_off = 0;
     return;
+  }
+  if (c->out_off > 0 && c->out_buf.len + len + 2 > c->out_buf.cap) {
+    size_t rem = c->out_buf.len - c->out_off;
+    if (rem > 0) memmove(c->out_buf.data, c->out_buf.data + c->out_off, rem);
+    c->out_buf.len = rem;
+    c->out_off = 0;
   }
   buf_add(&c->out_buf, json, len);
   buf_add_char(&c->out_buf, '\n');
@@ -3833,13 +3839,7 @@ int main(int argc, char **argv) {
       long long v = strtoll(argv[++i], NULL, 10);
       if (v > 0) {
         g_max_backlog = (size_t)v;
-        size_t scaled = g_max_backlog <= SIZE_MAX / 4 ? g_max_backlog * 4 : MAX_CLIENT_BACKLOG_HARD;
-        if (scaled < 512U * 1024U) scaled = 512U * 1024U;
-        if (g_max_backlog > MAX_CLIENT_BACKLOG_HARD) {
-          g_max_backlog_hard = g_max_backlog;
-        } else {
-          g_max_backlog_hard = scaled < MAX_CLIENT_BACKLOG_HARD ? scaled : MAX_CLIENT_BACKLOG_HARD;
-        }
+        g_max_backlog_hard = g_max_backlog > MAX_CLIENT_BACKLOG_HARD ? g_max_backlog : MAX_CLIENT_BACKLOG_HARD;
       }
     }
   }
