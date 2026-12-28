@@ -1,4 +1,5 @@
 import { flushChatStateFiles, flushChatStateFilesSync } from "./manager-chat/chat-state-file";
+import { readFeatherweightFlagsFromDisk, runStartupPhases } from "./startup-phases";
 import { HandoffService, validateMoveRequest, validateBringRequest, validateListRemoteBranchesRequest, validateHandoffId } from "./cloud-sessions/handoff-service";
 import { PullOnWakeService } from "./cloud-sessions/pull-on-wake-service";
 import { AlwaysOnHostClient } from "./cloud-sessions/host-client";
@@ -6349,6 +6350,12 @@ function setupIpc() {
     return { ok: true };
   });
 
+  // Featherweight Wave 0 read-only feature flags snapshot (env > config > false defaults).
+  ipcMain.handle("featherweight:get-flags", (event) => {
+    if (!isMainWindowSender(event)) throw new Error("Invalid featherweight flags sender");
+    return readFeatherweightFlagsFromDisk({ feynestDir: FEYNEST_DIR });
+  });
+
   // Feynest on the phone: only the app's own window turns it on, pairs or removes a phone.
   ipcMain.handle("mobile:status", (event) => (isMainWindowSender(event) ? mobileService?.status() ?? null : null));
   ipcMain.handle("mobile:set-enabled", async (event, on: unknown) => {
@@ -9451,15 +9458,18 @@ if (process.defaultApp) {
 }
 
 app.whenReady().then(async () => {
-  // Before any terminal can open. If this fails, shell terminals start the
-  // old way, and typing `claude` in one may miss its workspace tools.
-  try {
-    writeShellIntegrationFiles(SHELL_INTEGRATION_DIR);
-  } catch (error) {
-    fs.rmSync(SHELL_INTEGRATION_DIR, { recursive: true, force: true });
-    console.error("[shell-integration] could not write startup files:", error);
-    dbg(`shell-integration write failed: ${String(error)}`);
-  }
+  await runStartupPhases(
+    {
+      preWindowInfra: async () => {
+        // Before any terminal can open. If this fails, shell terminals start the
+        // old way, and typing `claude` in one may miss its workspace tools.
+        try {
+          writeShellIntegrationFiles(SHELL_INTEGRATION_DIR);
+        } catch (error) {
+          fs.rmSync(SHELL_INTEGRATION_DIR, { recursive: true, force: true });
+          console.error("[shell-integration] could not write startup files:", error);
+          dbg(`shell-integration write failed: ${String(error)}`);
+        }
 
   // A run left open by the last launch is resumed, or ended as idle.
   runTracker.restore();
@@ -9908,16 +9918,22 @@ app.whenReady().then(async () => {
     },
   });
   setupIpc();
-  await initAuth();
-  // Before the window opens: workers that outlived the last launch get their
-  // process back, and those that ended while Feynest was closed are reported.
-  survivorsFound = findSurvivingWorkers().catch((err) => {
-    console.error("[delegations] couldn't take stock after the restart:", err);
-  });
-  createWindow();
-  // Reads this Mac's logs once things have settled, in short turns, so Usage opens with its numbers
-  // here and on the phone.
-  setTimeout(() => void prewarmUsage(), USAGE_PREWARM_DELAY_MS).unref();
+      },
+      authInit: async () => {
+        await initAuth();
+      },
+      windowCreate: () => {
+        // Before the window opens: workers that outlived the last launch get their
+        // process back, and those that ended while Feynest was closed are reported.
+        survivorsFound = findSurvivingWorkers().catch((err) => {
+          console.error("[delegations] couldn't take stock after the restart:", err);
+        });
+        createWindow();
+      },
+      postWindowServices: () => {
+        // Reads this Mac's logs once things have settled, in short turns, so Usage opens with its numbers
+        // here and on the phone.
+        setTimeout(() => void prewarmUsage(), USAGE_PREWARM_DELAY_MS).unref();
   try {
     mobileService = new MobileService({
       activityOf: (id) => activityPublisher.snapshot().items.find(item => item.terminalId === id) ?? null,
@@ -10386,6 +10402,19 @@ app.whenReady().then(async () => {
       sendToWindow(mainWindow, "tc:lifecycle:visible", { reason: "gpu_process_gone", timestamp: Date.now() });
     }, 1000);
   });
+      },
+    },
+    {
+      deferAuthAfterWindow: false,
+      onPhaseComplete: (timing) => {
+        renderDiagnostics.recordMainEvent("startup_phase", {
+          phase: timing.phase,
+          duration_ms: timing.durationMs,
+          blocking: timing.blocking,
+        });
+      },
+    },
+  );
 });
 
 let resolvePendingFlush: (() => void) | undefined;

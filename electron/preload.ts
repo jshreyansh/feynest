@@ -2453,4 +2453,10 @@ contextBridge.exposeInMainWorld("feynest", {
     shutdown: () =>
       ipcRenderer.invoke("daemon:shutdown") as Promise<{ ok: boolean }>,
   },
+  featherweight: {
+    getFlags: () =>
+      ipcRenderer.invoke("featherweight:get-flags") as Promise<
+        import("../shared/featherweight-flags").FeatherweightFlagsSnapshot
+      >,
+  },
 });

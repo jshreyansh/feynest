@@ -3,7 +3,14 @@ import { startAgentActivity, stopAgentActivity } from "./stores/agentActivitySto
 import { useWorkdeskViewStore } from "./stores/workdeskViewStore";
 import { shownColumnsNow } from "./attention/waiting";
 import { WorkdeskView } from "./workdesk/WorkdeskView";
-import { useEffect } from "react";
+import { useEffect, type ComponentType } from "react";
+import {
+  APP_HOST_LAZY_VIEW_IDS,
+  LAZY_VIEW_DESCRIPTORS,
+  lazyViewRegistry,
+  type AppHostLazyViewId,
+  type LazyViewId,
+} from "../shared/lazy-views";
 import { CanvasRoot } from "./canvas/CanvasRoot";
 import { addProjectFromDirectoryPath } from "./canvas/sceneCommands";
 import { TitleStrip } from "./toolbar/TitleStrip";
@@ -184,6 +191,53 @@ import { confirmAsync } from "./components/ui/confirmAsync";
 // already tile the full viewport with their own opaque backgrounds, so
 // dropping this one is safe on mac and never visible on other platforms.
 const IS_MAC = (window.feynest?.app.platform ?? "darwin") === "darwin";
+
+/**
+ * Wave 0 lazy-view seam for App-hosted views (`shared/lazy-views.ts`).
+ *
+ * In Wave 0 every view resolves eagerly to its existing component (zero
+ * behavior or DOM change). In Wave 1, Track T5 swaps entries here to dynamic
+ * `React.lazy(...)` imports + loaders registered on `lazyViewRegistry` without
+ * restructuring `App`'s render tree.
+ */
+type AppZeroPropLazyViewId = Exclude<AppHostLazyViewId, "settings">;
+
+const APP_LAZY_VIEW_COMPONENTS: Record<AppZeroPropLazyViewId, ComponentType> = {
+  onboarding: OnboardingModal,
+  spotlightTour: SpotlightTour,
+  walkthroughVideo: WalkthroughVideoModal,
+  search: SearchModal,
+  sessions: SessionsOverlay,
+  snapshotHistory: SnapshotHistoryModal,
+  fileEditor: FileEditorDrawer,
+  canvasPage: CanvasPage,
+  hub: Hub,
+  canvasManager: CanvasManagerModal,
+  identityManager: IdentityManagerModal,
+};
+
+function AppLazyViewSlot({ id }: { id: AppZeroPropLazyViewId }) {
+  // Ensures descriptor registration is exercised at the seam; Wave 1 T5 wraps
+  // non-eager entries with React.Suspense once converted to dynamic imports.
+  const descriptor = LAZY_VIEW_DESCRIPTORS[id];
+  const Component = APP_LAZY_VIEW_COMPONENTS[descriptor.id as AppZeroPropLazyViewId];
+  return <Component />;
+}
+
+let wave0AppLazyViewsRegistered = false;
+function registerWave0AppLazyViews(): void {
+  if (wave0AppLazyViewsRegistered) return;
+  wave0AppLazyViewsRegistered = true;
+  for (const id of APP_HOST_LAZY_VIEW_IDS) {
+    if (LAZY_VIEW_DESCRIPTORS[id].wave0Eager) {
+      lazyViewRegistry.markLoaded(id);
+    }
+  }
+}
+
+export function preloadAppLazyView(id: LazyViewId): Promise<unknown> {
+  return lazyViewRegistry.preload(id);
+}
 
 function isSkipRestoreSnapshot(
   snapshot: ReturnType<typeof readWorkspaceSnapshot>,
@@ -411,6 +465,9 @@ function useWorkspaceOpen() {
 
 
 export function App() {
+  useEffect(() => {
+    registerWave0AppLazyViews();
+  }, []);
   useWorktreeWatcher();
   // Imported profiles go stale; copy them from Chrome again (SHR-132).
   useEffect(() => (window.feynest ? startChromeAutoSync() : undefined), []);
@@ -2210,9 +2267,9 @@ export function App() {
       <WorkdeskView />
       <NodeTray />
       <CanvasRoot />
-      <OnboardingModal />
-      <SpotlightTour />
-      <WalkthroughVideoModal />
+      <AppLazyViewSlot id="onboarding" />
+      <AppLazyViewSlot id="spotlightTour" />
+      <AppLazyViewSlot id="walkthroughVideo" />
       <Navigator />
       <WorkspaceManagerPill />
       <ManagerSetupCard />
@@ -2226,18 +2283,18 @@ export function App() {
       <CanvasTourBar />
       <NotificationToast />
       <AgentApprovalDialog />
-      {globalSearchEnabled && <SearchModal />}
-      <SnapshotHistoryModal />
+      {globalSearchEnabled && <AppLazyViewSlot id="search" />}
+      <AppLazyViewSlot id="snapshotHistory" />
       {/* In the grid, sessions, files, tasks, memory and usage open as tabs of their own. */}
-      {!gridMode && <SessionsOverlay />}
-      {!gridMode && <FileEditorDrawer />}
-      {!gridMode && <CanvasPage />}
+      {!gridMode && <AppLazyViewSlot id="sessions" />}
+      {!gridMode && <AppLazyViewSlot id="fileEditor" />}
+      {!gridMode && <AppLazyViewSlot id="canvasPage" />}
       {/* Another host's workdesk: over the canvas and the grid alike, since it is no node of this one. */}
       <RemoteWorkdeskPane />
-      <Hub />
-      <CanvasManagerModal />
+      <AppLazyViewSlot id="hub" />
+      <AppLazyViewSlot id="canvasManager" />
       <NewCanvasDialog />
-      <IdentityManagerModal />
+      <AppLazyViewSlot id="identityManager" />
       <AgentProfilePromptModal />
     </div>
   );
@@ -2252,5 +2309,7 @@ function SettingsModalHost() {
   const open = useSettingsModalStore((s) => s.open);
   const closeSettings = useSettingsModalStore((s) => s.closeSettings);
   if (!open) return null;
+  const descriptor = LAZY_VIEW_DESCRIPTORS.settings;
+  if (descriptor.wave0Eager) lazyViewRegistry.markLoaded("settings");
   return <SettingsModal onClose={closeSettings} />;
 }

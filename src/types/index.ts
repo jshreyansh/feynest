@@ -2319,6 +2319,11 @@ export interface FeynestAPI {
     stopSession: (terminalId: string, instanceId?: string) => Promise<{ ok: boolean }>;
     shutdown: () => Promise<{ ok: boolean }>;
   };
+  featherweight: {
+    getFlags: () => Promise<
+      import("../../shared/featherweight-flags").FeatherweightFlagsSnapshot
+    >;
+  };
   cloud: {
     getProfiles: () => Promise<
       Record<
