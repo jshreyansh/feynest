@@ -97,3 +97,36 @@ and each read loaded the whole step log (up to 25 MB). `node:sqlite` spells the
 option `readOnly`; `readonly` is ignored and opens for writing. Telemetry
 service alone, six idle sessions, 20 s: 8.5% CPU and a longest block of 49 ms
 before, 0.9% and 8 ms after.
+
+## 28 Dec 2026: agents writing in long chats (the hang), T-154
+
+`node eval/perf/chat-stress-bench.mjs [stress|tools|huge|leaks|break|soak]`: isolated
+app, React's production build, a fake `claude` that writes like a model streams.
+Three chats of 36 messages each; M3, 16 GB. `stress` is the gate. A small
+program outside the app is timed beside each measurement: when the Mac itself
+held that up for over 50 ms, limits aren't judged.
+
+| | 0.65.0 | After |
+|---|---|---|
+| 3 agents writing: window CPU / slowest answer | 141% / 14.3 s | 29–38% / about 30 ms |
+| + 4 browser tiles, canvas moving | 139% / 15.8 s, 9 fps | 52–59% / 26–52 ms, 60 fps |
+| 150 tool calls in one turn | 18.6–25.9 s | 0.1 s |
+| A reply already 120,000 letters long, growing | not measured | 33% (119% before `patchHtml`) |
+| Switching workdesks while 3 write: CPU / slowest answer | 141% / 13.1 s | 64% / 0.18 s |
+| Back to a workdesk with 3 long chats | 0.32–0.38 s | 0.28–0.30 s |
+
+What it was: every piece of text went to the window by itself, up to 90 a second,
+and each redrew every message of the chat, all of its folded tool calls, and
+every list that watches chats. The window fell behind and answered nothing.
+
+- Main sends chat events in groups, 10 times a second (`shared/chat-event-batch.ts`).
+  Questions, permissions and a turn's end still go at once.
+- Unchanged messages keep their objects (`threadMessages.ts`), a folded run
+  draws only what stays in view, and a growing reply replaces only its end
+  (`patchHtml.ts`).
+- Groups and records overtake each other between processes, so groups are
+  numbered: load a chat with `loadChat`, never `snapshot` + `hydrate`, or text
+  shows twice or goes missing.
+
+Still over the gate's limits: coming back to a workdesk with three long chats is
+one pause of about 0.3 s, mostly the browser laying them out.

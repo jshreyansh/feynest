@@ -179,7 +179,8 @@ async function main() {
   if (mode === "stress") {
     const fullOnly = process.env.ONLY === "full";
     if (!fullOnly) {
-      const idle = await measure("long chats, idle", 3);
+      await wait(4000); // What opening the chats started has ended by then.
+      const idle = await measure("long chats, idle", 5);
       check("idle: under 5%", idle.window < 5, idle.window);
     }
     const one = fullOnly ? null : await measure("1 agent writing", 6, 1, () => say(ids[0], "stream 30 6"));
