@@ -52,6 +52,8 @@ function earlyAfter(early: Record<string, EarlyAsks>, terminalId: string, event:
 
 /** Up to which group each chat's record already held everything: those may still arrive after it. */
 const recorded = new Map<string, number>();
+/** Chats whose tile is gone. What was already on its way when it closed would bring the chat back for good. */
+const closed = new Set<string>();
 /** Chats whose record is on its way, with what came meanwhile. */
 const loading = new Map<string, Set<ChatEventItem[]>>();
 
@@ -87,6 +89,7 @@ export const useManagerChatStore = create<ManagerChatStore>((set, get) => ({
       const transcripts = { ...state.transcripts };
       let earlyAsks = state.earlyAsks;
       for (const { terminalId, event, seq } of items) {
+        if (closed.has(terminalId)) continue;
         if (seq !== undefined && seq <= (recorded.get(terminalId) ?? 0)) continue;
         transcripts[terminalId] = reduceChat(transcripts[terminalId] ?? EMPTY_TRANSCRIPT, event);
         earlyAsks = earlyAfter(earlyAsks, terminalId, event);
@@ -95,6 +98,7 @@ export const useManagerChatStore = create<ManagerChatStore>((set, get) => ({
     });
   },
   hydrate: (terminalId, events, seq, since = []) => {
+    closed.delete(terminalId);
     if (seq !== undefined) recorded.set(terminalId, seq);
     set((state) => {
       const { [terminalId]: _early, ...earlyAsks } = state.earlyAsks;
@@ -116,6 +120,7 @@ export const useManagerChatStore = create<ManagerChatStore>((set, get) => ({
       return { earlyAsks };
     }),
   drop: (terminalId) => {
+    closed.add(terminalId);
     recorded.delete(terminalId);
     loading.delete(terminalId);
     set((state) => {

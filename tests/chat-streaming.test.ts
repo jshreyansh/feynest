@@ -291,3 +291,14 @@ test("a chat loaded mid-reply shows every letter once, whichever way its record 
     assert.deepEqual(useManagerChatStore.getState().transcripts[id], replayChat(events), `seed ${seed}`);
   }
 });
+
+test("text on its way to a chat that was just closed doesn't bring it back, and its tile can hold a chat again", () => {
+  const s = useManagerChatStore.getState();
+  const late: ChatEventItem = { terminalId: "gone", event: { kind: "text_delta", key: "k", text: "late" }, seq: 9e9 };
+  s.applyAll([{ terminalId: "gone", event: { kind: "block_start", key: "k", block: "text" } }]);
+  s.drop("gone");
+  s.applyAll([late]);
+  assert.ok(!("gone" in useManagerChatStore.getState().transcripts));
+  s.hydrate("gone", conversation(1), 1);
+  assert.ok(useManagerChatStore.getState().transcripts.gone.messages.length > 0);
+});
