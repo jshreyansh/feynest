@@ -1,9 +1,11 @@
 import fs from "node:fs";
+import path from "node:path";
 import { randomBytes } from "node:crypto";
 import type { CaptureActor, CaptureEvent, CaptureNodeRef, RunChange, RunGoalSource, RunInfo, RunTranscript } from "../shared/capture";
 import { RUN_GOAL_MAX_LENGTH, runNameFromPrompt, runOwner, transcriptPath } from "../shared/capture";
 import { maskSecrets } from "../shared/secret-mask";
 import { writeFileAtomically } from "./agent-launch";
+import { readTranscriptText, resolveTranscriptPath, stripZstSuffix } from "./transcript-codec";
 
 /**
  * Which run the record is in (T4.1). A run is one task, from the first
@@ -81,7 +83,9 @@ export class RunTracker {
   restore(): void {
     let saved: OpenRun | null = null;
     try {
-      saved = JSON.parse(fs.readFileSync(this.options.statePath, "utf-8")) as OpenRun;
+      const resolved = resolveTranscriptPath(this.options.statePath);
+      if (!resolved) return;
+      saved = JSON.parse(readTranscriptText(resolved)) as OpenRun;
     } catch {
       return; // No open run, or an unreadable file: start without one.
     }
@@ -375,4 +379,38 @@ function newRunId(now: Date): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}`;
   return `run-${stamp}-${randomBytes(2).toString("hex")}`;
+}
+
+/**
+ * Resolves a run transcript reference on disk across both plain `.jsonl` and
+ * compressed `.jsonl.zst`, refusing any path outside `recordDir`.
+ */
+export function resolveRunTranscriptPath(
+  recordDir: string,
+  ref: Pick<RunTranscript, "provider" | "session_id"> | { path: string },
+): string | null {
+  const root = path.resolve(recordDir);
+  let relative: string | null;
+  if ("provider" in ref && "session_id" in ref) {
+    relative = transcriptPath(ref.provider, ref.session_id);
+  } else {
+    relative = stripZstSuffix(ref.path);
+  }
+  if (!relative) return null;
+  const candidate = path.resolve(root, relative);
+  if (!candidate.startsWith(root + path.sep)) return null;
+  return resolveTranscriptPath(candidate);
+}
+
+/**
+ * Transparently reads a run's transcript (plain `.jsonl` or compressed
+ * `.jsonl.zst` + restored deduplicated image blobs). Returns `null` if absent.
+ */
+export function readRunTranscript(
+  recordDir: string,
+  ref: Pick<RunTranscript, "provider" | "session_id"> | { path: string },
+): string | null {
+  const resolved = resolveRunTranscriptPath(recordDir, ref);
+  if (!resolved) return null;
+  return readTranscriptText(resolved, { recordDir });
 }

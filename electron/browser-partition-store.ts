@@ -34,16 +34,55 @@ import { isValidBrowserIdentityId } from "../shared/browser-profile-import";
 
 export const PARTITIONS_DIR_NAME = "Partitions";
 export const PARTITION_REGISTRY_FILE = "browser-partitions.json";
+export const DEFAULT_MAX_PARTITION_CACHE_BYTES = 128 * 1024 * 1024;
+export const DEFAULT_MAX_TOTAL_PARTITION_CACHE_BYTES = 256 * 1024 * 1024;
+
+/**
+ * Strictly allowlisted Chromium ephemeral cache subdirectories inside a
+ * partition. User state (`Cookies`, `Network`, `Login Data`, `Local Storage`,
+ * `Session Storage`, `IndexedDB`, `Preferences`, etc.) is NEVER included.
+ */
+export const PRUNABLE_PARTITION_CACHE_DIRS = [
+  "Cache",
+  "Code Cache",
+  "GPUCache",
+  "GrShaderCache",
+  "DawnGraphiteCache",
+  "DawnWebGPUCache",
+] as const;
+
+export type PrunablePartitionCacheDir = (typeof PRUNABLE_PARTITION_CACHE_DIRS)[number];
+
+export interface PartitionCachePruneOptions {
+  /** Per-partition cap on allowlisted ephemeral cache subdirs (default 128 MiB). */
+  maxCacheBytesPerPartition?: number;
+  /** Global cap across all idle partitions' ephemeral cache subdirs (default 256 MiB). */
+  maxTotalCacheBytes?: number;
+  /** Optional max age in ms; idle cache subdirs older than this are pruned. */
+  maxAgeMs?: number;
+  /** Never prune cache subdirs while a profile has an active session (default `true`). */
+  skipInUse?: boolean;
+}
+
+export interface PartitionCachePruneReport {
+  prunedDirs: Array<{ identityId: string; cacheDir: PrunablePartitionCacheDir; bytes: number }>;
+  skippedInUse: string[];
+  freedBytes: number;
+  remainingCacheBytes: number;
+}
 
 interface PartitionDirent {
   name: string;
   isDirectory(): boolean;
+  isSymbolicLink?(): boolean;
 }
 
 interface PartitionStats {
   size: number;
   birthtimeMs: number;
   mtimeMs: number;
+  isDirectory?(): boolean;
+  isSymbolicLink?(): boolean;
 }
 
 /** The filesystem surface this store uses, injectable so tests can drive it. */
@@ -59,6 +98,8 @@ export interface PartitionFileSystem {
   renameSync(from: string, to: string): void;
   readdirSync(target: string, options: { withFileTypes: true }): PartitionDirent[];
   statSync(target: string): PartitionStats;
+  lstatSync?(target: string): PartitionStats;
+  realpathSync?(target: string): string;
   rmSync(target: string, options: { recursive: true; force: true }): void;
 }
 
@@ -70,6 +111,8 @@ const nodeFileSystem: PartitionFileSystem = {
   renameSync: (from, to) => fs.renameSync(from, to),
   readdirSync: (target, options) => fs.readdirSync(target, options),
   statSync: (target) => fs.statSync(target),
+  lstatSync: (target) => fs.lstatSync(target),
+  realpathSync: (target) => fs.realpathSync(target),
   rmSync: (target, options) => fs.rmSync(target, options),
 };
 
@@ -84,10 +127,19 @@ export interface BrowserPartitionStoreDeps {
    */
   isPartitionInUse?: (identityId: string) => boolean;
   log?: (event: {
-    event: "adopted" | "pruned" | "reaped" | "reap-pending" | "reap-failed" | "registry-unreadable";
+    event:
+      | "adopted"
+      | "pruned"
+      | "reaped"
+      | "reap-pending"
+      | "reap-failed"
+      | "registry-unreadable"
+      | "cache-pruned";
     identityId?: string;
     detail?: string;
   }) => void;
+  /** Optional bounds for startup ephemeral cache hygiene on idle partitions. */
+  cachePruneOptions?: PartitionCachePruneOptions;
 }
 
 export type EraseOutcome = "erased" | "pending" | "absent";
@@ -145,11 +197,33 @@ export function assertInsidePartitionsRoot(
   }
 }
 
+/**
+ * Resolves a strictly allowlisted ephemeral Chromium cache subdirectory inside
+ * a validated partition directory. Refuses cookies, logins, storage, and any
+ * traversal path.
+ */
+export function resolvePartitionCacheDir(
+  partitionsRoot: string,
+  identityId: unknown,
+  cacheDirName: string,
+): string {
+  if (!(PRUNABLE_PARTITION_CACHE_DIRS as readonly string[]).includes(cacheDirName)) {
+    throw new Error(`Refused non-cache browser partition subdirectory: ${cacheDirName}`);
+  }
+  const partitionDir = resolvePartitionDirectory(partitionsRoot, identityId);
+  const resolved = path.resolve(partitionDir, cacheDirName);
+  if (path.dirname(resolved) !== partitionDir) {
+    throw new Error("Refused browser cache path outside partition directory");
+  }
+  return resolved;
+}
+
 export class BrowserPartitionStore {
   private readonly fileSystem: PartitionFileSystem;
   private readonly now: () => number;
   private readonly inUse: (identityId: string) => boolean;
   private readonly log: NonNullable<BrowserPartitionStoreDeps["log"]>;
+  private readonly cachePruneOptions: PartitionCachePruneOptions;
   readonly partitionsRoot: string;
   readonly registryPath: string;
   private document: PartitionRegistryDocument;
@@ -159,6 +233,7 @@ export class BrowserPartitionStore {
     this.now = deps.now ?? Date.now;
     this.inUse = deps.isPartitionInUse ?? (() => false);
     this.log = deps.log ?? (() => {});
+    this.cachePruneOptions = deps.cachePruneOptions ?? {};
     this.partitionsRoot = partitionsRootFor(deps.userDataDir);
     this.registryPath = path.resolve(deps.userDataDir, PARTITION_REGISTRY_FILE);
     this.document = this.read();
@@ -261,7 +336,192 @@ export class BrowserPartitionStore {
     }
 
     this.write(next);
+    this.pruneCaches(this.cachePruneOptions);
     return report;
+  }
+
+  /**
+   * Verifies that both the partition directory and the allowlisted cache
+   * subdirectory are real (non-symlink) directories contained strictly inside
+   * `this.partitionsRoot`. Returns null if any symlink or containment check fails.
+   */
+  private verifySafeCacheTarget(
+    identityId: string,
+    cacheDir: PrunablePartitionCacheDir,
+  ): { fullPath: string; mtimeMs: number } | null {
+    let partitionDir: string;
+    let fullPath: string;
+    try {
+      partitionDir = resolvePartitionDirectory(this.partitionsRoot, identityId);
+      fullPath = resolvePartitionCacheDir(this.partitionsRoot, identityId, cacheDir);
+    } catch {
+      return null;
+    }
+
+    if (!this.fileSystem.existsSync(fullPath)) return null;
+
+    let cacheStat: PartitionStats;
+    try {
+      if (this.fileSystem.lstatSync) {
+        const partStat = this.fileSystem.lstatSync(partitionDir);
+        if (partStat.isSymbolicLink?.() || partStat.isDirectory?.() === false) {
+          return null;
+        }
+        cacheStat = this.fileSystem.lstatSync(fullPath);
+        if (cacheStat.isSymbolicLink?.() || cacheStat.isDirectory?.() === false) {
+          return null;
+        }
+      } else {
+        cacheStat = this.fileSystem.statSync(fullPath);
+      }
+
+      if (this.fileSystem.realpathSync) {
+        const realRoot = this.fileSystem.realpathSync(this.partitionsRoot);
+        const realPart = this.fileSystem.realpathSync(partitionDir);
+        const realCache = this.fileSystem.realpathSync(fullPath);
+        if (
+          path.dirname(realPart) !== realRoot ||
+          !realPart.startsWith(realRoot + path.sep) ||
+          path.dirname(realCache) !== realPart ||
+          !realCache.startsWith(realPart + path.sep)
+        ) {
+          return null;
+        }
+      }
+    } catch {
+      return null;
+    }
+
+    return { fullPath, mtimeMs: cacheStat.mtimeMs || this.now() };
+  }
+
+  /**
+   * Prunes oversized or stale Chromium ephemeral cache subdirectories (`Cache`,
+   * `Code Cache`, `GPUCache`, etc.) on idle browser partitions. NEVER deletes
+   * active profiles, cookies, logins, storage, symlinks, or partition root directories.
+   */
+  pruneCaches(options: PartitionCachePruneOptions = {}): PartitionCachePruneReport {
+    const maxPerPartition = Math.max(
+      0,
+      options.maxCacheBytesPerPartition ?? DEFAULT_MAX_PARTITION_CACHE_BYTES,
+    );
+    const maxTotal = Math.max(
+      0,
+      options.maxTotalCacheBytes ?? DEFAULT_MAX_TOTAL_PARTITION_CACHE_BYTES,
+    );
+    const maxAgeMs = options.maxAgeMs;
+    const skipInUse = options.skipInUse !== false;
+    const nowMs = this.now();
+
+    const identityIds = new Set<string>(this.document.partitions.map((p) => p.identityId));
+    for (const dirName of this.readPartitionDirNames()) {
+      const id = identityIdFromPartitionDirName(dirName);
+      if (id) identityIds.add(id);
+    }
+
+    const prunedDirs: PartitionCachePruneReport["prunedDirs"] = [];
+    const skippedInUse: string[] = [];
+    let freedBytes = 0;
+
+    interface CacheCandidate {
+      identityId: string;
+      cacheDir: PrunablePartitionCacheDir;
+      fullPath: string;
+      bytes: number;
+      mtimeMs: number;
+      removed: boolean;
+    }
+
+    const candidates: CacheCandidate[] = [];
+
+    for (const identityId of identityIds) {
+      if (!isValidBrowserIdentityId(identityId) || !this.directoryExists(identityId)) continue;
+      if (skipInUse && this.inUse(identityId)) {
+        skippedInUse.push(identityId);
+        continue;
+      }
+      for (const cacheDir of PRUNABLE_PARTITION_CACHE_DIRS) {
+        const verified = this.verifySafeCacheTarget(identityId, cacheDir);
+        if (!verified) continue;
+        const bytes = this.pathSize(verified.fullPath);
+        candidates.push({
+          identityId,
+          cacheDir,
+          fullPath: verified.fullPath,
+          bytes,
+          mtimeMs: verified.mtimeMs,
+          removed: false,
+        });
+      }
+    }
+
+    const removeCandidate = (item: CacheCandidate) => {
+      if (item.removed) return;
+      try {
+        // Re-verify strict allowlist, non-symlink lstat, and realpath containment immediately before unlinking.
+        const verified = this.verifySafeCacheTarget(item.identityId, item.cacheDir);
+        if (!verified) return;
+        this.fileSystem.rmSync(verified.fullPath, { recursive: true, force: true });
+        item.removed = true;
+        freedBytes += item.bytes;
+        prunedDirs.push({ identityId: item.identityId, cacheDir: item.cacheDir, bytes: item.bytes });
+        this.log({
+          event: "cache-pruned",
+          identityId: item.identityId,
+          detail: `${item.cacheDir} (${item.bytes} bytes)`,
+        });
+      } catch {
+        // Best-effort: leave untouched if busy or unreadable.
+      }
+    };
+
+    // 1. Prune stale cache subdirs older than maxAgeMs when configured.
+    if (maxAgeMs !== undefined && Number.isFinite(maxAgeMs) && maxAgeMs >= 0) {
+      for (const item of candidates) {
+        if (nowMs - item.mtimeMs > maxAgeMs) {
+          removeCandidate(item);
+        }
+      }
+    }
+
+    // 2. Enforce per-partition cache budget (largest/oldest cache subdir first).
+    const byPartition = new Map<string, CacheCandidate[]>();
+    for (const item of candidates) {
+      if (item.removed) continue;
+      const list = byPartition.get(item.identityId) ?? [];
+      list.push(item);
+      byPartition.set(item.identityId, list);
+    }
+    for (const list of byPartition.values()) {
+      let partitionTotal = list.reduce((sum, item) => sum + item.bytes, 0);
+      if (partitionTotal <= maxPerPartition) continue;
+      const ordered = [...list].sort((a, b) => b.bytes - a.bytes || a.mtimeMs - b.mtimeMs);
+      for (const item of ordered) {
+        if (partitionTotal <= maxPerPartition) break;
+        removeCandidate(item);
+        if (item.removed) partitionTotal -= item.bytes;
+      }
+    }
+
+    // 3. Enforce global cache budget across all idle partitions (oldest/largest first).
+    let remainingTotal = candidates.filter((c) => !c.removed).reduce((sum, item) => sum + item.bytes, 0);
+    if (remainingTotal > maxTotal) {
+      const ordered = candidates
+        .filter((c) => !c.removed)
+        .sort((a, b) => a.mtimeMs - b.mtimeMs || b.bytes - a.bytes);
+      for (const item of ordered) {
+        if (remainingTotal <= maxTotal) break;
+        removeCandidate(item);
+        if (item.removed) remainingTotal -= item.bytes;
+      }
+    }
+
+    return {
+      prunedDirs,
+      skippedInUse,
+      freedBytes,
+      remainingCacheBytes: remainingTotal,
+    };
   }
 
   /**
@@ -367,6 +627,10 @@ export class BrowserPartitionStore {
     } catch {
       return 0;
     }
+    return this.pathSize(directory);
+  }
+
+  private pathSize(directory: string): number {
     let total = 0;
     let budget = 20_000;
     const queue = [directory];
@@ -381,7 +645,22 @@ export class BrowserPartitionStore {
       for (const entry of entries) {
         budget -= 1;
         if (budget <= 0) break;
+        if (entry.isSymbolicLink?.()) continue;
         const child = path.join(current, entry.name);
+        if (this.fileSystem.lstatSync) {
+          try {
+            const st = this.fileSystem.lstatSync(child);
+            if (st.isSymbolicLink?.()) continue;
+            if (st.isDirectory?.() ?? entry.isDirectory()) {
+              queue.push(child);
+              continue;
+            }
+            total += st.size;
+            continue;
+          } catch {
+            continue;
+          }
+        }
         if (entry.isDirectory()) {
           queue.push(child);
           continue;

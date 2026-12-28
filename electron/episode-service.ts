@@ -8,6 +8,11 @@ import { approves, type Task, type Try } from "../shared/task";
 import { assembleEpisode, episodeSignalKind, episodeFolderVerified } from "./episode-assembler";
 import { EpisodeStore } from "./episode-store";
 import type { Sources as CuratorSources } from "../eval/memory/compounding/contracts.ts";
+import {
+  isTranscriptSizeLimitError,
+  readTranscriptTextDetailed,
+  resolveTranscriptPath,
+} from "./transcript-codec";
 
 const terminalRef = (id: string) => id.startsWith("terminal:") ? id : `terminal:${id}`;
 const episodeId = (key: string) => `ep-${createHash("sha256").update(key).digest("hex").slice(0, 32)}`;
@@ -27,15 +32,33 @@ export class EpisodeService {
     if (!fs.existsSync(this.recordDir)) return { entries, gaps: ["decision record unavailable"] };
     const policy = new HistoryPolicy(this.recordDir);
     let bytes = 0;
+    const seenDays = new Set<string>();
     for (const name of fs.readdirSync(this.recordDir).sort().reverse()) {
-      if (!/^\d{4}-\d{2}-\d{2}\.jsonl$/.test(name)) continue;
+      if (!/^\d{4}-\d{2}-\d{2}\.jsonl(?:\.zst)?$/.test(name)) continue;
+      const dayKey = name.slice(0, 10);
+      if (seenDays.has(dayKey)) continue;
+      seenDays.add(dayKey);
       // Capture filenames use local dates. Read one day on either side of UTC bounds.
-      const day = Date.parse(name.slice(0, 10));
+      const day = Date.parse(dayKey);
       if (day < Date.parse(from) - 172800000 || day > Date.parse(to) + 86400000) continue;
-      const file = path.join(this.recordDir, name);
-      const size = fs.statSync(file).size;
+      const file = resolveTranscriptPath(path.join(this.recordDir, `${dayKey}.jsonl`));
+      if (!file) continue;
+      const remaining = MAX_SOURCE_BYTES - bytes;
+      if (remaining <= 0) { gaps.push("decision record byte budget exceeded"); break; }
+      let text: string;
+      try {
+        text = readTranscriptTextDetailed(file, {
+          recordDir: this.recordDir,
+          maxOutputBytes: remaining,
+        }).text;
+      } catch (error) {
+        if (isTranscriptSizeLimitError(error)) { gaps.push("decision record byte budget exceeded"); break; }
+        gaps.push(`unreadable decision record entry in ${name}`);
+        continue;
+      }
+      const size = Buffer.byteLength(text, "utf8");
       if ((bytes += size) > MAX_SOURCE_BYTES) { gaps.push("decision record byte budget exceeded"); break; }
-      for (const line of fs.readFileSync(file, "utf8").split("\n")) {
+      for (const line of text.split("\n")) {
         if (!line.trim()) continue;
         try {
           const e = normalizeCaptureEntry(JSON.parse(line));
@@ -75,12 +98,31 @@ export class EpisodeService {
     if (!sessions.size) input.gaps.push("no masked transcript linked to this span");
     for (const { provider, id } of sessions.values()) {
       const relative = transcriptPath(provider, id);
-      const file = relative ? path.join(this.recordDir, relative) : null;
-      if (!file || !fs.existsSync(file)) { input.gaps.push(`masked transcript unavailable: ${provider}:${id}`); continue; }
+      const baseFile = relative ? path.join(this.recordDir, relative) : null;
+      const file = baseFile ? resolveTranscriptPath(baseFile) : null;
+      if (!file) { input.gaps.push(`masked transcript unavailable: ${provider}:${id}`); continue; }
       if (fs.statSync(file).size > MAX_SOURCE_BYTES) { input.gaps.push(`masked transcript exceeds byte budget: ${provider}:${id}`); continue; }
+      let transcriptText: string;
+      try {
+        const readResult = readTranscriptTextDetailed(file, {
+          recordDir: this.recordDir,
+          maxOutputBytes: MAX_SOURCE_BYTES,
+        });
+        transcriptText = readResult.text;
+        if (readResult.blobIssues.length > 0) {
+          input.gaps.push(`masked transcript blob restore issues: ${provider}:${id}`);
+        }
+      } catch (error) {
+        if (isTranscriptSizeLimitError(error)) {
+          input.gaps.push(`masked transcript exceeds byte budget: ${provider}:${id}`);
+        } else {
+          input.gaps.push(`unreadable masked transcript entry: ${provider}:${id}`);
+        }
+        continue;
+      }
       let turn = 0;
       const selectedTurns: number[] = [];
-      for (const line of fs.readFileSync(file, "utf8").split("\n")) {
+      for (const line of transcriptText.split("\n")) {
         if (!line.trim()) continue;
         try {
           const row = JSON.parse(line);

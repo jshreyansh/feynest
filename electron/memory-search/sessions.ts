@@ -6,6 +6,11 @@ import { execFileSync } from 'node:child_process';
 import { transcriptPath } from '../../shared/capture.ts';
 import type { EngineSessionChunk } from './engine.ts';
 import type { MemorySessionHit } from '../memory-engine.ts';
+import {
+  isTranscriptSizeLimitError,
+  readTranscriptTextDetailed,
+  resolveTranscriptPath,
+} from '../transcript-codec.ts';
 
 const MAX_BYTES = 32 * 1024 * 1024;
 type Closure = { run: string; desk: string; end: number };
@@ -33,13 +38,35 @@ export async function readRecordedSessions(record: string, limits: { maxRecordBy
   let bytes = 0;
   let completeProvenance = true;
   const privateIds = new Set<string>();
+  const maxRecordBytes = limits.maxRecordBytes ?? MAX_BYTES;
   try {
-    for (const name of fs.readdirSync(record).filter(n => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(n)).sort().reverse()) {
-      const file = path.join(record, name), size = fs.statSync(file).size;
-      if (bytes + size > (limits.maxRecordBytes ?? MAX_BYTES)) { issues.add('record scan byte budget exceeded; all sessions withheld because provenance is incomplete'); completeProvenance = false; break; }
+    const seenDays = new Set<string>();
+    for (const name of fs.readdirSync(record).filter(n => /^\d{4}-\d{2}-\d{2}\.jsonl(?:\.zst)?$/.test(n)).sort().reverse()) {
+      const day = name.slice(0, 10);
+      if (seenDays.has(day)) continue;
+      seenDays.add(day);
+      const file = resolveTranscriptPath(path.join(record, `${day}.jsonl`));
+      if (!file) continue;
       if (!inside(file, record)) { issues.add('record link outside data directory'); completeProvenance = false; continue; }
+      const remaining = maxRecordBytes - bytes;
+      if (remaining <= 0) { issues.add('record scan byte budget exceeded; all sessions withheld because provenance is incomplete'); completeProvenance = false; break; }
+      let recordText: string;
+      try {
+        recordText = readTranscriptTextDetailed(file, { recordDir: record, maxOutputBytes: remaining }).text;
+      } catch (error) {
+        if (isTranscriptSizeLimitError(error)) {
+          issues.add('record scan byte budget exceeded; all sessions withheld because provenance is incomplete');
+          completeProvenance = false;
+          break;
+        }
+        issues.add('malformed record entries; session provenance incomplete');
+        completeProvenance = false;
+        continue;
+      }
+      const size = Buffer.byteLength(recordText, 'utf8');
+      if (bytes + size > maxRecordBytes) { issues.add('record scan byte budget exceeded; all sessions withheld because provenance is incomplete'); completeProvenance = false; break; }
       bytes += size;
-      for (const line of fs.readFileSync(file, 'utf8').split('\n').filter(Boolean)) {
+      for (const line of recordText.split('\n').filter(Boolean)) {
         let e;
         try { e = JSON.parse(line); } catch { issues.add('malformed record entries; session provenance incomplete'); completeProvenance = false; continue; }
         if (e.privacy_scope && e.privacy_scope !== 'workspace') for (const id of [e.session_id, e.session]) if (typeof id === 'string') privateIds.add(id);
@@ -69,16 +96,38 @@ export async function readRecordedSessions(record: string, limits: { maxRecordBy
         return start !== undefined && Number.isFinite(start) && Number.isFinite(end) && start <= end ? [{ start, end }] : [];
       });
       if (!windows.length) { issues.add('session has no complete workspace run; withheld'); continue; }
-      const file = path.join(record, transcriptPath(link.provider, link.id)!);
-      if (!fs.existsSync(file)) { issues.add('transcript copies missing'); continue; }
-      const size = fs.statSync(file).size;
-      if (size > 2 * 1024 * 1024 || bytes + size > MAX_BYTES) { issues.add('transcript scan byte budget exceeded'); continue; }
+      const baseFile = path.join(record, transcriptPath(link.provider, link.id)!);
+      const file = resolveTranscriptPath(baseFile);
+      if (!file) { issues.add('transcript copies missing'); continue; }
       if (!inside(file, record)) { issues.add('transcript link outside data directory'); continue; }
+      const onDiskSize = fs.statSync(file).size;
+      const maxForTranscript = Math.min(2 * 1024 * 1024, MAX_BYTES - bytes);
+      if (onDiskSize > 2 * 1024 * 1024 || maxForTranscript <= 0) { issues.add('transcript scan byte budget exceeded'); continue; }
+      let transcriptText: string;
+      try {
+        const decoded = readTranscriptTextDetailed(file, {
+          recordDir: record,
+          maxOutputBytes: maxForTranscript,
+        });
+        transcriptText = decoded.text;
+        if (decoded.blobIssues.length > 0) {
+          issues.add('transcript blob restore issues');
+        }
+      } catch (error) {
+        if (isTranscriptSizeLimitError(error)) {
+          issues.add('transcript scan byte budget exceeded');
+        } else {
+          issues.add('malformed transcript entries; session withheld');
+        }
+        continue;
+      }
+      const size = Buffer.byteLength(transcriptText, 'utf8');
+      if (size > 2 * 1024 * 1024 || bytes + size > MAX_BYTES) { issues.add('transcript scan byte budget exceeded'); continue; }
       bytes += size;
       const cwds = new Set<string>(), turns: string[] = [];
       const roles = new Map<string,string>();
       let malformed = false;
-      for (const line of fs.readFileSync(file, 'utf8').split('\n').filter(Boolean)) {
+      for (const line of transcriptText.split('\n').filter(Boolean)) {
         let e;
         try { e = JSON.parse(line); } catch { issues.add('malformed transcript entries; session withheld'); malformed = true; break; }
         const p = e.payload ?? {};

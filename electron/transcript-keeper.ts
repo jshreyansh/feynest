@@ -5,11 +5,19 @@ import readline from "node:readline";
 import { Readable } from "node:stream";
 import { finished } from "node:stream/promises";
 import { transcriptPath } from "../shared/capture";
+import { resolveFeatherweightFlags } from "../shared/featherweight-flags";
 import { maskSecrets } from "../shared/secret-mask";
 import { exportOpenCodeSession } from "./opencode-session";
 import { exportAntigravitySession } from "./antigravity-transcript";
 import { RECORD_DIR_MODE, RECORD_FILE_MODE } from "./capture-service";
 import { endStream, watchFailure, writeChunk } from "./stream-safety";
+import {
+  readTranscriptText,
+  resolveTranscriptPath,
+  stripZstSuffix,
+  toZstPath,
+  writeTranscriptText,
+} from "./transcript-codec";
 
 /**
  * Keeps a copy of each agent session a run used, under the record
@@ -38,11 +46,13 @@ interface CopyCursor {
   targetSize: number;
   workdesk: string;
   policySig: string;
+  format?: "plain" | "zst";
 }
 
 type CursorMap = Record<string, CopyCursor>;
 
 const CURSORS_FILE = path.join("transcripts", ".cursors.json");
+const FEATHERWEIGHT_FLAGS_FILE = "featherweight-flags.json";
 
 function policySignature(recordDir: string): string {
   const policyPath = path.join(recordDir, "history-policy.json");
@@ -94,6 +104,12 @@ export interface TranscriptBudget {
   protectedSessions?: () => readonly { provider: string; sessionId: string }[];
   now?: () => number;
   currentRunFile?: string;
+  /**
+   * Explicit override for the Featherweight `compressedTranscripts` switch.
+   * When omitted, resolved dynamically from `FEYNEST_FW_COMPRESSED_TRANSCRIPTS`
+   * and `<feynestDir>/featherweight-flags.json` (defaults to `false`).
+   */
+  compressedTranscripts?: boolean;
 }
 
 export class TranscriptKeeper {
@@ -103,6 +119,35 @@ export class TranscriptKeeper {
   private readonly pending = new Map<string, number>();
   private lastPrunedAt = -Infinity;
   constructor(private readonly recordDir: string, private readonly budget: TranscriptBudget = {}) {}
+
+  /** Resolves whether new transcript writes should use zstd + image blob dedupe. */
+  isCompressionEnabled(): boolean {
+    if (typeof this.budget.compressedTranscripts === "boolean") {
+      return this.budget.compressedTranscripts;
+    }
+    const configPath = path.join(path.dirname(this.recordDir), FEATHERWEIGHT_FLAGS_FILE);
+    let rawConfig: string | null = null;
+    try {
+      rawConfig = fs.readFileSync(configPath, "utf8");
+    } catch {
+      rawConfig = null;
+    }
+    return resolveFeatherweightFlags({ env: process.env, config: rawConfig }).compressedTranscripts;
+  }
+
+  /** Resolves a kept transcript path across both plain `.jsonl` and `.jsonl.zst`. */
+  resolve(provider: string, sessionId: string): string | null {
+    const relative = transcriptPath(provider, sessionId);
+    if (!relative) return null;
+    return resolveTranscriptPath(path.join(this.recordDir, relative));
+  }
+
+  /** Transparently reads a kept transcript (plain or `.zst` + restored image blobs). */
+  read(provider: string, sessionId: string): string | null {
+    const resolved = this.resolve(provider, sessionId);
+    if (!resolved) return null;
+    return readTranscriptText(resolved, { recordDir: this.recordDir });
+  }
 
   /** A soft budget: durable history references and live sessions always win. */
   async prune(): Promise<void> {
@@ -123,15 +168,34 @@ export class TranscriptKeeper {
     // The record is the join key used by history-service and memory-search.
     // Refuse pruning if any record cannot be read or decoded safely.
     const names = await fs.promises.readdir(this.recordDir);
-    for (const name of names.filter(n => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(n))) {
-      const lines = readline.createInterface({ input: fs.createReadStream(path.join(this.recordDir, name)), crlfDelay: Infinity });
-      for await (const line of lines) {
-        if (!line.trim()) continue;
-        const entry = JSON.parse(line);
-        const refs = [...(entry.transcripts ?? []), ...(entry.provider && entry.session_id ? [entry] : [])];
-        for (const ref of refs) {
-          const relative = transcriptPath(ref.provider, ref.session_id);
-          if (relative) protectedPaths.add(relative);
+    const seenDays = new Set<string>();
+    for (const name of names.filter(n => /^\d{4}-\d{2}-\d{2}\.jsonl(?:\.zst)?$/.test(n))) {
+      const day = name.slice(0, 10);
+      if (seenDays.has(day)) continue;
+      seenDays.add(day);
+      const dayFile = resolveTranscriptPath(path.join(this.recordDir, `${day}.jsonl`));
+      if (!dayFile) continue;
+      if (dayFile.endsWith(".zst")) {
+        const text = readTranscriptText(dayFile, { recordDir: this.recordDir });
+        for (const line of text.split("\n")) {
+          if (!line.trim()) continue;
+          const entry = JSON.parse(line);
+          const refs = [...(entry.transcripts ?? []), ...(entry.provider && entry.session_id ? [entry] : [])];
+          for (const ref of refs) {
+            const relative = transcriptPath(ref.provider, ref.session_id);
+            if (relative) protectedPaths.add(relative);
+          }
+        }
+      } else {
+        const lines = readline.createInterface({ input: fs.createReadStream(dayFile), crlfDelay: Infinity });
+        for await (const line of lines) {
+          if (!line.trim()) continue;
+          const entry = JSON.parse(line);
+          const refs = [...(entry.transcripts ?? []), ...(entry.provider && entry.session_id ? [entry] : [])];
+          for (const ref of refs) {
+            const relative = transcriptPath(ref.provider, ref.session_id);
+            if (relative) protectedPaths.add(relative);
+          }
         }
       }
     }
@@ -140,8 +204,11 @@ export class TranscriptKeeper {
     const walk = async (dir: string) => {
       for (const entry of await fs.promises.readdir(dir, { withFileTypes: true })) {
         const file = path.join(dir, entry.name);
-        if (entry.isDirectory()) await walk(file);
-        else if (entry.isFile() && /\.(jsonl|json)$/.test(entry.name) && !entry.name.startsWith(".")) {
+        if (entry.isDirectory()) {
+          // Content-addressed image blobs are shared across transcripts and never pruned here.
+          if (dir === root && entry.name === "blobs") continue;
+          await walk(file);
+        } else if (entry.isFile() && /\.(jsonl|json)(?:\.zst)?$/.test(entry.name) && !entry.name.startsWith(".")) {
           const stat = await fs.promises.stat(file);
           files.push({ relative: path.relative(this.recordDir, file), size: stat.size, mtime: stat.mtimeMs });
         }
@@ -153,10 +220,12 @@ export class TranscriptKeeper {
     const cutoff = (this.budget.now?.() ?? Date.now()) - (this.budget.retentionMs ?? budgetNumber(process.env.FEYNEST_TRANSCRIPT_RETENTION_DAYS, 30) * 24 * 60 * 60_000);
     for (const file of files.sort((a,b) => a.mtime - b.mtime)) {
       if (bytes <= maxBytes && file.mtime >= cutoff) continue;
-      // Protect a session's subagents with the parent too. Re-check pending
+      // Protect a session's subagents with the parent too (plain or .zst). Re-check pending
       // sources because a keep() can arrive while directory traversal awaits.
-      const parentSession = file.relative.split(path.sep).slice(0, 3).join(path.sep) + ".jsonl";
-      const protectedBy = (held: ReadonlySet<string>) => held.has(file.relative) || held.has(parentSession);
+      const canonicalRelative = stripZstSuffix(file.relative);
+      const parentSession = canonicalRelative.split(path.sep).slice(0, 3).join(path.sep) + ".jsonl";
+      const protectedBy = (held: ReadonlySet<string>) =>
+        held.has(canonicalRelative) || held.has(file.relative) || held.has(parentSession);
       // Most copies are history-linked: do not repeatedly clone live telemetry
       // for each of those, or scan the full reference set for each subagent.
       if (protectedBy(protectedPaths) || protectedBy(new Set(this.pending.keys()))) continue;
@@ -168,7 +237,9 @@ export class TranscriptKeeper {
       if (protectedBy(protectedNow)) continue;
       await fs.promises.unlink(path.join(this.recordDir, file.relative));
       bytes -= file.size;
-      delete this.getCursors()[file.relative];
+      const cursors = this.getCursors();
+      delete cursors[file.relative];
+      delete cursors[canonicalRelative];
     }
     if (bytes > maxBytes) {
       console.warn(`[TranscriptKeeper] protected history/live copies use ${bytes} bytes, exceeding the ${maxBytes}-byte budget; retained to preserve lookups`);
@@ -232,35 +303,41 @@ export class TranscriptKeeper {
     if (!relative || !source.sessionFile || !policy.sessionAllowed(source.provider, source.sessionId)) return false;
     const target = path.join(this.recordDir, relative);
     const allowed = (line: string) => policy.transcriptLineAllowed(source.workdesk, line);
+    const compress = this.isCompressionEnabled();
     if (source.provider === "opencode") {
       const lines = exportOpenCodeSession(source.sessionFile, source.sessionId);
       if (!lines) throw new Error("OpenCode's database couldn't be read");
-      await writeMasked(target, lines.filter(allowed));
+      await writeMasked(target, lines.filter(allowed), { compress, recordDir: this.recordDir });
       return false;
     }
     if (source.provider === "antigravity") {
       // Its conversations are binary; agy's step log beside the database is read instead.
       const lines = exportAntigravitySession(source.sessionFile, source.sessionId);
       if (!lines) throw new Error("Antigravity kept no step log for this conversation");
-      await writeMasked(target, lines.filter(allowed));
+      await writeMasked(target, lines.filter(allowed), { compress, recordDir: this.recordDir });
       return false;
     }
     const policySig = policySignature(this.recordDir);
     const workdesk = source.workdesk ?? "";
     const cursors = this.getCursors();
-    let changed = await copyMaskedIncremental(source.sessionFile, target, allowed, relative, workdesk, policySig, cursors);
+    let changed = await copyMaskedIncremental(source.sessionFile, target, allowed, relative, workdesk, policySig, cursors, {
+      compress,
+      recordDir: this.recordDir,
+    });
     if (!policy.sessionAllowed(source.provider, source.sessionId)) {
       fs.rmSync(target, { force: true });
+      fs.rmSync(toZstPath(target), { force: true });
       delete cursors[relative];
       return true;
     }
     if (source.provider === "claude") {
-      if (await this.keepClaudeSubagents(source.sessionFile, target, relative, workdesk, policySig, allowed, cursors)) {
+      if (await this.keepClaudeSubagents(source.sessionFile, target, relative, workdesk, policySig, allowed, cursors, compress)) {
         changed = true;
       }
     }
     if (!policy.sessionAllowed(source.provider, source.sessionId)) {
       fs.rmSync(target, { force: true });
+      fs.rmSync(toZstPath(target), { force: true });
       fs.rmSync(target.replace(/\.jsonl$/, ""), { recursive: true, force: true });
       delete cursors[relative];
       return true;
@@ -277,6 +354,7 @@ export class TranscriptKeeper {
     policySig: string,
     allowed: (line: string) => boolean,
     cursors: CursorMap,
+    compress: boolean,
   ): Promise<boolean> {
     const from = path.join(sessionFile.replace(/\.jsonl$/, ""), "subagents");
     let names: string[];
@@ -299,6 +377,7 @@ export class TranscriptKeeper {
           workdesk,
           policySig,
           cursors,
+          { compress, recordDir: this.recordDir },
         )
       ) {
         changed = true;
@@ -308,10 +387,17 @@ export class TranscriptKeeper {
   }
 }
 
+interface CopyMaskedOptions {
+  compress: boolean;
+  recordDir: string;
+}
+
 /**
  * Copies only newly appended complete lines when the source file grew in place
  * with the same inode and unchanged privacy policy. Falls back to full atomic
- * copy on first copy, truncation, rotation, target tampering, or policy change.
+ * copy on first copy, truncation, rotation, target tampering, format change, or
+ * policy change. When `compressedTranscripts` is enabled, writes atomic `.zst`
+ * + deduplicated image blobs and skips unchanged files with 0 reads/writes.
  */
 async function copyMaskedIncremental(
   from: string,
@@ -321,20 +407,24 @@ async function copyMaskedIncremental(
   workdesk: string,
   policySig: string,
   cursors: CursorMap,
+  options: CopyMaskedOptions,
 ): Promise<boolean> {
   const srcStat = await fs.promises.stat(from);
   const prev = cursors[cursorKey];
+  const desiredFormat = options.compress ? "zst" : "plain";
+  const actualTarget = options.compress ? toZstPath(to) : to;
 
   if (
     prev &&
     prev.srcBytes > 0 &&
+    (prev.format ?? "plain") === desiredFormat &&
     prev.ino === srcStat.ino &&
     prev.workdesk === workdesk &&
     prev.policySig === policySig
   ) {
     let targetStat: fs.Stats | null = null;
     try {
-      targetStat = await fs.promises.stat(to);
+      targetStat = await fs.promises.stat(actualTarget);
     } catch {
       targetStat = null;
     }
@@ -343,7 +433,7 @@ async function copyMaskedIncremental(
       if (srcStat.size === prev.srcBytes) {
         return false; // Unchanged: 0 bytes read, 0 bytes written.
       }
-      if (srcStat.size > prev.srcBytes) {
+      if (!options.compress && srcStat.size > prev.srcBytes) {
         const consumedBytes = await appendMaskedDelta(from, to, prev.srcBytes, srcStat.size, allowed);
         if (consumedBytes > 0) {
           const newTargetStat = await fs.promises.stat(to);
@@ -353,6 +443,7 @@ async function copyMaskedIncremental(
             targetSize: newTargetStat.size,
             workdesk,
             policySig,
+            format: "plain",
           };
           return true;
         }
@@ -361,15 +452,19 @@ async function copyMaskedIncremental(
     }
   }
 
-  const copiedSrcBytes = await copyMasked(from, to, allowed);
+  const copiedSrcBytes = options.compress
+    ? await copyMaskedCompressed(from, to, allowed, options.recordDir)
+    : await copyMasked(from, to, allowed);
+
   if (copiedSrcBytes > 0) {
-    const targetStat = await fs.promises.stat(to);
+    const targetStat = await fs.promises.stat(actualTarget);
     cursors[cursorKey] = {
       ino: srcStat.ino,
       srcBytes: copiedSrcBytes,
       targetSize: targetStat.size,
       workdesk,
       policySig,
+      format: desiredFormat,
     };
   } else {
     delete cursors[cursorKey];
@@ -465,6 +560,8 @@ async function copyMasked(from: string, to: string, allowed: (line: string) => b
     }
     await endStream(out, failure);
     await fs.promises.rename(temp, to);
+    // If rolled back from compressed mode, remove stale .zst sibling.
+    fs.rmSync(toZstPath(to), { force: true });
     // Only record an incremental cursor when the bounded slice ended cleanly on
     // a newline; otherwise return 0 so a subsequent run safely re-copies whole.
     return bytesRead > 0 && lastByte === 0x0a ? bytesRead : 0;
@@ -476,9 +573,73 @@ async function copyMasked(from: string, to: string, allowed: (line: string) => b
   }
 }
 
-async function writeMasked(to: string, lines: string[]): Promise<void> {
+/**
+ * Streams a text file bounded to its observed size, masks secrets, deduplicates
+ * embedded images to `transcripts/blobs/sha256/...`, and atomically writes `.zst`.
+ */
+async function copyMaskedCompressed(
+  from: string,
+  to: string,
+  allowed: (line: string) => boolean,
+  recordDir: string,
+): Promise<number> {
+  const srcStat = await fs.promises.stat(from);
+  let bytesRead = 0;
+  let lastByte = -1;
+  const maskedLines: string[] = [];
+
+  if (srcStat.size > 0) {
+    const bounded = fs.createReadStream(from, { start: 0, end: srcStat.size - 1 });
+    const tracked = (async function* () {
+      for await (const chunk of bounded as AsyncIterable<Buffer>) {
+        if (chunk.length > 0) {
+          bytesRead += chunk.length;
+          lastByte = chunk[chunk.length - 1];
+        }
+        yield chunk;
+      }
+    })();
+    const lines = readline.createInterface({
+      input: Readable.from(tracked),
+      crlfDelay: Infinity,
+    });
+    for await (const line of lines) {
+      if (allowed(line)) maskedLines.push(`${maskSecrets(line)}\n`);
+    }
+  }
+
+  writeTranscriptText(to, maskedLines.join(""), {
+    compress: true,
+    dedupe: true,
+    recordDir,
+    fileMode: RECORD_FILE_MODE,
+    dirMode: RECORD_DIR_MODE,
+    removeSiblingFormat: true,
+  });
+
+  return bytesRead > 0 && lastByte === 0x0a ? bytesRead : 0;
+}
+
+async function writeMasked(
+  to: string,
+  lines: string[],
+  options: { compress?: boolean; recordDir?: string } = {},
+): Promise<void> {
+  const body = lines.map((line) => `${maskSecrets(line)}\n`).join("");
+  if (options.compress) {
+    writeTranscriptText(to, body, {
+      compress: true,
+      dedupe: true,
+      recordDir: options.recordDir,
+      fileMode: RECORD_FILE_MODE,
+      dirMode: RECORD_DIR_MODE,
+      removeSiblingFormat: true,
+    });
+    return;
+  }
   fs.mkdirSync(path.dirname(to), { recursive: true, mode: RECORD_DIR_MODE });
   const temp = `${to}.${process.pid}.tmp`;
-  await fs.promises.writeFile(temp, lines.map((line) => `${maskSecrets(line)}\n`).join(""), { encoding: "utf-8", mode: RECORD_FILE_MODE });
+  await fs.promises.writeFile(temp, body, { encoding: "utf-8", mode: RECORD_FILE_MODE });
   await fs.promises.rename(temp, to);
+  fs.rmSync(toZstPath(to), { force: true });
 }

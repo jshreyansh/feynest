@@ -12,9 +12,46 @@ import type { MemoryStore } from './memory-store';
 import { summarize } from './recall-service';
 import { writeFileAtomically } from './record-file';
 import { HistoryPolicy, historyEpisodeFingerprint } from './history-policy';
+import {
+  isTranscriptSizeLimitError,
+  readTranscriptText,
+  resolveTranscriptPath,
+  stripZstSuffix,
+  toZstPath,
+  writeTranscriptText,
+} from './transcript-codec';
+
+export const DEFAULT_HISTORY_MAX_CACHE_BYTES = 16 * 1024 * 1024;
+export const DEFAULT_HISTORY_MAX_CACHE_ENTRIES = 50_000;
+export const DEFAULT_HISTORY_MAX_SCAN_BYTES = 32 * 1024 * 1024;
+export const DEFAULT_HISTORY_MAX_SCAN_ENTRIES = 50_000;
+
+interface CachedDayFile {
+  sig: string;
+  bytes: number;
+  entries: CaptureEntry[];
+}
+
+export interface HistoryRecordCacheStats {
+  files: number;
+  entries: number;
+  bytes: number;
+  maxBytes: number;
+  maxEntries: number;
+  lastScanTruncated: boolean;
+}
 
 export class HistoryService {
   readonly policy: HistoryPolicy;
+  private readonly maxCacheBytes: number;
+  private readonly maxCacheEntries: number;
+  private readonly maxScanBytes: number;
+  private readonly maxScanEntries: number;
+  /** Bounded LRU cache of parsed daily record files so repeated queries avoid re-reading without bloating RAM. */
+  private readonly dayFileCache = new Map<string, CachedDayFile>();
+  private cachedBytes = 0;
+  private cachedEntries = 0;
+  private lastScanTruncated = false;
   private request: { tasks: Task[]; curator: ReturnType<MemoryCuratorController['snapshot']>; notes: Map<string,MemoryNote[]>; runs: Map<string,CaptureEntry[]>; nodes: Map<string,CaptureEntry[]>; records: Map<string,CaptureEntry> } | null = null;
   private tasks(workdesk: string) { return this.request?.tasks ?? this.deps.tasks(workdesk); }
   private snapshot() { return this.request?.curator ?? this.deps.curator().snapshot(); }
@@ -30,18 +67,190 @@ export class HistoryService {
     currentRun?: (workdesk: string) => string | null;
     /** Every workdesk with tasks, for the You history; workdesks the record names are added. */
     workdesks?: () => string[];
-  }) { this.policy = new HistoryPolicy(deps.recordDir); this.recover(); }
+    /** Upper bound on cached parsed daily record bytes in main-process RAM (default 16 MiB). */
+    maxRecordCacheBytes?: number;
+    /** Upper bound on cached parsed daily record entries in main-process RAM (default 50,000). */
+    maxRecordCacheEntries?: number;
+    /** Upper bound on total decoded daily record bytes scanned per request (default 32 MiB). */
+    maxRecordScanBytes?: number;
+    /** Upper bound on total decoded daily record entries scanned per request (default 50,000). */
+    maxRecordScanEntries?: number;
+  }) {
+    this.maxCacheBytes = Math.max(0, deps.maxRecordCacheBytes ?? DEFAULT_HISTORY_MAX_CACHE_BYTES);
+    this.maxCacheEntries = Math.max(0, deps.maxRecordCacheEntries ?? DEFAULT_HISTORY_MAX_CACHE_ENTRIES);
+    this.maxScanBytes = Math.max(1, deps.maxRecordScanBytes ?? DEFAULT_HISTORY_MAX_SCAN_BYTES);
+    this.maxScanEntries = Math.max(1, deps.maxRecordScanEntries ?? DEFAULT_HISTORY_MAX_SCAN_ENTRIES);
+    this.policy = new HistoryPolicy(deps.recordDir);
+    this.recover();
+  }
+
+  /** Diagnostics for memory-budget verification and tests. */
+  cacheStats(): HistoryRecordCacheStats {
+    return {
+      files: this.dayFileCache.size,
+      entries: this.cachedEntries,
+      bytes: this.cachedBytes,
+      maxBytes: this.maxCacheBytes,
+      maxEntries: this.maxCacheEntries,
+      lastScanTruncated: this.lastScanTruncated,
+    };
+  }
+
+  clearCache(): void {
+    this.dayFileCache.clear();
+    this.cachedBytes = 0;
+    this.cachedEntries = 0;
+  }
+
+  /** Transparently reads a kept session transcript (plain `.jsonl` or `.jsonl.zst` + restored blobs). */
+  readTranscript(provider: string, sessionId: string): string | null {
+    this.policy.refresh();
+    if (!this.policy.sessionAllowed(provider, sessionId)) return null;
+    const relative = transcriptPath(provider, sessionId);
+    if (!relative) return null;
+    const resolved = resolveTranscriptPath(path.join(this.deps.recordDir, relative));
+    if (!resolved) return null;
+    return readTranscriptText(resolved, { recordDir: this.deps.recordDir });
+  }
+
+  private evictLruCache(): void {
+    while (
+      this.dayFileCache.size > 0 &&
+      (this.cachedBytes > this.maxCacheBytes || this.cachedEntries > this.maxCacheEntries)
+    ) {
+      const oldestKey = this.dayFileCache.keys().next().value;
+      if (oldestKey === undefined) break;
+      const oldest = this.dayFileCache.get(oldestKey);
+      this.dayFileCache.delete(oldestKey);
+      if (oldest) {
+        this.cachedBytes = Math.max(0, this.cachedBytes - oldest.bytes);
+        this.cachedEntries = Math.max(0, this.cachedEntries - oldest.entries.length);
+      }
+    }
+  }
+
+  private setDayCache(key: string, entry: CachedDayFile): void {
+    const prev = this.dayFileCache.get(key);
+    if (prev) {
+      this.dayFileCache.delete(key);
+      this.cachedBytes = Math.max(0, this.cachedBytes - prev.bytes);
+      this.cachedEntries = Math.max(0, this.cachedEntries - prev.entries.length);
+    }
+    if (entry.bytes > this.maxCacheBytes || entry.entries.length > this.maxCacheEntries) {
+      return; // Never pin an oversized day file into RAM.
+    }
+    this.dayFileCache.set(key, entry);
+    this.cachedBytes += entry.bytes;
+    this.cachedEntries += entry.entries.length;
+    this.evictLruCache();
+  }
+
+  private listDailyRecordFiles(): string[] {
+    const seenDays = new Set<string>();
+    const days: string[] = [];
+    for (const name of fs.readdirSync(this.deps.recordDir)) {
+      if (!/^\d{4}-\d{2}-\d{2}\.jsonl(?:\.zst)?$/.test(name)) continue;
+      const day = name.slice(0, 10);
+      if (seenDays.has(day)) continue;
+      seenDays.add(day);
+      days.push(day);
+    }
+    days.sort((a, b) => b.localeCompare(a)); // Newest days first for bounded scans.
+    const files: string[] = [];
+    for (const day of days) {
+      const resolved = resolveTranscriptPath(path.join(this.deps.recordDir, `${day}.jsonl`));
+      if (resolved) files.push(resolved);
+    }
+    return files;
+  }
+
   /** Set while one call reads several workdesks, so the record is parsed once. */
   private recordCache: CaptureEntry[] | null = null;
   private record(): CaptureEntry[] {
     if (!fs.existsSync(this.deps.recordDir)) return [];
     const entries: CaptureEntry[] = this.recordCache ? [...this.recordCache] : [];
     if (!this.recordCache) {
-      for (const file of fs.readdirSync(this.deps.recordDir).filter(f => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f))) {
-        for (const line of fs.readFileSync(path.join(this.deps.recordDir, file), 'utf8').split('\n')) {
-          if (!line.trim()) continue;
-          try { const e = normalizeCaptureEntry(JSON.parse(line)); if (this.policy.entryAllowed(e)) entries.push(e); } catch { /* incomplete tail */ }
+      this.lastScanTruncated = false;
+      const files = this.listDailyRecordFiles();
+      const liveKeys = new Set(files);
+      for (const cachedKey of [...this.dayFileCache.keys()]) {
+        if (!liveKeys.has(cachedKey)) {
+          const gone = this.dayFileCache.get(cachedKey);
+          this.dayFileCache.delete(cachedKey);
+          if (gone) {
+            this.cachedBytes = Math.max(0, this.cachedBytes - gone.bytes);
+            this.cachedEntries = Math.max(0, this.cachedEntries - gone.entries.length);
+          }
         }
+      }
+
+      let scannedBytes = 0;
+      for (const filePath of files) {
+        if (entries.length >= this.maxScanEntries || scannedBytes >= this.maxScanBytes) {
+          this.lastScanTruncated = true;
+          break;
+        }
+        let stat: fs.Stats;
+        try {
+          stat = fs.statSync(filePath);
+        } catch {
+          continue;
+        }
+        const sig = `${stat.mtimeMs}:${stat.size}`;
+        const remainingScanBytes = scannedBytes > 0 ? this.maxScanBytes - scannedBytes : this.maxScanBytes;
+        let dayData = this.dayFileCache.get(filePath);
+        if (dayData && dayData.sig === sig) {
+          if (scannedBytes > 0 && dayData.bytes > remainingScanBytes) {
+            this.lastScanTruncated = true;
+            break;
+          }
+          // Touch LRU entry.
+          this.dayFileCache.delete(filePath);
+          this.dayFileCache.set(filePath, dayData);
+        } else {
+          let text: string;
+          try {
+            text = readTranscriptText(filePath, {
+              recordDir: this.deps.recordDir,
+              maxOutputBytes: remainingScanBytes,
+            });
+          } catch (error) {
+            if (isTranscriptSizeLimitError(error)) {
+              this.lastScanTruncated = true;
+              if (scannedBytes > 0) break;
+              continue;
+            }
+            continue;
+          }
+          const bytes = Buffer.byteLength(text, 'utf8');
+          if (scannedBytes > 0 && bytes > remainingScanBytes) {
+            this.lastScanTruncated = true;
+            break;
+          }
+          const parsed: CaptureEntry[] = [];
+          for (const line of text.split('\n')) {
+            if (!line.trim()) continue;
+            try {
+              parsed.push(normalizeCaptureEntry(JSON.parse(line)));
+            } catch {
+              /* incomplete tail */
+            }
+          }
+          dayData = { sig, bytes, entries: parsed };
+          this.setDayCache(filePath, dayData);
+        }
+
+        scannedBytes += dayData.bytes;
+
+        const allowed = dayData.entries.filter(e => this.policy.entryAllowed(e));
+        const remainingEntries = this.maxScanEntries - entries.length;
+        if (allowed.length > remainingEntries) {
+          // Keep the newest slice when a single day exceeds the remaining entry budget.
+          entries.push(...allowed.slice(allowed.length - remainingEntries));
+          this.lastScanTruncated = true;
+          break;
+        }
+        entries.push(...allowed);
       }
       entries.sort((a,b) => a.at.localeCompare(b.at));
     }
@@ -92,7 +301,7 @@ export class HistoryService {
     for (const t of this.tasks(workdesk)) times.set(`task:${t.id}`,t.tries[0]?.at ?? t.created);
     const candidates = ids.filter(id => !this.policy.sourceDenied(workdesk,id)).sort((a,b) => (times.get(b) ?? '').localeCompare(times.get(a) ?? ''));
     const items = candidates.slice(0,200).map(id => this.item(workdesk,id,entries,episodes)).filter((i): i is HistoryItem => !!i);
-    return { paused: this.policy.paused(workdesk), items, total:candidates.length, truncated:candidates.length > 200 };
+    return { paused: this.policy.paused(workdesk), items, total:candidates.length, truncated:candidates.length > 200 || this.lastScanTruncated };
   }
   private item(workdesk: string, id: string, entries: CaptureEntry[], allEpisodes: Episode[]): HistoryItem | null {
     const selected = this.selected(workdesk,id,entries,allEpisodes);
@@ -259,38 +468,113 @@ export class HistoryService {
   }
   /** Finish an interrupted forget on launch, before any reader can use copies. */
   private recover(): void {
+    this.clearCache();
     if (!fs.existsSync(path.join(this.deps.recordDir,'.history.json'))) return;
     this.deps.episodes.purgeUnavailable();
     this.deps.curator().snapshot();
-    for (const name of fs.readdirSync(this.deps.recordDir).filter(f => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(f))) {
-      const file=path.join(this.deps.recordDir,name), text=fs.readFileSync(file,'utf8');
-      let removed=false;
-      const kept=text.split('\n').filter(line => {
+    for (const name of fs.readdirSync(this.deps.recordDir).filter(f => /^\d{4}-\d{2}-\d{2}\.jsonl(?:\.zst)?$/.test(f))) {
+      const file = path.join(this.deps.recordDir, name);
+      const text = readTranscriptText(file, { recordDir: this.deps.recordDir });
+      let removed = false;
+      const kept = text.split('\n').filter(line => {
         if (!line.trim()) return false;
-        try { const allowed=this.policy.entryAllowed(normalizeCaptureEntry(JSON.parse(line))); if(!allowed) removed=true; return allowed; } catch { return true; }
+        try { const allowed = this.policy.entryAllowed(normalizeCaptureEntry(JSON.parse(line))); if (!allowed) removed = true; return allowed; } catch { return true; }
       });
-      if (removed) { writeFileAtomically(file,kept.length ? `${kept.join('\n')}\n` : ''); fs.chmodSync(file,0o600); }
+      if (removed) {
+        const nextText = kept.length ? `${kept.join('\n')}\n` : '';
+        if (name.endsWith('.zst')) {
+          writeTranscriptText(stripZstSuffix(file), nextText, {
+            compress: true,
+            dedupe: false,
+            recordDir: this.deps.recordDir,
+            fileMode: 0o600,
+            removeSiblingFormat: false,
+          });
+        } else {
+          writeFileAtomically(file, nextText);
+          fs.chmodSync(file, 0o600);
+        }
+      }
     }
-    const copies=path.join(this.deps.recordDir,'transcripts');
+    const copies = path.join(this.deps.recordDir, 'transcripts');
     if (!fs.existsSync(copies)) return;
     for (const provider of fs.readdirSync(copies)) {
-      const dir=path.join(copies,provider);
-      if (!fs.lstatSync(dir).isDirectory() || fs.lstatSync(dir).isSymbolicLink()) continue;
-      for (const name of fs.readdirSync(dir).filter(n => n.endsWith('.jsonl'))) {
-        const id=name.slice(0,-6), relative=transcriptPath(provider,id);
-        if (!relative || this.policy.sessionAllowed(provider,id)) continue;
-        const file=path.join(this.deps.recordDir,relative);
-        fs.rmSync(file,{force:true}); fs.rmSync(file.replace(/\.jsonl$/,''),{recursive:true,force:true});
+      if (provider === 'blobs') continue;
+      const dir = path.join(copies, provider);
+      const dirStat = fs.lstatSync(dir);
+      if (!dirStat.isDirectory() || dirStat.isSymbolicLink()) continue;
+      for (const name of fs.readdirSync(dir).filter(n => n.endsWith('.jsonl') || n.endsWith('.jsonl.zst'))) {
+        const plainName = stripZstSuffix(name);
+        const id = plainName.slice(0, -6), relative = transcriptPath(provider, id);
+        if (!relative || this.policy.sessionAllowed(provider, id)) continue;
+        const file = path.join(this.deps.recordDir, relative);
+        fs.rmSync(file, { force: true });
+        fs.rmSync(toZstPath(file), { force: true });
+        fs.rmSync(file.replace(/\.jsonl$/, ''), { recursive: true, force: true });
       }
     }
   }
+  /**
+   * Streams daily record files one at a time WITHOUT the UI scan cap and
+   * WITHOUT caching into `dayFileCache`, so `forget()` keeps peak RAM bounded
+   * to a single day file while never missing older entries or session links.
+   */
+  private selectCompleteForForget(workdesk: string, id: string, episodes: Episode[]): CaptureEntry[] {
+    if (!fs.existsSync(this.deps.recordDir)) return [];
+    const isRun = id.startsWith('run:');
+    const runId = isRun ? id.slice(4) : null;
+    const task = !isRun ? this.tasks(workdesk).find(t => `task:${t.id}` === id) ?? null : null;
+    if (!isRun && !task) return [];
+    const peers = task ? this.tasks(workdesk) : [];
+    const episodeRefs = task
+      ? new Set(episodes.filter(e => e.task?.id === task.id).flatMap(e => e.evidence))
+      : new Set<string>();
+
+    const matches = (e: CaptureEntry): boolean => {
+      if (e.canvas !== workdesk || e.privacy_scope !== 'workspace') return false;
+      if (!this.policy.entryAllowed(e)) return false;
+      if (isRun) {
+        return e.task_id === runId || ('run_id' in e && e.run_id === runId);
+      }
+      if (!task) return false;
+      if (episodeRefs.has(`record:${e.event_id}`)) return true;
+      return task.tries.some(t => {
+        const node = `terminal:${t.terminal}`;
+        const to = t.ended ?? task.closed?.at ?? new Date().toISOString();
+        const ambiguous = peers.some(p => p.id !== task.id && p.tries.some(a => a.terminal === t.terminal && a.at <= to && (a.ended ?? p.closed?.at ?? new Date().toISOString()) >= t.at));
+        return !ambiguous && e.at >= t.at && e.at <= to && (e.node_ref === node || e.actor_identity.ref === node);
+      });
+    };
+
+    const selected: CaptureEntry[] = [];
+    for (const filePath of this.listDailyRecordFiles()) {
+      let text: string;
+      try {
+        text = readTranscriptText(filePath, { recordDir: this.deps.recordDir });
+      } catch {
+        continue;
+      }
+      for (const line of text.split('\n')) {
+        if (!line.trim()) continue;
+        try {
+          const e = normalizeCaptureEntry(JSON.parse(line));
+          if (matches(e)) selected.push(e);
+        } catch {
+          /* incomplete tail */
+        }
+      }
+    }
+    return selected.sort((a, b) => a.at.localeCompare(b.at));
+  }
+
   async forget(workdesk: string, id: string): Promise<{ok:boolean;reason?:string}> {
     this.policy.refresh();
-    const entries = this.record(), episodes = this.deps.episodes.list(workdesk);
-    if (!this.item(workdesk,id,entries,episodes)) return {ok:false,reason:'History source unavailable'};
+    if (this.policy.sourceDenied(workdesk, id)) return {ok:false,reason:'History source unavailable'};
+    const episodes = this.deps.episodes.list(workdesk);
     const task = id.startsWith('task:') ? this.tasks(workdesk).find(t => t.id === id.slice(5)) : null;
+    const selected = this.selectCompleteForForget(workdesk, id, episodes);
+    if (!task && !selected.length) return {ok:false,reason:'History source unavailable'};
     if (task && !task.closed && task.tries.some(t => !t.ended)) return {ok:false,reason:'End the active task before forgetting its history'};
-    const selected = this.selected(workdesk,id,entries,episodes);
     if (id.startsWith('run:') && this.deps.currentRun?.(workdesk) === id.slice(4)) return {ok:false,reason:'End the active recording before forgetting its history'};
     const affected = this.episodesFor(id,selected,episodes);
     const refs = selected.map(e => `record:${e.event_id}`);

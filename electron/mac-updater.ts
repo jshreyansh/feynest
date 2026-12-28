@@ -1,4 +1,5 @@
-import { app, net } from "electron";
+import electron from "electron";
+const { app, net } = electron;
 import {
   createWriteStream,
   mkdirSync,
@@ -13,6 +14,7 @@ import {
   openSync,
   closeSync,
   accessSync,
+  statSync,
   constants,
 } from "fs";
 import { join, resolve, dirname } from "path";
@@ -34,6 +36,251 @@ const INITIAL_RETRY_DELAY_MS = 2000;
 const INSTALL_WAIT_TIMEOUT_S = 30;
 const RANGE_REQUEST_COOLDOWN_INTERVAL = 100;
 const RANGE_REQUEST_COOLDOWN_MS = 1000;
+
+export const DEFAULT_UPDATER_CACHE_MAX_BYTES = 250 * 1024 * 1024;
+export const DEFAULT_UPDATER_CACHE_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
+
+export interface PruneMacUpdaterCacheOptions {
+  userDataDir: string;
+  /** Never prune while a download is actively in progress. */
+  downloadInProgress?: boolean;
+  /** Never prune while an install is actively in progress. */
+  installInProgress?: boolean;
+  /** Whether to remove abandoned `pending-update-tmp/`. Defaults to `true`; MUST be `false` during an active download. */
+  pruneTempDir?: boolean;
+  /** Maximum retained bytes in `update-cache/` (default 250 MiB). */
+  maxCacheBytes?: number;
+  /** Maximum age in ms for cached differential update ZIP/blockmap (default 14 days). */
+  maxCacheAgeMs?: number;
+  /** Injectable clock for deterministic testing. */
+  now?: () => number;
+}
+
+export interface PruneMacUpdaterCacheReport {
+  skipped: boolean;
+  removedFiles: string[];
+  removedTempDir: boolean;
+  freedBytes: number;
+  remainingCacheBytes: number;
+}
+
+function directoryByteSize(dir: string): number {
+  let total = 0;
+  const stack = [dir];
+  let budget = 20_000;
+  while (stack.length > 0 && budget > 0) {
+    const current = stack.pop()!;
+    let entries;
+    try {
+      entries = readdirSync(current, { withFileTypes: true });
+    } catch {
+      continue;
+    }
+    for (const entry of entries) {
+      budget -= 1;
+      if (budget <= 0) break;
+      const full = join(current, entry.name);
+      if (entry.isDirectory()) {
+        stack.push(full);
+      } else {
+        try {
+          total += statSync(full).size;
+        } catch {
+          // Vanished mid-walk.
+        }
+      }
+    }
+  }
+  return total;
+}
+
+/**
+ * Safely prunes stale, orphaned, or oversized macOS updater cache artifacts
+ * under `<userDataDir>/update-cache` and abandoned `<userDataDir>/pending-update-tmp`.
+ *
+ * Safety invariants:
+ * - No-op when `downloadInProgress` or `installInProgress` is true.
+ * - NEVER touches `<userDataDir>/pending-update` (a validated pending update awaiting install).
+ * - Removes stray `.tmp`/unknown files and incomplete ZIP/blockmap halves.
+ * - Evicts differential cache pairs older than `maxCacheAgeMs` or larger than `maxCacheBytes`.
+ */
+export function pruneMacUpdaterCache(
+  options: PruneMacUpdaterCacheOptions,
+): PruneMacUpdaterCacheReport {
+  const cacheDir = join(options.userDataDir, "update-cache");
+  if (options.downloadInProgress || options.installInProgress) {
+    return {
+      skipped: true,
+      removedFiles: [],
+      removedTempDir: false,
+      freedBytes: 0,
+      remainingCacheBytes: existsSync(cacheDir) ? directoryByteSize(cacheDir) : 0,
+    };
+  }
+
+  const maxCacheBytes = Math.max(0, options.maxCacheBytes ?? DEFAULT_UPDATER_CACHE_MAX_BYTES);
+  const maxCacheAgeMs = Math.max(0, options.maxCacheAgeMs ?? DEFAULT_UPDATER_CACHE_MAX_AGE_MS);
+  const nowMs = (options.now ?? Date.now)();
+
+  const removedFiles: string[] = [];
+  let removedTempDir = false;
+  let freedBytes = 0;
+
+  // 1. Clean abandoned download temp directory left by a crashed/killed download.
+  // Never touch pending-update-tmp when pruneTempDir is explicitly false.
+  const abandonedTempDir = join(options.userDataDir, "pending-update-tmp");
+  if (options.pruneTempDir !== false && existsSync(abandonedTempDir)) {
+    const tempBytes = directoryByteSize(abandonedTempDir);
+    try {
+      rmSync(abandonedTempDir, { recursive: true, force: true });
+      removedTempDir = true;
+      freedBytes += tempBytes;
+    } catch {
+      // Best-effort cleanup.
+    }
+  }
+
+  if (!existsSync(cacheDir)) {
+    return {
+      skipped: false,
+      removedFiles,
+      removedTempDir,
+      freedBytes,
+      remainingCacheBytes: 0,
+    };
+  }
+
+  const knownNames = new Set(["update.zip", "current.blockmap"]);
+  let entries;
+  try {
+    entries = readdirSync(cacheDir, { withFileTypes: true });
+  } catch {
+    return {
+      skipped: false,
+      removedFiles,
+      removedTempDir,
+      freedBytes,
+      remainingCacheBytes: 0,
+    };
+  }
+
+  // 2. Remove stray/temporary artifacts inside update-cache/.
+  for (const entry of entries) {
+    if (knownNames.has(entry.name)) continue;
+    const full = join(cacheDir, entry.name);
+    const bytes = entry.isDirectory()
+      ? directoryByteSize(full)
+      : (() => {
+          try { return statSync(full).size; } catch { return 0; }
+        })();
+    try {
+      rmSync(full, { recursive: true, force: true });
+      removedFiles.push(entry.name);
+      freedBytes += bytes;
+    } catch {
+      // Best-effort cleanup.
+    }
+  }
+
+  const zipPath = join(cacheDir, "update.zip");
+  const blockmapPath = join(cacheDir, "current.blockmap");
+  const hasZip = existsSync(zipPath);
+  const hasBlockmap = existsSync(blockmapPath);
+
+  const removeCachedFile = (name: "update.zip" | "current.blockmap", full: string) => {
+    let size = 0;
+    try { size = statSync(full).size; } catch { size = 0; }
+    try {
+      rmSync(full, { force: true });
+      removedFiles.push(name);
+      freedBytes += size;
+    } catch {
+      // Best-effort.
+    }
+  };
+
+  // 3. Incomplete differential pair cannot be reused; remove the orphaned half.
+  if (hasZip !== hasBlockmap) {
+    if (hasZip) removeCachedFile("update.zip", zipPath);
+    if (hasBlockmap) removeCachedFile("current.blockmap", blockmapPath);
+  } else if (hasZip && hasBlockmap) {
+    let zipStat;
+    let mapStat;
+    try {
+      zipStat = statSync(zipPath);
+      mapStat = statSync(blockmapPath);
+    } catch {
+      zipStat = null;
+      mapStat = null;
+    }
+    if (zipStat && mapStat) {
+      const totalPairBytes = zipStat.size + mapStat.size;
+      const latestMtimeMs = Math.max(zipStat.mtimeMs, mapStat.mtimeMs);
+      const isStale = nowMs - latestMtimeMs > maxCacheAgeMs;
+      const isOversized = totalPairBytes > maxCacheBytes;
+      if (isStale || isOversized) {
+        removeCachedFile("update.zip", zipPath);
+        removeCachedFile("current.blockmap", blockmapPath);
+      }
+    }
+  }
+
+  return {
+    skipped: false,
+    removedFiles,
+    removedTempDir,
+    freedBytes,
+    remainingCacheBytes: directoryByteSize(cacheDir),
+  };
+}
+
+export interface UpdateMacUpdaterCacheOptions {
+  userDataDir: string;
+  zipPath: string;
+  blockmapData: Buffer;
+  maxCacheBytes?: number;
+}
+
+/**
+ * Atomically refreshes `<userDataDir>/update-cache/{update.zip,current.blockmap}`
+ * while an update download is active. If the new ZIP + blockmap exceeds
+ * `maxCacheBytes`, clears ONLY stale artifacts inside `update-cache/` and NEVER
+ * touches `pending-update-tmp/` (where the active `zipPath` lives) or `pending-update/`.
+ */
+export function updateMacUpdaterCache(
+  options: UpdateMacUpdaterCacheOptions,
+): { cached: boolean; clearedStaleCache: boolean } {
+  const maxCacheBytes = Math.max(0, options.maxCacheBytes ?? DEFAULT_UPDATER_CACHE_MAX_BYTES);
+  const cacheDir = join(options.userDataDir, "update-cache");
+  const cachedZipPath = join(cacheDir, "update.zip");
+  const cachedBlockmapPath = join(cacheDir, "current.blockmap");
+  const tempZip = `${cachedZipPath}.${process.pid}.tmp`;
+  const tempBlockmap = `${cachedBlockmapPath}.${process.pid}.tmp`;
+
+  try {
+    const zipSize = statSync(options.zipPath).size;
+    if (zipSize + options.blockmapData.length > maxCacheBytes) {
+      pruneMacUpdaterCache({
+        userDataDir: options.userDataDir,
+        downloadInProgress: false,
+        installInProgress: false,
+        pruneTempDir: false,
+        maxCacheBytes: 0,
+      });
+      return { cached: false, clearedStaleCache: true };
+    }
+    mkdirSync(cacheDir, { recursive: true });
+    copyFileSync(options.zipPath, tempZip);
+    writeFileSync(tempBlockmap, options.blockmapData);
+    renameSync(tempZip, cachedZipPath);
+    renameSync(tempBlockmap, cachedBlockmapPath);
+    return { cached: true, clearedStaleCache: false };
+  } catch {
+    try { rmSync(tempZip, { force: true }); } catch { /* ignore */ }
+    try { rmSync(tempBlockmap, { force: true }); } catch { /* ignore */ }
+    return { cached: false, clearedStaleCache: false };
+  }
+}
 
 interface ReleaseFile {
   url: string;
@@ -532,6 +779,15 @@ export class MacCustomUpdater {
     this.window = window;
     this.log = new UpdaterLog(app.getPath("userData"));
     this.restorePendingUpdate();
+    try {
+      pruneMacUpdaterCache({
+        userDataDir: app.getPath("userData"),
+        downloadInProgress: this.downloading,
+        installInProgress: this.installing,
+      });
+    } catch {
+      // Non-critical cache hygiene must never block startup.
+    }
   }
 
   /** Where the decision record lives, for the UI to point at. */
@@ -858,19 +1114,21 @@ export class MacCustomUpdater {
   /**
    * Cache the verified ZIP and its blockmap so the next update can use
    * differential downloads. Runs best-effort — failures don't block the update.
+   * Writes both files atomically and respects the updater cache size ceiling.
    */
   private async updateCache(
     zipPath: string,
     blockmapUrl: string,
   ): Promise<void> {
     try {
-      const cacheDir = getCacheDir();
-      mkdirSync(cacheDir, { recursive: true });
-      copyFileSync(zipPath, getCachedZipPath());
       const blockmapData = await fetchBuffer(blockmapUrl);
-      writeFileSync(getCachedBlockMapPath(), blockmapData);
+      updateMacUpdaterCache({
+        userDataDir: app.getPath("userData"),
+        zipPath,
+        blockmapData,
+      });
     } catch {
-      // Non-critical — next update will fall back to full download
+      // Non-critical — next update will fall back to full download.
     }
   }
 
