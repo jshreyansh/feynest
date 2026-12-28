@@ -1,5 +1,12 @@
 import { create } from "zustand";
 import type { BrowserCardData } from "./browserCardStore";
+import { isSurfaceProtectedFromDiscard } from "../../shared/surface-lease";
+import {
+  browserSurfaceId,
+  isLivingPaperEnabled,
+  useSurfaceLeaseStore,
+} from "../surfaces/surfaceLeaseStore";
+import { isInlineDataUrl } from "../surfaces/paperBridge";
 
 /** Soft cap on live embedded Chromium `<webview>` guests on the active workdesk. */
 export const BROWSER_SOFT_LIVE_LIMIT = 6;
@@ -46,11 +53,26 @@ export interface DiscardPolicyInput {
  * number of live `<webview>` guests exceeds `maxLive`.
  *
  * Protection invariants: NEVER discards visible, Grid-projected, audible,
- * agent-driven/held, connected-tab, or recently-used (`< idleMs`) cards.
+ * agent-driven/held, connected-tab, recently-used (`< idleMs`), or (when
+ * Living Paper is active) pinned/protected cards.
  */
 export function selectDiscardCandidates(input: DiscardPolicyInput): string[] {
+  const livingPaper = isLivingPaperEnabled();
+  const surfaceState = livingPaper ? useSurfaceLeaseStore.getState() : null;
   const policy = currentMemoryPolicy();
-  const maxLive = input.maxLive ?? policy.maxLive;
+
+  // When Living Paper is active and no explicit maxLive override is passed,
+  // share one unified 4-page live pool with live artifacts.
+  let maxLive = input.maxLive ?? policy.maxLive;
+  if (livingPaper && input.maxLive === undefined && surfaceState) {
+    const unifiedCap = Math.min(policy.maxLive, 4);
+    const liveArtifactCount = Object.values(surfaceState.surfaces).filter(
+      (rec) =>
+        rec.kind === "artifact" &&
+        (rec.state === "live" || rec.state === "pinned" || rec.state === "waking"),
+    ).length;
+    maxLive = Math.max(1, unifiedCap - liveArtifactCount);
+  }
   const idleMs = input.idleMs ?? policy.idleMs;
 
   const liveEmbedded: BrowserCardData[] = [];
@@ -70,6 +92,12 @@ export function selectDiscardCandidates(input: DiscardPolicyInput): string[] {
     if (input.projectedIds.has(card.id)) continue;
     if (input.audibleIds.has(card.id)) continue;
     if (input.drivenIds.has(card.id)) continue;
+    if (surfaceState) {
+      const sid = browserSurfaceId(card.id);
+      if (surfaceState.pinnedIds[sid] || surfaceState.projectedIds[sid]) continue;
+      const rec = surfaceState.surfaces[sid];
+      if (rec && isSurfaceProtectedFromDiscard(rec)) continue;
+    }
     const lastUsed = input.lastActiveAt[card.id] ?? 0;
     if (input.now - lastUsed < idleMs) continue;
     eligible.push({ id: card.id, lastUsed });
@@ -115,21 +143,43 @@ export const useBrowserDiscardStore = create<BrowserDiscardState>((set) => ({
       return changed ? { lastActiveAt: next } : s;
     }),
 
-  discard: (cardId, thumbnail, now = Date.now()) =>
+  discard: (cardId, thumbnail, now = Date.now()) => {
+    const livingPaper = isLivingPaperEnabled();
+    // Under Living Paper, NEVER retain base64 `data:` strings in Zustand heap;
+    // keep only protocol-served `feynest-paper://` URLs (or null).
+    const safeThumb = livingPaper && isInlineDataUrl(thumbnail) ? null : thumbnail;
+    if (livingPaper) {
+      const store = useSurfaceLeaseStore.getState();
+      const sid = browserSurfaceId(cardId);
+      const rec = store.surfaces[sid];
+      if (store.projectedIds[sid] || (rec && isSurfaceProtectedFromDiscard(rec))) {
+        return;
+      }
+      store.demoteToPaper(sid, {
+        ...(safeThumb ? { snapshotPath: safeThumb, capturedAt: now } : {}),
+        stale: true,
+      });
+    }
     set((s) => {
       const { [cardId]: _forced, ...forcedAwake } = s.forcedAwake;
       return {
         forcedAwake,
         discarded: {
           ...s.discarded,
-          [cardId]: { thumbnail, discardedAt: now },
+          [cardId]: { thumbnail: safeThumb, discardedAt: now },
         },
       };
-    }),
+    });
+  },
 
-  wake: (cardId, now = Date.now(), opts) =>
+  wake: (cardId, now = Date.now(), opts) => {
+    const wantForce = opts?.force ?? true;
+    if (isLivingPaperEnabled()) {
+      useSurfaceLeaseStore
+        .getState()
+        .wakeSurface(browserSurfaceId(cardId), wantForce ? "agent_active" : "focus", { now });
+    }
     set((s) => {
-      const wantForce = opts?.force ?? true;
       const wasDiscarded = cardId in s.discarded;
       const needsForce = wantForce && !(cardId in s.forcedAwake);
       const needsTouch = (s.lastActiveAt[cardId] ?? 0) < now - 15_000;
@@ -148,14 +198,19 @@ export const useBrowserDiscardStore = create<BrowserDiscardState>((set) => ({
           ? { ...s.lastActiveAt, [cardId]: now }
           : s.lastActiveAt;
       return { discarded, forcedAwake, lastActiveAt };
-    }),
+    });
+  },
 
-  clearForcedAwake: (cardId) =>
+  clearForcedAwake: (cardId) => {
+    if (isLivingPaperEnabled()) {
+      useSurfaceLeaseStore.getState().releaseSurfaceLease(browserSurfaceId(cardId), "agent_active");
+    }
     set((s) => {
       if (!(cardId in s.forcedAwake)) return s;
       const { [cardId]: _gone, ...forcedAwake } = s.forcedAwake;
       return { forcedAwake };
-    }),
+    });
+  },
 
   prune: (validIds) =>
     set((s) => {

@@ -60,6 +60,14 @@ import { BrowserLoginBar } from "../browser/BrowserLoginBar";
 import { BrowserRecord } from "../browser/BrowserRecord";
 import { findTerminal } from "../actions/terminalLookup";
 import { TERMINAL_TYPE_CONFIG } from "../terminal/terminalTypeConfig";
+import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
+import { createHoverWakeController } from "../surfaces/hoverWake";
+import { PinLiveButton, SurfacePaperOverlay } from "../surfaces/SurfacePaperOverlay";
+import { isInlineDataUrl } from "../surfaces/paperBridge";
+import {
+  hydrateLivingPaperFlag,
+  useSurfaceLeaseStore,
+} from "../surfaces/surfaceLeaseStore";
 
 declare global {
   namespace JSX {
@@ -124,11 +132,129 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
   const [loadError, setLoadError] = useState<string | null>(null);
 
   const t = useT();
+  const workdeskId = useCanvasRegistryStore((s) => s.activeCanvasId ?? "default");
   const identities = useIdentityStore((s) => s.identities);
   const currentIdentity = identities[card.identityId];
   const syncingFromChrome = useChromeSyncStore((s) => s.syncing);
   const tab = useBrowserTabState(card.id);
   const discarded = useBrowserDiscardStore((s) => s.discarded[card.id] ?? null);
+  const drivingState = useBrowserDrivingStore((s) => s.byCard[card.id]);
+  const isDrivenByAgent = Boolean(
+    drivingState && (drivingState.driver || drivingState.held || drivingState.asks.length > 0),
+  );
+  const livingPaper = useSurfaceLeaseStore((s) => s.livingPaperEnabled);
+  const surface = useSurfaceLeaseStore((s) => s.surfaces[cardId]);
+  const pinnedLive = useSurfaceLeaseStore((s) => Boolean(s.pinnedIds[cardId]));
+  const redactedReason = useSurfaceLeaseStore((s) => s.redactedReasons[cardId] ?? null);
+
+  useEffect(() => {
+    void hydrateLivingPaperFlag();
+  }, []);
+
+  // Register managed browser tiles in the unified Living Paper lease broker.
+  useEffect(() => {
+    if (connectedBinding) return;
+    return useSurfaceLeaseStore.getState().registerSurface({
+      surfaceId: cardId,
+      kind: "browser",
+      workdeskId,
+      initialState: projectedLayout ? "live" : discarded ? "paper" : "live",
+      snapshot: {
+        url: card.url,
+        ...(discarded?.thumbnail && !isInlineDataUrl(discarded.thumbnail)
+          ? { snapshotPath: discarded.thumbnail, capturedAt: discarded.discardedAt }
+          : {}),
+      },
+    });
+    // Re-register only when card identity or workdesk changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cardId, workdeskId, !!connectedBinding]);
+
+  // Sync protection guards into the unified broker when Living Paper is enabled.
+  useEffect(() => {
+    if (!livingPaper || connectedBinding) return;
+    const store = useSurfaceLeaseStore.getState();
+    store.setGuardReason(cardId, "media_playing", tab.audible);
+  }, [livingPaper, connectedBinding, cardId, tab.audible]);
+
+  useEffect(() => {
+    if (!livingPaper || connectedBinding) return;
+    const store = useSurfaceLeaseStore.getState();
+    store.setGuardReason(cardId, "agent_active", isDrivenByAgent);
+  }, [livingPaper, connectedBinding, cardId, isDrivenByAgent]);
+
+  useEffect(() => {
+    if (!livingPaper || connectedBinding) return;
+    const store = useSurfaceLeaseStore.getState();
+    store.setGuardReason(cardId, "auth_flow", syncingFromChrome);
+  }, [livingPaper, connectedBinding, cardId, syncingFromChrome]);
+
+  useEffect(() => {
+    if (!livingPaper || connectedBinding) return;
+    // Grid-projected browser tiles stay live and protected from pool eviction
+    // (preserves Golden Opacity Rule browser projection).
+    const projected = Boolean(projectedLayout);
+    useSurfaceLeaseStore.getState().setProjected(cardId, projected);
+    return () => {
+      if (projected) useSurfaceLeaseStore.getState().setProjected(cardId, false);
+    };
+  }, [livingPaper, connectedBinding, cardId, Boolean(projectedLayout)]);
+
+  const effectiveSurfaceState = connectedBinding
+    ? "live"
+    : livingPaper
+      ? (surface?.state ?? (discarded ? "paper" : "live"))
+      : discarded
+        ? "paper"
+        : "live";
+  const surfaceLeased = connectedBinding
+    ? true
+    : livingPaper
+      ? effectiveSurfaceState === "live" ||
+        effectiveSurfaceState === "pinned" ||
+        effectiveSurfaceState === "waking"
+      : !discarded;
+  const shouldMountWebview =
+    !connectedBinding &&
+    (livingPaper
+      ? effectiveSurfaceState === "live" ||
+        effectiveSurfaceState === "pinned" ||
+        effectiveSurfaceState === "waking" ||
+        effectiveSurfaceState === "frozen"
+      : !discarded);
+
+  // Failsafe timer so `waking -> live` never stalls behind the paper overlay (> 1,000 ms).
+  useEffect(() => {
+    if (!livingPaper || effectiveSurfaceState !== "waking") return;
+    const timer = window.setTimeout(() => {
+      useSurfaceLeaseStore.getState().markSurfaceLive(cardId);
+    }, 1_000);
+    return () => window.clearTimeout(timer);
+  }, [livingPaper, effectiveSurfaceState, cardId]);
+
+  const wakeBrowserSurface = useCallback(
+    (reason: "hover" | "focus", immediateLive = false) => {
+      useBrowserDiscardStore.getState().wake(card.id, undefined, { force: false });
+      useSurfaceLeaseStore.getState().wakeSurface(cardId, reason, { immediateLive });
+    },
+    [card.id, cardId],
+  );
+
+  const hoverWake = useMemo(
+    () =>
+      createHoverWakeController({
+        canWake: () =>
+          !projectedLayout &&
+          zoomedOutScale >= MOVE_ANYWHERE_BELOW &&
+          !useCanvasStore.getState().isAnimating,
+        onWake: () => {
+          wakeBrowserSurface("hover");
+        },
+      }),
+    [projectedLayout, zoomedOutScale, wakeBrowserSurface],
+  );
+  useEffect(() => () => hoverWake.cancel(), [hoverWake]);
+
   const onGuestProfile = !connectedBinding && isGuestProfile(card.identityId);
   // Whether there's anywhere to go: a button that does nothing says so.
   const [history, setHistory] = useState({ back: false, forward: false });
@@ -146,7 +272,7 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
       // screen would be counting matches in a page that no longer exists.
       useBrowserFindStore.getState().detach(card.id);
     };
-  }, [card.id, card.identityId]);
+  }, [card.id, card.identityId, shouldMountWebview]);
 
   useEffect(() => {
     const wv = webviewRef.current;
@@ -254,12 +380,19 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
         }
       }, 250);
     };
+    const onDomReady = () => {
+      if (useSurfaceLeaseStore.getState().livingPaperEnabled) {
+        useSurfaceLeaseStore.getState().markSurfaceLive(cardId);
+      }
+    };
+    wv.addEventListener("dom-ready", onDomReady);
     wv.addEventListener("page-favicon-updated", onFavicon);
     wv.addEventListener("did-start-loading", onStartLoading);
     wv.addEventListener("did-stop-loading", onStopLoading);
     wv.addEventListener("media-started-playing", onMedia);
     wv.addEventListener("media-paused", onMedia);
     return () => {
+      wv.removeEventListener("dom-ready", onDomReady);
       wv.removeEventListener("page-favicon-updated", onFavicon);
       wv.removeEventListener("did-start-loading", onStartLoading);
       wv.removeEventListener("did-stop-loading", onStopLoading);
@@ -274,7 +407,7 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
       wv.removeEventListener("did-fail-load", onFailLoad);
       wv.removeEventListener("found-in-page", onFoundInPage);
     };
-  }, [card.id, card.identityId]);
+  }, [card.id, card.identityId, cardId, shouldMountWebview]);
 
   // Page zoom, pushed from the card rather than left on the guest. Electron
   // persists a zoom factor per origin within a session, so two nodes on the
@@ -299,7 +432,7 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
       wv.removeEventListener("dom-ready", apply);
       wv.removeEventListener("did-navigate", apply);
     };
-  }, [card.id, card.identityId, pageZoom]);
+  }, [card.id, card.identityId, pageZoom, shouldMountWebview]);
 
   /**
    * What the guest is *told* to load, as opposed to where it has since gone.
@@ -314,14 +447,14 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
    * reloading itself the instant you interacted with it.
    *
    * So this is recomputed only when the element is about to be remounted for a
-   * profile switch, and never when the page navigates itself. `card.url` is
-   * deliberately not a dependency: reading its latest value at remount is the
-   * point, reacting to it is the bug.
+   * profile switch or waking from Living Paper, and never when the page
+   * navigates itself. `card.url` is deliberately not a dependency: reading its
+   * latest value at remount is the point, reacting to it is the bug.
    */
   const mountUrl = useMemo(
     () => card.url,
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [card.identityId],
+    [card.identityId, shouldMountWebview],
   );
 
   const handleDragStart = useCallback(
@@ -475,6 +608,9 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
       data-connect-kind="browser"
       data-connect-id={card.id}
       data-browser-card={card.id}
+      data-surface-tile="1"
+      data-surface-state={effectiveSurfaceState}
+      data-surface-leased={surfaceLeased ? "true" : "false"}
       className="absolute isolate border border-[var(--divider-strong)] bg-[var(--surface-pane)] flex flex-col overflow-hidden"
       style={
         projectedLayout ?? {
@@ -716,6 +852,13 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
           </button>
         )}
 
+        {livingPaper && !connectedBinding && (
+          <PinLiveButton
+            pinned={pinnedLive}
+            onToggle={() => useSurfaceLeaseStore.getState().togglePinLive(cardId)}
+          />
+        )}
+
         <BrowserNodeMenu cardId={card.id} connected={!!connectedBinding} />
         {inPanel && <PanelMinimise panel={cardId} className="tc-br-btn" size={14} />}
 
@@ -738,7 +881,15 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
         {!connectedBinding && tab.loading && <span className="tc-br-loading" aria-hidden="true" />}
       </div>
 
-      <div className="flex-1 min-h-0 relative">
+      <div
+        className="flex-1 min-h-0 relative"
+        onPointerDownCapture={() => {
+          if (livingPaper && !connectedBinding && effectiveSurfaceState === "frozen") {
+            // Synchronous unhide so the user's first click on a frozen page is never swallowed.
+            wakeBrowserSurface("focus", true);
+          }
+        }}
+      >
         <DrivenBar cardId={card.id} />
         <BrowserAskBar cardId={card.id} />
         {!connectedBinding && <BrowserLoginBar cardId={card.id} url={card.url} loading={tab.loading} />}
@@ -764,6 +915,56 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
             </p>
             <p className="tc-meta tc-mono mt-3 max-w-full truncate text-[var(--text-secondary)]">{card.title}</p>
           </div>
+        ) : livingPaper ? (
+          <>
+            {shouldMountWebview && (
+              <webview
+                // Electron only honors `partition` at first mount — changing it
+                // on a live element does not re-partition it — so keying on the
+                // identity forces a remount when the user switches identities.
+                key={card.identityId}
+                ref={webviewRef as React.Ref<HTMLElement>}
+                src={mountUrl}
+                partition={partitionForIdentity(card.identityId)}
+                // A string: React drops `true` for an attribute it doesn't know, and
+                // without it Chromium blocks every popup before main's handler sees it.
+                {...({ allowpopups: "true" } as Record<string, string>)}
+                className="w-full h-full"
+                // Electron `<webview>` guests render with a transparent backdrop and
+                // inherit host `color-scheme`; isolate `colorScheme` and paint the
+                // page's resolved Canvas color behind it just like a normal browser tab.
+                style={{
+                  border: "none",
+                  backgroundColor: browserCanvasColor(tab.canvasScheme),
+                  colorScheme: "normal",
+                  ...(effectiveSurfaceState === "frozen"
+                    ? { visibility: "hidden", pointerEvents: "none" }
+                    : {}),
+                }}
+              />
+            )}
+            {(effectiveSurfaceState === "paper" ||
+              effectiveSurfaceState === "waking" ||
+              effectiveSurfaceState === "frozen") && (
+              <SurfacePaperOverlay
+                state={effectiveSurfaceState}
+                title={card.title || card.url}
+                paperUrl={
+                  surface?.snapshot.snapshotPath ??
+                  (discarded?.thumbnail && !isInlineDataUrl(discarded.thumbnail)
+                    ? discarded.thumbnail
+                    : null)
+                }
+                capturedAt={surface?.snapshot.capturedAt ?? discarded?.discardedAt ?? null}
+                redactedReason={redactedReason}
+                kind="browser"
+                onWakeClick={() => wakeBrowserSurface("focus")}
+                onPointerEnter={(e) => hoverWake.onPointerEnter(e.clientX, e.clientY)}
+                onPointerMove={(e) => hoverWake.onPointerMove(e.clientX, e.clientY)}
+                onPointerLeave={() => hoverWake.onPointerLeave()}
+              />
+            )}
+          </>
         ) : discarded ? (
           <button
             type="button"

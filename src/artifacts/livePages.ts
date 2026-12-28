@@ -1,5 +1,10 @@
 import { create } from "zustand";
 import { useCanvasStore } from "../stores/canvasStore";
+import {
+  artifactSurfaceId,
+  isLivingPaperEnabled,
+  useSurfaceLeaseStore,
+} from "../surfaces/surfaceLeaseStore";
 
 /**
  * Which artifact tiles have their page loaded. Each loaded page is a
@@ -7,6 +12,10 @@ import { useCanvasStore } from "../stores/canvasStore";
  * the tile is on screen at a size you can use it, stays loaded when it goes
  * off screen or the canvas zooms out (so it keeps its place), and gives way
  * to others only past ARTIFACT_SOFT_LIVE_LIMIT. Its thumbnail stands in.
+ *
+ * When `livingPaper` feature flag is active (`shared/featherweight-flags.ts`),
+ * live artifact pages share ONE unified 4-page budget with managed browsers
+ * via `useSurfaceLeaseStore` instead of maintaining a separate 6-page pool.
  *
  * Nothing loads or unloads while the canvas is moving.
  */
@@ -59,6 +68,21 @@ function schedule(ms = STEP_MS) {
 
 function step() {
   timer = null;
+  if (isLivingPaperEnabled()) {
+    // Under Living Paper, the unified 4-page broker (`useSurfaceLeaseStore`)
+    // governs live artifact slots across browsers + artifacts.
+    const brokerState = useSurfaceLeaseStore.getState();
+    const nextLive: Record<string, true> = {};
+    for (const [id, page] of pages) {
+      const sid = artifactSurfaceId(id);
+      const rec = brokerState.surfaces[sid];
+      const isLive = !!rec && (rec.state === "live" || rec.state === "pinned" || rec.state === "waking");
+      page.live = isLive;
+      if (isLive) nextLive[id] = true;
+    }
+    useLivePagesStore.setState({ live: nextLive });
+    return;
+  }
   const now = Date.now();
   if (now - movedAt < STEP_MS) return schedule();
   const next = [...pages.values()].find((p) => p.wanted && !p.live);
@@ -100,10 +124,22 @@ export function setPageWanted(id: string, wanted: boolean): void {
   if (!page || page.wanted === wanted) return;
   page.wanted = wanted;
   page.seenAt = Date.now();
+  if (isLivingPaperEnabled()) {
+    const store = useSurfaceLeaseStore.getState();
+    const sid = artifactSurfaceId(id);
+    if (page.audible()) {
+      store.setGuardReason(sid, "media_playing", true);
+    }
+    soon();
+    return;
+  }
   soon();
 }
 
 export function markPageUsed(id: string): void {
   const page = pages.get(id);
   if (page?.live) page.used = true;
+  if (isLivingPaperEnabled()) {
+    useSurfaceLeaseStore.getState().wakeSurface(artifactSurfaceId(id), "focus");
+  }
 }
