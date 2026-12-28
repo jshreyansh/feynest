@@ -1,0 +1,2 @@
+# Track Featherweight weight benchmark baselines despite eval/.gitignore's *.json rule.
+!*.json
