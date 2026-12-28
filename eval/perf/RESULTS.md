@@ -174,3 +174,26 @@ on merged `main` (`d48c2a1c`, `0.65.1`, production `pnpm build` run under Electr
 Saved machine-readable baseline: `eval/perf/baselines/wave0-main.json`.
 Gate usage: `node eval/perf/weight-bench.mjs --mode all --runs 3 --gate eval/perf/baselines/wave0-main.json --wave 1` (or `--input <report.json> --gate eval/perf/baselines/wave0-main.json`).
 
+## 29 Dec 2026: Featherweight Wave 1 Integrated Results (Tracks T2, T5, T6, T7, T9, T10, T11 + T0)
+
+Measured solo on integrated `main` (`56cc84dc`, all 6 typechecks 0 errors, `pnpm test:security` 72/72 pass, full `pnpm test` 4,143/4,143 pass) on the same M3 16 GB Mac (`speedCheck=202–212 ms`, 100% steady runs, worst background stall 1–29 ms ≤ 50 ms):
+
+| Metric | Wave 0 (`d48c2a1c`) | Wave 1 (`56cc84dc`) | Delta | Wave 1 Gate |
+|---|---:|---:|---:|---|
+| Signed-in offline 2nd start (first pixels / usable) | **23,696 ms** / 23,851 ms | **479 ms** / 656 ms (`authHits=1`) | **-98.0% (49.5× faster)** | **PASS** (≤ 700 ms) |
+| Signed-out 2nd start (first pixels / usable) | **497 ms** / 666 ms | **472 ms** / 649 ms | **-5.0%** | **PASS** (≤ 700 ms) |
+| Window code loaded at start (`dist/assets/main-*.js`) | **3.92 MB** (eager 4.20 MB) | **2.07 MB** (eager 2.35 MB; `zh` split to 188 KB async) | **-47.2% (-1.85 MB)** | **PASS** (≤ 2.5 MB) |
+| Renderer CSS / Main JS (`dist-electron` static / total) | **468 KB** / 4.55 MB / 6.79 MB | **355 KB** / 3.16 MB / 4.75 MB | **-24.2% / -30.5% / -30.0%** | **PASS** |
+| Heavy load (3 chats × 150 tools + 4 browsers + 6 artifacts), `FEYNEST_FW_LIVING_PAPER=1` | **850.4 MB** (9 live webviews, GPU 395) | **581.2 MB** (4 live webviews, GPU 239, webviews 98) | **-31.7% (-269.2 MB)** | **PASS** (≤ 700 MB) |
+| Heavy load, default (`livingPaper: false`) | **850.4 MB** | **766.5 MB** | **-9.9% (-83.9 MB)** | Rollback default |
+| Accelerated replay — workdesk return (3 chats) | **53.5 ms** | **36.0 ms** (35.25–38.0) | **-32.7%** | **PASS** (≤ 150 ms) |
+| Accelerated replay — main / window after | **122 MB** / 110 MB (+15 MB) | **106 MB** / 95 MB (+16 MB) | **-16 MB / -15 MB** | **PASS** (≤ 180 / +150 MB) |
+| Native C daemon RSS (6 pipe sessions / 40 MB burst) | N/A (66 MB before mmap fix) | **1.89 MB** (6 sess) / **4.30–4.38 MB** (6-way 40 MB burst) | **15× burst cut** | **PASS** (≤ 15 MB) |
+| Transcript compression + SHA-256 image dedupe | 940 KB (3-session w/ images) | **136 KB (6.87×)**; text-only 3.36×; SHA-256 exact | **-85.5%** | **PASS** (`exact=true`) |
+| Packaged `.app` `.lproj` diet (dry-run on Electron 41) | ~349 MiB | **-44.0 MiB** (267 unused `.lproj` pruned → ~302 MiB) | **-12.6%** | **PASS** (≤ 315 MiB) |
+| Empty workdesk, total footprint | **558.3 MB** (GPU 361, win 78, main 91) | **533.3 MB** (GPU 346, win 70, main 88, notch 22) | **-25.0 MB** | Wave 2 T8/T3 GPU target (65% is GPU process) |
+
+- Note on Empty workdesk (`533.3 MB` vs `380 MB` target): **65% (`346 MB`)** of idle footprint is Electron's Chromium GPU process + `22 MB` always-on Notch window, which Wave 2 (`T8` Stillness-by-Default Canvas + `T3` Lazy xterm WebGL + `T4` Disposable Window) directly targets.
+- Note on C daemon `buf_t` / `pipe_ring_t.entries` (`21e419e4`): profiling 6-way parallel 40 MB bursts with `vmmap` revealed macOS's `MALLOC_LARGE (empty)` cache hoarding `47–58 MB` dirty pages after freeing large outbound buffers; backing `>= 128 KiB` buffers directly with `mmap`/`munmap` collapsed burst RSS from `55–66 MB` to `4.30–4.38 MB`.
+
+

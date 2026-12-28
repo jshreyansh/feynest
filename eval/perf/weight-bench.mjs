@@ -1657,17 +1657,49 @@ async function runReplayMode(runRoot, opts) {
         // Create a second workdesk via UI menu so switching works identically in production & packaged apps
         const deskA = await app.cdp.ev(`window.__tcApi.getActiveCanvasId()`);
         await app.cdp.ev(`(async () => {
-          const trigger = document.querySelector('button[aria-haspopup="menu"][title]');
+          const waitFor = async (fn, ms = 2000) => {
+            const end = performance.now() + ms;
+            while (performance.now() < end) {
+              const v = fn();
+              if (v) return v;
+              await new Promise((r) => setTimeout(r, 50));
+            }
+            return null;
+          };
+          const skipBtn = [...document.querySelectorAll("button")].find((b) => /skip setup/i.test(b.textContent ?? ""));
+          if (skipBtn) {
+            skipBtn.click();
+            await new Promise((r) => setTimeout(r, 150));
+          }
+          const findTrigger = () =>
+            [...document.querySelectorAll('button[aria-haspopup="menu"][title]')].find((b) =>
+              /workdesk/i.test(b.getAttribute("title") ?? ""),
+            );
+          let trigger = findTrigger();
+          if (!trigger) {
+            const navToggle = document.querySelector("[data-nav-toggle]");
+            if (navToggle) navToggle.click();
+            trigger = await waitFor(findTrigger, 2000);
+          }
           if (trigger) {
             trigger.click();
-            await new Promise((r) => setTimeout(r, 150));
-            const newBtn = [...document.querySelectorAll("button")].find((b) => /new workdesk/i.test(b.textContent ?? ""));
+            const newBtn = await waitFor(() =>
+              [...document.querySelectorAll("button")].find((b) => /new workdesk/i.test(b.textContent ?? "")),
+            );
             if (newBtn) {
               newBtn.click();
-              await new Promise((r) => setTimeout(r, 150));
-              const input = document.querySelector('input[type="text"], input:not([type])');
-              if (input) {
-                input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true }));
+              const createBtn = await waitFor(() =>
+                [...document.querySelectorAll('[role="dialog"] button')].find((b) => /create/i.test(b.textContent ?? "")),
+              );
+              if (createBtn) {
+                createBtn.click();
+              } else {
+                const input = await waitFor(() =>
+                  document.querySelector('[role="dialog"] input[type="text"], [role="dialog"] input:not([type])'),
+                );
+                if (input) {
+                  input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", code: "Enter", bubbles: true }));
+                }
               }
             }
           }
