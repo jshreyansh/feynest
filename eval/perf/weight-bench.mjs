@@ -185,6 +185,7 @@ export const SECTION_4_4_GATES = [
     regressionTolerancePct: 2,
     regressionFloor: 5,
     requiresSteady: false,
+    optionalWithoutApp: true,
   },
   {
     id: "disk_transcript_roundtrip_ok",
@@ -264,6 +265,7 @@ export function parseArgs(argv) {
     replayDurationMs: 0,
     transcriptSample: null,
     allowUnsteady: false,
+    allowMissing: false,
     keepTemp: false,
     help: false,
   };
@@ -337,6 +339,8 @@ export function parseArgs(argv) {
       opts.transcriptSample = path.resolve(arg.includes("=") ? arg.slice("--transcript-sample=".length) : next());
     } else if (arg === "--allow-unsteady") {
       opts.allowUnsteady = true;
+    } else if (arg === "--allow-missing") {
+      opts.allowMissing = true;
     } else if (arg === "--keep-temp") {
       opts.keepTemp = true;
     } else {
@@ -498,35 +502,71 @@ export function gateTargetForWave(gate, wave = "final") {
 }
 
 export function evaluateGates(report, options = {}) {
-  const { baseline = null, wave = "final", allowUnsteady = false } = options;
+  const {
+    baseline = null,
+    wave = "final",
+    allowUnsteady = false,
+    requiredModes = null,
+  } = options;
+  const requiredModeSet = Array.isArray(requiredModes) ? new Set(requiredModes) : null;
   const checks = [];
   let failedTarget = 0;
   let failedRegression = 0;
+  let failedMissing = 0;
+  let failedInvalid = 0;
   let skippedUnsteady = 0;
   let passedCount = 0;
   let notMeasured = 0;
+
+  const isPackagedTarget =
+    report?.target?.kind === "packaged-app" ||
+    Boolean(report?.target?.appPath) ||
+    Boolean(report?.disk?.appPath);
 
   for (const gate of SECTION_4_4_GATES) {
     const actual = getByPath(report, gate.metricPath);
     const baseVal = baseline ? getByPath(baseline, gate.metricPath) : undefined;
     const target = gateTargetForWave(gate, wave);
+    const isRequired =
+      requiredModeSet !== null &&
+      requiredModeSet.has(gate.mode) &&
+      (!gate.optionalWithoutApp || isPackagedTarget);
 
     if (actual === undefined || actual === null) {
-      notMeasured += 1;
-      checks.push({
-        id: gate.id,
-        mode: gate.mode,
-        label: gate.label,
-        owner: gate.owner,
-        unit: gate.unit,
-        actual: null,
-        baseline: baseVal ?? null,
-        target,
-        deltaFromBaseline: null,
-        meetsTarget: null,
-        regressed: false,
-        status: "not_measured",
-      });
+      if (isRequired) {
+        failedMissing += 1;
+        checks.push({
+          id: gate.id,
+          mode: gate.mode,
+          label: gate.label,
+          owner: gate.owner,
+          unit: gate.unit,
+          actual: null,
+          baseline: baseVal ?? null,
+          target,
+          deltaFromBaseline: null,
+          meetsTarget: false,
+          regressed: false,
+          detail: `Required metric "${gate.metricPath}" missing for mode "${gate.mode}".`,
+          status: "fail_missing",
+        });
+      } else {
+        notMeasured += 1;
+        checks.push({
+          id: gate.id,
+          mode: gate.mode,
+          label: gate.label,
+          owner: gate.owner,
+          unit: gate.unit,
+          actual: null,
+          baseline: baseVal ?? null,
+          target,
+          deltaFromBaseline: null,
+          meetsTarget: null,
+          regressed: false,
+          status: "not_measured",
+        });
+      }
       continue;
     }
 
@@ -555,6 +595,34 @@ export function evaluateGates(report, options = {}) {
         status: "skip_unsteady",
       });
       continue;
+    }
+
+    if (gate.id === "startup_offline_signed_in_first_pixels_ms") {
+      const mockActive = report?.startup?.offlineAuthMockActive === true;
+      const authHits = report?.startup?.offlineSignedIn?.median?.authRequestsObserved;
+      const hasAuthHits = typeof authHits === "number" && Number.isFinite(authHits) && authHits >= 1;
+      if (!mockActive || !hasAuthHits) {
+        failedInvalid += 1;
+        const detail = !mockActive
+          ? "Offline auth mock was not active (startup.offlineAuthMockActive !== true); startup latency cannot verify non-blocking auth."
+          : `Offline auth mock observed ${authHits ?? 0} requests (expected >= 1); auth refresh path was not exercised.`;
+        checks.push({
+          id: gate.id,
+          mode: gate.mode,
+          label: gate.label,
+          owner: gate.owner,
+          unit: gate.unit,
+          actual,
+          baseline: baseVal ?? null,
+          target,
+          deltaFromBaseline: typeof actual === "number" && typeof baseVal === "number" ? round(actual - baseVal, 2) : null,
+          meetsTarget: false,
+          regressed: false,
+          detail,
+          status: "fail_invalid_measurement",
+        });
+        continue;
+      }
     }
 
     let meetsTarget = true;
@@ -601,9 +669,15 @@ export function evaluateGates(report, options = {}) {
     });
   }
 
-  const evaluated = passedCount + failedTarget + failedRegression;
+  const evaluated = passedCount + failedTarget + failedRegression + failedInvalid;
   const unsteady = skippedUnsteady > 0;
-  const hasFailures = failedTarget > 0 || failedRegression > 0;
+  const noGatesEvaluated = evaluated === 0 && failedMissing === 0 && !unsteady;
+  const hasFailures =
+    failedTarget > 0 ||
+    failedRegression > 0 ||
+    failedMissing > 0 ||
+    failedInvalid > 0 ||
+    noGatesEvaluated;
   const exitCode = hasFailures ? 1 : unsteady ? 2 : 0;
 
   return {
@@ -611,12 +685,15 @@ export function evaluateGates(report, options = {}) {
     unsteady,
     exitCode,
     wave,
+    ...(noGatesEvaluated ? { reason: "no_gates_evaluated" } : {}),
     summary: {
       total: checks.length,
       evaluated,
       passed: passedCount,
       failedTarget,
       failedRegression,
+      failedMissing,
+      failedInvalid,
       skippedUnsteady,
       notMeasured,
     },
@@ -1973,6 +2050,9 @@ export function formatSummaryTable(report, gateResult = null) {
   if (gateResult) {
     lines.push("");
     lines.push(`=== Gate Check (wave=${gateResult.wave}, exit=${gateResult.exitCode}) ===`);
+    if (gateResult.reason === "no_gates_evaluated") {
+      lines.push("  FAIL(no_gates)   No gates were evaluated (empty or unmeasured report).");
+    }
     for (const c of gateResult.checks) {
       if (c.status === "not_measured") continue;
       const tag =
@@ -1980,11 +2060,16 @@ export function formatSummaryTable(report, gateResult = null) {
           ? "PASS"
           : c.status === "skip_unsteady"
             ? "SKIP(unsteady)"
-            : c.status === "fail_regression"
-              ? "FAIL(regression)"
-              : "FAIL(target)";
+            : c.status === "fail_missing"
+              ? "FAIL(missing)"
+              : c.status === "fail_invalid_measurement"
+                ? "FAIL(invalid)"
+                : c.status === "fail_regression"
+                  ? "FAIL(regression)"
+                  : "FAIL(target)";
       const baseStr = c.baseline !== null ? ` base=${c.baseline}` : "";
-      lines.push(`  ${tag.padEnd(16)} ${c.label}: actual=${c.actual}${c.unit === "bool" ? "" : ` ${c.unit}`} target=${c.target}${baseStr} [${c.owner}]`);
+      const detailStr = c.detail ? ` — ${c.detail}` : "";
+      lines.push(`  ${tag.padEnd(16)} ${c.label}: actual=${c.actual}${c.unit === "bool" ? "" : ` ${c.unit}`} target=${c.target}${baseStr} [${c.owner}]${detailStr}`);
     }
   }
   lines.push("");
@@ -2023,6 +2108,7 @@ Options:
   --replay-duration-ms <ms> Optional replay time cap (default: 0 = unlimited)
   --transcript-sample <dir> Optional read-only transcript dir for disk mode
   --allow-unsteady          Do not skip/fail gates when Mac background stalls > 50ms
+  --allow-missing           Allow missing mode metrics during --gate checks
   --keep-temp               Keep isolated temp profile directory after run
   --help                    Show this help
 `;
@@ -2048,6 +2134,7 @@ async function main() {
       baseline,
       wave: opts.wave,
       allowUnsteady: opts.allowUnsteady,
+      requiredModes: opts.allowMissing ? null : opts.modes,
     });
     console.log(formatSummaryTable(report, gateResult));
     process.exitCode = gateResult.exitCode;
@@ -2142,6 +2229,7 @@ async function main() {
       baseline,
       wave: opts.wave,
       allowUnsteady: opts.allowUnsteady,
+      requiredModes: opts.allowMissing ? null : opts.modes,
     });
     report.gate = gateResult;
     process.exitCode = gateResult.exitCode;

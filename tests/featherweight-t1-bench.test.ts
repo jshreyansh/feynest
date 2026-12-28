@@ -319,10 +319,75 @@ test("evaluateGates enforces Section 4.4 targets, wave tiers, baseline regressio
   corrupt.disk.transcriptCompression.roundTripExact = false;
   const corruptRes = evaluateGates(corrupt, { wave: "final" });
   assert.equal(corruptRes.passed, false);
+  assert.equal(corruptRes.exitCode, 1);
   assert.equal(corruptRes.checks.find((c) => c.id === "disk_transcript_roundtrip_ok")?.status, "fail_target");
 });
 
-test("CLI --input --gate exits with 0 on pass, 1 on failure, 2 on unsteady and renders summary table", (t) => {
+test("evaluateGates fails closed on empty reports, missing required modes, and inactive offline auth mock", () => {
+  // 1. Empty report must fail closed (never pass when 0 gates evaluated)
+  const emptyRes = evaluateGates({});
+  assert.equal(emptyRes.passed, false);
+  assert.equal(emptyRes.exitCode, 1);
+  assert.equal(emptyRes.reason, "no_gates_evaluated");
+  assert.equal(emptyRes.summary.evaluated, 0);
+
+  // 2. Missing required mode metrics fail closed with status "fail_missing"
+  const partial = makePassingReport();
+  delete (partial as Record<string, unknown>).heavy;
+  const missingRes = evaluateGates(partial, {
+    wave: "1",
+    requiredModes: ["bundle", "idle", "heavy"],
+  });
+  assert.equal(missingRes.passed, false);
+  assert.equal(missingRes.exitCode, 1);
+  assert.equal(missingRes.summary.failedMissing, 1);
+  assert.equal(missingRes.checks.find((c) => c.id === "heavy_total_mb")?.status, "fail_missing");
+
+  // 3. Checkout builds without --app do not fail on optional disk.appBundleMb when disk mode is required
+  const checkoutReport = makePassingReport();
+  (checkoutReport.disk as Record<string, unknown>).appBundleMb = null;
+  const checkoutRes = evaluateGates(checkoutReport, {
+    wave: "final",
+    requiredModes: VALID_MODES,
+  });
+  assert.equal(checkoutRes.passed, true);
+  assert.equal(checkoutRes.exitCode, 0);
+  assert.equal(checkoutRes.checks.find((c) => c.id === "disk_app_bundle_mb")?.status, "not_measured");
+
+  // 4. Offline startup gate fails closed when offlineAuthMockActive !== true
+  const mockInactive = makePassingReport();
+  mockInactive.startup.offlineAuthMockActive = false;
+  const inactiveRes = evaluateGates(mockInactive, { wave: "1" });
+  assert.equal(inactiveRes.passed, false);
+  assert.equal(inactiveRes.exitCode, 1);
+  assert.equal(inactiveRes.summary.failedInvalid, 1);
+  const inactiveCheck = inactiveRes.checks.find((c) => c.id === "startup_offline_signed_in_first_pixels_ms");
+  assert.equal(inactiveCheck?.status, "fail_invalid_measurement");
+  assert.match(inactiveCheck?.detail ?? "", /offlineAuthMockActive/);
+
+  // 5. Offline startup gate fails closed when authRequestsObserved === 0
+  const zeroHits = makePassingReport();
+  zeroHits.startup.offlineSignedIn.median.authRequestsObserved = 0;
+  const zeroHitsRes = evaluateGates(zeroHits, { wave: "1" });
+  assert.equal(zeroHitsRes.passed, false);
+  assert.equal(zeroHitsRes.exitCode, 1);
+  assert.equal(zeroHitsRes.summary.failedInvalid, 1);
+  const zeroHitsCheck = zeroHitsRes.checks.find((c) => c.id === "startup_offline_signed_in_first_pixels_ms");
+  assert.equal(zeroHitsCheck?.status, "fail_invalid_measurement");
+  assert.match(zeroHitsCheck?.detail ?? "", /0 requests/);
+
+  // 6. Offline startup gate passes when mock is active, authRequestsObserved >= 1, and latency <= target
+  const validOffline = makePassingReport();
+  validOffline.startup.offlineAuthMockActive = true;
+  validOffline.startup.offlineSignedIn.median.authRequestsObserved = 2;
+  validOffline.startup.offlineSignedIn.median.firstPixelsMs = 580;
+  const validRes = evaluateGates(validOffline, { wave: "1", requiredModes: VALID_MODES });
+  assert.equal(validRes.passed, true);
+  assert.equal(validRes.exitCode, 0);
+  assert.equal(validRes.checks.find((c) => c.id === "startup_offline_signed_in_first_pixels_ms")?.status, "pass");
+});
+
+test("CLI --input --gate exits with 0 on pass, 1 on failure/empty, 2 on unsteady and renders summary table", (t) => {
   // Syntax verification
   execFileSync(process.execPath, ["--check", BENCH_SCRIPT], { stdio: "pipe" });
 
@@ -331,6 +396,7 @@ test("CLI --input --gate exits with 0 on pass, 1 on failure, 2 on unsteady and r
   const passFile = path.join(dir, "pass.json");
   const failFile = path.join(dir, "fail.json");
   const unsteadyFile = path.join(dir, "unsteady.json");
+  const emptyFile = path.join(dir, "empty.json");
 
   const passReport = makePassingReport();
   const failReport = makePassingReport();
@@ -342,6 +408,7 @@ test("CLI --input --gate exits with 0 on pass, 1 on failure, 2 on unsteady and r
   fs.writeFileSync(passFile, JSON.stringify(passReport, null, 2));
   fs.writeFileSync(failFile, JSON.stringify(failReport, null, 2));
   fs.writeFileSync(unsteadyFile, JSON.stringify(unsteadyReport, null, 2));
+  fs.writeFileSync(emptyFile, "{}\n");
 
   const table = formatSummaryTable(passReport, evaluateGates(passReport, { baseline: passReport }));
   assert.ok(table.includes("Featherweight Feynest Weight Benchmark Summary"));
@@ -354,6 +421,18 @@ test("CLI --input --gate exits with 0 on pass, 1 on failure, 2 on unsteady and r
   const runFail = spawnSync(process.execPath, [BENCH_SCRIPT, "--input", failFile, "--gate", baseFile], { encoding: "utf8" });
   assert.equal(runFail.status, 1);
   assert.ok(runFail.stdout.includes("FAIL(target)"));
+
+  const runEmpty = spawnSync(process.execPath, [BENCH_SCRIPT, "--input", emptyFile, "--gate", baseFile], { encoding: "utf8" });
+  assert.equal(runEmpty.status, 1);
+  assert.ok(runEmpty.stdout.includes("FAIL(missing)"));
+
+  const runEmptyAllowMissing = spawnSync(
+    process.execPath,
+    [BENCH_SCRIPT, "--input", emptyFile, "--gate", baseFile, "--allow-missing"],
+    { encoding: "utf8" },
+  );
+  assert.equal(runEmptyAllowMissing.status, 1);
+  assert.ok(runEmptyAllowMissing.stdout.includes("FAIL(no_gates)"));
 
   const runUnsteady = spawnSync(process.execPath, [BENCH_SCRIPT, "--input", unsteadyFile, "--gate", baseFile], { encoding: "utf8" });
   assert.equal(runUnsteady.status, 2);
