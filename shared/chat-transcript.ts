@@ -16,6 +16,93 @@ import type { AskStamp, ChatAttachment, ChatEvent, ChatModeOption, ChatModelOpti
  * recorded sessions through it.
  */
 
+/** Maximum characters retained for a single tool_result output in memory (full output stays on disk). */
+export const MAX_TOOL_OUTPUT_CHARS = 64 * 1024;
+const TOOL_OUTPUT_TRUNCATION_MARKER = "\n… [truncated for memory budget]";
+
+/** Caps an oversized tool result string while keeping a clean truncation marker and valid UTF-16 boundary. */
+export function truncateToolOutput(output: string): string {
+  if (output.length <= MAX_TOOL_OUTPUT_CHARS) return output;
+  let keep = Math.max(0, MAX_TOOL_OUTPUT_CHARS - TOOL_OUTPUT_TRUNCATION_MARKER.length);
+  if (keep > 0 && output.charCodeAt(keep - 1) >= 0xd800 && output.charCodeAt(keep - 1) <= 0xdbff) {
+    keep -= 1;
+  }
+  return output.slice(0, keep) + TOOL_OUTPUT_TRUNCATION_MARKER;
+}
+
+const partBytesCache = new WeakMap<ChatPart, number>();
+const messageBytesCache = new WeakMap<ChatMessage, number>();
+
+function estimateValueBytes(value: unknown, depth = 0): number {
+  if (value == null) return 4;
+  if (typeof value === "string") return value.length;
+  if (typeof value === "number" || typeof value === "boolean") return 8;
+  if (depth > 8) return 32;
+  if (Array.isArray(value)) {
+    let total = 32;
+    for (let i = 0; i < value.length; i++) total += estimateValueBytes(value[i], depth + 1);
+    return total;
+  }
+  if (typeof value === "object") {
+    let total = 48;
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      total += k.length + estimateValueBytes(v, depth + 1);
+    }
+    return total;
+  }
+  return 16;
+}
+
+/** Fast, WeakMap-cached estimate of a single immutable ChatPart's retained bytes. */
+export function estimatePartBytes(part: ChatPart): number {
+  const cached = partBytesCache.get(part);
+  if (cached !== undefined) return cached;
+  let bytes: number;
+  if (part.type === "tool") {
+    bytes =
+      128 +
+      part.key.length +
+      part.callId.length +
+      part.name.length +
+      part.inputJson.length +
+      (part.output?.length ?? 0) +
+      (part.input !== undefined ? estimateValueBytes(part.input) : 0);
+  } else {
+    bytes = 96 + part.key.length + part.text.length;
+  }
+  partBytesCache.set(part, bytes);
+  return bytes;
+}
+
+/** Fast, WeakMap-cached estimate of a single immutable ChatMessage's retained bytes. */
+export function estimateMessageBytes(message: ChatMessage): number {
+  const cached = messageBytesCache.get(message);
+  if (cached !== undefined) return cached;
+  let bytes = 128 + message.id.length;
+  if (message.role === "user") {
+    bytes += message.text.length + message.at.length;
+    if (message.attachments) {
+      for (const att of message.attachments) {
+        bytes += 64 + att.name.length + att.path.length + (att.id?.length ?? 0) + (att.preview?.length ?? 0);
+      }
+    }
+  } else if (message.role === "note") {
+    bytes += (message.text?.length ?? 0) + (message.model?.length ?? 0) + (message.from?.length ?? 0);
+  } else {
+    bytes += message.error?.length ?? 0;
+    for (const part of message.parts) bytes += estimatePartBytes(part);
+  }
+  messageBytesCache.set(message, bytes);
+  return bytes;
+}
+
+/** Fast estimate of a ChatTranscript's retained message bytes (no JSON.stringify allocations). */
+export function estimateTranscriptBytes(transcript: Pick<ChatTranscript, "messages">): number {
+  let total = 256;
+  for (const m of transcript.messages) total += estimateMessageBytes(m);
+  return total;
+}
+
 export type ChatPart =
   | { type: "text"; key: string; text: string; done: boolean }
   | { type: "thinking"; key: string; text: string; done: boolean }
@@ -149,6 +236,8 @@ export interface ChatTranscript {
   jobs: ChatJob[];
   /** Messages saved for this chat and not yet with the agent (T-147), next first. */
   queue: ChatQueue;
+  /** Oldest messages dropped from renderer memory to stay within per-chat budget. */
+  evictedCount?: number;
 }
 
 export interface PendingQuestion {
@@ -197,11 +286,16 @@ export const EMPTY_TRANSCRIPT: ChatTranscript = {
 };
 
 /** Deterministic per-transcript ID so replaying events always produces identical message IDs. */
-function nextTranscriptId(messages: readonly ChatMessage[], prefix: "a" | "n"): string {
-  const used = new Set(messages.map((m) => m.id));
-  let seq = 1;
-  while (used.has(`${prefix}${seq}`)) seq++;
-  return `${prefix}${seq}`;
+function nextTranscriptId(messages: readonly ChatMessage[], prefix: "a" | "n", evictedCount = 0): string {
+  let max = evictedCount;
+  for (const m of messages) {
+    if (!m.id.startsWith(prefix)) continue;
+    const tail = m.id.slice(prefix.length);
+    if (!/^\d+$/.test(tail)) continue;
+    const n = Number(tail);
+    if (n > max) max = n;
+  }
+  return `${prefix}${max + 1}`;
 }
 
 function currentAssistant(t: ChatTranscript): { message: ChatAssistantMessage; index: number } | null {
@@ -217,7 +311,7 @@ function withAssistant(t: ChatTranscript, update: (m: ChatAssistantMessage) => C
     messages[current.index] = update(current.message);
     return { ...t, messages, running: true, ...(t.retry ? { retry: null } : {}) };
   }
-  const fresh: ChatAssistantMessage = { role: "assistant", id: nextTranscriptId(t.messages, "a"), parts: [], done: false };
+  const fresh: ChatAssistantMessage = { role: "assistant", id: nextTranscriptId(t.messages, "a", t.evictedCount), parts: [], done: false };
   return { ...t, messages: [...t.messages, update(fresh)], running: true, ...(t.retry ? { retry: null } : {}) };
 }
 
@@ -321,7 +415,7 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
         compaction: { status: "completed" },
         messages: [
           ...t.messages,
-          { role: "note", id: nextTranscriptId(t.messages, "n"), kind: "compacted", ...(event.preTokens !== undefined ? { preTokens: event.preTokens } : {}) },
+          { role: "note", id: nextTranscriptId(t.messages, "n", t.evictedCount), kind: "compacted", ...(event.preTokens !== undefined ? { preTokens: event.preTokens } : {}) },
         ],
       };
 
@@ -348,7 +442,7 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
         messages[at] = { ...(messages[at] as ChatNoteMessage), text: event.text };
         return { ...t, messages };
       }
-      const note: ChatNoteMessage = { role: "note", id: event.id ?? nextTranscriptId(t.messages, "n"), kind: "background", ...(event.text ? { text: event.text } : {}) };
+      const note: ChatNoteMessage = { role: "note", id: event.id ?? nextTranscriptId(t.messages, "n", t.evictedCount), kind: "background", ...(event.text ? { text: event.text } : {}) };
       // Told once the turn's reply is there: the note goes before it.
       const before = event.afterReply && messages[messages.length - 1]?.role === "assistant" ? messages.length - 1 : messages.length;
       messages.splice(before, 0, note);
@@ -452,17 +546,19 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
         updatePart(m, event.key, (p) => {
           if (p.type === "tool") {
             const input = event.input !== undefined ? event.input : p.input ?? parseInput(p.inputJson);
-            return { ...p, input };
+            // Stop retaining raw JSON once structured input is parsed cleanly.
+            return { ...p, input, ...(input !== undefined ? { inputJson: "" } : {}) };
           }
           return { ...p, text: event.text ?? p.text, done: true };
         }),
       );
 
     case "tool_result": {
+      const output = typeof event.output === "string" ? truncateToolOutput(event.output) : event.output;
       const updated = updateToolCall(t, event.toolCallId, (p) => {
         // Don't let a late empty ACP `completed` update wipe structured answers already recorded on the card.
-        const keepOutput = !event.isError && !event.output && p.status !== "running" && typeof p.output === "string" && p.output.length > 0;
-        return { ...p, status: event.isError ? "error" : "done", output: keepOutput ? p.output : event.output };
+        const keepOutput = !event.isError && !output && p.status !== "running" && typeof p.output === "string" && p.output.length > 0;
+        return { ...p, status: event.isError ? "error" : "done", output: keepOutput ? p.output : output };
       });
       return updated.retry ? { ...updated, retry: null } : updated;
     }
@@ -529,7 +625,7 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
       }
       // A turn that produced nothing still ends, and an error says why.
       if (event.outcome !== "success") {
-        const empty: ChatAssistantMessage = settle({ role: "assistant", id: nextTranscriptId(t.messages, "a"), parts: [], done: false });
+        const empty: ChatAssistantMessage = settle({ role: "assistant", id: nextTranscriptId(t.messages, "a", t.evictedCount), parts: [], done: false });
         return { ...t, messages: [...t.messages, empty], running: false, problem, retry: null, approvals: [], questions: survivingQuestions };
       }
       return { ...t, running: false, problem, retry: null, approvals: [], questions: survivingQuestions };

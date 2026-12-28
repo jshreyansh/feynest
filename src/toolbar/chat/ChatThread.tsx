@@ -1,6 +1,7 @@
 import { agentNameOf } from "../../tasks/agentNames";
 import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type FC, type PropsWithChildren } from "react";
-import type { MemoryNote } from "../../../shared/memory";
+import { retainChat } from "../../stores/managerChatStore";
+import { useMemoryNoteStatus } from "./memoryNoteStatusStore";
 import {
   AssistantRuntimeProvider,
   MessagePrimitive,
@@ -99,8 +100,47 @@ function useSteadyText(latest: string, cost: { readonly current: number }): stri
 
 /** What was last on screen, by its Markdown: a chat you come back to doesn't make it all again. */
 const lastShown = new Map<string, string>();
-const MOST_SHOWN = 400;
-const LONGEST_SHOWN = 20_000;
+let lastShownBytes = 0;
+export const MOST_SHOWN = 80;
+export const LONGEST_SHOWN = 8_000;
+export const MAX_SHOWN_BYTES = 2 * 1024 * 1024;
+
+function shownEntryBytes(markdown: string, html: string): number {
+  return (markdown.length + html.length) * 2;
+}
+
+function readShownHtml(markdown: string): string | undefined {
+  const cached = lastShown.get(markdown);
+  if (cached === undefined) return undefined;
+  lastShown.delete(markdown);
+  lastShown.set(markdown, cached);
+  return cached;
+}
+
+function rememberShownHtml(markdown: string, html: string): void {
+  if (markdown.length > LONGEST_SHOWN) return;
+  const entryBytes = shownEntryBytes(markdown, html);
+  if (entryBytes > MAX_SHOWN_BYTES) return;
+  const existing = lastShown.get(markdown);
+  if (existing !== undefined) {
+    lastShownBytes -= shownEntryBytes(markdown, existing);
+    lastShown.delete(markdown);
+  }
+  lastShown.set(markdown, html);
+  lastShownBytes += entryBytes;
+  while (lastShown.size > MOST_SHOWN || lastShownBytes > MAX_SHOWN_BYTES) {
+    const oldestKey = lastShown.keys().next().value;
+    if (oldestKey === undefined) break;
+    const oldestVal = lastShown.get(oldestKey)!;
+    lastShown.delete(oldestKey);
+    lastShownBytes -= shownEntryBytes(oldestKey, oldestVal);
+  }
+}
+
+/** Read-only snapshot of the module-global rendered HTML cache for diagnostics and tests. */
+export function getLastShownCacheStats(): { size: number; bytes: number } {
+  return { size: lastShown.size, bytes: lastShownBytes };
+}
 
 /**
  * Markdown, with terminal ids drawn as chips that read as the terminal's
@@ -113,32 +153,28 @@ const TextPart: FC<{ text: string }> = memo(function TextPart({ text: latest }) 
   const { markdown, html } = useMemo(() => {
     const from = performance.now();
     const markdown = linkNodeIds(text, (id) => describeTerminal(id, t.chat_node_closed));
-    const html = lastShown.get(markdown) ?? renderChatMarkdown(markdown);
+    const html = readShownHtml(markdown) ?? renderChatMarkdown(markdown);
     cost.current = performance.now() - from;
     return { markdown, html };
   }, [text, t]);
-  const shown = useRef({ markdown, html });
+  // Manage inner DOM directly so React never resets nodes/selections on re-render (T-157)
+  // and we never pin a stale `first.__html` copy alongside the latest rendered HTML.
+  const box = useRef<HTMLDivElement>(null);
+  const holds = useRef<string | null>(null);
+  const lastMarkdown = useRef(markdown);
   useLayoutEffect(() => {
-    shown.current = { markdown, html };
+    lastMarkdown.current = markdown;
+    const el = box.current;
+    if (!el || holds.current === html) return;
+    if (holds.current === null && el.childNodes.length === 0) el.innerHTML = html;
+    else patchHtml(el, html);
+    holds.current = html;
   }, [markdown, html]);
   useEffect(() => () => {
-    const { markdown, html } = shown.current;
-    if (markdown.length > LONGEST_SHOWN) return;
-    lastShown.delete(markdown);
-    lastShown.set(markdown, html);
-    if (lastShown.size > MOST_SHOWN) lastShown.delete(lastShown.keys().next().value!);
+    const rendered = holds.current;
+    holds.current = null;
+    if (rendered !== null) rememberShownHtml(lastMarkdown.current, rendered);
   }, []);
-  // React draws the first text; after that only what changed is replaced. The
-  // object must stay the same one: React writes the HTML again for a new one,
-  // which would put the first text back.
-  const [first] = useState({ __html: html });
-  const box = useRef<HTMLDivElement>(null);
-  const holds = useRef(html);
-  useLayoutEffect(() => {
-    if (!box.current || holds.current === html) return;
-    patchHtml(box.current, html);
-    holds.current = html;
-  }, [html]);
   return (
     <div
       ref={box}
@@ -152,7 +188,6 @@ const TextPart: FC<{ text: string }> = memo(function TextPart({ text: latest }) 
         const id = link.getAttribute("href")!.slice(NODE_CHIP_HREF.length);
         showTerminalOnCanvas(id);
       }}
-      dangerouslySetInnerHTML={first}
     />
   );
 });
@@ -461,24 +496,9 @@ function MemoryToolCard({ props, view, t }: { props: ToolCardProps; view: Memory
   const [busy, setBusy] = useState(false);
   // The note as it is now (undefined until asked): undone, approved or
   // marked outdated since, here or in Memory, even before a restart.
-  const [now, setNow] = useState<MemoryNote["status"] | null | undefined>(undefined);
+  // Subscribed via one shared IPC listener in `memoryNoteStatusStore`.
   const filePath = view.kind === "remember" ? view.filePath : null;
-  useEffect(() => {
-    const api = window.feynest?.memory;
-    if (!filePath || !api?.noteStatus) return;
-    let alive = true;
-    const load = () =>
-      void api
-        .noteStatus(filePath)
-        .then((s) => alive && setNow(s))
-        .catch((err: unknown) => console.error("[chat] note status", err));
-    load();
-    const off = api.onStoreChanged?.(load);
-    return () => {
-      alive = false;
-      off?.();
-    };
-  }, [filePath]);
+  const now = useMemoryNoteStatus(filePath);
   const act = (action: "approve" | "delete", outcome: "undone" | "approved" | "discarded") => {
     if (view.kind !== "remember" || !view.filePath || !window.feynest?.memory?.act) return;
     setBusy(true);
@@ -600,7 +620,17 @@ function PlainToolRow({ props, t }: { props: ToolCardProps; t: Dict }) {
   // A failed call opens by itself: folding away the one worth reading is
   // what this treatment exists to avoid.
   const expanded = open !== (status === "error");
-  const output = typeof props.result === "string" ? props.result : props.result !== undefined ? JSON.stringify(props.result, null, 2) : "";
+  // Format input JSON and output lazily only when this row is expanded.
+  const argsDisplay = useMemo(() => {
+    if (!expanded) return "";
+    if (props.argsText) return prettyJson(props.argsText);
+    if (props.args && Object.keys(props.args).length > 0) return JSON.stringify(props.args, null, 2);
+    return "";
+  }, [expanded, props.argsText, props.args]);
+  const output = useMemo(() => {
+    if (!expanded) return "";
+    return typeof props.result === "string" ? props.result : props.result !== undefined ? JSON.stringify(props.result, null, 2) : "";
+  }, [expanded, props.result]);
   return (
     <div className="my-0.5">
       <button type="button" className="flex w-full items-center gap-1.5 py-0.5 text-left" onClick={() => setOpen((v) => !v)} aria-expanded={expanded}>
@@ -614,9 +644,9 @@ function PlainToolRow({ props, t }: { props: ToolCardProps; t: Dict }) {
       </button>
       {expanded && (
         <div className="mb-1 ml-4 mt-1 overflow-hidden tc-sq-card bg-[var(--surface-inset)]">
-          {props.argsText && (
+          {argsDisplay && (
             <pre className="tc-mono max-h-40 overflow-auto whitespace-pre-wrap break-all px-2.5 py-2 text-[11px] text-[var(--text-muted)]">
-              {prettyJson(props.argsText)}
+              {argsDisplay}
             </pre>
           )}
           {output && (
@@ -1465,38 +1495,63 @@ export function ChatThread({
 }) {
   const t = useT();
   const chatFontScale = usePreferencesStore((s) => s.chatFontScale);
+  // Protect the visible chat from inactive LRU eviction while mounted.
+  useEffect(() => (chatId ? retainChat(chatId) : undefined), [chatId]);
   // An answer sent as a message is already in its question's card (T-114).
-  const all = useMemo(() => toThreadMessages(withoutAnswerEchoes(transcript.messages)), [transcript.messages]);
+  // Slice to the visible page BEFORE mapping through `toThreadMessages` so hidden
+  // history never allocates ThreadPart/WeakMap duplicates.
+  const visible = useMemo(() => withoutAnswerEchoes(transcript.messages), [transcript.messages]);
   // A long session runs to a thousand messages and more: drawing them all
   // at once holds the app up, so the thread starts from the latest.
   const [shown, setShown] = useState(THREAD_PAGE);
-  const start = Math.max(0, all.length - shown);
-  const messages = useMemo(() => (start > 0 ? all.slice(start) : all), [all, start]);
+  const start = Math.max(0, visible.length - shown);
+  const page = useMemo(() => (start > 0 ? visible.slice(start) : visible), [visible, start]);
+  const messages = useMemo(() => toThreadMessages(page), [page]);
   const viewportRef = useRef<HTMLDivElement>(null);
   const lazy = useMemo(() => new LazyMessages(chatId), [chatId]);
   useMemo(() => lazy.show(messages, start), [lazy, messages, start]);
   useLayoutEffect(() => (viewportRef.current ? lazy.attach(viewportRef.current) : undefined), [lazy]);
+  const earlierObserverRef = useRef<{ disconnect: () => void } | null>(null);
+  useEffect(() => () => {
+    earlierObserverRef.current?.disconnect();
+    earlierObserverRef.current = null;
+  }, []);
   const showEarlier = () => {
     // What you were reading keeps its place. The earlier messages appear a
     // moment after this component draws, so it's put back as they do.
+    earlierObserverRef.current?.disconnect();
+    earlierObserverRef.current = null;
     const viewport = viewportRef.current;
     const first = viewport?.querySelector("[data-msg-id]");
     if (viewport && first) {
       const from = first.getBoundingClientRect().top;
+      let timer: ReturnType<typeof setTimeout> | null = null;
+      const cleanup = () => {
+        added.disconnect();
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+        if (earlierObserverRef.current === handle) earlierObserverRef.current = null;
+      };
       const added = new MutationObserver(() => {
         if (viewport.querySelector("[data-msg-id]") === first) return;
-        added.disconnect();
+        cleanup();
         if (first.isConnected) viewport.scrollTop += first.getBoundingClientRect().top - from;
       });
+      const handle = { disconnect: cleanup };
+      earlierObserverRef.current = handle;
+      timer = setTimeout(cleanup, 2_000);
       added.observe(viewport, { childList: true, subtree: true });
     }
     setShown((n) => n + THREAD_PAGE);
   };
   useEffect(() => {
     if (!reveal) return;
-    const index = all.findIndex((m) => m.id === reveal.id);
+    const revealBaseId = reveal.id.replace(/:wake-\d+$/, "");
+    const index = visible.findIndex((m) => m.id === reveal.id || m.id === revealBaseId);
     if (index < 0) return;
-    if (index < start) setShown(all.length - index);
+    if (index < start) setShown(visible.length - index);
     const viewport = viewportRef.current;
     const message = () => viewport?.querySelector(`[data-msg-id="${CSS.escape(reveal.id)}"]`);
     // Messages passed on the way may turn out taller or shorter: land on it,
@@ -1543,12 +1598,12 @@ export function ChatThread({
   const lastTimes = useRef<ReadonlyMap<string, number>>(new Map());
   const turnTimes = useMemo(() => {
     const times = new Map<string, number>();
-    for (const m of transcript.messages) if (m.role === "assistant" && m.done && m.durationMs !== undefined) times.set(m.id, m.durationMs);
+    for (const m of page) if (m.role === "assistant" && m.done && m.durationMs !== undefined) times.set(m.id, m.durationMs);
     // The same map until a turn ends: every run of work in the chat reads it.
     const was = lastTimes.current;
     if (times.size !== was.size || [...times].some(([id, ms]) => was.get(id) !== ms)) lastTimes.current = times;
     return lastTimes.current;
-  }, [transcript.messages]);
+  }, [page]);
 
   return (
     <ChatAgentContext.Provider value={agent}>

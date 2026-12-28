@@ -95,7 +95,9 @@ function makePart(part: ChatPart): ThreadPart | null {
         toolCallId: part.callId,
         toolName: part.name,
         args: asArgs(part.input),
-        argsText: part.inputJson || (part.input !== undefined ? JSON.stringify(part.input) : ""),
+        // Keep `argsText` empty once `inputJson` clears on `block_done` so neither
+        // `toThreadMessages` nor `@assistant-ui/core` eagerly stringifies collapsed tool args.
+        argsText: part.inputJson,
         ...(part.output !== undefined ? { result: part.output } : {}),
         ...(part.status === "error" ? { isError: true } : {}),
         artifact: { status: part.status, subagentSteps: part.subagentSteps },

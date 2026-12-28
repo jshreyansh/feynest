@@ -50,7 +50,19 @@ function MissingTile({ path }: { path: string }) {
  * chat's oldest events are let go): its path still shows, without claiming
  * the file is gone.
  */
-export function ViewedImageCard({ toolCallId, path, running, fallback }: { toolCallId: string; path: string; running: boolean; fallback: React.ReactNode }) {
+export function ViewedImageCard({
+  toolCallId,
+  path,
+  running,
+  fallback,
+  thumbUrl,
+}: {
+  toolCallId: string;
+  path: string;
+  running: boolean;
+  fallback: React.ReactNode;
+  thumbUrl?: string;
+}) {
   const t = useT();
   const chatId = useChatId();
   const [info, setInfo] = useState<ViewedImage | null | undefined>(undefined);
@@ -82,7 +94,10 @@ export function ViewedImageCard({ toolCallId, path, running, fallback }: { toolC
     body = <MissingTile path={path} />;
   } else {
     const id = info.id;
-    const source = { url: viewedImageUrl(id), quickLook: () => quickLookViewedImage(id) };
+    const fullUrl = viewedImageUrl(id);
+    const infoThumbUrl = "thumbUrl" in info && typeof (info as { thumbUrl?: unknown }).thumbUrl === "string" ? (info as { thumbUrl: string }).thumbUrl : undefined;
+    const inlineUrl = thumbUrl ?? infoThumbUrl ?? fullUrl;
+    const source = { url: fullUrl, quickLook: () => quickLookViewedImage(id) };
     body = (
       <>
         <button
@@ -94,7 +109,15 @@ export function ViewedImageCard({ toolCallId, path, running, fallback }: { toolC
           data-viewed-image="ok"
         >
           {info.drawable ? (
-            <img src={source.url} alt={name} className="block h-[96px] w-auto min-w-[48px] max-w-[220px] object-cover" onError={() => setBroken(true)} draggable={false} />
+            <img
+              src={inlineUrl}
+              alt={name}
+              loading="lazy"
+              decoding="async"
+              className="block h-[96px] w-auto min-w-[48px] max-w-[220px] object-cover"
+              onError={() => setBroken(true)}
+              draggable={false}
+            />
           ) : (
             <span className="flex h-[96px] w-[128px] items-center justify-center tc-mono text-[11px] text-[var(--text-muted)]">{/\.([A-Za-z0-9]+)$/.exec(name)?.[1]?.toUpperCase() ?? ""}</span>
           )}

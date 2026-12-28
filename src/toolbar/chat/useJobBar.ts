@@ -1,6 +1,6 @@
 import { useMemo } from "react";
 import { create } from "zustand";
-import { useManagerChatStore, useManagerTranscript } from "../../stores/managerChatStore";
+import { onChatDropped, useManagerChatStore, useManagerTranscript } from "../../stores/managerChatStore";
 import { useAgentActivityStore } from "../../stores/agentActivityStore";
 import { deriveAgentRowState, type AgentRowState, type PublishedActivity } from "../../../shared/agent-activity";
 import { buildJobBar, type BarView } from "./jobBarModel";
@@ -17,6 +17,7 @@ interface JobBarUi {
   setOpen: (terminalId: string, open: boolean) => void;
   setShowAll: (terminalId: string, all: boolean) => void;
   dismiss: (terminalId: string, keys: readonly string[]) => void;
+  forget: (terminalId: string) => void;
 }
 
 /** Open or closed and what was dismissed, per chat; for this run of Feynest only. */
@@ -27,7 +28,22 @@ export const useJobBarUi = create<JobBarUi>((set) => ({
   setOpen: (id, open) => set((s) => ({ open: { ...s.open, [id]: open } })),
   setShowAll: (id, all) => set((s) => ({ showAll: { ...s.showAll, [id]: all } })),
   dismiss: (id, keys) => set((s) => ({ dismissed: { ...s.dismissed, [id]: [...new Set([...(s.dismissed[id] ?? []), ...keys])] } })),
+  forget: (id) =>
+    set((s) => {
+      if (!(id in s.open) && !(id in s.showAll) && !(id in s.dismissed)) return s;
+      const { [id]: _open, ...open } = s.open;
+      const { [id]: _showAll, ...showAll } = s.showAll;
+      const { [id]: _dismissed, ...dismissed } = s.dismissed;
+      return { open, showAll, dismissed };
+    }),
 }));
+
+/** Drops persisted job-bar UI state when a chat/terminal is closed so entries never accumulate. */
+export function forgetJobBarUi(terminalId: string): void {
+  useJobBarUi.getState().forget(terminalId);
+}
+
+onChatDropped(forgetJobBarUi);
 
 const NONE: readonly string[] = [];
 
