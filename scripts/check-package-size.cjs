@@ -16,6 +16,7 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { builtinModules } = require("node:module");
+const { findUnexpectedLocales } = require("./prune-electron-locales.cjs");
 
 const MB = 1024 * 1024;
 const BUILTINS = new Set([
@@ -61,11 +62,13 @@ const BANNED_PACKAGES = new Set([
   "vite",
 ]);
 
-/** Budgets (bytes). Update only with an explicit architecture decision. */
+/** Budgets (bytes). Update only with an explicit architecture decision.
+ * Lowered by 45 MiB in Featherweight Feynest Wave 1 (Track T10) after pruning
+ * unused Electron `.lproj` packs (~44 MiB) and minifying main-process bundles (~2 MiB). */
 const DEFAULT_LIMITS = {
   maxAsarNodeModulesBytes: 25 * MB,
-  maxAppBytesArm64: 360 * MB,
-  maxAppBytesX64: 390 * MB,
+  maxAppBytesArm64: 315 * MB,
+  maxAppBytesX64: 345 * MB,
 };
 
 /** Reads the JSON directory header from an Electron .asar archive. */
@@ -136,7 +139,8 @@ function extractExternalPackages(jsSource) {
     const pkg = spec.startsWith("@") ? spec.split("/").slice(0, 2).join("/") : spec.split("/")[0];
     if (!BUILTINS.has(pkg)) pkgs.add(pkg);
   };
-  for (const m of jsSource.matchAll(/(?:^|[;\n])\s*import\s+(?:[^"']*?\s+from\s+)?["']([^"']+)["']/g)) {
+  // Matches both unminified (`import x from "pkg"`) and minified (`import"pkg"`, `import{x}from"pkg"`, `import*as x from"pkg"`).
+  for (const m of jsSource.matchAll(/(?:^|[;\n])\s*import(?:\s+|(?=["'{*]))(?:[^"';]*?\bfrom\s*)?["']([^"']+)["']/g)) {
     add(m[1]);
   }
   for (const m of jsSource.matchAll(/\brequire\(\s*["']([^"']+)["']\s*\)/g)) {
@@ -153,7 +157,7 @@ function extractExternalPackages(jsSource) {
 function findViteOptionalPeerDepThrows(distElectronDir) {
   const hits = [];
   if (!fs.existsSync(distElectronDir)) return hits;
-  const re = /throw new Error\(`Could not resolve "([^"]+)" imported by "([^"]+)"/g;
+  const re = /throw new Error\(\s*[`'"]Could not resolve \\?"([^"\\]+)\\?" imported by \\?"([^"\\]+)\\?"/g;
   for (const entry of fs.readdirSync(distElectronDir)) {
     if (!/\.(js|cjs|mjs)$/.test(entry)) continue;
     const src = fs.readFileSync(path.join(distElectronDir, entry), "utf8");
@@ -269,6 +273,14 @@ function auditMacApp(appPath, options = {}) {
     errors.push(`dist-electron contains a top-level Vite optional-peer-dep throw (would crash on startup; mark the parent package external in vite.config.ts): ${hit}`);
   }
 
+  const unexpectedLocales = findUnexpectedLocales(appPath);
+  if (unexpectedLocales.length > 0) {
+    const sample = unexpectedLocales.slice(0, 6).join(", ");
+    errors.push(
+      `Packaged .app still contains ${unexpectedLocales.length} unpruned Electron locale dir(s) (expected prune-electron-locales.cjs in afterPack): ${sample}${unexpectedLocales.length > 6 ? ", ..." : ""}`,
+    );
+  }
+
   const appBytes = dirBytes(appPath);
   const frameworksBytes = dirBytes(frameworksDir);
   const asarBytes = fs.statSync(asarPath).size;
@@ -292,6 +304,7 @@ function auditMacApp(appPath, options = {}) {
     cliBytes,
     bridgeBytes,
     requiredExternals,
+    unexpectedLocales,
     asar: summary,
   };
   return { report, errors };
