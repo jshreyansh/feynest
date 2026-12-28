@@ -627,8 +627,14 @@ static const char *j_parse_raw_str(const char *p, char **out_str, size_t *out_le
     buf_free_secure(&b);
     return NULL;
   }
-  *out_str = b.data ? b.data : xstrdup("");
-  if (out_len) *out_len = b.len;
+  size_t str_len = b.len;
+  if (b.is_mmap) {
+    *out_str = xstrndup(b.data, str_len);
+    buf_free_secure(&b);
+  } else {
+    *out_str = b.data ? b.data : xstrdup("");
+  }
+  if (out_len) *out_len = str_len;
   if (out_has_nul) *out_has_nul = saw_nul;
   return p + 1;
 }
