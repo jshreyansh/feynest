@@ -1,4 +1,4 @@
-import { useEffect } from "react";
+import { lazy, Suspense, useEffect } from "react";
 import { useT } from "../i18n/useT";
 import { useCanvasStore } from "../stores/canvasStore";
 import { useCanvasPageStore } from "../stores/canvasPageStore";
@@ -8,12 +8,15 @@ import { UsageView } from "./UsageOverlay";
 import { NotePage } from "../tasks/NotePage";
 import { useTaskStore } from "../tasks/taskStore";
 import { useNote } from "../board/notes";
-import { SessionReader } from "../toolbar/SessionReader";
 import { PaneAsideButton, PaneFrame } from "./PaneFrame";
 import { FolderToolView, folderToolTitle } from "./FolderToolView";
 import { parseFolderToolId } from "../actions/folderTools";
 import { PebbleIcon, type PebbleName } from "../icons/pebbles/PebbleIcon";
 import { TOOL_ICON } from "../workdesk/TabIcon";
+
+const LazySessionReader = lazy(() =>
+  import("../toolbar/SessionReader").then((m) => ({ default: m.SessionReader })),
+);
 
 /**
  * The tasks, a note, a finished session, or a folder's changes, history or memory, in the pane: beside the panels on the
@@ -92,7 +95,9 @@ export function CanvasPage() {
           </div>
         </>
       ) : (
-        <SessionReader headerExtra={<PaneAsideButton />} />
+        <Suspense fallback={null}>
+          <LazySessionReader headerExtra={<PaneAsideButton />} />
+        </Suspense>
       )}
     </PaneFrame>
   );

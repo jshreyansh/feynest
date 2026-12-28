@@ -38,6 +38,7 @@ import type { BoardElement, BoardSection } from "../types/board";
 import { flyToBounds, panToTerminal } from "../utils/panToTerminal";
 import { bounds, contentsOf, cssColor, isContainer, translateBoardElements, type BoardColor } from "./boardModel";
 import { drawingName } from "./boardRead";
+import { wakeBoardLayer } from "./boardActivitySignal";
 import { rerouteBroken } from "./boardReroute";
 import { boardTargetLookup } from "./boardTargets";
 import { openNote } from "./notes";
@@ -311,6 +312,7 @@ export function showSpotlight(
     expiresAt: now + durationMs,
   };
   useCanvasGuideStore.setState({ spotlight });
+  wakeBoardLayer();
   spotlightTimer = window.setTimeout(() => {
     if (useCanvasGuideStore.getState().spotlight?.key === key) {
       useCanvasGuideStore.setState({ spotlight: null });
@@ -507,6 +509,7 @@ export function presentCanvasTour(opts: {
     playTick: 1,
   };
   useCanvasGuideStore.setState({ tour });
+  wakeBoardLayer();
   focusTourStop(tour, 0, opts.requesterTerminalId);
   if (tour.playing) scheduleTourAdvance();
 

@@ -29,6 +29,8 @@ export interface GitStatusCacheEntry {
   stagedFiles: GitStatusEntry[];
 }
 
+export const MAX_CACHED_REPO_PATHS = 4;
+
 interface LeftPanelRepoStoreState {
   diffByPath: Record<string, DiffCacheEntry>;
   gitLogByPath: Record<string, GitLogCacheEntry>;
@@ -60,6 +62,8 @@ interface LeftPanelRepoStoreState {
       stagedFiles: GitStatusEntry[];
     },
   ) => void;
+  evictPath: (path: string) => void;
+  prunePaths: (activePaths: ReadonlySet<string> | readonly string[]) => void;
 }
 
 export const EMPTY_DIFF_CACHE: DiffCacheEntry = Object.freeze({
@@ -92,11 +96,40 @@ function updateRecordEntry<T>(
   record: Record<string, T>,
   key: string,
   updater: (current: T | undefined) => T,
-) {
-  return {
-    ...record,
-    [key]: updater(record[key]),
-  };
+  maxEntries: number = MAX_CACHED_REPO_PATHS,
+): Record<string, T> {
+  const nextValue = updater(record[key]);
+  const next: Record<string, T> = {};
+  for (const existingKey of Object.keys(record)) {
+    if (existingKey !== key) {
+      next[existingKey] = record[existingKey];
+    }
+  }
+  next[key] = nextValue;
+  const keys = Object.keys(next);
+  if (keys.length > maxEntries) {
+    const overflow = keys.length - maxEntries;
+    for (let i = 0; i < overflow; i++) {
+      delete next[keys[i]];
+    }
+  }
+  return next;
+}
+
+function pruneRecordByActivePaths<T>(
+  record: Record<string, T>,
+  keep: ReadonlySet<string>,
+): { next: Record<string, T>; changed: boolean } {
+  let changed = false;
+  const next: Record<string, T> = {};
+  for (const [key, value] of Object.entries(record)) {
+    if (keep.has(key)) {
+      next[key] = value;
+    } else {
+      changed = true;
+    }
+  }
+  return { next: changed ? next : record, changed };
 }
 
 export const useLeftPanelRepoStore = create<LeftPanelRepoStoreState>(
@@ -224,5 +257,35 @@ export const useLeftPanelRepoStore = create<LeftPanelRepoStoreState>(
           }),
         ),
       })),
+
+    evictPath: (path) =>
+      set((state) => {
+        const hasDiff = path in state.diffByPath;
+        const hasLog = path in state.gitLogByPath;
+        const hasStatus = path in state.gitStatusByPath;
+        if (!hasDiff && !hasLog && !hasStatus) return state;
+        const diffByPath = hasDiff ? { ...state.diffByPath } : state.diffByPath;
+        const gitLogByPath = hasLog ? { ...state.gitLogByPath } : state.gitLogByPath;
+        const gitStatusByPath = hasStatus ? { ...state.gitStatusByPath } : state.gitStatusByPath;
+        if (hasDiff) delete diffByPath[path];
+        if (hasLog) delete gitLogByPath[path];
+        if (hasStatus) delete gitStatusByPath[path];
+        return { diffByPath, gitLogByPath, gitStatusByPath };
+      }),
+
+    prunePaths: (activePaths) =>
+      set((state) => {
+        const keep =
+          activePaths instanceof Set ? activePaths : new Set(activePaths);
+        const diff = pruneRecordByActivePaths(state.diffByPath, keep);
+        const log = pruneRecordByActivePaths(state.gitLogByPath, keep);
+        const status = pruneRecordByActivePaths(state.gitStatusByPath, keep);
+        if (!diff.changed && !log.changed && !status.changed) return state;
+        return {
+          diffByPath: diff.next,
+          gitLogByPath: log.next,
+          gitStatusByPath: status.next,
+        };
+      }),
   }),
 );

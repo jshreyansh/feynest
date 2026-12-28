@@ -2,8 +2,7 @@ import { startWorktreePolling } from "./lib/worktree-polling";
 import { startAgentActivity, stopAgentActivity } from "./stores/agentActivityStore";
 import { useWorkdeskViewStore } from "./stores/workdeskViewStore";
 import { shownColumnsNow } from "./attention/waiting";
-import { WorkdeskView } from "./workdesk/WorkdeskView";
-import { useEffect, type ComponentType } from "react";
+import { lazy, Suspense, useEffect, type ComponentType } from "react";
 import {
   APP_HOST_LAZY_VIEW_IDS,
   LAZY_VIEW_DESCRIPTORS,
@@ -11,22 +10,17 @@ import {
   type AppHostLazyViewId,
   type LazyViewId,
 } from "../shared/lazy-views";
+import { createRegisteredLazyView, useMountOnceOpened } from "./components/lazyViewHelper";
 import { CanvasRoot } from "./canvas/CanvasRoot";
 import { addProjectFromDirectoryPath } from "./canvas/sceneCommands";
 import { TitleStrip } from "./toolbar/TitleStrip";
-import { SettingsModal } from "./components/SettingsModal";
-import { ChatHandoffModalHost } from "./components/ChatHandoffModal";
-import { FolderSettingsModalHost } from "./components/FolderSettingsModal";
 import { useSettingsModalStore } from "./stores/settingsModalStore";
+import { useChatHandoffStore } from "./actions/chatHandoff";
+import { useFolderConfigStore } from "./stores/folderConfigStore";
 import { NodeTray } from "./toolbar/NodeTray";
 import { LeftRail } from "./toolbar/LeftRail";
-import { OnboardingModal } from "./components/OnboardingModal";
-import { SpotlightTour } from "./components/SpotlightTour";
-import { WalkthroughVideoModal } from "./components/WalkthroughVideoModal";
 import { useOnboardingStore } from "./stores/onboardingStore";
-import { ManagerSetupCard } from "./components/ManagerSetupCard";
-import { Navigator } from "./toolbar/Navigator";
-import { WorkspaceManagerPill } from "./toolbar/WorkspaceManagerPill";
+import { useManagerSetupStore, seatManager, workdeskHasWork } from "./actions/managerSeat";
 import { NotificationToast } from "./components/NotificationToast";
 import { useAttention } from "./attention/useAttention";
 import { useNotchBridge } from "./hooks/useNotchBridge";
@@ -36,9 +30,7 @@ import { useNotificationStore } from "./stores/notificationStore";
 import { startAgentAvailability, useAgentAvailabilityStore } from "./stores/agentAvailabilityStore";
 import { useIdentityStore } from "./stores/identityStore";
 import { useIdentityManagerStore } from "./stores/identityManagerStore";
-import { FileEditorDrawer } from "./components/FileEditorDrawer";
 import { initUpdaterListeners } from "./stores/updaterStore";
-import { ComposerBar } from "./components/ComposerBar";
 import { HandoffDragChip } from "./components/HandoffDragChip";
 import { usePreferencesStore, hydrateApiKey } from "./stores/preferencesStore";
 import { ShortcutHints } from "./components/ShortcutHints";
@@ -50,8 +42,17 @@ import {
   initBridgeActivityIPC,
   initCanvasBridgeEventIPC,
 } from "./stores/bridgeActivityStore";
-import { SearchModal } from "./components/SearchModal";
-import { SessionsOverlay } from "./components/SessionsOverlay";
+import { useSearchStore } from "./stores/searchStore";
+import { useCanvasStore } from "./stores/canvasStore";
+import { useCanvasPageStore } from "./stores/canvasPageStore";
+import { useHubStore } from "./stores/hubStore";
+import { useCanvasManagerStore } from "./stores/canvasManagerStore";
+import { useAgentProfilePromptStore } from "./stores/agentProfilePromptStore";
+import { useRulePromptStore } from "./canvas/wireRules";
+import { useBoardActivitySignal } from "./board/boardActivitySignal";
+import { useWorktreeFilesStore } from "./stores/worktreeFilesStore";
+import { useLeftPanelRepoStore } from "./stores/leftPanelRepoStore";
+import { useChatDockStore } from "./stores/chatDockStore";
 import {
   closeTerminalInScene,
   createTerminalInScene,
@@ -82,7 +83,6 @@ import {
 import { useConnectionStore } from "./stores/connectionStore";
 import { installWireMailbox, wiresWindowReady } from "./stores/wireMailboxStore";
 import { installRereadNotes } from "./canvas/rereadNotes";
-import { RulePrompts } from "./components/RulePrompts";
 import { findTerminal, getLivePtyId } from "./actions/terminalLookup";
 import { goToTerminal } from "./tasks/taskActions";
 import { browserActionContext } from "./browser/driveBrowserCard";
@@ -102,10 +102,6 @@ import { agentNameOf, agentNames, agentsIn, cleanRoleName, nameFromPrompt } from
 import { keepAgentNamesSettled } from "./tasks/stableAgentNames";
 import { noteEnd, noteEnds, placedTasks } from "./canvas/noteEnds";
 import { noteNotOpened, refusedUnopened } from "./actions/stateGuard";
-import { agentChanges, agentDeletes, agentDraws, applyCanvasRequest } from "./board/agentOps";
-import { arrangeCanvasNodes, focusCanvasNode, groupCanvasNodes, presentCanvasTour } from "./board/canvasGuide";
-import { CanvasTourBar } from "./board/CanvasTourBar";
-import { pictureOfCanvas, readCanvas } from "./board/boardForAgents";
 import { addNote, noteById, notes, setNoteText } from "./board/notes";
 import { noteTitle } from "./board/noteStore";
 import { accessSet } from "./board/boardAccess";
@@ -113,7 +109,6 @@ import { useBoardStore } from "./stores/boardStore";
 import type { CanvasArrangeLayout, CanvasArrangeScope, CanvasFocusMode, CanvasGuideNodeKind, CanvasTourStopInput } from "../shared/canvas-guide";
 import { columnOf } from "../shared/task";
 import { visibleCanvasCenter } from "./actions/dockActions";
-import { clearSpot } from "./board/agentDraw";
 import { tileRects } from "./board/boardTargets";
 import {
   useCanvasRegistryStore,
@@ -142,7 +137,6 @@ import {
   snapshotStateWithRefresh,
   type SkipRestoreSnapshot,
 } from "./snapshotState";
-import { appendSnapshotToHistory } from "./snapshotHistory";
 import { recordDecision, setCaptureCanvas } from "./capture";
 import { installRunStartCheckpoint, recordTopologyCheckpoint } from "./captureTopology";
 import {
@@ -156,23 +150,14 @@ import {
 import { launchCloudTerminal } from "./actions/cloudLaunch";
 import { cloudOpensInChat } from "./stores/cloudExecutionStore";
 import { isCloudCreateProven } from "../shared/execution-target";
-import { seatManager, workdeskHasWork } from "./actions/managerSeat";
 import { loadChat, useManagerChatStore } from "./stores/managerChatStore";
 import { findAgentAdapter } from "../shared/agent-adapters";
 import { workspaceManagerBriefing } from "../shared/manager-role";
 import { initAccountsStore } from "./stores/accountsStore";
 import { initHarnessProfilesStore } from "./stores/harnessProfilesStore";
 import { initCustomAgentsStore } from "./stores/customAgentsStore";
-import { SnapshotHistoryModal } from "./components/SnapshotHistoryModal";
 import { useSnapshotHistoryStore } from "./stores/snapshotHistoryStore";
-import { Hub } from "./components/Hub";
-import { CanvasManagerModal } from "./components/CanvasManagerModal";
-import { CanvasPage } from "./components/CanvasPage";
-import { RemoteWorkdeskPane } from "./remote/RemoteWorkdeskPane";
-import { startRemoteHosts } from "./remote/remoteStore";
-import { NewCanvasDialog } from "./components/NewCanvasDialog";
-import { IdentityManagerModal } from "./components/IdentityManagerModal";
-import { AgentProfilePromptModal } from "./components/AgentProfilePromptModal";
+import { startRemoteHosts, useRemoteStore } from "./remote/remoteStore";
 import { updateWindowTitle } from "./titleHelper";
 import { resolveTerminalWithRuntimeState, useTerminalRuntimeStateStore } from "./stores/terminalRuntimeStateStore";
 import { logSlowRendererPath } from "./utils/devPerf";
@@ -193,46 +178,161 @@ import { confirmAsync } from "./components/ui/confirmAsync";
 const IS_MAC = (window.feynest?.app.platform ?? "darwin") === "darwin";
 
 /**
- * Wave 0 lazy-view seam for App-hosted views (`shared/lazy-views.ts`).
+ * Wave 1 Track T5 lazy-view registry wiring for App-hosted views (`shared/lazy-views.ts`).
  *
- * In Wave 0 every view resolves eagerly to its existing component (zero
- * behavior or DOM change). In Wave 1, Track T5 swaps entries here to dynamic
- * `React.lazy(...)` imports + loaders registered on `lazyViewRegistry` without
- * restructuring `App`'s render tree.
+ * Every secondary modal, overlay, drawer, and pane uses a dynamic `import(...)`
+ * registered on `lazyViewRegistry` and gated behind its open condition so Vite
+ * splits each view into its own async chunk and startup never downloads or
+ * parses closed views.
  */
 type AppZeroPropLazyViewId = Exclude<AppHostLazyViewId, "settings">;
 
+const LazySettingsModal = createRegisteredLazyView<ComponentType<{ onClose: () => void }>>(
+  "settings",
+  () => import("./components/SettingsModal").then((m) => ({ default: m.SettingsModal })),
+);
+
 const APP_LAZY_VIEW_COMPONENTS: Record<AppZeroPropLazyViewId, ComponentType> = {
-  onboarding: OnboardingModal,
-  spotlightTour: SpotlightTour,
-  walkthroughVideo: WalkthroughVideoModal,
-  search: SearchModal,
-  sessions: SessionsOverlay,
-  snapshotHistory: SnapshotHistoryModal,
-  fileEditor: FileEditorDrawer,
-  canvasPage: CanvasPage,
-  hub: Hub,
-  canvasManager: CanvasManagerModal,
-  identityManager: IdentityManagerModal,
+  onboarding: createRegisteredLazyView("onboarding", () =>
+    import("./components/OnboardingModal").then((m) => ({ default: m.OnboardingModal })),
+  ),
+  spotlightTour: createRegisteredLazyView("spotlightTour", () =>
+    import("./components/SpotlightTour").then((m) => ({ default: m.SpotlightTour })),
+  ),
+  walkthroughVideo: createRegisteredLazyView("walkthroughVideo", () =>
+    import("./components/WalkthroughVideoModal").then((m) => ({ default: m.WalkthroughVideoModal })),
+  ),
+  search: createRegisteredLazyView("search", () =>
+    import("./components/SearchModal").then((m) => ({ default: m.SearchModal })),
+  ),
+  sessions: createRegisteredLazyView("sessions", () =>
+    import("./components/SessionsOverlay").then((m) => ({ default: m.SessionsOverlay })),
+  ),
+  snapshotHistory: createRegisteredLazyView("snapshotHistory", () =>
+    import("./components/SnapshotHistoryModal").then((m) => ({ default: m.SnapshotHistoryModal })),
+  ),
+  fileEditor: createRegisteredLazyView("fileEditor", () =>
+    import("./components/FileEditorDrawerImpl").then((m) => ({ default: m.FileEditorDrawer })),
+  ),
+  canvasPage: createRegisteredLazyView("canvasPage", () =>
+    import("./components/CanvasPage").then((m) => ({ default: m.CanvasPage })),
+  ),
+  hub: createRegisteredLazyView("hub", () =>
+    import("./components/Hub").then((m) => ({ default: m.Hub })),
+  ),
+  canvasManager: createRegisteredLazyView("canvasManager", () =>
+    import("./components/CanvasManagerModal").then((m) => ({ default: m.CanvasManagerModal })),
+  ),
+  identityManager: createRegisteredLazyView("identityManager", () =>
+    import("./components/IdentityManagerModal").then((m) => ({ default: m.IdentityManagerModal })),
+  ),
 };
 
-function AppLazyViewSlot({ id }: { id: AppZeroPropLazyViewId }) {
-  // Ensures descriptor registration is exercised at the seam; Wave 1 T5 wraps
-  // non-eager entries with React.Suspense once converted to dynamic imports.
-  const descriptor = LAZY_VIEW_DESCRIPTORS[id];
-  const Component = APP_LAZY_VIEW_COMPONENTS[descriptor.id as AppZeroPropLazyViewId];
-  return <Component />;
+const LazyChatHandoffModalHost = lazy(() =>
+  import("./components/ChatHandoffModal").then((m) => ({ default: m.ChatHandoffModalHost })),
+);
+const LazyFolderSettingsModalHost = lazy(() =>
+  import("./components/FolderSettingsModal").then((m) => ({ default: m.FolderSettingsModalHost })),
+);
+const LazyRulePrompts = lazy(() =>
+  import("./components/RulePrompts").then((m) => ({ default: m.RulePrompts })),
+);
+const LazyWorkdeskView = lazy(() =>
+  import("./workdesk/WorkdeskView").then((m) => ({ default: m.WorkdeskView })),
+);
+const LazyWorkspaceManagerPill = lazy(() =>
+  import("./toolbar/WorkspaceManagerPill").then((m) => ({ default: m.WorkspaceManagerPill })),
+);
+const LazyNavigator = lazy(() =>
+  import("./toolbar/Navigator").then((m) => ({ default: m.Navigator })),
+);
+const LazyManagerSetupCard = lazy(() =>
+  import("./components/ManagerSetupCard").then((m) => ({ default: m.ManagerSetupCard })),
+);
+const LazyComposerBar = lazy(() =>
+  import("./components/ComposerBar").then((m) => ({ default: m.ComposerBar })),
+);
+const LazyCanvasTourBar = lazy(() =>
+  import("./board/CanvasTourBar").then((m) => ({ default: m.CanvasTourBar })),
+);
+const LazyRemoteWorkdeskPane = lazy(() =>
+  import("./remote/RemoteWorkdeskPane").then((m) => ({ default: m.RemoteWorkdeskPane })),
+);
+const LazyNewCanvasDialog = lazy(() =>
+  import("./components/NewCanvasDialog").then((m) => ({ default: m.NewCanvasDialog })),
+);
+const LazyAgentProfilePromptModal = lazy(() =>
+  import("./components/AgentProfilePromptModal").then((m) => ({ default: m.AgentProfilePromptModal })),
+);
+
+function useAppLazyViewShouldMount(id: AppZeroPropLazyViewId): boolean {
+  const onboardingDismissed = usePreferencesStore((s) => (id === "onboarding" ? s.onboardingDismissed : true));
+  const onboardingReplay = useOnboardingStore((s) => (id === "onboarding" ? s.modalReplayOpen : false));
+  const projectCount = useProjectStore((s) => (id === "onboarding" ? s.projects.length : 1));
+  const tourOpen = useOnboardingStore((s) => (id === "spotlightTour" ? s.tourOpen : false));
+  const walkthroughOpen = useOnboardingStore((s) => (id === "walkthroughVideo" ? s.walkthroughOpen : false));
+  const searchOpen = useSearchStore((s) => (id === "search" ? s.open : false));
+  const sessionsOpen = useCanvasStore((s) => (id === "sessions" ? s.sessionsOverlayOpen : false));
+  const snapshotOpen = useSnapshotHistoryStore((s) => (id === "snapshotHistory" ? s.open : false));
+  const fileEditorOpen = useCanvasStore((s) => (id === "fileEditor" ? s.fileEditorPath !== null : false));
+  const canvasPageOpen = useCanvasPageStore((s) => (id === "canvasPage" ? s.page !== null : false));
+  const hubOpen = useHubStore((s) => (id === "hub" ? s.open : false));
+  const canvasManagerOpen = useCanvasManagerStore((s) => (id === "canvasManager" ? s.open : false));
+  const identityManagerOpen = useIdentityManagerStore((s) => (id === "identityManager" ? s.open : false));
+
+  let isOpen = false;
+  switch (id) {
+    case "onboarding":
+      isOpen = onboardingReplay || (!onboardingDismissed && projectCount === 0);
+      break;
+    case "spotlightTour":
+      isOpen = tourOpen;
+      break;
+    case "walkthroughVideo":
+      isOpen = walkthroughOpen;
+      break;
+    case "search":
+      isOpen = searchOpen;
+      break;
+    case "sessions":
+      isOpen = sessionsOpen;
+      break;
+    case "snapshotHistory":
+      isOpen = snapshotOpen;
+      break;
+    case "fileEditor":
+      isOpen = fileEditorOpen;
+      break;
+    case "canvasPage":
+      isOpen = canvasPageOpen;
+      break;
+    case "hub":
+      isOpen = hubOpen;
+      break;
+    case "canvasManager":
+      isOpen = canvasManagerOpen;
+      break;
+    case "identityManager":
+      isOpen = identityManagerOpen;
+      break;
+  }
+  return useMountOnceOpened(isOpen);
 }
 
-let wave0AppLazyViewsRegistered = false;
-function registerWave0AppLazyViews(): void {
-  if (wave0AppLazyViewsRegistered) return;
-  wave0AppLazyViewsRegistered = true;
-  for (const id of APP_HOST_LAZY_VIEW_IDS) {
-    if (LAZY_VIEW_DESCRIPTORS[id].wave0Eager) {
-      lazyViewRegistry.markLoaded(id);
-    }
-  }
+function AppLazyViewSlot({ id }: { id: AppZeroPropLazyViewId }) {
+  const descriptor = LAZY_VIEW_DESCRIPTORS[id];
+  const mounted = useAppLazyViewShouldMount(descriptor.id as AppZeroPropLazyViewId);
+  if (!mounted) return null;
+  const Component = APP_LAZY_VIEW_COMPONENTS[descriptor.id as AppZeroPropLazyViewId];
+  return (
+    <Suspense fallback={null}>
+      <Component />
+    </Suspense>
+  );
+}
+
+export function getRegisteredAppLazyViewIds(): readonly AppHostLazyViewId[] {
+  return APP_HOST_LAZY_VIEW_IDS;
 }
 
 export function preloadAppLazyView(id: LazyViewId): Promise<unknown> {
@@ -373,7 +473,7 @@ function useAutoSave() {
         // Throttled history capture rides on the autosave heartbeat — see
         // MIN_HISTORY_INTERVAL_MS in snapshotHistory.ts. Awaiting the autosave
         // first guarantees state.json and the history slot agree.
-        void appendSnapshotToHistory();
+        void import("./snapshotHistory").then((m) => m.appendSnapshotToHistory());
         // Same heartbeat, its own (longer) throttle — see captureTopology.ts.
         recordTopologyCheckpoint();
       } catch (err) {
@@ -465,10 +565,42 @@ function useWorkspaceOpen() {
 
 
 export function App() {
-  useEffect(() => {
-    registerWave0AppLazyViews();
-  }, []);
   useWorktreeWatcher();
+  // Prune cached worktree file lists and repo diff/git caches when projects
+  // are removed or the user switches workdesks.
+  useEffect(() => {
+    const collectActivePaths = (): Set<string> => {
+      const active = new Set<string>();
+      for (const project of useProjectStore.getState().projects) {
+        active.add(project.path);
+        for (const wt of project.worktrees) active.add(wt.path);
+      }
+      return active;
+    };
+    const prune = () => {
+      const active = collectActivePaths();
+      useWorktreeFilesStore.getState().prune(active);
+      useLeftPanelRepoStore.getState().prunePaths(active);
+    };
+    let prevKey = [...collectActivePaths()].sort().join("\0");
+    let prevCanvasId = useCanvasRegistryStore.getState().activeCanvasId;
+    const unsubProjects = useProjectStore.subscribe(() => {
+      const nextKey = [...collectActivePaths()].sort().join("\0");
+      if (nextKey === prevKey) return;
+      prevKey = nextKey;
+      prune();
+    });
+    const unsubCanvas = useCanvasRegistryStore.subscribe((state) => {
+      if (state.activeCanvasId === prevCanvasId) return;
+      prevCanvasId = state.activeCanvasId;
+      prevKey = [...collectActivePaths()].sort().join("\0");
+      prune();
+    });
+    return () => {
+      unsubProjects();
+      unsubCanvas();
+    };
+  }, []);
   // Imported profiles go stale; copy them from Chrome again (SHR-132).
   useEffect(() => (window.feynest ? startChromeAutoSync() : undefined), []);
   // Full screen has no title strip: the OS shows its own bar on hover.
@@ -1012,12 +1144,18 @@ export function App() {
       // focus view. Tasks that were never placed on the
       // canvas) are excluded, same as focusableNodes.ts excludes them.
       // The canvas an agent reads (docs/architecture/workdesk-board.md).
-      readCanvas,
-      pictureOfCanvas,
-      agentDraws,
-      agentChanges,
-      agentDeletes,
-      applyCanvasRequest,
+      readCanvas: async (...args: Parameters<typeof import("./board/boardForAgents").readCanvas>) =>
+        (await import("./board/boardForAgents")).readCanvas(...args),
+      pictureOfCanvas: async (...args: Parameters<typeof import("./board/boardForAgents").pictureOfCanvas>) =>
+        (await import("./board/boardForAgents")).pictureOfCanvas(...args),
+      agentDraws: async (...args: Parameters<typeof import("./board/agentOps").agentDraws>) =>
+        (await import("./board/agentOps")).agentDraws(...args),
+      agentChanges: async (...args: Parameters<typeof import("./board/agentOps").agentChanges>) =>
+        (await import("./board/agentOps")).agentChanges(...args),
+      agentDeletes: async (...args: Parameters<typeof import("./board/agentOps").agentDeletes>) =>
+        (await import("./board/agentOps")).agentDeletes(...args),
+      applyCanvasRequest: async (...args: Parameters<typeof import("./board/agentOps").applyCanvasRequest>) =>
+        (await import("./board/agentOps")).applyCanvasRequest(...args),
 
       listWorkspaceNodes: (forTerminalId?: string | null, everything = true) => {
         // Seen from the asking terminal: itself, which way each node is
@@ -1998,6 +2136,7 @@ export function App() {
           { origin: "spawn", by: `terminal:${opts.requesterTerminalId}` },
         );
         if (opts.open) {
+          const { focusCanvasNode } = await import("./board/canvasGuide");
           focusCanvasNode({
             id,
             kind: "note",
@@ -2006,6 +2145,7 @@ export function App() {
             requesterTerminalId: opts.requesterTerminalId,
           });
         } else if (opts.focus) {
+          const { focusCanvasNode } = await import("./board/canvasGuide");
           focusCanvasNode({
             id,
             kind: "note",
@@ -2020,14 +2160,18 @@ export function App() {
               {
                 label: "Open",
                 run: () => {
-                  focusCanvasNode({ id, kind: "note", mode: "open", requesterTerminalId: opts.requesterTerminalId });
+                  void import("./board/canvasGuide").then(({ focusCanvasNode }) =>
+                    focusCanvasNode({ id, kind: "note", mode: "open", requesterTerminalId: opts.requesterTerminalId }),
+                  );
                   dismiss(toastId);
                 },
               },
               {
                 label: "Show on canvas",
                 run: () => {
-                  focusCanvasNode({ id, kind: "note", mode: "canvas", callout: title, requesterTerminalId: opts.requesterTerminalId });
+                  void import("./board/canvasGuide").then(({ focusCanvasNode }) =>
+                    focusCanvasNode({ id, kind: "note", mode: "canvas", callout: title, requesterTerminalId: opts.requesterTerminalId }),
+                  );
                   dismiss(toastId);
                 },
               },
@@ -2048,12 +2192,14 @@ export function App() {
         const rects = tileRects();
         const center = visibleCanvasCenter();
         const home = rects.find((t) => t.id === opts.requesterTerminalId) ?? { x: center.x - size.w / 2, y: center.y - size.h / 2, w: 0, h: 0 };
+        const { clearSpot } = await import("./board/agentDraw");
         const spot = clearSpot(size, home, [...rects, ...Object.values(useFileTileStore.getState().tiles)], 80, true);
         const id = useFileTileStore.getState().add(opts.path, { x: Math.round(spot.x), y: Math.round(spot.y), ...size });
         recordDecision({ kind: "spawn", node: `file:${id}`, by: `terminal:${opts.requesterTerminalId}`, parent: `terminal:${opts.requesterTerminalId}` });
         const name = found.terminal.customTitle?.trim() || found.terminal.title;
         const inGrid = useWorkdeskViewStore.getState().mode === "grid";
         if (opts.focus) {
+          const { focusCanvasNode } = await import("./board/canvasGuide");
           focusCanvasNode({
             id,
             kind: "file",
@@ -2063,6 +2209,7 @@ export function App() {
           });
         } else if (inGrid) {
           // Stay in Grid mode and open the new artifact directly as a highlighted tab.
+          const { focusCanvasNode } = await import("./board/canvasGuide");
           focusCanvasNode({
             id,
             kind: "file",
@@ -2074,8 +2221,8 @@ export function App() {
           const { notify, dismiss } = useNotificationStore.getState();
           const toastId = notify("info", `${name} made an artifact: ${opts.title}`, undefined, "Artifact", {
             actions: [
-              { label: "Open", run: () => { focusCanvasNode({ id, kind: "file", mode: "open", requesterTerminalId: opts.requesterTerminalId }); dismiss(toastId); } },
-              { label: "Show on canvas", run: () => { focusCanvasNode({ id, kind: "file", mode: "canvas", callout: opts.title, requesterTerminalId: opts.requesterTerminalId }); dismiss(toastId); } },
+              { label: "Open", run: () => { void import("./board/canvasGuide").then(({ focusCanvasNode }) => focusCanvasNode({ id, kind: "file", mode: "open", requesterTerminalId: opts.requesterTerminalId })); dismiss(toastId); } },
+              { label: "Show on canvas", run: () => { void import("./board/canvasGuide").then(({ focusCanvasNode }) => focusCanvasNode({ id, kind: "file", mode: "canvas", callout: opts.title, requesterTerminalId: opts.requesterTerminalId })); dismiss(toastId); } },
             ],
           });
         }
@@ -2109,6 +2256,7 @@ export function App() {
         setNoteText(opts.id, nextText);
         const title = noteTitle(nextText);
         if (opts.open) {
+          const { focusCanvasNode } = await import("./board/canvasGuide");
           focusCanvasNode({
             id: opts.id,
             kind: "note",
@@ -2117,6 +2265,7 @@ export function App() {
             requesterTerminalId: opts.requesterTerminalId,
           });
         } else if (opts.focus) {
+          const { focusCanvasNode } = await import("./board/canvasGuide");
           focusCanvasNode({
             id: opts.id,
             kind: "note",
@@ -2135,6 +2284,7 @@ export function App() {
         mode?: CanvasFocusMode;
         callout?: string;
       }) => {
+        const { focusCanvasNode } = await import("./board/canvasGuide");
         return focusCanvasNode({
           id: opts.id,
           kind: opts.kind,
@@ -2151,6 +2301,7 @@ export function App() {
         autoPlay?: boolean;
         stepMs?: number;
       }) => {
+        const { presentCanvasTour } = await import("./board/canvasGuide");
         return presentCanvasTour({
           title: opts.title,
           stops: opts.stops,
@@ -2170,6 +2321,7 @@ export function App() {
         origin?: { x: number; y: number };
         focus?: boolean;
       }) => {
+        const { arrangeCanvasNodes } = await import("./board/canvasGuide");
         return arrangeCanvasNodes({
           ids: opts.ids,
           scope: opts.scope,
@@ -2191,6 +2343,7 @@ export function App() {
         gap?: number;
         focus?: boolean;
       }) => {
+        const { groupCanvasNodes } = await import("./board/canvasGuide");
         return groupCanvasNodes({
           ids: opts.ids,
           title: opts.title,
@@ -2260,27 +2413,37 @@ export function App() {
     >
       <TitleStrip />
       <SettingsModalHost />
-      <ChatHandoffModalHost />
-      <FolderSettingsModalHost />
-      <RulePrompts />
+      <LazyChatHandoffHost />
+      <LazyFolderSettingsHost />
+      <LazyRulePromptsHost />
       <LeftRail />
-      <WorkdeskView />
+      {gridMode && (
+        <Suspense fallback={null}>
+          <LazyWorkdeskView />
+        </Suspense>
+      )}
       <NodeTray />
       <CanvasRoot />
       <AppLazyViewSlot id="onboarding" />
       <AppLazyViewSlot id="spotlightTour" />
       <AppLazyViewSlot id="walkthroughVideo" />
-      <Navigator />
-      <WorkspaceManagerPill />
-      <ManagerSetupCard />
+      <LazyNavigatorHost />
+      <Suspense fallback={null}>
+        <LazyWorkspaceManagerPill />
+      </Suspense>
+      <LazyManagerSetupCardHost />
       {/* Canvas-only overlays: the grid has none of what they point at. */}
       {!gridMode && completionGlowEnabled && <CompletionGlow />}
       {!gridMode && <ShortcutHints />}
       {!gridMode && <DiscoveryCue />}
       {!gridMode && <StatusDigest />}
-      {!gridMode && composerEnabled && <ComposerBar />}
+      {!gridMode && composerEnabled && (
+        <Suspense fallback={null}>
+          <LazyComposerBar />
+        </Suspense>
+      )}
       <HandoffDragChip />
-      <CanvasTourBar />
+      <LazyCanvasTourBarHost />
       <NotificationToast />
       <AgentApprovalDialog />
       {globalSearchEnabled && <AppLazyViewSlot id="search" />}
@@ -2290,12 +2453,12 @@ export function App() {
       {!gridMode && <AppLazyViewSlot id="fileEditor" />}
       {!gridMode && <AppLazyViewSlot id="canvasPage" />}
       {/* Another host's workdesk: over the canvas and the grid alike, since it is no node of this one. */}
-      <RemoteWorkdeskPane />
+      <LazyRemoteWorkdeskHost />
       <AppLazyViewSlot id="hub" />
       <AppLazyViewSlot id="canvasManager" />
-      <NewCanvasDialog />
+      <LazyNewCanvasDialogHost />
       <AppLazyViewSlot id="identityManager" />
-      <AgentProfilePromptModal />
+      <LazyAgentProfilePromptHost />
     </div>
   );
 }
@@ -2309,7 +2472,104 @@ function SettingsModalHost() {
   const open = useSettingsModalStore((s) => s.open);
   const closeSettings = useSettingsModalStore((s) => s.closeSettings);
   if (!open) return null;
-  const descriptor = LAZY_VIEW_DESCRIPTORS.settings;
-  if (descriptor.wave0Eager) lazyViewRegistry.markLoaded("settings");
-  return <SettingsModal onClose={closeSettings} />;
+  void LAZY_VIEW_DESCRIPTORS.settings;
+  return (
+    <Suspense fallback={null}>
+      <LazySettingsModal onClose={closeSettings} />
+    </Suspense>
+  );
+}
+
+function LazyChatHandoffHost() {
+  const open = useChatHandoffStore((s) => s.request !== null);
+  if (!open) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyChatHandoffModalHost />
+    </Suspense>
+  );
+}
+
+function LazyFolderSettingsHost() {
+  const open = useFolderConfigStore((s) => s.modal !== null);
+  if (!open) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyFolderSettingsModalHost />
+    </Suspense>
+  );
+}
+
+function LazyRulePromptsHost() {
+  const hasPrompts = useRulePromptStore((s) => s.prompts.length > 0);
+  if (!hasPrompts) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyRulePrompts />
+    </Suspense>
+  );
+}
+
+function LazyManagerSetupCardHost() {
+  const activeId = useCanvasRegistryStore((s) => s.activeCanvasId);
+  const asking = useManagerSetupStore((s) => (activeId ? !!s.asking[activeId] : false));
+  if (!asking) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyManagerSetupCard />
+    </Suspense>
+  );
+}
+
+function LazyCanvasTourBarHost() {
+  const active = useBoardActivitySignal((s) => s.active);
+  if (!active) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyCanvasTourBar />
+    </Suspense>
+  );
+}
+
+function LazyRemoteWorkdeskHost() {
+  const open = useRemoteStore((s) => s.open !== null);
+  if (!open) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyRemoteWorkdeskPane />
+    </Suspense>
+  );
+}
+
+function LazyNewCanvasDialogHost() {
+  const open = useCanvasManagerStore((s) => s.newCanvasOpen);
+  const mounted = useMountOnceOpened(open);
+  if (!mounted) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyNewCanvasDialog />
+    </Suspense>
+  );
+}
+
+function LazyAgentProfilePromptHost() {
+  const open = useAgentProfilePromptStore((s) => s.canvasId !== null);
+  if (!open) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyAgentProfilePromptModal />
+    </Suspense>
+  );
+}
+
+function LazyNavigatorHost() {
+  const listOpen = useChatDockStore((s) => s.listOpen);
+  const listOverlay = useChatDockStore((s) => s.listOverlay);
+  const mounted = useMountOnceOpened(listOpen || listOverlay);
+  if (!mounted) return null;
+  return (
+    <Suspense fallback={null}>
+      <LazyNavigator />
+    </Suspense>
+  );
 }

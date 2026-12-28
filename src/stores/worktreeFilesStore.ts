@@ -67,6 +67,10 @@ interface WorktreeEntry {
   refCount: number;
 }
 
+export const MAX_INACTIVE_WORKTREES = 3;
+export const INACTIVE_RELEASE_GRACE_MS = 60_000;
+export const MAX_IGNORED_PATHS_PER_WORKTREE = 20_000;
+
 interface WorktreeFilesStore {
   byWorktree: Record<string, WorktreeEntry>;
   acquire: (worktreePath: string) => void;
@@ -74,6 +78,10 @@ interface WorktreeFilesStore {
   refresh: (worktreePath: string) => Promise<void>;
   /** Lazy: loads a folder opened in the tree, if it isn't loaded already. */
   openFolder: (worktreePath: string, folder: string) => Promise<void>;
+  /** Evict a removed or closed worktree immediately (no-op while active consumers exist unless force is true). */
+  forget: (worktreePath: string, force?: boolean) => void;
+  /** Prune inactive cached worktrees that are no longer in the active worktree set. */
+  prune: (activeWorktreePaths: ReadonlySet<string> | readonly string[]) => void;
 }
 
 interface WatcherHandle {
@@ -102,6 +110,78 @@ const missingWatches = new Map<string, Map<string, WatchProblem>>();
 // arriving late is dropped.
 const folderLoads = new Map<string, number>();
 let folderLoadSeq = 0;
+
+// Inactive worktree eviction bookkeeping (LRU + 60s grace window).
+const inactiveLruOrder = new Map<string, number>();
+const releaseGraceTimers = new Map<string, ReturnType<typeof setTimeout>>();
+
+function cancelReleaseGraceTimer(worktreePath: string): void {
+  const timer = releaseGraceTimers.get(worktreePath);
+  if (timer !== undefined) {
+    clearTimeout(timer);
+    releaseGraceTimers.delete(worktreePath);
+  }
+}
+
+function clearWorktreeBookkeeping(worktreePath: string): void {
+  cancelReleaseGraceTimer(worktreePath);
+  inactiveLruOrder.delete(worktreePath);
+  missingWatches.delete(worktreePath);
+  foldersWatched.delete(worktreePath);
+  treeWatched.delete(worktreePath);
+  const prefix = `${worktreePath}\0`;
+  for (const key of [...folderLoads.keys()]) {
+    if (key.startsWith(prefix)) folderLoads.delete(key);
+  }
+}
+
+function evictInactiveOverflow(): void {
+  const current = useWorktreeFilesStore.getState().byWorktree;
+  const inactivePaths = [...inactiveLruOrder.keys()].filter((wt) => {
+    const entry = current[wt];
+    if (!entry || entry.refCount > 0) {
+      inactiveLruOrder.delete(wt);
+      return false;
+    }
+    return true;
+  });
+
+  if (inactivePaths.length <= MAX_INACTIVE_WORKTREES) return;
+  const toEvict = inactivePaths.slice(0, inactivePaths.length - MAX_INACTIVE_WORKTREES);
+  if (toEvict.length === 0) return;
+
+  useWorktreeFilesStore.setState((state) => {
+    let changed = false;
+    const next = { ...state.byWorktree };
+    for (const wt of toEvict) {
+      const entry = next[wt];
+      if (!entry || entry.refCount > 0) continue;
+      delete next[wt];
+      clearWorktreeBookkeeping(wt);
+      changed = true;
+    }
+    return changed ? { byWorktree: next } : state;
+  });
+}
+
+function scheduleInactiveGraceEviction(worktreePath: string): void {
+  cancelReleaseGraceTimer(worktreePath);
+  inactiveLruOrder.delete(worktreePath);
+  inactiveLruOrder.set(worktreePath, Date.now());
+  const timer = setTimeout(() => {
+    releaseGraceTimers.delete(worktreePath);
+    evictInactiveOverflow();
+  }, INACTIVE_RELEASE_GRACE_MS);
+  if (typeof timer === "object" && timer !== null && "unref" in timer && typeof timer.unref === "function") {
+    timer.unref();
+  }
+  releaseGraceTimers.set(worktreePath, timer);
+}
+
+function boundIgnoredPaths(paths: string[]): string[] {
+  if (paths.length <= MAX_IGNORED_PATHS_PER_WORKTREE) return paths;
+  return paths.slice(0, MAX_IGNORED_PATHS_PER_WORKTREE);
+}
 
 function setMissingWatch(worktreePath: string, key: string, problem: WatchProblem | null): void {
   let missing = missingWatches.get(worktreePath);
@@ -347,6 +427,8 @@ export const useWorktreeFilesStore = create<WorktreeFilesStore>((set, get) => ({
   byWorktree: {},
 
   acquire: (worktreePath) => {
+    cancelReleaseGraceTimer(worktreePath);
+    inactiveLruOrder.delete(worktreePath);
     set((state) => {
       const existing = state.byWorktree[worktreePath];
       if (existing) {
@@ -383,10 +465,11 @@ export const useWorktreeFilesStore = create<WorktreeFilesStore>((set, get) => ({
   },
 
   release: (worktreePath) => {
+    let becameInactive = false;
     set((state) => {
       const existing = state.byWorktree[worktreePath];
       if (!existing) return state;
-      const nextRefCount = existing.refCount - 1;
+      const nextRefCount = Math.max(0, existing.refCount - 1);
       if (nextRefCount > 0) {
         return {
           byWorktree: {
@@ -395,17 +478,25 @@ export const useWorktreeFilesStore = create<WorktreeFilesStore>((set, get) => ({
           },
         };
       }
-      // Last consumer detached: stop watching but keep the cache. The watcher
-      // is the only thing we need to release — the path arrays are GC'd
-      // naturally when the entry is replaced or the worktree is forgotten.
+      // Last consumer detached: stop watching, drop heavy ignoredPaths (50k+
+      // node_modules entries) immediately, and schedule grace-period LRU
+      // eviction while keeping tracked paths warm for quick tab switches.
+      becameInactive = true;
       dropWatcher(worktreePath);
       return {
         byWorktree: {
           ...state.byWorktree,
-          [worktreePath]: { ...existing, refCount: 0 },
+          [worktreePath]: {
+            ...existing,
+            refCount: 0,
+            ignoredPaths: existing.ignoredPaths.length > 0 ? [] : existing.ignoredPaths,
+          },
         },
       };
     });
+    if (becameInactive) {
+      scheduleInactiveGraceEviction(worktreePath);
+    }
   },
 
   refresh: async (worktreePath) => {
@@ -486,18 +577,21 @@ export const useWorktreeFilesStore = create<WorktreeFilesStore>((set, get) => ({
     // Phase 2: ignored. Slower; runs in background after phase 1. The
     // renderer streams these into the tree via chunked batch-add so the UI
     // doesn't block on the 50k+ entries projects with node_modules can have.
+    // Skip storing ignoredPaths if all consumers already detached in flight,
+    // and bound the retained list to prevent runaway heap growth.
+    if ((get().byWorktree[worktreePath]?.refCount ?? 0) === 0) return;
     let ignoredNext: string[] = [];
     try {
-      ignoredNext = await tc.fs.listIgnoredFiles(worktreePath);
+      ignoredNext = boundIgnoredPaths(await tc.fs.listIgnoredFiles(worktreePath));
     } catch {
       ignoredNext = [];
     }
     const cur = get().byWorktree[worktreePath];
-    if (!cur || cur.loadId !== myId) return;
+    if (!cur || cur.loadId !== myId || cur.refCount === 0) return;
     if (arraysShallowEqual(cur.ignoredPaths, ignoredNext)) return;
     set((state) => {
       const c = state.byWorktree[worktreePath];
-      if (!c || c.loadId !== myId) return state;
+      if (!c || c.loadId !== myId || c.refCount === 0) return state;
       return {
         byWorktree: {
           ...state.byWorktree,
@@ -513,5 +607,37 @@ export const useWorktreeFilesStore = create<WorktreeFilesStore>((set, get) => ({
     if (folder in entry.folders || folder in entry.unreadable) return;
     if (folderLoads.has(`${worktreePath}\0${folder}`)) return; // already loading
     await listFolder(worktreePath, folder);
+  },
+
+  forget: (worktreePath, force = false) => {
+    const existing = get().byWorktree[worktreePath];
+    if (!existing) return;
+    if (!force && existing.refCount > 0) return;
+    dropWatcher(worktreePath);
+    clearWorktreeBookkeeping(worktreePath);
+    set((state) => {
+      if (!(worktreePath in state.byWorktree)) return state;
+      const next = { ...state.byWorktree };
+      delete next[worktreePath];
+      return { byWorktree: next };
+    });
+  },
+
+  prune: (activeWorktreePaths) => {
+    const keep =
+      activeWorktreePaths instanceof Set
+        ? activeWorktreePaths
+        : new Set(activeWorktreePaths);
+    set((state) => {
+      let changed = false;
+      const next = { ...state.byWorktree };
+      for (const [wt, entry] of Object.entries(next)) {
+        if (entry.refCount > 0 || keep.has(wt)) continue;
+        delete next[wt];
+        clearWorktreeBookkeeping(wt);
+        changed = true;
+      }
+      return changed ? { byWorktree: next } : state;
+    });
   },
 }));

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { useT } from "../i18n/useT";
 import type { Task } from "../types";
 import type { ChatQuestion } from "../../shared/chat-events";
@@ -9,13 +9,18 @@ import { answerChatQuestion, answerManagerApproval, configureChat, queueFollowUp
 import { useManagerChatStore, useManagerTranscript } from "../stores/managerChatStore";
 import { settleChatAsk, useAskStore } from "../stores/askStore";
 import { openAsksOf } from "../toolbar/chat/dockModel";
-import { ApprovalCards } from "../toolbar/chat/ChatThread";
 import { canSwitchToAuto } from "../toolbar/chat/composerSettingsModel";
-import { QuestionForm } from "../toolbar/chat/QuestionForm";
 import { answerTask, changeTask, goToTerminal, handOver, sayOnTask, stopTask } from "./taskActions";
 import { HandOverButton } from "./HandOver";
 import { ago } from "./taskWords";
 import { useNow } from "./useNow";
+
+const LazyApprovalCards = lazy(() =>
+  import("../toolbar/chat/ChatThread").then((m) => ({ default: m.ApprovalCards })),
+);
+const LazyQuestionForm = lazy(() =>
+  import("../toolbar/chat/QuestionForm").then((m) => ({ default: m.QuestionForm })),
+);
 
 /**
  * What a task waits on you for, each as the chat would ask it
@@ -77,22 +82,24 @@ function Questions({ task, requests }: { task: Task; requests: readonly TaskRequ
     secret: false,
   }));
   return (
-    <QuestionForm
-      key={held.map((r) => r.id).join()}
-      pending={{ requestId: held[0].id, questions }}
-      agentName={held[0].byName}
-      inline
-      skippable={false}
-      busy={sending}
-      onSkip={() => undefined}
-      onSubmit={(answers) => {
-        setSending(true);
-        void (async () => {
-          for (const r of held) if (answers[r.id]?.length) await answerTask(task, r.id, answers[r.id].join(", "));
-          setSending(false);
-        })();
-      }}
-    />
+    <Suspense fallback={null}>
+      <LazyQuestionForm
+        key={held.map((r) => r.id).join()}
+        pending={{ requestId: held[0].id, questions }}
+        agentName={held[0].byName}
+        inline
+        skippable={false}
+        busy={sending}
+        onSkip={() => undefined}
+        onSubmit={(answers) => {
+          setSending(true);
+          void (async () => {
+            for (const r of held) if (answers[r.id]?.length) await answerTask(task, r.id, answers[r.id].join(", "));
+            setSending(false);
+          })();
+        }}
+      />
+    </Suspense>
   );
 }
 
@@ -203,31 +210,35 @@ export function AgentAsk({ terminal, byName, text, meta }: { terminal: string | 
   const problem = useAskStore((s) => (first ? s.problems[first.key] ?? null : null));
   if (first && first.kind === "approval")
     return (
-      <ApprovalCards
-        inline
-        approvals={[first.approval]}
-        agent={agent}
-        busy={busy}
-        problem={problem}
-        onAnswer={(id, decision, note) => settleChatAsk(first, () => answerManagerApproval(first.terminalId, id, decision, note))}
-        onPlanMode={(mode) => void configureChat(first.terminalId, { mode })}
-        onSwitchToAuto={canSwitchToAuto(transcript) ? () => void configureChat(first.terminalId, { mode: "auto" }) : undefined}
-        onFollowUp={(followUp) => void queueFollowUp(first.terminalId, followUp)}
-      />
+      <Suspense fallback={null}>
+        <LazyApprovalCards
+          inline
+          approvals={[first.approval]}
+          agent={agent}
+          busy={busy}
+          problem={problem}
+          onAnswer={(id, decision, note) => settleChatAsk(first, () => answerManagerApproval(first.terminalId, id, decision, note))}
+          onPlanMode={(mode) => void configureChat(first.terminalId, { mode })}
+          onSwitchToAuto={canSwitchToAuto(transcript) ? () => void configureChat(first.terminalId, { mode: "auto" }) : undefined}
+          onFollowUp={(followUp) => void queueFollowUp(first.terminalId, followUp)}
+        />
+      </Suspense>
     );
   if (first && first.kind === "question")
     return (
-      <QuestionForm
-        key={first.key}
-        inline
-        draftKey={first.key}
-        pending={first.question}
-        agentName={byName}
-        busy={busy}
-        problem={problem}
-        onSubmit={(answers) => void settleChatAsk(first, () => answerChatQuestion(first.terminalId, first.requestId, answers))}
-        onSkip={() => void settleChatAsk(first, () => answerChatQuestion(first.terminalId, first.requestId, null))}
-      />
+      <Suspense fallback={null}>
+        <LazyQuestionForm
+          key={first.key}
+          inline
+          draftKey={first.key}
+          pending={first.question}
+          agentName={byName}
+          busy={busy}
+          problem={problem}
+          onSubmit={(answers) => void settleChatAsk(first, () => answerChatQuestion(first.terminalId, first.requestId, answers))}
+          onSkip={() => void settleChatAsk(first, () => answerChatQuestion(first.terminalId, first.requestId, null))}
+        />
+      </Suspense>
     );
   return (
     <>

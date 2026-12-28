@@ -89,12 +89,64 @@ interface UsageStore {
   toggleHostSelection: (hostId: string) => void;
   selectAllHosts: () => void;
   selectOnlyLocalHost: () => void;
+  pruneCaches: () => void;
 }
 
+export const MAX_USAGE_SUMMARY_CACHE = 14;
+export const MAX_USAGE_RANGE_CACHE = 6;
 const TODAY_SUMMARY_STALE_MS = 30_000;
 const HEATMAP_STALE_MS = 5 * 60_000;
 const CLOUD_SUMMARY_STALE_MS = 60_000;
 const CLOUD_HEATMAP_STALE_MS = 5 * 60_000;
+
+function upsertLruPair<T>(
+  cache: Record<string, T>,
+  fetchedAt: Record<string, number>,
+  key: string,
+  value: T,
+  timestamp: number,
+  maxEntries: number,
+): { cache: Record<string, T>; fetchedAt: Record<string, number> } {
+  const nextCache: Record<string, T> = {};
+  const nextFetched: Record<string, number> = {};
+  for (const existing of Object.keys(cache)) {
+    if (existing !== key) {
+      nextCache[existing] = cache[existing];
+      if (existing in fetchedAt) nextFetched[existing] = fetchedAt[existing];
+    }
+  }
+  nextCache[key] = value;
+  nextFetched[key] = timestamp;
+  const keys = Object.keys(nextCache);
+  if (keys.length > maxEntries) {
+    const overflow = keys.length - maxEntries;
+    for (let i = 0; i < overflow; i++) {
+      const staleKey = keys[i];
+      delete nextCache[staleKey];
+      delete nextFetched[staleKey];
+    }
+  }
+  return { cache: nextCache, fetchedAt: nextFetched };
+}
+
+function capLruPair<T>(
+  cache: Record<string, T>,
+  fetchedAt: Record<string, number>,
+  maxEntries: number,
+): { cache: Record<string, T>; fetchedAt: Record<string, number>; changed: boolean } {
+  const keys = Object.keys(cache);
+  if (keys.length <= maxEntries) {
+    return { cache, fetchedAt, changed: false };
+  }
+  const keepKeys = keys.slice(keys.length - maxEntries);
+  const nextCache: Record<string, T> = {};
+  const nextFetched: Record<string, number> = {};
+  for (const key of keepKeys) {
+    nextCache[key] = cache[key];
+    if (key in fetchedAt) nextFetched[key] = fetchedAt[key];
+  }
+  return { cache: nextCache, fetchedAt: nextFetched, changed: true };
+}
 
 function todayStr(): string {
   const now = new Date();
@@ -165,7 +217,22 @@ export const useUsageStore = create<UsageStore>((set, get) => ({
     const fetchedAt = get().summaryFetchedAt[target] ?? 0;
     const isFreshToday = isToday && Date.now() - fetchedAt < TODAY_SUMMARY_STALE_MS;
     if (cached && (!isToday || isFreshToday)) {
-      set({ date: target, summary: cached });
+      set((state) => {
+        const touched = upsertLruPair(
+          state.summaryCache,
+          state.summaryFetchedAt,
+          target,
+          cached,
+          fetchedAt,
+          MAX_USAGE_SUMMARY_CACHE,
+        );
+        return {
+          date: target,
+          summary: cached,
+          summaryCache: touched.cache,
+          summaryFetchedAt: touched.fetchedAt,
+        };
+      });
       return;
     }
 
@@ -190,13 +257,29 @@ export const useUsageStore = create<UsageStore>((set, get) => ({
     try {
       const summary = await window.feynest.usage.query(target);
       const hasData = summary.sessions > 0 || summary.totalCost > 0;
-      set((state) => ({
-        summary: state.date === target ? summary : state.summary,
-        loading: false,
-        cachedDates: { ...state.cachedDates, [target]: hasData },
-        summaryCache: { ...state.summaryCache, [target]: summary },
-        summaryFetchedAt: { ...state.summaryFetchedAt, [target]: Date.now() },
-      }));
+      const now = Date.now();
+      set((state) => {
+        const updated = upsertLruPair(
+          state.summaryCache,
+          state.summaryFetchedAt,
+          target,
+          summary,
+          now,
+          MAX_USAGE_SUMMARY_CACHE,
+        );
+        const nextCachedDates: Record<string, boolean> = {};
+        for (const k of Object.keys(updated.cache)) {
+          if (k === target) nextCachedDates[k] = hasData;
+          else if (k in state.cachedDates) nextCachedDates[k] = state.cachedDates[k];
+        }
+        return {
+          summary: state.date === target ? summary : state.summary,
+          loading: false,
+          cachedDates: nextCachedDates,
+          summaryCache: updated.cache,
+          summaryFetchedAt: updated.fetchedAt,
+        };
+      });
     } catch {
       set({ loading: false });
     }
@@ -213,7 +296,21 @@ export const useUsageStore = create<UsageStore>((set, get) => ({
     const cached = get().rangeCache[key];
     const fetchedAt = get().rangeFetchedAt[key] ?? 0;
     if (cached && Date.now() - fetchedAt < HEATMAP_STALE_MS) {
-      set({ rangeSummary: cached });
+      set((state) => {
+        const touched = upsertLruPair(
+          state.rangeCache,
+          state.rangeFetchedAt,
+          key,
+          cached,
+          fetchedAt,
+          MAX_USAGE_RANGE_CACHE,
+        );
+        return {
+          rangeSummary: cached,
+          rangeCache: touched.cache,
+          rangeFetchedAt: touched.fetchedAt,
+        };
+      });
       return;
     }
 
@@ -229,12 +326,23 @@ export const useUsageStore = create<UsageStore>((set, get) => ({
         startDate,
         endDate,
       );
-      set((state) => ({
-        rangeSummary,
-        rangeLoading: false,
-        rangeCache: { ...state.rangeCache, [key]: rangeSummary },
-        rangeFetchedAt: { ...state.rangeFetchedAt, [key]: Date.now() },
-      }));
+      const now = Date.now();
+      set((state) => {
+        const updated = upsertLruPair(
+          state.rangeCache,
+          state.rangeFetchedAt,
+          key,
+          rangeSummary,
+          now,
+          MAX_USAGE_RANGE_CACHE,
+        );
+        return {
+          rangeSummary,
+          rangeLoading: false,
+          rangeCache: updated.cache,
+          rangeFetchedAt: updated.fetchedAt,
+        };
+      });
     } catch {
       set({ rangeLoading: false });
     }
@@ -428,5 +536,32 @@ export const useUsageStore = create<UsageStore>((set, get) => ({
   selectOnlyLocalHost: () => {
     const local = get().relayDevices.find((d) => d.isLocal);
     if (local) set({ selectedHostIds: [local.hostId] });
+  },
+
+  pruneCaches: () => {
+    set((state) => {
+      const summaries = capLruPair(
+        state.summaryCache,
+        state.summaryFetchedAt,
+        MAX_USAGE_SUMMARY_CACHE,
+      );
+      const ranges = capLruPair(
+        state.rangeCache,
+        state.rangeFetchedAt,
+        MAX_USAGE_RANGE_CACHE,
+      );
+      if (!summaries.changed && !ranges.changed) return state;
+      const nextCachedDates: Record<string, boolean> = {};
+      for (const k of Object.keys(summaries.cache)) {
+        if (k in state.cachedDates) nextCachedDates[k] = state.cachedDates[k];
+      }
+      return {
+        summaryCache: summaries.cache,
+        summaryFetchedAt: summaries.fetchedAt,
+        cachedDates: summaries.changed ? nextCachedDates : state.cachedDates,
+        rangeCache: ranges.cache,
+        rangeFetchedAt: ranges.fetchedAt,
+      };
+    });
   },
 }));

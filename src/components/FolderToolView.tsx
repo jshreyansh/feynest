@@ -1,12 +1,22 @@
-import { FilesPanelView } from "../files/FilesPanelView";
+import { lazy, Suspense } from "react";
 import { parseFolderToolId, WORKDESK_MEMORY_PREFIX, type FolderTool } from "../actions/folderTools";
 import { useT } from "../i18n/useT";
 import { useProjectStore } from "../stores/projectStore";
-import { DiffContent } from "./RightPanel/DiffContent";
-import { GitContent } from "./RightPanel/GitContent";
 import { MemoryView } from "./MemoryView";
-import { ArtifactsView } from "../artifacts/ArtifactsView";
 import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
+
+const LazyFilesPanelView = lazy(() =>
+  import("../files/FilesPanelView").then((m) => ({ default: m.FilesPanelView })),
+);
+const LazyDiffContent = lazy(() =>
+  import("./RightPanel/DiffContent").then((m) => ({ default: m.DiffContent })),
+);
+const LazyGitContent = lazy(() =>
+  import("./RightPanel/GitContent").then((m) => ({ default: m.GitContent })),
+);
+const LazyArtifactsView = lazy(() =>
+  import("../artifacts/ArtifactsView").then((m) => ({ default: m.ArtifactsView })),
+);
 
 /** A folder view's name: "Changes · feynest", "History · feynest", "Memory · feynest". */
 export function folderToolTitle(tool: FolderTool | null, t: ReturnType<typeof useT>): string {
@@ -24,17 +34,41 @@ export function FolderToolView({ toolId }: { toolId: string }) {
   const t = useT();
   const tool = parseFolderToolId(toolId);
   if (!tool) return <div className="flex flex-1 items-center justify-center text-[13px] text-[var(--text-muted)]">{t.no_worktree_selected}</div>;
-  if (tool.kind === "files") return <FilesPanelView key={toolId} root={tool.path} />;
-  if (tool.kind === "changes") return <DiffContent key={toolId} worktreePath={tool.path} isGitRepo focusFile={tool.focus} />;
-  if (tool.kind === "history") return <GitContent key={toolId} worktreePath={tool.path} />;
-  if (tool.kind === "artifacts") return <ArtifactsView key={toolId} place={tool.path.startsWith(WORKDESK_MEMORY_PREFIX) ? null : tool.path} />;
+  if (tool.kind === "files") {
+    return (
+      <Suspense fallback={null}>
+        <LazyFilesPanelView key={toolId} root={tool.path} />
+      </Suspense>
+    );
+  }
+  if (tool.kind === "changes") {
+    return (
+      <Suspense fallback={null}>
+        <LazyDiffContent key={toolId} worktreePath={tool.path} isGitRepo focusFile={tool.focus} />
+      </Suspense>
+    );
+  }
+  if (tool.kind === "history") {
+    return (
+      <Suspense fallback={null}>
+        <LazyGitContent key={toolId} worktreePath={tool.path} />
+      </Suspense>
+    );
+  }
+  if (tool.kind === "artifacts") {
+    return (
+      <Suspense fallback={null}>
+        <LazyArtifactsView key={toolId} place={tool.path.startsWith(WORKDESK_MEMORY_PREFIX) ? null : tool.path} />
+      </Suspense>
+    );
+  }
   if (tool.kind === "activity") return <FolderMemoryTool key={toolId} path={tool.path} initialHistory />;
   return <FolderMemoryTool key={toolId} path={tool.path} />;
 }
 
 /** A folder's memory with its worktrees', or (for the workdesk path) the workdesk's own. */
 function FolderMemoryTool({ path, initialHistory = false }: { path: string; initialHistory?: boolean }) {
-  const activeWorkdesk = useCanvasRegistryStore(s => s.activeCanvasId);
+  const activeWorkdesk = useCanvasRegistryStore((s) => s.activeCanvasId);
   const worktrees = useProjectStore((s) => {
     const project = s.projects.find((p) => p.path === path || p.worktrees.some((w) => w.path === path));
     return project ? project.worktrees.map((w) => w.path).join("\n") : "";

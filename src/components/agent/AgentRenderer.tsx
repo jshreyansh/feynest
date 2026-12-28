@@ -92,6 +92,9 @@ export function AgentRenderer({
   const [hasNewMessages, setHasNewMessages] = useState(false);
   const startedRef = useRef(false);
 
+  const terminalIdRef = useRef(terminalId);
+  terminalIdRef.current = terminalId;
+
   const handleEvent = useCallback((event: AgentStreamEvent) => {
     switch (event.type) {
       case "stream_start":
@@ -254,7 +257,7 @@ export function AgentRenderer({
         if (event.session_id) {
           useTerminalRuntimeStateStore
             .getState()
-            .setSessionId(terminalId, event.session_id);
+            .setSessionId(terminalIdRef.current, event.session_id);
         }
         break;
 
@@ -279,10 +282,10 @@ export function AgentRenderer({
   handleEventRef.current = handleEvent;
   const sessionIdRef = useRef(sessionId);
   sessionIdRef.current = sessionId;
-  const subscribedRef = useRef(false);
 
   useEffect(() => {
     if (!window.feynest?.agent) return;
+    let cancelled = false;
 
     if (!startedRef.current) {
       startedRef.current = true;
@@ -296,29 +299,31 @@ export function AgentRenderer({
           resumeSessionId,
         })
         .then((result) => {
-          if (result?.slashCommands?.length) {
+          if (!cancelled && result?.slashCommands?.length) {
             setSlashCommands(result.slashCommands);
           }
         })
         .catch(() => {});
     }
 
-    if (!subscribedRef.current) {
-      subscribedRef.current = true;
-      window.feynest.agent.onEvent(
-        (evtSessionId: string, event: AgentStreamEvent) => {
-          if (evtSessionId !== sessionIdRef.current) return;
-          if (
-            event.type === "system_init" &&
-            "slash_commands" in event &&
-            Array.isArray(event.slash_commands)
-          ) {
-            setSlashCommands(event.slash_commands as string[]);
-          }
-          handleEventRef.current(event);
-        },
-      );
-    }
+    const unsubscribe = window.feynest.agent.onEvent(
+      (evtSessionId: string, event: AgentStreamEvent) => {
+        if (evtSessionId !== sessionIdRef.current) return;
+        if (
+          event.type === "system_init" &&
+          "slash_commands" in event &&
+          Array.isArray(event.slash_commands)
+        ) {
+          setSlashCommands(event.slash_commands as string[]);
+        }
+        handleEventRef.current(event);
+      },
+    );
+
+    return () => {
+      cancelled = true;
+      unsubscribe?.();
+    };
   }, [sessionId, cwd, resumeSessionId]);
 
   useEffect(() => {
