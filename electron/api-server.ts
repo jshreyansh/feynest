@@ -4,7 +4,7 @@ import { APPROVED_WORKERS, CODING_WORKERS, delegationDenied, launchPolicy, requi
 import { reportProcedureApplied } from "./procedure-feedback";
 import { getProcedure, observeProcedureEnvironment, recheckProcedureDrift } from "./procedure-serving";
 import type { BrowserActRules } from "../shared/browser-permission";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import http from "http";
@@ -125,23 +125,49 @@ interface SpawnSteps {
   refused(): Promise<void>;
 }
 
-let worktreeGit: Promise<unknown> = Promise.resolve();
-/**
- * Runs git to make or remove a working tree, one after another. Not in step
- * with the main process: checking out a large repository takes seconds, and
- * every window and terminal waited for it (T-154).
- */
-function changeWorktrees(repo: string, args: string[]): Promise<void> {
-  const run = () => new Promise<void>((done, failed) => execFile("git", args, { cwd: repo, maxBuffer: 16 * 1024 * 1024 }, (error) => (error ? failed(error) : done())));
-  const mine = worktreeGit.then(run);
-  worktreeGit = mine.catch(() => undefined);
+const worktreeGit = new Map<string, Promise<void>>();
+export function changeWorktrees(repo: string, args: string[], timeout = 60_000): Promise<void> {
+  const key = path.resolve(repo);
+  const run = () => new Promise<void>((done, failed) => {
+    // A separate process group lets timeout cancel git hooks/children too.
+    const child = spawn("git", args, {
+      cwd: key, detached: process.platform !== "win32", stdio: ["ignore", "ignore", "pipe"],
+    });
+    let stderr = "";
+    child.stderr.on("data", (chunk: Buffer) => { stderr = (stderr + chunk.toString()).slice(-65_536); });
+    const timer = setTimeout(() => {
+      try {
+        if (process.platform !== "win32" && child.pid) process.kill(-child.pid, "SIGKILL");
+        else child.kill("SIGKILL");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ESRCH") console.warn("[worktrees] could not kill timed-out git", error);
+      }
+      failed(new Error(`git worktree command timed out after ${timeout}ms`));
+    }, timeout);
+    child.once("error", error => { clearTimeout(timer); failed(error); });
+    child.once("close", (code, signal) => {
+      clearTimeout(timer);
+      if (code === 0) done();
+      else failed(new Error(`git ${args[0]} failed (${signal ?? code}): ${stderr.trim()}`));
+    });
+  });
+  const mine = (worktreeGit.get(key) ?? Promise.resolve()).then(run);
+  const settled = mine.catch(() => undefined);
+  worktreeGit.set(key, settled);
+  void settled.then(() => { if (worktreeGit.get(key) === settled) worktreeGit.delete(key); });
   return mine;
 }
 
+function gitRead(repo: string, args: string[]): Promise<string> {
+  return new Promise((resolve, reject) => execFile("git", args,
+    { cwd: repo, encoding: "utf8", timeout: 5000 },
+    (error, stdout) => error ? reject(error) : resolve(stdout.trim())));
+}
+
 /** The working tree a folder is in, however deep; null outside git. */
-function gitCheckoutOf(folder: string): string | null {
+async function gitCheckoutOf(folder: string): Promise<string | null> {
   try {
-    return execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: folder, encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"] }).trim() || null;
+    return await gitRead(folder, ["rev-parse", "--show-toplevel"]) || null;
   } catch {
     return null;
   }
@@ -1179,7 +1205,7 @@ export class ApiServer {
         ? path.resolve(requestedPath)
         : path.join(repo, ".worktrees", branch.replace(/[\\/]/g, "-")),
     );
-    const base = baseBranch?.trim() || this.getCurrentBranch(repo);
+    const base = baseBranch?.trim() || await this.getCurrentBranch(repo);
 
     await changeWorktrees(repo, buildGitWorktreeAddArgs(branch, resolvedWorktree, base));
 
@@ -1219,16 +1245,9 @@ export class ApiServer {
     return { ok: true, path: resolvedWorktree, worktrees };
   }
 
-  private getCurrentBranch(repoPath: string): string {
-    try {
-      return execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], {
-        cwd: repoPath,
-        encoding: "utf-8",
-        stdio: ["ignore", "pipe", "ignore"],
-      }).trim();
-    } catch {
-      return "main";
-    }
+  private async getCurrentBranch(repoPath: string): Promise<string> {
+    try { return await gitRead(repoPath, ["rev-parse", "--abbrev-ref", "HEAD"]); }
+    catch { return "main"; }
   }
 
   private async syncRepoWorktrees(repo: string) {
@@ -3576,7 +3595,7 @@ export class ApiServer {
     const suffix = randomUUID().slice(0, 6);
     const branch = `feynest/${slug}-${suffix}`;
     const wtPath = validateWorktreePath(repo, path.join(repo, ".worktrees", `${slug}-${suffix}`));
-    const baseBranch = this.getCurrentBranch(repo);
+    const baseBranch = await this.getCurrentBranch(repo);
     const uncommitted = (await listUncommittedFiles(repo)).filter((file) => !file.startsWith(".worktrees/"));
     fs.mkdirSync(path.dirname(wtPath), { recursive: true });
     await changeWorktrees(repo, buildGitWorktreeAddArgs(branch, wtPath, baseBranch));
@@ -3683,13 +3702,19 @@ export class ApiServer {
           if (toolPack !== "full") this.deps.registerToolPack?.(newTerminalId, toolPack);
           const base = folder ?? callerFolder;
           if (!isWriter) return undefined;
-          const checkout = base ? gitCheckoutOf(base) : null;
+          const checkout = base ? await gitCheckoutOf(base) : null;
           if (!base || !checkout) {
             isolationMode = "non_git";
             if (isolateOpt === "worktree") warnings.push(`${base ?? "The folder"} isn't in a git repository, so it has no worktree of its own.`);
             return undefined;
           }
-          const others = this.deps.delegations?.activeWritersInFolder(checkout, { sameCheckout: (a, b) => (gitCheckoutOf(a) ?? path.resolve(a)) === b }) ?? [];
+          const writers = this.deps.delegations?.activeWritersInFolder(checkout, { sameCheckout: () => true }) ?? [];
+          const checkouts = new Map(await Promise.all(writers.map(async (writer) => {
+            const folder = (writer.worktreePath ?? writer.cwd)!;
+            return [folder, await gitCheckoutOf(folder) ?? path.resolve(folder)] as const;
+          })));
+          // A writer registered during the async reads is conservatively a conflict.
+          const others = this.deps.delegations?.activeWritersInFolder(checkout, { sameCheckout: (a, b) => !checkouts.has(a) || checkouts.get(a) === b }) ?? [];
           if (isolateOpt === "worktree" || (isolateOpt === "auto" && Boolean(prompt) && others.length > 0)) {
             try {
               const made = await this.provisionIsolatedWorktree(checkout, base, name ?? role ?? type);

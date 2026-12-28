@@ -1841,6 +1841,7 @@ contextBridge.exposeInMainWorld("feynest", {
       }) as Promise<{ cleared: number }>,
   },
   app: {
+    getMemoryInfo: () => ipcRenderer.invoke("app:memory-info") as Promise<{ totalBytes: number; availableBytes: number }>,
     homePath: process.env.HOME ?? process.env.USERPROFILE ?? "",
     platform: process.platform as "darwin" | "win32" | "linux",
     requestClose: () => ipcRenderer.send("app:request-close"),

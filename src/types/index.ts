@@ -1805,6 +1805,7 @@ export interface FeynestAPI {
     ) => () => void;
   };
   app: {
+    getMemoryInfo: () => Promise<{ totalBytes: number; availableBytes: number }>;
     homePath: string;
     platform: "darwin" | "win32" | "linux";
     requestClose: () => void;

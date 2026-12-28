@@ -1,3 +1,4 @@
+import { startWorktreePolling } from "./lib/worktree-polling";
 import { startAgentActivity, stopAgentActivity } from "./stores/agentActivityStore";
 import { useWorkdeskViewStore } from "./stores/workdeskViewStore";
 import { shownColumnsNow } from "./attention/waiting";
@@ -256,15 +257,13 @@ function useWorktreeWatcher() {
       }
     };
 
-    rescanAll();
-    // Poll every 5s — simple, reliable, cross-platform
-    const interval = setInterval(rescanAll, 5000);
-    window.addEventListener("focus", rescanAll);
-
+    const stopPolling = startWorktreePolling({
+      active: () => document.visibilityState === "visible" && document.hasFocus(),
+      rescan: rescanAll, window, document,
+    });
     return () => {
       disposed = true;
-      clearInterval(interval);
-      window.removeEventListener("focus", rescanAll);
+      stopPolling();
     };
   }, [projectCount]);
 }

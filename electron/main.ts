@@ -1,3 +1,4 @@
+import { flushChatStateFiles, flushChatStateFilesSync } from "./manager-chat/chat-state-file";
 import { HandoffService, validateMoveRequest, validateBringRequest, validateListRemoteBranchesRequest, validateHandoffId } from "./cloud-sessions/handoff-service";
 import { PullOnWakeService } from "./cloud-sessions/pull-on-wake-service";
 import { AlwaysOnHostClient } from "./cloud-sessions/host-client";
@@ -1988,7 +1989,12 @@ const runTracker = new RunTracker({
   if (changed || failed) console.log(`[CaptureService] made the record private: ${changed} changed, ${failed} couldn't be`);
 }
 const historyPolicy = new HistoryPolicy(getCaptureDir(FEYNEST_DIR));
-const transcriptKeeper = new TranscriptKeeper(getCaptureDir(FEYNEST_DIR));
+const transcriptKeeper = new TranscriptKeeper(getCaptureDir(FEYNEST_DIR), {
+  currentRunFile: path.join(FEYNEST_DIR, "current-run.json"),
+  protectedSessions: () => telemetryService.listTerminalSnapshots().flatMap(s => s.session_id ? [{ provider: s.provider, sessionId: s.session_id }] : []),
+});
+// Queue a budget pass at startup, before later run-end copies.
+void transcriptKeeper.keep([]);
 const episodeService = new EpisodeService(
   getCaptureDir(FEYNEST_DIR),
   new EpisodeStore(path.join(FEYNEST_DIR, "episodes"), e => historyPolicy.episodeAllowed(e)),
@@ -6389,6 +6395,11 @@ function setupIpc() {
 
   // Whether the window is full screen, for the renderer's first layout; later
   // changes arrive as "window:full-screen".
+  ipcMain.handle("app:memory-info", (event) => {
+    if (!isMainWindowSender(event)) throw new Error("Memory info is only for the app window");
+    const memory = process.getSystemMemoryInfo();
+    return { totalBytes: memory.total * 1024, availableBytes: (memory.free + (memory.purgeable ?? 0)) * 1024 };
+  });
   ipcMain.handle("window:is-full-screen", (event) =>
     isMainWindowSender(event) && mainWindow ? mainWindow.isFullScreen() : false,
   );
@@ -10410,6 +10421,7 @@ function requestFinalFlushAndWait(win: BrowserWindow | null): Promise<void> {
 
 let isQuitting = false;
 app.on("will-quit", (event) => {
+  flushChatStateFilesSync();
   notchIsland.dispose();
   memoryEngine.dispose();
   if (isQuitting) return;
@@ -10465,6 +10477,11 @@ app.on("will-quit", (event) => {
     } catch (error) {
       console.error("[Feynest] teardown failed; quitting anyway:", error);
     } finally {
+      // Drain any write overtaken by the first synchronous safeguard, then
+      // capture state changed by stopping the agents before the final quit.
+      try { await flushChatStateFiles(); }
+      catch (error) { console.error("[quit] chat state async flush failed", error); }
+      flushChatStateFilesSync();
       // Yield out of the current microtask drain before calling app.quit().
       // When all PTYs are asleep and mainWindow is already closed, every await
       // above resolves in a microtask while macOS -[NSApplication terminate:]

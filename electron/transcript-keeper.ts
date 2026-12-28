@@ -81,11 +81,101 @@ function coalesceSources(sources: readonly TranscriptSource[]): TranscriptSource
   return [...byKey.values()];
 }
 
+/** Optional deployment overrides; invalid values keep the safe defaults. */
+function budgetNumber(value: string | undefined, fallback: number): number {
+  const parsed = value === undefined || value.trim() === "" ? NaN : Number(value);
+  return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
+}
+
+export interface TranscriptBudget {
+  maxBytes?: number;
+  retentionMs?: number;
+  /** Live sessions not yet named by the durable record. Re-read before pruning. */
+  protectedSessions?: () => readonly { provider: string; sessionId: string }[];
+  now?: () => number;
+  currentRunFile?: string;
+}
+
 export class TranscriptKeeper {
   private queue: Promise<void> = Promise.resolve();
   private cursors: CursorMap | null = null;
 
-  constructor(private readonly recordDir: string) {}
+  private readonly pending = new Map<string, number>();
+  private lastPrunedAt = -Infinity;
+  constructor(private readonly recordDir: string, private readonly budget: TranscriptBudget = {}) {}
+
+  /** A soft budget: durable history references and live sessions always win. */
+  async prune(): Promise<void> {
+    const protectedPaths = new Set(this.pending.keys());
+    for (const source of this.budget.protectedSessions?.() ?? []) {
+      const relative = transcriptPath(source.provider, source.sessionId);
+      if (relative) protectedPaths.add(relative);
+    }
+    if (this.budget.currentRunFile) {
+      try {
+        const run = JSON.parse(await fs.promises.readFile(this.budget.currentRunFile, "utf8"));
+        for (const session of run.sessions ?? []) {
+          const relative = transcriptPath(session.provider, session.session_id);
+          if (relative) protectedPaths.add(relative);
+        }
+      } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    }
+    // The record is the join key used by history-service and memory-search.
+    // Refuse pruning if any record cannot be read or decoded safely.
+    const names = await fs.promises.readdir(this.recordDir);
+    for (const name of names.filter(n => /^\d{4}-\d{2}-\d{2}\.jsonl$/.test(n))) {
+      const lines = readline.createInterface({ input: fs.createReadStream(path.join(this.recordDir, name)), crlfDelay: Infinity });
+      for await (const line of lines) {
+        if (!line.trim()) continue;
+        const entry = JSON.parse(line);
+        const refs = [...(entry.transcripts ?? []), ...(entry.provider && entry.session_id ? [entry] : [])];
+        for (const ref of refs) {
+          const relative = transcriptPath(ref.provider, ref.session_id);
+          if (relative) protectedPaths.add(relative);
+        }
+      }
+    }
+    const root = path.join(this.recordDir, "transcripts");
+    const files: Array<{ relative: string; size: number; mtime: number }> = [];
+    const walk = async (dir: string) => {
+      for (const entry of await fs.promises.readdir(dir, { withFileTypes: true })) {
+        const file = path.join(dir, entry.name);
+        if (entry.isDirectory()) await walk(file);
+        else if (entry.isFile() && /\.(jsonl|json)$/.test(entry.name) && !entry.name.startsWith(".")) {
+          const stat = await fs.promises.stat(file);
+          files.push({ relative: path.relative(this.recordDir, file), size: stat.size, mtime: stat.mtimeMs });
+        }
+      }
+    };
+    try { await walk(root); } catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") return; throw error; }
+    let bytes = files.reduce((n, f) => n + f.size, 0);
+    const maxBytes = this.budget.maxBytes ?? budgetNumber(process.env.FEYNEST_TRANSCRIPT_MAX_BYTES, 500 * 1024 * 1024);
+    const cutoff = (this.budget.now?.() ?? Date.now()) - (this.budget.retentionMs ?? budgetNumber(process.env.FEYNEST_TRANSCRIPT_RETENTION_DAYS, 30) * 24 * 60 * 60_000);
+    for (const file of files.sort((a,b) => a.mtime - b.mtime)) {
+      if (bytes <= maxBytes && file.mtime >= cutoff) continue;
+      // Protect a session's subagents with the parent too. Re-check pending
+      // sources because a keep() can arrive while directory traversal awaits.
+      const parentSession = file.relative.split(path.sep).slice(0, 3).join(path.sep) + ".jsonl";
+      const protectedBy = (held: ReadonlySet<string>) => held.has(file.relative) || held.has(parentSession);
+      // Most copies are history-linked: do not repeatedly clone live telemetry
+      // for each of those, or scan the full reference set for each subagent.
+      if (protectedBy(protectedPaths) || protectedBy(new Set(this.pending.keys()))) continue;
+      const protectedNow = new Set<string>();
+      for (const source of this.budget.protectedSessions?.() ?? []) {
+        const relative = transcriptPath(source.provider, source.sessionId);
+        if (relative) protectedNow.add(relative);
+      }
+      if (protectedBy(protectedNow)) continue;
+      await fs.promises.unlink(path.join(this.recordDir, file.relative));
+      bytes -= file.size;
+      delete this.getCursors()[file.relative];
+    }
+    if (bytes > maxBytes) {
+      console.warn(`[TranscriptKeeper] protected history/live copies use ${bytes} bytes, exceeding the ${maxBytes}-byte budget; retained to preserve lookups`);
+    }
+    if (this.cursors) saveCursors(this.recordDir, this.cursors);
+    this.lastPrunedAt = this.budget.now?.() ?? Date.now();
+  }
 
   /** Episode assembly waits for already scheduled masked copies, never native files. */
   whenIdle(): Promise<void> { return this.queue; }
@@ -93,6 +183,11 @@ export class TranscriptKeeper {
   /** Copies each session's transcript. Copies run one at a time, in order. */
   keep(sources: TranscriptSource[]): Promise<void> {
     const batch = coalesceSources(sources);
+    const held = batch.flatMap(source => {
+      const relative = transcriptPath(source.provider, source.sessionId);
+      return relative ? [relative] : [];
+    });
+    for (const key of held) this.pending.set(key, (this.pending.get(key) ?? 0) + 1);
     const run = this.queue.then(async () => {
       let dirty = false;
       for (const source of batch) {
@@ -114,8 +209,16 @@ export class TranscriptKeeper {
         }
       }
     });
-    this.queue = run;
-    return run;
+    const maintained = run.then(() => (this.budget.now?.() ?? Date.now()) - this.lastPrunedAt >= 5 * 60_000 ? this.prune() : undefined).catch(error => {
+      console.warn("[TranscriptKeeper] retention failed safely:", error);
+    }).finally(() => {
+      for (const key of held) {
+        const count = (this.pending.get(key) ?? 1) - 1;
+        if (count) this.pending.set(key, count); else this.pending.delete(key);
+      }
+    });
+    this.queue = maintained;
+    return maintained;
   }
 
   private getCursors(): CursorMap {
