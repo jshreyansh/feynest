@@ -72,15 +72,18 @@ interface StatusSource {
     Array<{
       terminalId: string;
       instanceId?: string;
+      mode?: "pty" | "pipe";
       pid: number;
       cwd: string;
       startedAt: number;
       alive: boolean;
       closing?: boolean;
       provider?: string;
+      lastSeq?: number;
     }>
   >;
   incompatibleDaemon(): Promise<{ pid: number; protocolVersion: number; liveCount: number } | null>;
+  drainingLegacyDaemon?: () => Promise<{ pid: number; protocolVersion: number; liveCount: number } | null>;
 }
 
 export interface ReadWorkerDaemonStatusOptions {
@@ -110,16 +113,21 @@ export async function readWorkerDaemonStatus(
   }
   const enabled = options.enabled ?? true;
   const listed = await client.listSessions().catch(() => []);
-  const sessions = listed.map(({ terminalId, instanceId, pid, cwd, startedAt, alive, closing, provider }) => ({
+  const sessions = listed.map(({ terminalId, instanceId, mode, pid, cwd, startedAt, alive, closing, provider, lastSeq }) => ({
     terminalId,
     ...(instanceId ? { instanceId } : {}),
+    ...(mode ? { mode } : {}),
     pid,
     cwd,
     startedAt,
     alive,
     ...(closing ? { closing } : {}),
     ...(provider ? { provider } : {}),
+    ...(typeof lastSeq === "number" ? { lastSeq } : {}),
   }));
+  const drainingLegacy = client.drainingLegacyDaemon
+    ? await client.drainingLegacyDaemon().catch(() => null)
+    : undefined;
   return {
     enabled,
     available,
@@ -128,5 +136,6 @@ export async function readWorkerDaemonStatus(
     liveCount: sessions.filter((s) => s.alive && !s.closing).length,
     sessions,
     incompatible: await client.incompatibleDaemon().catch(() => null),
+    ...(drainingLegacy !== undefined && drainingLegacy !== null ? { drainingLegacy } : {}),
   };
 }
