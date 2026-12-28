@@ -137,12 +137,12 @@ export function SessionChatBody({ terminalId, agent, compact = false }: { termin
   const t = useT();
   const chatFontScale = usePreferencesStore((s) => s.chatFontScale);
   const transcript = useManagerTranscript(terminalId);
-  const started = useRef(false);
+  const startedFor = useRef<string | null>(null);
   // After a restart, or opened from its node: catch up, and start its agent
   // again on the same session if it isn't running.
   useEffect(() => {
-    if (started.current) return;
-    started.current = true;
+    if (startedFor.current === terminalId) return;
+    startedFor.current = terminalId;
     void ensureManagerChat(terminalId);
   }, [terminalId]);
   const agentName = findAgentAdapter(agent)?.displayName ?? agent;

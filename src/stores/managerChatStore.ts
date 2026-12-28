@@ -3,7 +3,19 @@ import { create } from "zustand";
 import { shallow } from "zustand/shallow";
 import type { ChatEventItem } from "../../shared/chat-event-batch";
 import type { ChatEvent } from "../../shared/chat-events";
-import { EMPTY_TRANSCRIPT, reduceChat, replayChat, type ChatTranscript, type OpenAsk } from "../../shared/chat-transcript";
+import {
+  EMPTY_TRANSCRIPT,
+  estimateMessageBytes,
+  estimatePartBytes,
+  estimateTranscriptBytes,
+  reduceChat,
+  replayChat,
+  type ChatAssistantMessage,
+  type ChatMessage,
+  type ChatPart,
+  type ChatTranscript,
+  type OpenAsk,
+} from "../../shared/chat-transcript";
 import { useChatDraftStore } from "./chatDraftStore";
 
 /**
@@ -51,16 +63,310 @@ function earlyAfter(early: Record<string, EarlyAsks>, terminalId: string, event:
   return questions.length + approvals.length > 0 ? { ...rest, [terminalId]: { questions, approvals } } : rest;
 }
 
+/**
+ * Updates `earlyAsks` for an LRU-evicted chat: unlike `earlyAfter`, there is no
+ * in-memory transcript to hold new asks, so incoming `approval_request` and
+ * `question_request` events are captured here as well as settled.
+ */
+function earlyAfterEvicted(early: Record<string, EarlyAsks>, terminalId: string, event: ChatEvent): Record<string, EarlyAsks> {
+  const was = early[terminalId];
+  if (!was && event.kind !== "question_request" && event.kind !== "approval_request") return early;
+  const base = was ? { ...EMPTY_TRANSCRIPT, ...was } : EMPTY_TRANSCRIPT;
+  const { questions, approvals } = reduceChat(base, event);
+  if (was && questions === was.questions && approvals === was.approvals) return early;
+  if (!was && questions.length === 0 && approvals.length === 0) return early;
+  const { [terminalId]: _was, ...rest } = early;
+  return questions.length + approvals.length > 0 ? { ...rest, [terminalId]: { questions, approvals } } : rest;
+}
+
 /** Up to which group each chat's record already held everything: those may still arrive after it. */
 const recorded = new Map<string, number>();
 /** Chats whose tile is gone. What was already on its way when it closed would bring the chat back for good. */
 const closed = new Set<string>();
 /** Only what was on its way can still arrive, so the latest closed ones are enough. */
 export const CLOSED_KEPT = 200;
+/** Per-chat estimated byte cap in renderer memory (full record lives on disk / main). */
+export const MAX_CHAT_TRANSCRIPT_BYTES = 4 * 1024 * 1024;
+/** Per-chat message count cap in renderer memory. */
+export const MAX_CHAT_TRANSCRIPT_MESSAGES = 400;
+/** Maximum number of inactive (not currently mounted/visible) chats kept warm in renderer memory. */
+export const MAX_INACTIVE_CHATS = 4;
+
+const COMPACTED_TOOL_OUTPUT_CHARS = 2_048;
+const COMPACTED_TOOL_INPUT_STRING_CHARS = 1_024;
+const COMPACTED_TAIL_PARTS = 4;
+const COMPACTED_MARKER = "\n… [compacted for memory budget]";
+
 /** The latest group that came, of any chat: they come in order, so none before it is missing. */
 let heard = 0;
 /** Chats whose record is on its way, with what came meanwhile. */
 const loading = new Map<string, Set<ChatEventItem[]>>();
+/** Insertion-ordered LRU of chat IDs (oldest first, most recently used last). */
+const chatAccessOrder = new Set<string>();
+/** Chats whose transcripts were evicted from renderer RAM (re-hydrated from main on return). */
+const evicted = new Set<string>();
+/** Per-call token set of currently mounted/visible chats protected from LRU eviction. */
+const activeChatRefs = new Map<string, Set<symbol>>();
+/** Registered cleanup callbacks invoked whenever a chat is dropped (e.g. `forgetJobBarUi`). */
+const dropListeners = new Set<(terminalId: string) => void>();
+
+function canSnapshot(): boolean {
+  return typeof window !== "undefined" && typeof window.feynest?.chat?.snapshot === "function";
+}
+
+function isUnsettledPart(part: ChatPart): boolean {
+  return part.type === "tool" ? part.status === "running" : !part.done;
+}
+
+/** Registers a cleanup hook called synchronously whenever `drop(terminalId)` runs. */
+export function onChatDropped(listener: (terminalId: string) => void): () => void {
+  dropListeners.add(listener);
+  return () => dropListeners.delete(listener);
+}
+
+function touchChat(terminalId: string): void {
+  chatAccessOrder.delete(terminalId);
+  chatAccessOrder.add(terminalId);
+}
+
+function shrinkValueForMemory(value: unknown, limit: number, depth = 0): unknown {
+  if (typeof value === "string") {
+    return value.length > limit ? value.slice(0, limit) + COMPACTED_MARKER : value;
+  }
+  if (value == null || typeof value !== "object" || depth > 4) return value;
+  if (Array.isArray(value)) {
+    let changed = false;
+    const sliced = value.length > 32 ? (changed = true, value.slice(0, 32)) : value;
+    const mapped = sliced.map((item) => {
+      const next = shrinkValueForMemory(item, limit, depth + 1);
+      if (next !== item) changed = true;
+      return next;
+    });
+    return changed ? mapped : value;
+  }
+  const entries = Object.entries(value as Record<string, unknown>);
+  let changed = false;
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of entries) {
+    const next = shrinkValueForMemory(v, limit, depth + 1);
+    if (next !== v) changed = true;
+    out[k] = next;
+  }
+  return changed ? out : value;
+}
+
+function compactPartForMemory(part: ChatPart, aggressive: boolean): ChatPart {
+  // Never mutate in-flight streaming tool inputs/calls or unfinished text/thinking blocks.
+  if (isUnsettledPart(part)) return part;
+  if (part.type === "tool") {
+    const outLimit = aggressive ? 256 : COMPACTED_TOOL_OUTPUT_CHARS;
+    const inLimit = aggressive ? 256 : COMPACTED_TOOL_INPUT_STRING_CHARS;
+    const nextInputJson = "";
+    const nextOutput =
+      typeof part.output === "string" && part.output.length > outLimit
+        ? part.output.slice(0, outLimit) + COMPACTED_MARKER
+        : part.output;
+    const nextInput =
+      part.input !== undefined ? shrinkValueForMemory(part.input, inLimit) : part.input;
+    if (nextInputJson === part.inputJson && nextOutput === part.output && nextInput === part.input) return part;
+    return { ...part, inputJson: nextInputJson, input: nextInput, ...(nextOutput !== undefined ? { output: nextOutput } : {}) };
+  }
+  if (aggressive && part.text.length > COMPACTED_TOOL_OUTPUT_CHARS) {
+    return { ...part, text: part.text.slice(0, COMPACTED_TOOL_OUTPUT_CHARS) + COMPACTED_MARKER };
+  }
+  return part;
+}
+
+function compactOversizedMessage(message: ChatMessage, targetBytes: number): ChatMessage {
+  if (message.role === "user") {
+    if (!message.attachments?.some((a) => a.preview)) return message;
+    return {
+      ...message,
+      attachments: message.attachments.map(({ preview: _preview, ...rest }) => rest),
+    };
+  }
+  if (message.role !== "assistant" || message.parts.length === 0) return message;
+
+  let bytes = estimateMessageBytes(message);
+  let parts = message.parts;
+  const mutable = () => {
+    if (parts === message.parts) parts = message.parts.slice();
+    return parts;
+  };
+
+  // Pass 1: compact settled tool parts from oldest upward while keeping recent tail parts intact.
+  const softLimit = Math.max(0, parts.length - COMPACTED_TAIL_PARTS);
+  for (let i = 0; i < softLimit && bytes > targetBytes; i++) {
+    const part = parts[i];
+    if (isUnsettledPart(part)) continue;
+    const shrunk = compactPartForMemory(part, false);
+    if (shrunk !== part) {
+      bytes -= estimatePartBytes(part) - estimatePartBytes(shrunk);
+      mutable()[i] = shrunk;
+    }
+  }
+
+  // Pass 2: if still over hard cap, aggressively compact settled parts (never unsettled ones).
+  if (bytes > MAX_CHAT_TRANSCRIPT_BYTES) {
+    for (let i = 0; i < parts.length && bytes > targetBytes; i++) {
+      const part = parts[i];
+      if (isUnsettledPart(part)) continue;
+      const shrunk = compactPartForMemory(part, true);
+      if (shrunk !== part) {
+        bytes -= estimatePartBytes(part) - estimatePartBytes(shrunk);
+        mutable()[i] = shrunk;
+      }
+    }
+  }
+
+  // Pass 3: if a single turn still holds thousands of parts above budget, drop ONLY oldest settled parts
+  // while preserving every running/unsettled part and at least the final part.
+  if (bytes > MAX_CHAT_TRANSCRIPT_BYTES && parts.length > 1) {
+    const kept: ChatPart[] = [];
+    let droppedAny = false;
+    for (let i = 0; i < parts.length; i++) {
+      const part = parts[i];
+      const isFinal = i === parts.length - 1;
+      if (!isFinal && bytes > targetBytes && !isUnsettledPart(part)) {
+        bytes -= estimatePartBytes(part);
+        droppedAny = true;
+        continue;
+      }
+      kept.push(part);
+    }
+    if (droppedAny) parts = kept;
+  }
+
+  return parts === message.parts ? message : ({ ...message, parts } as ChatAssistantMessage);
+}
+
+/**
+ * Keeps a single chat transcript within renderer message and byte budgets,
+ * evicting oldest messages first while keeping the active tail intact and
+ * recording `evictedCount` cleanly.
+ */
+export function boundTranscript(transcript: ChatTranscript): ChatTranscript {
+  const initialBytes = estimateTranscriptBytes(transcript);
+  if (transcript.messages.length <= MAX_CHAT_TRANSCRIPT_MESSAGES && initialBytes <= MAX_CHAT_TRANSCRIPT_BYTES) {
+    return transcript;
+  }
+
+  let dropCount = Math.max(0, transcript.messages.length - MAX_CHAT_TRANSCRIPT_MESSAGES);
+  let bytes = 256;
+  for (let i = dropCount; i < transcript.messages.length; i++) {
+    bytes += estimateMessageBytes(transcript.messages[i]);
+  }
+  while (bytes > MAX_CHAT_TRANSCRIPT_BYTES && dropCount < transcript.messages.length - 1) {
+    bytes -= estimateMessageBytes(transcript.messages[dropCount]);
+    dropCount++;
+  }
+
+  let messages: ChatMessage[] = dropCount > 0 ? transcript.messages.slice(dropCount) : transcript.messages;
+
+  // If a single remaining message (e.g. one huge agentic turn) still exceeds the budget, compact it with hysteresis.
+  if (bytes > MAX_CHAT_TRANSCRIPT_BYTES && messages.length > 0) {
+    const targetBytes = Math.floor(MAX_CHAT_TRANSCRIPT_BYTES * 0.85);
+    const lastIdx = messages.length - 1;
+    const compacted = compactOversizedMessage(messages[lastIdx], targetBytes);
+    if (compacted !== messages[lastIdx]) {
+      messages = messages === transcript.messages ? messages.slice() : messages;
+      messages[lastIdx] = compacted;
+    }
+  }
+
+  if (messages === transcript.messages && dropCount === 0) return transcript;
+  const totalEvicted = (transcript.evictedCount ?? 0) + dropCount;
+  return {
+    ...transcript,
+    messages,
+    ...(totalEvicted > 0 ? { evictedCount: totalEvicted } : {}),
+  };
+}
+
+/** Evicts oldest inactive chats beyond `MAX_INACTIVE_CHATS`, preserving open asks in `earlyAsks`. */
+function evictInactiveChats(
+  transcripts: Record<string, ChatTranscript>,
+  earlyAsks: Record<string, EarlyAsks>,
+  pendingMoves: Record<string, "terminal" | "chat">,
+): { transcripts: Record<string, ChatTranscript>; earlyAsks: Record<string, EarlyAsks> } {
+  const keys = Object.keys(transcripts);
+  if (keys.length <= MAX_INACTIVE_CHATS) return { transcripts, earlyAsks };
+
+  const isProtected = (id: string): boolean =>
+    (activeChatRefs.get(id)?.size ?? 0) > 0 ||
+    loading.has(id) ||
+    transcripts[id]?.running === true ||
+    id in pendingMoves;
+
+  const inactive: string[] = [];
+  for (const id of keys) {
+    if (!chatAccessOrder.has(id) && !isProtected(id)) {
+      inactive.push(id);
+    }
+  }
+  for (const id of [...chatAccessOrder]) {
+    if (!(id in transcripts)) {
+      chatAccessOrder.delete(id);
+      continue;
+    }
+    if (isProtected(id)) continue;
+    inactive.push(id);
+  }
+
+  const excess = inactive.length - MAX_INACTIVE_CHATS;
+  if (excess <= 0) return { transcripts, earlyAsks };
+
+  const nextTranscripts = { ...transcripts };
+  let nextEarlyAsks = earlyAsks;
+  for (let i = 0; i < excess; i++) {
+    const id = inactive[i];
+    const dropped = nextTranscripts[id];
+    if (dropped && dropped.questions.length + dropped.approvals.length > 0) {
+      if (nextEarlyAsks === earlyAsks) nextEarlyAsks = { ...earlyAsks };
+      nextEarlyAsks[id] = { questions: dropped.questions, approvals: dropped.approvals };
+    }
+    delete nextTranscripts[id];
+    // Clearing `recorded` and marking `evicted` ensures post-eviction events never fabricate
+    // a broken partial transcript and `loadChat(id, { keep: true })` re-hydrates from main.
+    recorded.delete(id);
+    chatAccessOrder.delete(id);
+    evicted.add(id);
+  }
+  return { transcripts: nextTranscripts, earlyAsks: nextEarlyAsks };
+}
+
+/** Pins a chat as visible/active while mounted; releasing it returns it to the inactive LRU pool. */
+export function retainChat(terminalId: string): () => void {
+  const token = Symbol(terminalId);
+  let tokens = activeChatRefs.get(terminalId);
+  if (!tokens) {
+    tokens = new Set();
+    activeChatRefs.set(terminalId, tokens);
+  }
+  tokens.add(token);
+  if (terminalId in useManagerChatStore.getState().transcripts) {
+    touchChat(terminalId);
+  }
+  if (evicted.has(terminalId) && !loading.has(terminalId) && canSnapshot()) {
+    void loadChat(terminalId, { keep: true }).catch(() => {});
+  }
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    const currentTokens = activeChatRefs.get(terminalId);
+    if (!currentTokens || !currentTokens.delete(token)) return;
+    if (currentTokens.size > 0) return;
+    activeChatRefs.delete(terminalId);
+    const current = useManagerChatStore.getState();
+    if (terminalId in current.transcripts) touchChat(terminalId);
+    if (Object.keys(current.transcripts).length <= MAX_INACTIVE_CHATS) return;
+    useManagerChatStore.setState((state) => {
+      const next = evictInactiveChats(state.transcripts, state.earlyAsks, state.pendingMoves);
+      return next.transcripts === state.transcripts && next.earlyAsks === state.earlyAsks ? state : next;
+    });
+  };
+}
 
 export const useManagerChatStore = create<ManagerChatStore>((set, get) => ({
   transcripts: {},
@@ -85,30 +391,71 @@ export const useManagerChatStore = create<ManagerChatStore>((set, get) => ({
     set((state) => {
       if ((state.pendingMoves[terminalId] ?? null) === to) return state;
       const { [terminalId]: _was, ...rest } = state.pendingMoves;
-      return { pendingMoves: to ? { ...rest, [terminalId]: to } : rest };
+      const pendingMoves = to ? { ...rest, [terminalId]: to } : rest;
+      if (!to && Object.keys(state.transcripts).length > MAX_INACTIVE_CHATS) {
+        const next = evictInactiveChats(state.transcripts, state.earlyAsks, pendingMoves);
+        if (next.transcripts !== state.transcripts || next.earlyAsks !== state.earlyAsks) {
+          return { pendingMoves, transcripts: next.transcripts, earlyAsks: next.earlyAsks };
+        }
+      }
+      return { pendingMoves };
     }),
   apply: (terminalId, event) => get().applyAll([{ terminalId, event }]),
   applyAll: (items) => {
     for (const item of items) loading.get(item.terminalId)?.forEach((came) => came.push(item));
+    const toRehydrate = new Set<string>();
     set((state) => {
       let { transcripts, earlyAsks } = state;
+      const touched = new Set<string>();
+      const perChatEvents = new Map<string, number>();
       for (const { terminalId, event, seq } of items) {
         if (seq !== undefined && seq > heard) heard = seq;
         if (closed.has(terminalId)) continue;
         if (seq !== undefined && seq <= (recorded.get(terminalId) ?? 0)) continue;
+        if (evicted.has(terminalId)) {
+          // Never fabricate a broken partial transcript for an evicted chat; keep its asks
+          // current in `earlyAsks`, and re-hydrate from main if a viewer is currently attached.
+          earlyAsks = earlyAfterEvicted(earlyAsks, terminalId, event);
+          if (!loading.has(terminalId) && (activeChatRefs.get(terminalId)?.size ?? 0) > 0) {
+            toRehydrate.add(terminalId);
+          }
+          continue;
+        }
         const was = transcripts[terminalId];
-        const now = reduceChat(was ?? EMPTY_TRANSCRIPT, event);
+        let now = reduceChat(was ?? EMPTY_TRANSCRIPT, event);
         if (now !== was) {
+          const seen = (perChatEvents.get(terminalId) ?? 0) + 1;
+          perChatEvents.set(terminalId, seen);
+          if (seen % 64 === 0) now = boundTranscript(now);
           if (transcripts === state.transcripts) transcripts = { ...transcripts };
           transcripts[terminalId] = now;
+          touched.add(terminalId);
+          touchChat(terminalId);
         }
         earlyAsks = earlyAfter(earlyAsks, terminalId, event);
       }
+      for (const terminalId of touched) {
+        const current = transcripts[terminalId];
+        if (!current) continue;
+        const bounded = boundTranscript(current);
+        if (bounded !== current) transcripts[terminalId] = bounded;
+      }
+      if (touched.size > 0) {
+        const next = evictInactiveChats(transcripts, earlyAsks, state.pendingMoves);
+        transcripts = next.transcripts;
+        earlyAsks = next.earlyAsks;
+      }
       return transcripts === state.transcripts && earlyAsks === state.earlyAsks ? state : { transcripts, earlyAsks };
     });
+    if (toRehydrate.size > 0 && canSnapshot()) {
+      for (const id of toRehydrate) {
+        if (evicted.has(id) && !loading.has(id)) void loadChat(id, { keep: true }).catch(() => {});
+      }
+    }
   },
   hydrate: (terminalId, events, seq, since = []) => {
     closed.delete(terminalId);
+    evicted.delete(terminalId);
     // A record without a number can't say which groups it holds: it stands as
     // it is, and an earlier record's number no longer says anything.
     if (seq === undefined) recorded.delete(terminalId);
@@ -120,8 +467,10 @@ export const useManagerChatStore = create<ManagerChatStore>((set, get) => ({
         const { [terminalId]: _early, ...rest } = earlyAsks;
         earlyAsks = rest;
       }
-      const transcript = missed.reduce((t, item) => reduceChat(t, item.event), replayChat(events));
-      return { transcripts: { ...state.transcripts, [terminalId]: transcript }, earlyAsks };
+      const transcript = boundTranscript(missed.reduce((t, item) => reduceChat(t, item.event), replayChat(events)));
+      touchChat(terminalId);
+      const next = evictInactiveChats({ ...state.transcripts, [terminalId]: transcript }, earlyAsks, state.pendingMoves);
+      return { transcripts: next.transcripts, earlyAsks: next.earlyAsks };
     });
   },
   earlyAsks: {},
@@ -142,13 +491,25 @@ export const useManagerChatStore = create<ManagerChatStore>((set, get) => ({
     if (closed.size > CLOSED_KEPT) closed.delete(closed.values().next().value!);
     recorded.delete(terminalId);
     loading.delete(terminalId);
+    chatAccessOrder.delete(terminalId);
+    evicted.delete(terminalId);
+    activeChatRefs.delete(terminalId);
     set((state) => {
-      if (!(terminalId in state.transcripts) && !(terminalId in state.pendingMoves) && !(terminalId in state.earlyAsks)) return state;
+      if (
+        !(terminalId in state.transcripts) &&
+        !(terminalId in state.pendingMoves) &&
+        !(terminalId in state.earlyAsks) &&
+        !(terminalId in state.notes)
+      ) {
+        return state;
+      }
       const { [terminalId]: _dropped, ...rest } = state.transcripts;
       const { [terminalId]: _move, ...moves } = state.pendingMoves;
       const { [terminalId]: _early, ...earlyAsks } = state.earlyAsks;
-      return { transcripts: rest, pendingMoves: moves, earlyAsks };
+      const { [terminalId]: _note, ...notes } = state.notes;
+      return { transcripts: rest, pendingMoves: moves, earlyAsks, notes };
     });
+    for (const listener of dropListeners) listener(terminalId);
   },
 }));
 
@@ -171,33 +532,41 @@ export function usePendingManagerMove(terminalId: string | null): "terminal" | "
 /**
  * A selector for something small about each chat. Its result is the same
  * object until that changes for one of them, so what shows it isn't drawn
- * again for every piece of text.
+ * again for every piece of text. Uses WeakMaps so stale `transcripts` maps
+ * and evicted `ChatTranscript` objects are never pinned in memory.
  */
 export function aboutChats<T>(of: (transcript: ChatTranscript) => T): (state: Pick<ManagerChatStore, "transcripts">) => Record<string, T> {
-  let from: Record<string, ChatTranscript> = {};
+  const byMap = new WeakMap<Record<string, ChatTranscript>, Record<string, T>>();
+  const byTranscript = new WeakMap<ChatTranscript, T>();
   let made: Record<string, T> = {};
   return ({ transcripts }) => {
-    if (transcripts === from) return made;
+    const cached = byMap.get(transcripts);
+    if (cached) return cached;
     const next: Record<string, T> = {};
     for (const [id, transcript] of Object.entries(transcripts)) {
-      if (id in made && from[id] === transcript) next[id] = made[id];
-      else {
+      if (byTranscript.has(transcript)) {
+        next[id] = byTranscript.get(transcript)!;
+      } else {
         const now = of(transcript);
-        next[id] = id in made && shallow(made[id], now) ? made[id] : now;
+        const kept = id in made && shallow(made[id], now) ? made[id] : now;
+        byTranscript.set(transcript, kept);
+        next[id] = kept;
       }
     }
-    from = transcripts;
     if (!shallow(made, next)) made = next;
+    byMap.set(transcripts, made);
     return made;
   };
 }
 
-let asksOf: { transcripts: Record<string, ChatTranscript>; asks: Record<string, EarlyAsks> } | null = null;
+const asksByMap = new WeakMap<Record<string, ChatTranscript>, Record<string, EarlyAsks>>();
+let lastAsks: Record<string, EarlyAsks> = {};
 
 /** What each chat waits on you for. The same object until an ask changes, however much the agents write. */
 export function chatAsks(transcripts: Record<string, ChatTranscript>): Record<string, EarlyAsks> {
-  if (asksOf?.transcripts === transcripts) return asksOf.asks;
-  const was = asksOf?.asks ?? {};
+  const cached = asksByMap.get(transcripts);
+  if (cached) return cached;
+  const was = lastAsks;
   const asks: Record<string, EarlyAsks> = {};
   let same = true;
   for (const [id, { questions, approvals }] of Object.entries(transcripts)) {
@@ -208,8 +577,9 @@ export function chatAsks(transcripts: Record<string, ChatTranscript>): Record<st
     same &&= kept;
   }
   same &&= Object.keys(was).length === Object.keys(asks).length;
-  asksOf = { transcripts, asks: same ? was : asks };
-  return asksOf.asks;
+  lastAsks = same ? was : asks;
+  asksByMap.set(transcripts, lastAsks);
+  return lastAsks;
 }
 
 export function useChatAsks(): Record<string, EarlyAsks> {
@@ -217,6 +587,10 @@ export function useChatAsks(): Record<string, EarlyAsks> {
 }
 
 export function useManagerTranscript(terminalId: string | null): ChatTranscript {
+  useEffect(() => {
+    if (!terminalId) return;
+    return retainChat(terminalId);
+  }, [terminalId]);
   return useManagerChatStore((s) => (terminalId ? s.transcripts[terminalId] : undefined) ?? EMPTY_TRANSCRIPT);
 }
 

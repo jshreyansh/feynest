@@ -182,6 +182,7 @@ export class LazyMessages {
         return box.bottom > top && box.top < bottom;
       });
       if (seen.length) flushSync(() => seen.forEach(([id]) => this.drawNow(id)));
+      if (this.waiting.size > 0) this.rest(REST_MS);
     };
     viewport.addEventListener("scroll", scrolled, { passive: true });
     viewport.addEventListener("contentvisibilityautostatechange", laidOut);
@@ -197,18 +198,38 @@ export class LazyMessages {
       this.cancelIdle?.();
       this.cancelIdle = null;
       unwatch();
+      this.sizes?.disconnect();
+      this.sizes = null;
+      this.messages = [];
     };
   }
 
-  /** The rest, one at a time from the latest up, so finding and copying reach them. */
+  /** Latest waiting message within visible + ±1 viewport band (never eagerly mounts far history). */
+  private nextInIdleBand(): string | undefined {
+    const viewport = this.viewport;
+    if (!viewport || this.waiting.size === 0) return undefined;
+    const vpRect = viewport.getBoundingClientRect();
+    const vpHeight = vpRect.height || viewport.clientHeight || globalThis.innerHeight || 900;
+    const minTop = vpRect.top - vpHeight;
+    const maxBottom = vpRect.bottom + vpHeight;
+    const entries = [...this.waiting.entries()];
+    for (let i = entries.length - 1; i >= 0; i--) {
+      const [id, { el }] = entries[i];
+      const box = el.getBoundingClientRect();
+      if (box.bottom >= minTop && box.top <= maxBottom) return id;
+    }
+    return undefined;
+  }
+
+  /** Pre-renders nearby waiting messages (visible + ±1 viewport), one at a time in idle slices. */
   private rest(after: number): void {
     if (this.cancelIdle) return;
     const next = () => {
       this.cancelIdle = null;
-      const id = [...this.waiting.keys()].pop();
+      const id = this.nextInIdleBand();
       if (id === undefined) return;
       this.drawNow(id);
-      if (this.waiting.size) this.cancelIdle = idle(next);
+      if (this.nextInIdleBand() !== undefined) this.cancelIdle = idle(next);
     };
     const timer = setTimeout(() => (this.cancelIdle = idle(next)), after);
     this.cancelIdle = () => clearTimeout(timer);
