@@ -2,12 +2,14 @@
 export interface WorkerDaemonSession {
   terminalId: string;
   instanceId?: string;
+  mode?: "pty" | "pipe";
   pid: number;
   cwd: string;
   startedAt: number;
   alive: boolean;
   closing?: boolean;
   provider?: string;
+  lastSeq?: number;
 }
 
 /** What Settings shows, and what `daemon:status` answers. */
@@ -23,4 +25,6 @@ export interface WorkerDaemonStatus {
   sessions: WorkerDaemonSession[];
   /** A service from another version still runs, and its workers can't be reached from this one. */
   incompatible?: { pid: number; protocolVersion: number; liveCount: number } | null;
+  /** A legacy v2 daemon still draining live PTY sessions side-by-side with v3. */
+  drainingLegacy?: { pid: number; protocolVersion: number; liveCount: number } | null;
 }
