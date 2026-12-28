@@ -1461,6 +1461,14 @@ function cloudPtyExited(terminalId: string): void {
 }
 
 const localChatChildren = new Map<string, Set<import("node:child_process").ChildProcessWithoutNullStreams>>();
+// Started from a terminal that has since closed, the app can't write its log
+// there. That's no reason for an error dialog; any other error still is.
+for (const stream of [process.stdout, process.stderr]) {
+  stream.on("error", (error: NodeJS.ErrnoException) => {
+    if (error.code !== "EPIPE") throw error;
+  });
+}
+
 const chatEventBatcher = new ChatEventBatcher((items) => sendToWindow(mainWindow, "chat:events", items));
 const chatEngine = new ChatEngine({
   cloudRegistry,

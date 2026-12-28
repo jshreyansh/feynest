@@ -4,7 +4,7 @@ import { APPROVED_WORKERS, CODING_WORKERS, delegationDenied, launchPolicy, requi
 import { reportProcedureApplied } from "./procedure-feedback";
 import { getProcedure, observeProcedureEnvironment, recheckProcedureDrift } from "./procedure-serving";
 import type { BrowserActRules } from "../shared/browser-permission";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import fs from "node:fs";
 import http from "http";
@@ -123,6 +123,19 @@ interface SpawnSteps {
   opened(result: { id: string; name?: string; folder?: string }): Promise<void>;
   /** Nothing was opened after all: undo `prepare`. */
   refused(): Promise<void>;
+}
+
+let worktreeGit: Promise<unknown> = Promise.resolve();
+/**
+ * Runs git to make or remove a working tree, one after another. Not in step
+ * with the main process: checking out a large repository takes seconds, and
+ * every window and terminal waited for it (T-154).
+ */
+function changeWorktrees(repo: string, args: string[]): Promise<void> {
+  const run = () => new Promise<void>((done, failed) => execFile("git", args, { cwd: repo, maxBuffer: 16 * 1024 * 1024 }, (error) => (error ? failed(error) : done())));
+  const mine = worktreeGit.then(run);
+  worktreeGit = mine.catch(() => undefined);
+  return mine;
 }
 
 /** The working tree a folder is in, however deep; null outside git. */
@@ -1168,11 +1181,7 @@ export class ApiServer {
     );
     const base = baseBranch?.trim() || this.getCurrentBranch(repo);
 
-    execFileSync(
-      "git",
-      buildGitWorktreeAddArgs(branch, resolvedWorktree, base),
-      { cwd: repo, encoding: "utf-8" },
-    );
+    await changeWorktrees(repo, buildGitWorktreeAddArgs(branch, resolvedWorktree, base));
 
     const worktrees = await this.syncRepoWorktrees(repo);
     return {
@@ -1204,7 +1213,7 @@ export class ApiServer {
     const args = force
       ? buildGitWorktreeRemoveArgs(resolvedWorktree)
       : ["worktree", "remove", resolvedWorktree];
-    execFileSync("git", args, { cwd: repo, encoding: "utf-8" });
+    await changeWorktrees(repo, args);
 
     const worktrees = await this.syncRepoWorktrees(repo);
     return { ok: true, path: resolvedWorktree, worktrees };
@@ -3570,10 +3579,7 @@ export class ApiServer {
     const baseBranch = this.getCurrentBranch(repo);
     const uncommitted = (await listUncommittedFiles(repo)).filter((file) => !file.startsWith(".worktrees/"));
     fs.mkdirSync(path.dirname(wtPath), { recursive: true });
-    execFileSync("git", buildGitWorktreeAddArgs(branch, wtPath, baseBranch), {
-      cwd: repo,
-      encoding: "utf-8",
-    });
+    await changeWorktrees(repo, buildGitWorktreeAddArgs(branch, wtPath, baseBranch));
     await copyWorktreeFiles(repo, wtPath, [".env", ".env.local", ".env.development.local"]).catch(() => {});
     const made = { repoPath: repo, worktreePath: wtPath, branch, baseBranch, uncommitted };
     try {
@@ -3602,8 +3608,8 @@ export class ApiServer {
   /** Takes back a worktree made for a worker that never opened: nothing has been done in it. */
   private async discardIsolatedWorktree({ repoPath, worktreePath, branch }: IsolatedWorktree): Promise<void> {
     try {
-      execFileSync("git", buildGitWorktreeRemoveArgs(worktreePath), { cwd: repoPath, stdio: "ignore" });
-      execFileSync("git", ["branch", "-D", branch], { cwd: repoPath, stdio: "ignore" });
+      await changeWorktrees(repoPath, buildGitWorktreeRemoveArgs(worktreePath));
+      await changeWorktrees(repoPath, ["branch", "-D", branch]);
     } catch (err) {
       console.warn(`[spawn] couldn't remove the unused worktree ${worktreePath}: ${err instanceof Error ? err.message : String(err)}`);
     }

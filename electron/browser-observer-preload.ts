@@ -198,9 +198,11 @@ function capturePageText(): void {
     // structurally absent from it — an important part of why no masking pass
     // is needed here. It is also the expensive call, hence the guards above.
     const { text, truncated } = normalizePageText(body.innerText ?? "");
+    // Counted before anything is dropped: a page that keeps changing a little
+    // (a clock, a feed) would otherwise be read again every few seconds.
+    lastCaptureAt = Date.now();
     if (!text || isNearDuplicateText(text, lastText)) return;
     lastText = text;
-    lastCaptureAt = Date.now();
     post({
       type: "page_text",
       url: location.href,
