@@ -32,6 +32,7 @@ import { liveStatus, phoneMessages, QUEUE_WORDS, queuedMessages, type PhoneMessa
 import { markThreadOpened } from "../../chat/threadInbox";
 import { chatWorkers, isTerminalThread, isWaiting as isThreadWaiting, isWorking as isThreadWorking } from "../../chat/threadInboxModel";
 import { macLink, useLink } from "../../link/app";
+import { isHydrating, MAC_AWAY_GUIDANCE } from "../../link/hydration";
 import { askKeyOf } from "../../voice/signalPool";
 import type { ChatView, OutPicture } from "../../link/macLink";
 import { AgentLogo } from "../../ui/AgentLogo";
@@ -1211,13 +1212,21 @@ export default function ChatScreen() {
                   ) : undefined
                 }
               />
-            ) : connection.kind === "live" || connection.kind === "connecting" ? (
+            ) : isHydrating(chat.loaded, connection.kind, macOnline) ? (
               <ChatSkeleton topPadding={headerClearance + listLift} />
             ) : (
               <View style={[styles.empty, { paddingTop: headerClearance + listLift }]}>
                 <Text style={[styles.sub, { color: c.textMuted, textAlign: "center" }]}>
-                  Your conversation will appear here once your Mac is connected.
+                  {macOnline ? "Your conversation will appear here once your Mac is connected." : "Your Mac is away"}
                 </Text>
+                {!macOnline && (
+                  <>
+                    <Text style={[styles.sub, { color: c.textMuted, textAlign: "center" }]}>{MAC_AWAY_GUIDANCE}</Text>
+                    <Pressable onPress={() => link.refresh()} accessibilityRole="button" accessibilityLabel="Refresh connection">
+                      <Text style={[styles.sub, { color: c.text, textAlign: "center" }]}>Refresh</Text>
+                    </Pressable>
+                  </>
+                )}
               </View>
             )}
             </OnWallpaper.Provider>

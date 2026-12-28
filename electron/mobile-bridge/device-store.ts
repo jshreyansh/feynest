@@ -68,19 +68,45 @@ export function grantsOf(device: Pick<PairedDevice, "grants" | "kind">): HostGra
 }
 
 export interface MobileStatePersistence {
+  /** null means the file is absent. Unreadable or locked storage must throw. */
   load(): MobileState | null;
   save(state: MobileState): void;
 }
 
 export class DeviceStore {
-  private state: MobileState;
+  private loadedState: MobileState | null = null;
+  loadError: Error | null = null;
+
+  private get state(): MobileState {
+    if (!this.loadedState) throw this.loadError ?? new Error("Mobile settings are unavailable. Retry loading them first.");
+    return this.loadedState;
+  }
 
   constructor(
     private readonly persistence: MobileStatePersistence,
-    fresh: () => MobileState,
+    private readonly fresh: () => MobileState,
   ) {
+    this.retryLoad();
+  }
+
+  /** Retry the original file after unlocking Keychain; never invent a replacement identity. */
+  retryLoad(): boolean {
+    if (this.loadedState) return true;
+    try {
+      this.load();
+      this.loadError = null;
+      return true;
+    } catch (error) {
+      this.loadedState = null;
+      this.loadError = error instanceof Error ? error : new Error(String(error));
+      return false;
+    }
+  }
+
+  private load(): void {
+    const persistence = this.persistence;
     const loaded = persistence.load();
-    this.state = loaded ?? fresh();
+    this.loadedState = loaded ?? this.fresh();
     // Macs set up before the relay had keys get one now.
     const missingKey = !this.state.relayKey?.privateKey || !this.state.relayKey.publicKey;
     if (missingKey) this.state.relayKey = newRelayKey();
@@ -115,7 +141,7 @@ export class DeviceStore {
   }
 
   list(): PairedDevice[] {
-    return this.state.devices.map((d) => ({ ...d }));
+    return (this.loadedState?.devices ?? []).map((d) => ({ ...d }));
   }
 
   get(deviceId: string): PairedDevice | null {
@@ -163,7 +189,7 @@ export class DeviceStore {
   // ── Other hosts ─────────────────────────────────────────────────
 
   peers(): PeerHost[] {
-    return (this.state.peers ?? []).map((p) => ({ ...p }));
+    return (this.loadedState?.peers ?? []).map((p) => ({ ...p }));
   }
 
   /** Whether this introduction was already taken. Expired ones are forgotten: their own expiry refuses them. */

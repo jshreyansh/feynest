@@ -5,6 +5,7 @@ import { useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { macLink, useLink } from "../link/app";
+import { isHydrating, MAC_AWAY_GUIDANCE } from "../link/hydration";
 import { barBottom, FloatingBottomNav } from "../ui/FloatingBottomNav";
 import { GlassSurface, squircle } from "../ui/Glass";
 import { Notice } from "../ui/Notice";
@@ -62,7 +63,7 @@ export default function EntryScreen() {
   if (defaultChatId) return <Redirect href={{ pathname: "/chat/[id]", params: { id: defaultChatId } }} />;
 
   const headerTop = insets.top + 8;
-  const isConnecting = !workdesksLoaded && (connection.kind === "connecting" || connection.kind === "live" || connection.kind === "idle");
+  const isConnecting = isHydrating(workdesksLoaded, connection.kind, macOnline, true);
 
   return (
     <WorkdeskPushDrawer
@@ -132,7 +133,7 @@ export default function EntryScreen() {
             <Text style={[styles.emptyBody, { color: c.textMuted }]}>
               {macOnline
                 ? "Open a workdesk manager in Feynest on your Mac and you'll land right inside its chat here."
-                : "Open Feynest on your Mac to connect your workdesks, agents, tasks, and artifacts."}
+                : MAC_AWAY_GUIDANCE}
             </Text>
             <Pressable
               onPress={() => {

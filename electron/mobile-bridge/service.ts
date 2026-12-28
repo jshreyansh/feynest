@@ -13,7 +13,7 @@ import path from "node:path";
 import type { ChatEvent } from "../../shared/chat-events";
 import type { ExecutionTargetV1 } from "../../shared/execution-target";
 import type { HostGrant, RemoteCommand, RemoteEvent, RemoteHost, RemoteResult } from "../../shared/host-protocol";
-import { pairInviteLink, type MobileAgent, type MobileStatus, type MobileTerminalActivity, type RelayConfig } from "../../shared/mobile-protocol";
+import { pairInviteLink, type MobileAgent, type MobileStatus as BaseMobileStatus, type MobileTerminalActivity, type RelayConfig } from "../../shared/mobile-protocol";
 import { MobileBridge, type BridgeChat, type MobileBridgeDeps, type ManagerRef, type WorkdeskRef } from "./bridge";
 import { newMacKeyPair, type MacKeyPair } from "./device-crypto";
 import { DeviceStore, grantsOf, type MobileState, type MobileStatePersistence } from "./device-store";
@@ -22,7 +22,8 @@ import { RelayClient, type SocketLike } from "./relay-client";
 import { relayConfig } from "./relay-config";
 import { newInviteToken, newRelayKey, type RelayKeyPair } from "./relay-identity";
 
-export type { MobileStatus };
+/** Storage errors travel with the status rather than replacing the saved identity. */
+export type MobileStatus = BaseMobileStatus & { error?: string };
 
 export interface SecretBox {
   available(): boolean;
@@ -62,10 +63,18 @@ export function filePersistence(
   let customName: string | null = null;
   const read = (): OnDisk | null => {
     try {
-      return JSON.parse(fs.readFileSync(file, "utf8")) as OnDisk;
-    } catch {
-      return null;
+      const disk = JSON.parse(fs.readFileSync(file, "utf8"));
+      if (!disk || typeof disk !== "object" || Array.isArray(disk)) throw new Error("Invalid mobile settings");
+      return disk as OnDisk;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+      throw new Error("Cannot read mobile.json. Check file access or restore a valid backup, then retry. Your paired devices have been kept.", { cause: error });
     }
+  };
+  let loaded = false;
+  let wasSealed = false;
+  const assertLoaded = () => {
+    if (!loaded) throw new Error("Mobile settings are locked or unreadable. Unlock Keychain and retry before changing settings. Your paired devices have been kept.");
   };
   const write = (disk: OnDisk) => {
     fs.mkdirSync(dir, { recursive: true });
@@ -73,25 +82,41 @@ export function filePersistence(
     fs.writeFileSync(tmp, JSON.stringify(disk, null, 2), { encoding: "utf8", mode: 0o600 });
     fs.renameSync(tmp, file);
   };
-  const initial = read();
-  enabled = initial?.enabled === true;
-  customName = typeof initial?.macName === "string" && initial.macName.trim() ? initial.macName.trim().slice(0, 64) : null;
   return {
     load() {
+      loaded = false;
       const disk = read();
-      if (!disk?.macId || !disk.macKey) return null;
-      try {
-        const json = disk.macKeySealed ? secrets?.decrypt(Buffer.from(disk.macKey, "base64")) : Buffer.from(disk.macKey, "base64").toString("utf8");
-        if (!json) return null;
-        const relayJson = !disk.relayKey ? null : disk.macKeySealed ? secrets?.decrypt(Buffer.from(disk.relayKey, "base64")) : Buffer.from(disk.relayKey, "base64").toString("utf8");
-        const relayKey = relayJson ? (JSON.parse(relayJson) as RelayKeyPair) : { privateKey: "", publicKey: "" };
-        return { macId: disk.macId, macKey: JSON.parse(json) as MacKeyPair, relayKey, devices: disk.devices ?? [], peers: disk.peers ?? [], usedIntroductions: disk.usedIntroductions ?? [], retiredSeqs: disk.retiredSeqs ?? {} };
-      } catch {
+      if (disk === null) {
+        loaded = true;
+        wasSealed = false;
         return null;
+      }
+      enabled = disk.enabled === true;
+      customName = typeof disk.macName === "string" && disk.macName.trim() ? disk.macName.trim().slice(0, 64) : null;
+      try {
+        if (!disk.macId || !disk.macKey || typeof disk.macKeySealed !== "boolean" || !Array.isArray(disk.devices)) throw new Error("Invalid mobile settings");
+        if (disk.macKeySealed && !secrets?.available()) throw new Error("Keychain unavailable");
+        const unbox = (value: string) => JSON.parse(disk.macKeySealed
+          ? secrets!.decrypt(Buffer.from(value, "base64"))
+          : Buffer.from(value, "base64").toString("utf8"));
+        const validKey = (key: MacKeyPair) => key && typeof key.privateKey === "string" && !!key.privateKey && typeof key.publicKey === "string" && !!key.publicKey;
+        const macKey = unbox(disk.macKey) as MacKeyPair;
+        const relayKey = disk.relayKey === undefined ? { privateKey: "", publicKey: "" } : unbox(disk.relayKey) as RelayKeyPair;
+        if (!validKey(macKey) || (disk.relayKey !== undefined && !validKey(relayKey))) throw new Error("Invalid saved key");
+        const state = { macId: disk.macId, macKey, relayKey, devices: disk.devices, peers: disk.peers ?? [], usedIntroductions: disk.usedIntroductions ?? [], retiredSeqs: disk.retiredSeqs ?? {} };
+        wasSealed = disk.macKeySealed;
+        loaded = true;
+        return state;
+      } catch (error) {
+        throw new Error(disk.macKeySealed
+          ? "Cannot unlock mobile.json with Keychain. Unlock your Mac and login Keychain, then retry enabling the phone link. Your paired devices have been kept; do not re-pair."
+          : "Cannot read the saved keys in mobile.json. Restore a valid backup, then retry. Your paired devices have been kept.", { cause: error });
       }
     },
     save(state) {
+      assertLoaded();
       const sealed = !!secrets?.available();
+      if (wasSealed && !sealed) throw new Error("Keychain is unavailable. Unlock it and retry. Your paired devices have been kept.");
       const box = (value: unknown) => {
         const json = JSON.stringify(value);
         return sealed ? secrets!.encrypt(json).toString("base64") : Buffer.from(json, "utf8").toString("base64");
@@ -108,15 +133,18 @@ export function filePersistence(
         ...(state.usedIntroductions?.length ? { usedIntroductions: state.usedIntroductions } : {}),
         ...(state.retiredSeqs && Object.keys(state.retiredSeqs).length ? { retiredSeqs: state.retiredSeqs } : {}),
       });
+      wasSealed = sealed;
     },
     enabled: () => enabled,
     setEnabled(on: boolean) {
-      enabled = on;
+      assertLoaded();
       const disk = read();
       if (disk) write({ ...disk, enabled: on });
+      enabled = on;
     },
     customMacName: () => customName,
     setCustomMacName(name: string | null) {
+      assertLoaded();
       const clean = name ? name.replace(/[\u0000-\u001f\u007f]/g, "").trim().slice(0, 64) : "";
       customName = clean || null;
       const disk = read();
@@ -464,7 +492,8 @@ export class MobileService {
     if (this.pairing && Date.parse(this.pairing.expiresAt) <= Date.now()) this.pairing = null;
     return {
       enabled: this.persistence.enabled(),
-      relay: this.relay.current,
+      relay: this.devices.loadError ? "error" : this.relay.current,
+      ...(this.devices.loadError ? { error: this.devices.loadError.message } : {}),
       macName: this.resolvedMacName(),
       devices: this.devices.list().map(({ deviceId, name, pairedAt, lastSeenAt, kind, grants }) => ({
         deviceId,
@@ -506,6 +535,11 @@ export class MobileService {
 
   /** On launch, and when the person turns the phone link on. */
   async resume(): Promise<void> {
+    if (!this.devices.retryLoad()) {
+      this.deps.log?.(this.devices.loadError!.message);
+      this.emit();
+      return;
+    }
     if (!this.persistence.enabled()) return;
     await this.relay.start();
     this.remote.start();
@@ -514,6 +548,10 @@ export class MobileService {
   }
 
   async setEnabled(on: boolean): Promise<MobileStatus> {
+    if (!this.devices.retryLoad()) {
+      this.emit();
+      return this.status();
+    }
     this.persistence.setEnabled(on);
     if (on) await this.resume();
     else await this.shutdown();
@@ -522,6 +560,7 @@ export class MobileService {
   }
 
   startPairing(): MobileStatus {
+    if (this.devices.loadError) return this.status();
     const config = this.config();
     if (!config) return this.status();
     const { code, expiresAt } = this.bridge.startPairing();
