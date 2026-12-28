@@ -85,6 +85,10 @@ interface TerminalState {
   sessionPollTimer: NodeJS.Timeout | null;
   sessionReadInFlight: boolean;
   sessionRemainder: string;
+  /** True while skipping the remainder of a single line exceeding MAX_SESSION_REMAINDER_BYTES. */
+  discardingOversizedLine: boolean;
+  /** Prevents re-scanning the session head for first_user_prompt on every poll tick. */
+  firstPromptScannedOnce: boolean;
   sessionWatcher: fs.FSWatcher | null;
   /** OpenCode's or agy's -wal file, watched directly; see startSessionTracking. */
   sessionWalWatcher: fs.FSWatcher | null;
@@ -575,6 +579,32 @@ export function claudeTranscriptBackgroundJobs(sessionFile: string | undefined):
 
 const HEAD_LINES_FOR_FIRST_PROMPT = 40;
 const FIRST_PROMPT_MAX_LENGTH = 100;
+export const FIRST_PROMPT_HEAD_MAX_BYTES = 64 * 1024;
+export const MAX_DELTA_READ_BYTES = 1024 * 1024;
+export const MAX_SESSION_REMAINDER_BYTES = 256 * 1024;
+export const MAX_SEEN_EVENT_KEYS = 5_000;
+
+/**
+ * Adds a key to an insertion-ordered Set while keeping its size capped at
+ * `MAX_SEEN_EVENT_KEYS` by evicting the oldest entries.
+ */
+export function rememberSeenEventKey(
+  seen: Set<string>,
+  key: string,
+  maxKeys = MAX_SEEN_EVENT_KEYS,
+): void {
+  if (seen.has(key)) return;
+  seen.add(key);
+  if (seen.size > maxKeys) {
+    const excess = seen.size - maxKeys;
+    let removed = 0;
+    for (const oldest of seen) {
+      seen.delete(oldest);
+      removed += 1;
+      if (removed >= excess) break;
+    }
+  }
+}
 
 /**
  * Pattern that matches auto-injected context messages from both Claude Code
@@ -585,12 +615,46 @@ const INJECTED_CONTEXT_PATTERN =
   /^(?:\s*#\s*AGENTS\.md\s|<(?:environment_context|skill|user_instructions|apps_instructions|skills_instructions|plugins_instructions|collaboration_mode|realtime_conversation|system-reminder)[>\s]|\s*<[a-z][\w-]*[\s>]|\[Request interrupted by user)/;
 
 /**
- * Read the head of a session JSONL file and return the first meaningful
- * user prompt text.  Handles both Claude (`{type:"user",message:…}`) and
- * Codex (`{type:"response_item",payload:{type:"message",role:"user",…}}`)
+ * Reads at most `maxBytes` (default 64 KiB) from the head of a file and splits
+ * into up to `maxLines` lines, avoiding full-file `readFileSync` on huge JSONLs.
+ */
+function readBoundedHeadLines(
+  filePath: string,
+  maxLines: number,
+  maxBytes = FIRST_PROMPT_HEAD_MAX_BYTES,
+): { lines: string[]; bytesRead: number } {
+  let fd: number | null = null;
+  try {
+    fd = fs.openSync(filePath, "r");
+    const buffer = Buffer.allocUnsafe(maxBytes);
+    const bytesRead = fs.readSync(fd, buffer, 0, maxBytes, 0);
+    if (bytesRead <= 0) return { lines: [], bytesRead: 0 };
+    const lines = buffer
+      .subarray(0, bytesRead)
+      .toString("utf-8")
+      .split("\n")
+      .slice(0, maxLines);
+    return { lines, bytesRead };
+  } catch {
+    return { lines: [], bytesRead: 0 };
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // Ignore close error on read-only handle.
+      }
+    }
+  }
+}
+
+/**
+ * Read the head of a session JSONL file (bounded to 64 KiB) and return the
+ * first meaningful user prompt text.  Handles both Claude (`{type:"user",message:…}`)
+ * and Codex (`{type:"response_item",payload:{type:"message",role:"user",…}}`)
  * formats.  Provider-agnostic: format is detected per line.
  */
-function extractFirstUserPrompt(
+export function extractFirstUserPrompt(
   filePath: string,
   provider?: TelemetryProvider,
   sessionId?: string,
@@ -603,11 +667,12 @@ function extractFirstUserPrompt(
     return undefined;
   }
 
-  let lines: string[];
-  try {
-    const content = fs.readFileSync(filePath, "utf-8");
-    lines = content.split("\n").slice(0, HEAD_LINES_FOR_FIRST_PROMPT);
-  } catch {
+  const { lines } = readBoundedHeadLines(
+    filePath,
+    HEAD_LINES_FOR_FIRST_PROMPT,
+    FIRST_PROMPT_HEAD_MAX_BYTES,
+  );
+  if (lines.length === 0) {
     return undefined;
   }
 
@@ -1189,6 +1254,8 @@ export class TelemetryService {
     state.sessionFile = input.sessionFile ?? null;
     state.sessionOffset = 0;
     state.sessionRemainder = "";
+    state.discardingOversizedLine = false;
+    state.firstPromptScannedOnce = false;
     state.openCodeEventKeys.clear();
     state.antigravityStatus = null;
     if (sessionChanged) {
@@ -1207,9 +1274,21 @@ export class TelemetryService {
       state.snapshot.provider,
       state.snapshot.session_id,
     );
-    if (prompt && state.snapshot.first_user_prompt !== prompt) {
-      state.snapshot.first_user_prompt = prompt;
-      this.updateDerivedStatus(state, { force: true });
+    if (prompt) {
+      state.firstPromptScannedOnce = true;
+      if (state.snapshot.first_user_prompt !== prompt) {
+        state.snapshot.first_user_prompt = prompt;
+        this.updateDerivedStatus(state, { force: true });
+      }
+    } else {
+      try {
+        const size = fs.statSync(state.sessionFile).size;
+        if (size >= FIRST_PROMPT_HEAD_MAX_BYTES) {
+          state.firstPromptScannedOnce = true;
+        }
+      } catch {
+        // File may not exist yet; allow one retry when data arrives.
+      }
     }
   }
 
@@ -1233,6 +1312,8 @@ export class TelemetryService {
     state.sessionFile = null;
     state.sessionOffset = 0;
     state.sessionRemainder = "";
+    state.discardingOversizedLine = false;
+    state.firstPromptScannedOnce = false;
     state.sessionTitle = null;
     state.snapshot.session_title = undefined;
     state.openCodeEventKeys.clear();
@@ -2177,6 +2258,43 @@ export class TelemetryService {
     this.updateDerivedStatus(state);
   }
 
+  /**
+   * Stops all watchers/timers and removes a closed terminal from `terminals`
+   * and `ptyToTerminal` so closed sessions never leak memory in Main.
+   */
+  unregisterTerminal(terminalId: string): boolean {
+    const state = this.terminals.get(terminalId);
+    if (!state) return false;
+
+    this.stopProcessPolling(state);
+    this.stopSessionTracking(state);
+    if (state.awaitingInputTimer) {
+      clearTimeout(state.awaitingInputTimer);
+      state.awaitingInputTimer = null;
+    }
+
+    if (state.ptyId !== null && this.ptyToTerminal.get(state.ptyId) === terminalId) {
+      this.ptyToTerminal.delete(state.ptyId);
+    }
+    for (const [ptyId, mappedTerminalId] of this.ptyToTerminal.entries()) {
+      if (mappedTerminalId === terminalId) {
+        this.ptyToTerminal.delete(ptyId);
+      }
+    }
+
+    state.activeToolCalls.clear();
+    state.openCodeEventKeys.clear();
+    state.openSubagents.clear();
+    state.listeningPids.clear();
+    state.events.length = 0;
+    state.outputScanner = null;
+    state.sessionRemainder = "";
+    state.sessionFile = null;
+
+    this.terminals.delete(terminalId);
+    return true;
+  }
+
   dispose(): void {
     for (const state of this.terminals.values()) {
       this.stopProcessPolling(state);
@@ -2217,6 +2335,8 @@ export class TelemetryService {
       sessionPollTimer: null,
       sessionReadInFlight: false,
       sessionRemainder: "",
+      discardingOversizedLine: false,
+      firstPromptScannedOnce: false,
       sessionWatcher: null,
       sessionWalWatcher: null,
       sessionWatchTimer: null,
@@ -2740,9 +2860,17 @@ export class TelemetryService {
           parseSessionTelemetryLine(line, provider),
         );
       }
-      state.sessionRemainder = trailing === "" ? "" : trailing;
-      state.sessionOffset =
-        size - Buffer.byteLength(state.sessionRemainder, "utf-8");
+      if (
+        trailing !== "" &&
+        Buffer.byteLength(trailing, "utf-8") > MAX_SESSION_REMAINDER_BYTES
+      ) {
+        state.sessionRemainder = "";
+        state.discardingOversizedLine = true;
+      } else {
+        state.sessionRemainder = trailing === "" ? "" : trailing;
+        state.discardingOversizedLine = false;
+      }
+      state.sessionOffset = size;
     } catch {}
   }
 
@@ -2754,7 +2882,7 @@ export class TelemetryService {
       seenEventKeys: state.openCodeEventKeys,
     });
     for (const key of read.eventKeys) {
-      state.openCodeEventKeys.add(key);
+      rememberSeenEventKey(state.openCodeEventKeys, key);
     }
     if (read.events.length > 0) {
       this.recordSessionTelemetry(state.snapshot.terminal_id, read.events);
@@ -2787,7 +2915,9 @@ export class TelemetryService {
       previousStatus: state.antigravityStatus,
       now: () => isoNow(this.now),
     });
-    for (const key of read.eventKeys) state.openCodeEventKeys.add(key);
+    for (const key of read.eventKeys) {
+      rememberSeenEventKey(state.openCodeEventKeys, key);
+    }
     if (read.status !== undefined) state.antigravityStatus = read.status;
     if (read.events.length > 0) {
       this.recordSessionTelemetry(state.snapshot.terminal_id, read.events);
@@ -2844,22 +2974,50 @@ export class TelemetryService {
       if (stat.size < state.sessionOffset) {
         state.sessionOffset = 0;
         state.sessionRemainder = "";
+        state.discardingOversizedLine = false;
       }
       if (stat.size === state.sessionOffset) {
         return;
       }
 
-      const byteLength = stat.size - state.sessionOffset;
+      const byteLength = Math.min(
+        stat.size - state.sessionOffset,
+        MAX_DELTA_READ_BYTES,
+      );
+      const buffer = Buffer.allocUnsafe(byteLength);
+      let bytesRead = 0;
       const fd = fs.openSync(state.sessionFile, "r");
-      const buffer = Buffer.alloc(byteLength);
-      fs.readSync(fd, buffer, 0, byteLength, state.sessionOffset);
-      fs.closeSync(fd);
+      try {
+        bytesRead = fs.readSync(fd, buffer, 0, byteLength, state.sessionOffset);
+      } finally {
+        fs.closeSync(fd);
+      }
+      if (bytesRead <= 0) {
+        return;
+      }
 
-      const chunk = `${state.sessionRemainder}${buffer.toString("utf-8")}`;
+      state.sessionOffset += bytesRead;
+      let text = buffer.subarray(0, bytesRead).toString("utf-8");
+
+      if (state.discardingOversizedLine) {
+        const nlIdx = text.indexOf("\n");
+        if (nlIdx === -1) {
+          state.sessionRemainder = "";
+          return;
+        }
+        text = text.slice(nlIdx + 1);
+        state.discardingOversizedLine = false;
+      }
+
+      const chunk = `${state.sessionRemainder}${text}`;
       const lines = chunk.split("\n");
-      state.sessionRemainder = lines.pop() ?? "";
-      state.sessionOffset =
-        stat.size - Buffer.byteLength(state.sessionRemainder, "utf-8");
+      const trailing = lines.pop() ?? "";
+      if (Buffer.byteLength(trailing, "utf-8") > MAX_SESSION_REMAINDER_BYTES) {
+        state.sessionRemainder = "";
+        state.discardingOversizedLine = true;
+      } else {
+        state.sessionRemainder = trailing;
+      }
 
       for (const line of lines) {
         if (!line.trim()) continue;
@@ -2871,9 +3029,15 @@ export class TelemetryService {
         );
       }
 
-      // Retry first-user-prompt extraction if the initial attempt
-      // during attachSessionSource missed it (e.g. file was empty).
-      if (!state.snapshot.first_user_prompt && state.sessionFile) {
+      // Retry first-user-prompt extraction at most once after initial attach
+      // missed it (e.g. file was empty at attach), so missing prompts never
+      // trigger repeated head scans on every subsequent tick.
+      if (
+        !state.snapshot.first_user_prompt &&
+        !state.firstPromptScannedOnce &&
+        state.sessionFile
+      ) {
+        state.firstPromptScannedOnce = true;
         const prompt = extractFirstUserPrompt(
           state.sessionFile,
           state.snapshot.provider,

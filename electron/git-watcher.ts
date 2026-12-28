@@ -74,17 +74,21 @@ export class GitFileWatcher {
     const state = this.states.get(dirPath);
     if (!state || state.presenceWatcher) return;
 
-    state.presenceWatcher = fs.watch(dirPath, (_event, changedFile) => {
-      if (changedFile && changedFile !== ".git") {
-        return;
-      }
-      this.refreshPresenceState(dirPath, callback);
-    });
-    state.presenceWatcher.on("error", (err) => {
-      console.error(`[GitWatcher] presence watch error for ${dirPath}:`, err);
-      state.presenceWatcher?.close();
+    try {
+      state.presenceWatcher = fs.watch(dirPath, (_event, changedFile) => {
+        if (changedFile && changedFile !== ".git") {
+          return;
+        }
+        this.refreshPresenceState(dirPath, callback);
+      });
+      state.presenceWatcher.on("error", (err) => {
+        console.error(`[GitWatcher] presence watch error for ${dirPath}:`, err);
+        state.presenceWatcher?.close();
+        state.presenceWatcher = null;
+      });
+    } catch {
       state.presenceWatcher = null;
-    });
+    }
   }
 
   unwatch(worktreePath: string): void {
@@ -197,6 +201,7 @@ export class GitFileWatcher {
       state.diffTimer = null;
       state.callbacks.onChanged?.();
     }, 500);
+    state.diffTimer.unref?.();
   }
 
   private scheduleLogEvent(worktreePath: string) {
@@ -207,6 +212,7 @@ export class GitFileWatcher {
       state.logTimer = null;
       state.callbacks.onLogChanged?.();
     }, 500);
+    state.logTimer.unref?.();
   }
 
   private resolveGitDir(worktreePath: string, signal: AbortSignal): Promise<string | null> {

@@ -120,9 +120,22 @@ test("pre-warming fills Usage without holding the app up", async () => {
   clearInterval(beat);
   assert.ok(turns >= 10, `the app got ${turns} turns`);
 
-  const start = reads();
+  // Today-only prewarm caches today's summary and releases temporary parsed file records.
+  const afterPrewarm = usage.usageFileCacheStats();
+  assert.equal(afterPrewarm.records, 0, "prewarm releases parsed file records after caching today");
+  assert.ok(afterPrewarm.records <= usage.PARSED_RECORDS_MAX);
+
+  const startToday = reads();
+  const today = await usage.collectUsage(key(0));
+  assert.equal(today.totalOutput, 40 * (1_500 / 25) * 100);
+  assert.equal(reads() - startToday, 0, "today's summary is served from the prewarmed cache");
+
+  // Historical ranges still compute full totals while bounding cached parsed records <= PARSED_RECORDS_MAX.
   const month = await usage.collectUsageRange(key(29), key(0));
   assert.equal(month.totalOutput, 40 * 1_500 * 100);
-  await usage.collectHeatmapData();
-  assert.equal(reads() - start, 0);
+  const afterMonth = usage.usageFileCacheStats();
+  assert.ok(
+    afterMonth.records <= usage.PARSED_RECORDS_MAX,
+    `expected parsedRecords <= ${usage.PARSED_RECORDS_MAX}, got ${afterMonth.records}`,
+  );
 });

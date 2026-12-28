@@ -164,23 +164,21 @@ function unregisterClaudePlugin(filePath: string): boolean {
 // Claude Code settings.json — enable plugin for hooks
 
 function ensurePluginEnabled(settingsFile: string, sourceDir: string): void {
+  let existingRaw: string | null = null;
   let data: Record<string, unknown> = {};
   try {
-    data = JSON.parse(fs.readFileSync(settingsFile, "utf-8"));
+    existingRaw = fs.readFileSync(settingsFile, "utf-8");
+    data = JSON.parse(existingRaw);
   } catch {}
-
-  let changed = false;
 
   const enabled = (data.enabledPlugins ?? {}) as Record<string, boolean>;
   if (enabled[PLUGIN_KEY] !== true) {
     enabled[PLUGIN_KEY] = true;
     data.enabledPlugins = enabled;
-    changed = true;
   }
   for (const key of LEGACY_PLUGIN_KEYS) {
     if (key in enabled) {
       delete enabled[key];
-      changed = true;
     }
   }
 
@@ -197,7 +195,6 @@ function ensurePluginEnabled(settingsFile: string, sourceDir: string): void {
   const filtered = sessionStart.filter(
     (entry) => !entry.hooks?.some((h) => h.command.includes(scriptName)),
   );
-  const needsUpdate = filtered.length !== sessionStart.length;
 
   filtered.push({
     matcher: "startup|clear|compact",
@@ -211,13 +208,13 @@ function ensurePluginEnabled(settingsFile: string, sourceDir: string): void {
   });
   hooks.SessionStart = filtered;
   data.hooks = hooks;
-  changed = true;
 
-  if (!changed) return;
+  const serialized = JSON.stringify(data, null, 2);
+  if (existingRaw === serialized) return;
 
   fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
   const tmp = settingsFile + ".tmp." + process.pid;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), "utf-8");
+  fs.writeFileSync(tmp, serialized, "utf-8");
   fs.renameSync(tmp, settingsFile);
 }
 
@@ -638,9 +635,11 @@ function isOwnHookEntry(entry: {
 }
 
 function ensureLifecycleHooks(settingsFile: string, scriptPath: string): void {
+  let existingRaw: string | null = null;
   let data: Record<string, unknown> = {};
   try {
-    data = JSON.parse(fs.readFileSync(settingsFile, "utf-8"));
+    existingRaw = fs.readFileSync(settingsFile, "utf-8");
+    data = JSON.parse(existingRaw);
   } catch {}
 
   const hooks = (data.hooks ?? {}) as Record<string, unknown[]>;
@@ -679,9 +678,12 @@ function ensureLifecycleHooks(settingsFile: string, scriptPath: string): void {
 
   data.hooks = hooks;
 
+  const serialized = JSON.stringify(data, null, 2);
+  if (existingRaw === serialized) return;
+
   fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
   const tmp = settingsFile + ".tmp." + process.pid;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), "utf-8");
+  fs.writeFileSync(tmp, serialized, "utf-8");
   fs.renameSync(tmp, settingsFile);
 }
 
@@ -864,9 +866,11 @@ function ensureCodexHookTrustStatesInToml(
 
 function ensureCodexHooksAtDir(scriptPath: string, codexConfigDir: string): void {
   const hooksFile = path.join(codexConfigDir, "hooks.json");
+  let existingRaw: string | null = null;
   let data: { hooks?: Record<string, unknown[]> } = {};
   try {
-    data = JSON.parse(fs.readFileSync(hooksFile, "utf-8"));
+    existingRaw = fs.readFileSync(hooksFile, "utf-8");
+    data = JSON.parse(existingRaw);
   } catch {}
 
   const hooks = (data.hooks ?? {}) as Record<string, unknown[]>;
@@ -890,10 +894,13 @@ function ensureCodexHooksAtDir(scriptPath: string, codexConfigDir: string): void
 
   data.hooks = hooks;
 
+  const serialized = JSON.stringify(data, null, 2);
+  if (existingRaw === serialized) return;
+
   const dir = path.dirname(hooksFile);
   fs.mkdirSync(dir, { recursive: true });
   const tmp = hooksFile + ".tmp." + process.pid;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), "utf-8");
+  fs.writeFileSync(tmp, serialized, "utf-8");
   fs.renameSync(tmp, hooksFile);
 }
 
@@ -981,14 +988,22 @@ function compareSemver(
   return 0;
 }
 
+const CODEX_FEATURE_FLAG_CACHE_MAX = 8;
+const codexFeatureFlagCache = new Map<string, CodexHooksFeatureFlag>();
+
 function detectCodexHooksFeatureFlag(): CodexHooksFeatureFlag {
+  const cacheKey = process.env.PATH ?? "";
+  const cached = codexFeatureFlagCache.get(cacheKey);
+  if (cached) return cached;
+
+  let resolved: CodexHooksFeatureFlag = CODEX_HOOKS_FEATURE_FLAG;
   try {
     const output = execFileSync("codex", ["features", "list"], {
       encoding: "utf-8",
       stdio: ["ignore", "pipe", "ignore"],
       timeout: 2000,
     });
-    return parseCodexHooksFeatureFlag(output) ?? CODEX_HOOKS_FEATURE_FLAG;
+    resolved = parseCodexHooksFeatureFlag(output) ?? CODEX_HOOKS_FEATURE_FLAG;
   } catch {
     try {
       const output = execFileSync("codex", ["--version"], {
@@ -998,11 +1013,19 @@ function detectCodexHooksFeatureFlag(): CodexHooksFeatureFlag {
       });
       const version = parseCodexCliVersion(output);
       if (version && compareSemver(version, [0, 129, 0]) < 0) {
-        return CODEX_LEGACY_HOOKS_FEATURE_FLAG;
+        resolved = CODEX_LEGACY_HOOKS_FEATURE_FLAG;
       }
     } catch {}
   }
-  return CODEX_HOOKS_FEATURE_FLAG;
+
+  codexFeatureFlagCache.delete(cacheKey);
+  codexFeatureFlagCache.set(cacheKey, resolved);
+  while (codexFeatureFlagCache.size > CODEX_FEATURE_FLAG_CACHE_MAX) {
+    const oldest = codexFeatureFlagCache.keys().next().value;
+    if (oldest === undefined) break;
+    codexFeatureFlagCache.delete(oldest);
+  }
+  return resolved;
 }
 
 function escapeRegExp(value: string): string {

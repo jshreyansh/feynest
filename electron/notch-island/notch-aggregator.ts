@@ -196,8 +196,6 @@ export class NotchAggregator {
         saved?.title?.trim() ||
         harnessLabel;
 
-      const transcript = this.deps.chatEngine.transcriptOf(session.terminalId);
-
       // Collect pending approvals (uniform across built-in & Generic ACP)
       for (const approval of session.approvals) {
         const id = `chat_approval:${session.terminalId}:${approval.requestId}`;

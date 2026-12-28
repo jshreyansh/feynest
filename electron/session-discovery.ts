@@ -105,16 +105,35 @@ function safeParseJson(filePath: string): Record<string, unknown> | null {
   }
 }
 
-function readCodexSessionMeta(filePath: string): {
+export const CODEX_META_HEAD_MAX_BYTES = 64 * 1024;
+const CODEX_META_HEAD_LINES = 20;
+
+export function readCodexSessionMeta(filePath: string): {
   sessionId: string | null;
   cwd: string | null;
   timestampMs: number | null;
 } {
+  let fd: number | null = null;
   try {
-    const lines = fs.readFileSync(filePath, "utf-8").split("\n").slice(0, 20);
+    fd = fs.openSync(filePath, "r");
+    const buffer = Buffer.allocUnsafe(CODEX_META_HEAD_MAX_BYTES);
+    const bytesRead = fs.readSync(fd, buffer, 0, CODEX_META_HEAD_MAX_BYTES, 0);
+    if (bytesRead <= 0) {
+      return { sessionId: null, cwd: null, timestampMs: null };
+    }
+    const lines = buffer
+      .subarray(0, bytesRead)
+      .toString("utf-8")
+      .split("\n")
+      .slice(0, CODEX_META_HEAD_LINES);
     for (const line of lines) {
       if (!line.trim()) continue;
-      const parsed = JSON.parse(line) as { type?: string; payload?: Record<string, unknown> };
+      let parsed: { type?: string; payload?: Record<string, unknown> };
+      try {
+        parsed = JSON.parse(line) as { type?: string; payload?: Record<string, unknown> };
+      } catch {
+        continue;
+      }
       if (parsed.type !== "session_meta" || !parsed.payload) continue;
       const sessionId =
         typeof parsed.payload.id === "string" ? parsed.payload.id : null;
@@ -126,6 +145,14 @@ function readCodexSessionMeta(filePath: string): {
       return { sessionId, cwd, timestampMs };
     }
   } catch {
+  } finally {
+    if (fd !== null) {
+      try {
+        fs.closeSync(fd);
+      } catch {
+        // Ignore close error on read-only handle.
+      }
+    }
   }
   return { sessionId: null, cwd: null, timestampMs: null };
 }
