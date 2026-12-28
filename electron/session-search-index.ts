@@ -76,7 +76,18 @@ interface CacheEntry {
  */
 const FIRST_PROMPT_SCHEMA_VERSION = 4;
 
+export const SESSION_INDEX_FILE_CACHE_MAX = 2_000;
 const fileCache = new Map<string, CacheEntry>();
+
+function setSessionIndexCacheEntry(filePath: string, entry: CacheEntry): void {
+  fileCache.delete(filePath);
+  fileCache.set(filePath, entry);
+  while (fileCache.size > SESSION_INDEX_FILE_CACHE_MAX) {
+    const oldest = fileCache.keys().next().value;
+    if (oldest === undefined) break;
+    fileCache.delete(oldest);
+  }
+}
 
 const HEAD_LINES_FOR_PROMPT = 50;
 const MAX_FILE_SIZE_FOR_INDEX = 20 * 1024 * 1024;
@@ -320,6 +331,9 @@ async function buildEntry(
       cached.mtimeMs === stat.mtimeMs &&
       cached.schemaVersion === FIRST_PROMPT_SCHEMA_VERSION
     ) {
+      // Refresh LRU position on hit.
+      fileCache.delete(filePath);
+      fileCache.set(filePath, cached);
       return cached.entry;
     }
 
@@ -369,7 +383,7 @@ async function buildEntry(
       fileSize: stat.size,
     };
 
-    fileCache.set(filePath, {
+    setSessionIndexCacheEntry(filePath, {
       entry,
       mtimeMs: stat.mtimeMs,
       schemaVersion: FIRST_PROMPT_SCHEMA_VERSION,
@@ -625,6 +639,10 @@ export function invalidateSessionIndexForFile(filePath: string): void {
 
 export function clearSessionIndexCache(): void {
   fileCache.clear();
+}
+
+export function sessionIndexCacheSize(): number {
+  return fileCache.size;
 }
 
 /**

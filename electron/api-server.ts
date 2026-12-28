@@ -152,10 +152,18 @@ export function changeWorktrees(repo: string, args: string[], timeout = 60_000):
     });
   });
   const mine = (worktreeGit.get(key) ?? Promise.resolve()).then(run);
-  const settled = mine.catch(() => undefined);
+  let settled!: Promise<void>;
+  settled = mine
+    .catch(() => undefined)
+    .finally(() => {
+      if (worktreeGit.get(key) === settled) worktreeGit.delete(key);
+    });
   worktreeGit.set(key, settled);
-  void settled.then(() => { if (worktreeGit.get(key) === settled) worktreeGit.delete(key); });
   return mine;
+}
+
+export function pendingWorktreeGitCount(): number {
+  return worktreeGit.size;
 }
 
 function gitRead(repo: string, args: string[]): Promise<string> {
@@ -2325,6 +2333,14 @@ export class ApiServer {
 
   launchBrief(terminalId: string): LaunchBrief | null {
     return this.launchBriefs.get(terminalId) ?? null;
+  }
+
+  /** Releases all per-terminal in-memory maps when a terminal/chat closes. */
+  forgetTerminal(terminalId: string): void {
+    this.launchBriefs.delete(terminalId);
+    this.lastTurnState.delete(terminalId);
+    this.chatAsksWaiting.delete(terminalId);
+    this.movingAgents.delete(terminalId);
   }
 
   async memoryBriefFor(terminalId: string, harness: string | null, cwd: string | null): Promise<Brief | null> {

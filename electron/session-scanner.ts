@@ -205,6 +205,7 @@ export function extractUserPromptText(raw: Record<string, unknown>): string {
 
 export class SessionScanner {
   private timer: ReturnType<typeof setInterval> | null = null;
+  private initialScanTimer: ReturnType<typeof setImmediate> | null = null;
   private sessions: SessionInfo[] = [];
   private onChange: ((sessions: SessionInfo[]) => void) | null = null;
   private metadataCache = new Map<string, {
@@ -223,17 +224,36 @@ export class SessionScanner {
     this.claudeProjectsDirsResolver = resolver;
   }
 
-  start(onChange: (sessions: SessionInfo[]) => void): void {
+  start(
+    onChange: (sessions: SessionInfo[]) => void,
+    options?: { deferInitialScan?: boolean },
+  ): void {
     this.stop();
     this.onChange = onChange;
     this.published = false;
+    const generation = this.scanGeneration;
     this.timer = setInterval(() => this.scan(), SCAN_INTERVAL);
-    this.scan();
+    this.timer.unref?.();
+    if (options?.deferInitialScan) {
+      // Defer the initial scan off the caller's synchronous turn so startup never
+      // blocks on filesystem checks, `find` spawning, or SQLite opens.
+      this.initialScanTimer = setImmediate(() => {
+        this.initialScanTimer = null;
+        if (generation !== this.scanGeneration) return;
+        this.scan();
+      });
+    } else {
+      this.scan();
+    }
   }
 
   stop(): void {
     this.scanGeneration++;
     this.scanning = false;
+    if (this.initialScanTimer) {
+      clearImmediate(this.initialScanTimer);
+      this.initialScanTimer = null;
+    }
     if (this.timer) {
       clearInterval(this.timer);
       this.timer = null;
@@ -265,7 +285,7 @@ export class SessionScanner {
     };
 
     if (existingDirs.length === 0) {
-      finalize([]);
+      setImmediate(() => finalize([]));
       return;
     }
 

@@ -337,6 +337,8 @@ interface HeatmapDiskCache {
 const TODAY_USAGE_CACHE_TTL_MS = 30_000;
 const HEATMAP_CACHE_TTL_MS = 5 * 60_000;
 const WORKDESK_ACTIVITY_CACHE_TTL_MS = 60_000;
+export const USAGE_SUMMARY_CACHE_MAX = 14;
+export const USAGE_RANGE_SUMMARY_CACHE_MAX = 6;
 /** 5: session files over 512 MB used to count as empty. */
 const HEATMAP_DISK_CACHE_VERSION = 5;
 const HEATMAP_DISK_CACHE_FILE = path.join(
@@ -346,6 +348,29 @@ const HEATMAP_DISK_CACHE_FILE = path.join(
 
 const usageSummaryCache = new Map<string, CachedUsageSummary>();
 const usageRangeSummaryCache = new Map<string, CachedUsageRangeSummary>();
+
+function getBoundedLru<V>(map: Map<string, V>, key: string): V | undefined {
+  const value = map.get(key);
+  if (value === undefined) return undefined;
+  map.delete(key);
+  map.set(key, value);
+  return value;
+}
+
+function setBoundedLru<V>(
+  map: Map<string, V>,
+  key: string,
+  value: V,
+  maxEntries: number,
+): void {
+  map.delete(key);
+  map.set(key, value);
+  while (map.size > maxEntries) {
+    const oldest = map.keys().next().value;
+    if (oldest === undefined) break;
+    map.delete(oldest);
+  }
+}
 let heatmapCache:
   | { data: Record<string, { tokens: number; cost: number }>; cachedAt: number }
   | null = null;
@@ -468,9 +493,10 @@ async function scanFileInPieces(factory: SessionScannerFactory, filePath: string
 
 const BEFORE_ANY_TS = "";
 const AFTER_ANY_TS = "\uffff";
-/** Above the file count of a heavy Mac (about 3,000), so one pass over everything doesn't push itself out. */
-const PARSED_FILES_MAX = 6_000;
-const PARSED_RECORDS_MAX = 250_000;
+/** Bounded main-process cache limits to prevent hundreds of MB of V8 heap retention. */
+export const PARSED_FILES_MAX = 250;
+export const PARSED_RECORDS_MAX = 15_000;
+export const USAGE_FILE_CACHE_IDLE_TTL_MS = 5 * 60_000;
 
 interface ParsedFileEntry {
   mtimeMs: number;
@@ -481,30 +507,64 @@ interface ParsedFileEntry {
 }
 
 /**
- * Every record of a session file, kept while its `(mtimeMs, size)` stays the same. Today, 7 days,
- * 30 days, account analytics and the heatmap all slice these instead of reading the logs again.
- * Accounts are worked out later, so a changed sign-in doesn't make this stale.
+ * Bounded per-file record cache kept while `(mtimeMs, size)` stays the same and
+ * automatically swept after an idle TTL so historical UsageRecord arrays are
+ * never pinned in V8 heap indefinitely.
  */
 const parsedFiles = new Map<string, ParsedFileEntry>();
 const parsingFiles = new Map<string, Promise<ParsedFileEntry | null>>();
 let parsedRecordCount = 0;
 let sessionFileReads = 0;
+let parsedFilesLastAccessAt = 0;
+let parsedFilesIdleTtlMs = USAGE_FILE_CACHE_IDLE_TTL_MS;
+let parsedFilesIdleTimer: ReturnType<typeof setTimeout> | null = null;
+
+function clearParsedFilesIdleTimer(): void {
+  if (parsedFilesIdleTimer !== null) {
+    clearTimeout(parsedFilesIdleTimer);
+    parsedFilesIdleTimer = null;
+  }
+}
+
+function scheduleParsedFilesIdleSweep(): void {
+  clearParsedFilesIdleTimer();
+  if (parsedFiles.size === 0) return;
+  parsedFilesIdleTimer = setTimeout(() => {
+    parsedFilesIdleTimer = null;
+    clearUsageFileCache();
+  }, parsedFilesIdleTtlMs);
+  parsedFilesIdleTimer.unref?.();
+}
+
+function touchParsedFilesCache(): void {
+  parsedFilesLastAccessAt = Date.now();
+  scheduleParsedFilesIdleSweep();
+}
 
 function forgetParsedFile(filePath: string): void {
   const entry = parsedFiles.get(filePath);
   if (!entry) return;
   parsedRecordCount -= entry.records.length;
   parsedFiles.delete(filePath);
+  if (parsedFiles.size === 0) {
+    parsedFilesLastAccessAt = 0;
+    clearParsedFilesIdleTimer();
+  }
 }
 
 function keepParsedFile(filePath: string, entry: ParsedFileEntry): void {
   forgetParsedFile(filePath);
+  if (entry.records.length > PARSED_RECORDS_MAX) {
+    // A single giant file exceeding the total record budget must not be pinned in RAM.
+    return;
+  }
   parsedFiles.set(filePath, entry);
   parsedRecordCount += entry.records.length;
   for (const oldest of parsedFiles.keys()) {
     if (parsedFiles.size <= PARSED_FILES_MAX && parsedRecordCount <= PARSED_RECORDS_MAX) break;
     if (oldest !== filePath) forgetParsedFile(oldest);
   }
+  touchParsedFilesCache();
 }
 
 /** For tests: how many session files were really read, and what's kept. */
@@ -512,9 +572,49 @@ export function usageFileCacheStats(): { reads: number; files: number; records: 
   return { reads: sessionFileReads, files: parsedFiles.size, records: parsedRecordCount };
 }
 
+/** For tests and diagnostics: current cache sizes and heatmap disk cache residency. */
+export function usageCacheDiagnostics(): {
+  parsedFiles: number;
+  parsedRecords: number;
+  summaryCacheSize: number;
+  rangeSummaryCacheSize: number;
+  heatmapDiskCacheLoaded: boolean;
+} {
+  return {
+    parsedFiles: parsedFiles.size,
+    parsedRecords: parsedRecordCount,
+    summaryCacheSize: usageSummaryCache.size,
+    rangeSummaryCacheSize: usageRangeSummaryCache.size,
+    heatmapDiskCacheLoaded: heatmapDiskCache !== null,
+  };
+}
+
 export function clearUsageFileCache(): void {
   parsedFiles.clear();
   parsedRecordCount = 0;
+  parsedFilesLastAccessAt = 0;
+  clearParsedFilesIdleTimer();
+}
+
+/** Sweeps `parsedFiles` if it has been idle for at least the configured TTL. */
+export function sweepUsageFileCacheIfIdle(nowMs = Date.now()): boolean {
+  if (
+    parsedFiles.size > 0 &&
+    parsedFilesLastAccessAt > 0 &&
+    nowMs - parsedFilesLastAccessAt >= parsedFilesIdleTtlMs
+  ) {
+    clearUsageFileCache();
+    return true;
+  }
+  return false;
+}
+
+/** Test helper to override the idle TTL sweep interval (pass `null` to restore default 5m). */
+export function setUsageFileCacheIdleTtlForTests(ttlMs: number | null): void {
+  parsedFilesIdleTtlMs = ttlMs ?? USAGE_FILE_CACHE_IDLE_TTL_MS;
+  if (parsedFiles.size > 0) {
+    scheduleParsedFilesIdleSweep();
+  }
 }
 
 interface SessionFileSource {
@@ -540,6 +640,7 @@ async function parseThroughCache(
     // Most recently used goes last.
     parsedFiles.delete(filePath);
     parsedFiles.set(filePath, kept);
+    touchParsedFilesCache();
     return kept;
   }
   const flightKey = `${filePath}\0${stat.mtimeMs}\0${stat.size}`;
@@ -986,6 +1087,7 @@ export function invalidateUsageSummaryCache(): void {
   heatmapCache = null;
   richAgentActivityCache = null;
   workdeskActivityCache = null;
+  heatmapDiskCache = null;
 }
 
 function defaultAttributionFor(harness: string): UsageAttribution {
@@ -2077,56 +2179,62 @@ async function scanRichDailyAgentActivity(
 
   const sources = sessionFileSources();
   const diskCache = loadHeatmapDiskCache();
-  const livePaths = new Set<string>();
-  const startedAt = Date.now();
-  const openCodeRecords = collectOpenCodeUsageRecords(utcStart, utcEnd);
+  try {
+    const livePaths = new Set<string>();
+    const startedAt = Date.now();
+    const openCodeRecords = collectOpenCodeUsageRecords(utcStart, utcEnd);
 
-  const fileSources = sources.map((source) => ({
-    files: source.files,
-    parser: async (filePath: string, us: string, ue: string, stat: { mtimeMs: number; size: number }) => ({
-      records: await readSessionRecords(source, filePath, us, ue, stat),
-    }),
-  }));
+    const fileSources = sources.map((source) => ({
+      files: source.files,
+      parser: async (filePath: string, us: string, ue: string, stat: { mtimeMs: number; size: number }) => ({
+        records: await readSessionRecords(source, filePath, us, ue, stat),
+      }),
+    }));
 
-  const aggregated = await aggregateRichAgentActivityFromSources({
-    fileSources,
-    utcStart,
-    utcEnd,
-    startDateStr,
-    diskCache,
-    livePaths,
-    openCodeRecords,
-  });
-  const result = aggregated.result;
-  let cacheDirty = aggregated.cacheDirty;
-  const { reusedFiles, parsedFiles } = aggregated;
+    const aggregated = await aggregateRichAgentActivityFromSources({
+      fileSources,
+      utcStart,
+      utcEnd,
+      startDateStr,
+      diskCache,
+      livePaths,
+      openCodeRecords,
+    });
+    const result = aggregated.result;
+    let cacheDirty = aggregated.cacheDirty;
+    const { reusedFiles, parsedFiles } = aggregated;
 
-  for (const filePath of Object.keys(diskCache.files)) {
-    if (!livePaths.has(filePath)) {
-      delete diskCache.files[filePath];
-      cacheDirty = true;
+    for (const filePath of Object.keys(diskCache.files)) {
+      if (!livePaths.has(filePath)) {
+        delete diskCache.files[filePath];
+        cacheDirty = true;
+      }
     }
-  }
 
-  if (cacheDirty) {
-    try {
-      saveHeatmapDiskCache(diskCache);
-    } catch (err) {
-      // The numbers are right either way; the next launch reads the logs again.
-      console.warn("[UsageCollector] couldn't save the heatmap's file cache:", err);
+    if (cacheDirty) {
+      try {
+        saveHeatmapDiskCache(diskCache);
+      } catch (err) {
+        // The numbers are right either way; the next launch reads the logs again.
+        console.warn("[UsageCollector] couldn't save the heatmap's file cache:", err);
+      }
     }
-  }
 
-  if (generation === cacheGeneration) richAgentActivityCache = { spanDays, data: result, cachedAt: Date.now() };
-  perfLog("usage:heatmap:file-cache", {
-    ms: Date.now() - startedAt,
-    spanDays,
-    files: Object.fromEntries(sources.map((source) => [source.harness, source.files.length])),
-    openCodeRecords: openCodeRecords.length,
-    reusedFiles,
-    parsedFiles,
-  });
-  return result;
+    if (generation === cacheGeneration) richAgentActivityCache = { spanDays, data: result, cachedAt: Date.now() };
+    perfLog("usage:heatmap:file-cache", {
+      ms: Date.now() - startedAt,
+      spanDays,
+      files: Object.fromEntries(sources.map((source) => [source.harness, source.files.length])),
+      openCodeRecords: openCodeRecords.length,
+      reusedFiles,
+      parsedFiles,
+    });
+    return result;
+  } finally {
+    // Release the parsed heatmap disk cache (which carries msgIds[] across all
+    // historical session files) immediately after collection completes.
+    heatmapDiskCache = null;
+  }
 }
 
 /**
@@ -2593,7 +2701,7 @@ export async function collectUsage(
   intervalHours = 2,
 ): Promise<UsageSummary> {
   const cacheKey = `${dateStr}:${intervalHours}`;
-  const cached = usageSummaryCache.get(cacheKey);
+  const cached = getBoundedLru(usageSummaryCache, cacheKey);
   if (cached && summaryStillHolds(dateStr, cached.cachedAt)) {
     return cached.summary;
   }
@@ -2695,7 +2803,14 @@ async function summarizeDay(dateStr: string, intervalHours: number, cacheKey: st
     models,
     byAccount,
   };
-  if (generation === cacheGeneration) usageSummaryCache.set(cacheKey, { summary, cachedAt: Date.now() });
+  if (generation === cacheGeneration) {
+    setBoundedLru(
+      usageSummaryCache,
+      cacheKey,
+      { summary, cachedAt: Date.now() },
+      USAGE_SUMMARY_CACHE_MAX,
+    );
+  }
   return summary;
 }
 
@@ -2778,7 +2893,7 @@ export async function collectUsageRange(
   endDate: string,
 ): Promise<UsageRangeSummary> {
   const cacheKey = `${startDate}:${endDate}`;
-  const cached = usageRangeSummaryCache.get(cacheKey);
+  const cached = getBoundedLru(usageRangeSummaryCache, cacheKey);
   if (cached && summaryStillHolds(endDate, cached.cachedAt)) {
     return cached.summary;
   }
@@ -2903,7 +3018,14 @@ async function summarizeRange(startDate: string, endDate: string, cacheKey: stri
     models: [...modelMap.values()].sort((a, b) => b.cost - a.cost),
     byAccount: accumulateAccountBreakdown(records),
   };
-  if (generation === cacheGeneration) usageRangeSummaryCache.set(cacheKey, { summary, cachedAt: Date.now() });
+  if (generation === cacheGeneration) {
+    setBoundedLru(
+      usageRangeSummaryCache,
+      cacheKey,
+      { summary, cachedAt: Date.now() },
+      USAGE_RANGE_SUMMARY_CACHE_MAX,
+    );
+  }
   return summary;
 }
 
@@ -3124,26 +3246,19 @@ export async function collectAccountAnalytics(input: {
 }
 
 /**
- * Reads the session logs ahead of the first look at Usage, one range at a time so the app stays
- * responsive. A failure only means that look takes as long as it used to.
+ * Lightweight boot prewarm: computes only today's usage summary and immediately
+ * releases temporary per-file UsageRecord arrays so startup never pins 365 days
+ * of parsed logs in main-process V8 heap.
  */
 export async function prewarmUsage(now: Date = new Date()): Promise<void> {
   const startedAt = Date.now();
   const today = toLocalDateString(now);
-  const daysAgo = (days: number) =>
-    toLocalDateString(new Date(now.getFullYear(), now.getMonth(), now.getDate() - days));
-  const steps: Array<() => Promise<unknown>> = [
-    () => collectUsage(today),
-    () => collectUsageRange(daysAgo(6), today),
-    () => collectUsageRange(daysAgo(29), today),
-    () => collectHeatmapData(),
-  ];
-  for (const step of steps) {
-    try {
-      await step();
-    } catch (err) {
-      console.warn("[UsageCollector] couldn't read usage ahead of time:", err);
-    }
+  try {
+    await collectUsage(today);
+  } catch (err) {
+    console.warn("[UsageCollector] couldn't read usage ahead of time:", err);
+  } finally {
+    clearUsageFileCache();
   }
   perfLog("usage:prewarm", { ms: Date.now() - startedAt, ...usageFileCacheStats() });
 }
