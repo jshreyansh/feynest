@@ -497,6 +497,84 @@ test("native C daemon: 6 active pipe sessions stay strictly <= 15 MB RSS", { ski
   await c.shutdown();
 });
 
+test("native C daemon: read-only observer reconnect does NOT hijack controllerEpoch lock", { skip: skipNative }, async () => {
+  const d = nativePlace();
+  const cWriter = d.client();
+  const daemonPid = (await cWriter.ping()).pid;
+  daemons.add(daemonPid);
+
+  const hWriter = await cWriter.spawnPipeSession(pipeSh("obs-rec", "echo UP; while IFS= read -r l; do echo GOT_$l; done"));
+  workers.add(hWriter.pid);
+  assert.equal(hWriter.controllerEpoch, 1);
+
+  // Set up a proxy socket for the read-only observer so we can trigger a transient disconnect.
+  const obsProxySock = path.join(d.dir, "obs-p.sock");
+  const proxyConns: net.Socket[] = [];
+  const proxy = net.createServer((s) => {
+    const up = net.createConnection(d.socketPath);
+    proxyConns.push(s, up);
+    s.on("error", () => {});
+    up.on("error", () => {});
+    s.pipe(up).pipe(s);
+  });
+  await new Promise<void>((r) => proxy.listen(obsProxySock, r));
+  const obsMeta = path.join(d.dir, "obs-p.json");
+  fs.writeFileSync(obsMeta, JSON.stringify({ ...JSON.parse(fs.readFileSync(d.metaPath, "utf8")), socketPath: obsProxySock }));
+
+  const cObs = new WorkerDaemonClient({ socketPath: obsProxySock, metaPath: obsMeta });
+  const { handle: hObs } = await cObs.attachPipeSession("obs-rec", { takeControl: false });
+  assert.ok(hObs !== null);
+  let obsOut = "";
+  hObs!.onData((ev) => { if (ev.stream === "stdout") obsOut += ev.data; });
+
+  await hWriter.write("before_drop\n");
+  await until("observer sees before_drop", () => obsOut.includes("GOT_before_drop"));
+
+  // Drop ONLY the observer's socket; observer recovers automatically via recover("v3").
+  proxyConns.splice(0).forEach((s) => s.destroy());
+  await until("observer reconnected", () => cObs.isV3Connected() && proxyConns.length > 0);
+  await sleep(60);
+
+  // Verify controllerEpoch did NOT bump and active writer still owns control!
+  const sessions = await cWriter.listSessions();
+  const info = sessions.find((s) => s.terminalId === "obs-rec");
+  assert.equal(info?.controllerEpoch, 1, "read-only observer reconnect must NOT bump controllerEpoch");
+
+  await assert.rejects(hObs!.write("hijack\n"), /not_controller/);
+  await assert.rejects(hObs!.closeStdin(), /not_controller/);
+
+  await hWriter.write("after_obs_reconnect\n");
+  await until("observer receives after_obs_reconnect", () => obsOut.includes("GOT_after_obs_reconnect"));
+  assert.ok(!obsOut.includes("hijack"));
+
+  proxy.close();
+  cObs.disconnect();
+  await cWriter.shutdown();
+});
+
+test("native C daemon: rejects writes after closeStdin: true or close_stdin while stdin_buf is still draining", { skip: skipNative }, async () => {
+  const d = nativePlace();
+  const c = d.client();
+  const daemonPid = (await c.ping()).pid;
+  daemons.add(daemonPid);
+
+  // Blocked child never reads stdin so >64KB payload stays queued in daemon's stdin_buf.
+  const h1 = await c.spawnPipeSession(pipeSh("close-drain-1", "sleep 30"));
+  workers.add(h1.pid);
+  const big = "A".repeat(196 * 1024);
+  await h1.write(big, { closeStdin: true });
+  await assert.rejects(h1.write("late_after_flag\n"), /stdin_closed/);
+
+  // Same check when close_stdin RPC is sent separately while stdin_buf is still draining.
+  const h2 = await c.spawnPipeSession(pipeSh("close-drain-2", "sleep 30"));
+  workers.add(h2.pid);
+  await h2.write(big);
+  await h2.closeStdin();
+  await assert.rejects(h2.write("late_after_rpc\n"), /stdin_closed/);
+
+  await c.shutdown();
+});
+
 test("Node fallback server.ts: pipe spawn, stdout/stderr, close_stdin, cursor attach, controllerEpoch, and setsid kill", async () => {
   const d = await nodePlace();
   const c1 = d.client();

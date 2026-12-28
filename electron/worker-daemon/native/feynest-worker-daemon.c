@@ -29,6 +29,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <malloc/malloc.h>
 #include <math.h>
 #include <poll.h>
 #include <signal.h>
@@ -140,10 +141,14 @@ typedef struct {
 } buf_t;
 
 static void buf_free(buf_t *b) {
+  size_t old_cap = b->cap;
   free(b->data);
   b->data = NULL;
   b->len = 0;
   b->cap = 0;
+  if (old_cap >= 512U * 1024U) {
+    malloc_zone_pressure_relief(NULL, 0);
+  }
 }
 
 static void buf_free_secure(buf_t *b) {
@@ -2015,8 +2020,7 @@ static void publish_pipe_chunk(
     if (pending > g_max_backlog) {
       /* Pipe backpressure: NEVER silently drop frames or send \033c.
        * Disconnect stalled clients (no write progress >= 100ms or over hard cap)
-       * so they cleanly reconnect via attach(afterSeq), while actively reading
-       * clients finish bursts without reconnect storms. */
+       * so they cleanly reconnect via attach(afterSeq). */
       if (pending > g_max_backlog_hard || mono_ms() - c->last_write_mono >= 100) {
         c->dead = true;
         continue;
@@ -2928,15 +2932,15 @@ static void handle_request(client_t *c, const jval_t *req) {
                PROTOCOL_VERSION, (long long)getpid(), (long long)g_daemon_started_at, CAPABILITIES_JSON);
       send_ok_raw(c, req_id, res);
     } else {
-      send_fail_code(c, req_id, "Invalid daemon auth token", "unauthorized");
       c->close_after_write = true;
+      send_fail_code(c, req_id, "Invalid daemon auth token", "unauthorized");
     }
     return;
   }
 
   if (!c->authed) {
-    send_fail_code(c, req_id, "Authentication required", "unauthorized");
     c->close_after_write = true;
+    send_fail_code(c, req_id, "Authentication required", "unauthorized");
     return;
   }
 
@@ -3376,7 +3380,7 @@ static void handle_request(client_t *c, const jval_t *req) {
       send_fail(c, req_id, "not_controller");
       return;
     }
-    if (live->stdin_closed || live->stdin_fd < 0) {
+    if (live->stdin_closed || live->close_stdin_after_flush || live->stdin_fd < 0) {
       send_fail(c, req_id, "stdin_closed");
       return;
     }
@@ -3558,6 +3562,7 @@ static void client_free(client_t *c) {
 }
 
 static void client_read(client_t *c) {
+  if (c->dead || c->close_after_write) return;
   char chunk[8192];
   for (;;) {
     ssize_t r = read(c->fd, chunk, sizeof chunk);
@@ -3587,7 +3592,7 @@ static void client_read(client_t *c) {
           if (req->type == J_OBJ) handle_request(c, req);
           jval_free(req);
         }
-        if (c->dead) return;
+        if (c->dead || c->close_after_write) return;
       }
       if (start > 0) {
         size_t old_len = c->in_buf.len;

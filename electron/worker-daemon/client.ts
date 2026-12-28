@@ -345,6 +345,7 @@ interface PipeFeed {
   kind: "pipe";
   source: "v3";
   terminalId: string;
+  takeControl: boolean;
   lastSeq: number;
   setControllerEpoch(epoch: number): void;
   data(event: DaemonPipeDataEvent): void;
@@ -396,7 +397,10 @@ export class WorkerDaemonClient {
 
   /** Connects to an already-running daemon (v3 and/or draining v2); does NOT spawn a new one. */
   async connectIfRunning(): Promise<boolean> {
-    if (this.isV3Connected()) return true;
+    const v2NeedsConnect =
+      !this.v2Connection?.alive &&
+      this.runningMetaAt(this.options.metaPath)?.protocolVersion === WORKER_DAEMON_LEGACY_V2_PROTOCOL_VERSION;
+    if (this.isV3Connected() && !v2NeedsConnect) return true;
     this.probing ??= this.tryConnect().finally(() => {
       this.probing = null;
     });
@@ -404,11 +408,12 @@ export class WorkerDaemonClient {
   }
 
   private async openV3(meta: DaemonMetaFile, epoch: number): Promise<boolean> {
+    if (this.isV3Connected()) return true;
     try {
       const connection = await DaemonConnection.open(meta);
-      if (epoch !== this.epoch) {
+      if (epoch !== this.epoch || this.isV3Connected()) {
         connection.close();
-        return false;
+        return this.isV3Connected();
       }
       connection.onEvent = (event) => this.dispatchEvent(event, "v3");
       connection.onClose = () => this.onConnectionLost(connection);
@@ -458,10 +463,11 @@ export class WorkerDaemonClient {
       this.v3MetaPath !== this.options.metaPath ? this.runningMetaAt(this.v3MetaPath) : null;
 
     if (primaryMeta?.protocolVersion === WORKER_DAEMON_PROTOCOL_VERSION) {
+      if (this.isV3Connected()) return true;
       return this.openV3(primaryMeta, epoch);
     }
 
-    let connectedAny = false;
+    let connectedAny = this.isV3Connected();
     if (primaryMeta?.protocolVersion === WORKER_DAEMON_LEGACY_V2_PROTOCOL_VERSION) {
       if (await this.openV2Drain(primaryMeta, epoch)) {
         connectedAny = true;
@@ -469,7 +475,7 @@ export class WorkerDaemonClient {
     }
 
     if (sideV3Meta?.protocolVersion === WORKER_DAEMON_PROTOCOL_VERSION) {
-      if (await this.openV3(sideV3Meta, epoch)) {
+      if (!this.isV3Connected() && (await this.openV3(sideV3Meta, epoch))) {
         connectedAny = true;
       }
     }
@@ -871,13 +877,13 @@ export class WorkerDaemonClient {
       // Pipe session: atomic cursor reattach with afterSeq, NEVER injecting SCREEN_RESET.
       try {
         await conn.request<DaemonPipeAttachInfo>(
-          { op: "attach", terminalId: feed.terminalId, instanceId, afterSeq: feed.lastSeq, takeControl: true },
+          { op: "attach", terminalId: feed.terminalId, instanceId, afterSeq: feed.lastSeq, takeControl: feed.takeControl },
           (info) => {
             if (info.instanceId !== instanceId) {
               endPipe(LOST_WORKER_EXIT_CODE, null, Date.now(), feed.lastSeq);
               return;
             }
-            if (typeof info.controllerEpoch === "number") {
+            if (feed.takeControl && typeof info.controllerEpoch === "number") {
               feed.setControllerEpoch(info.controllerEpoch);
             }
             for (const chunk of info.replayChunks ?? []) {
@@ -1081,6 +1087,7 @@ export class WorkerDaemonClient {
               pid: res.pid,
               controllerEpoch: res.controllerEpoch ?? 1,
               initialSeq: res.lastSeq ?? 0,
+              takeControl: opts.takeControl !== false,
             },
             res.existing
               ? {
@@ -1160,6 +1167,7 @@ export class WorkerDaemonClient {
             pid: res.pid,
             controllerEpoch: res.controllerEpoch ?? 1,
             initialSeq,
+            takeControl: opts?.takeControl === true,
           });
         }
       },
@@ -1349,10 +1357,10 @@ export class WorkerDaemonClient {
   }
 
   private createPipeHandle(
-    session: { terminalId: string; instanceId: string; pid: number; controllerEpoch: number; initialSeq: number },
+    session: { terminalId: string; instanceId: string; pid: number; controllerEpoch: number; initialSeq: number; takeControl: boolean },
     existing?: DaemonPipeHandle["existing"],
   ): DaemonPipeHandle {
-    const { terminalId, instanceId, pid } = session;
+    const { terminalId, instanceId, pid, takeControl } = session;
     let controllerEpoch = session.controllerEpoch;
     const localData = new Set<(event: DaemonPipeDataEvent) => void>();
     const localExit = new Set<(event: DaemonPipeExitEvent) => void>();
@@ -1381,6 +1389,7 @@ export class WorkerDaemonClient {
       kind: "pipe",
       source: "v3",
       terminalId,
+      takeControl,
       lastSeq: session.initialSeq,
       setControllerEpoch: (nextEpoch) => {
         controllerEpoch = nextEpoch;

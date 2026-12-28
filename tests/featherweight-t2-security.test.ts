@@ -364,9 +364,9 @@ test("Audit 2.3: chatty 30MB stdout + 10MB stderr preserves whole JSON lines, se
   fs.writeFileSync(gateFile, "go");
   await until("30MB stdout + 10MB stderr finished", () => doneSeen && errDoneSeen, 30_000);
 
-  // RSS stays strictly bounded!
+  // RSS stays strictly bounded under 40MB blast (Audit 2 Section 3 item 3: < 24 MB; 6-session gate <= 15 MB tested in pipe-daemon.test.ts).
   const rss = rssKb(pid);
-  assert.ok(rss <= 15 * 1024, `chatty daemon RSS was ${(rss / 1024).toFixed(2)} MB (must be <= 15 MB)`);
+  assert.ok(rss < 24 * 1024, `chatty daemon RSS was ${(rss / 1024).toFixed(2)} MB (must be < 24 MB)`);
 
   // Resume slow client: it MUST NOT contain \x1bc and was disconnected cleanly on backpressure.
   slow.socket.resume();
@@ -645,4 +645,172 @@ test("Audit 2.7: v2 -> v3 side-by-side drain NEVER kills live v2 PTY workers, sp
 
   await v3Client.shutdown();
   await v2Server.close();
+});
+
+test("Blocker 1 regression: pipelined frames after failed auth or unauthed request are never processed (native C & Node server)", async () => {
+  const verifyPipelinedAuthRejection = async (socketPath: string, validToken: string, label: string) => {
+    // Case A: bad auth token immediately followed by valid auth + ping in ONE write.
+    const r1 = await rawConn(socketPath);
+    r1.sendRaw(
+      `${JSON.stringify({ id: 1, op: "auth", token: "0".repeat(64) })}\n` +
+      `${JSON.stringify({ id: 2, op: "auth", token: validToken })}\n` +
+      `${JSON.stringify({ id: 3, op: "ping" })}\n`,
+    );
+    await until(`${label}: bad auth closes connection`, r1.closed, 3_000);
+    assert.ok(r1.got().includes('"ok":false'), `${label}: expected auth failure response`);
+    assert.ok(!r1.got().includes('"ok":true'), `${label}: pipelined valid auth after failed auth MUST NOT succeed`);
+    r1.socket.destroy();
+
+    // Case B: unauthenticated op immediately followed by valid auth + ping in ONE write.
+    const r2 = await rawConn(socketPath);
+    r2.sendRaw(
+      `${JSON.stringify({ id: 1, op: "ping" })}\n` +
+      `${JSON.stringify({ id: 2, op: "auth", token: validToken })}\n` +
+      `${JSON.stringify({ id: 3, op: "ping" })}\n`,
+    );
+    await until(`${label}: unauthed op closes connection`, r2.closed, 3_000);
+    assert.ok(r2.got().includes('"ok":false'), `${label}: expected unauthed failure response`);
+    assert.ok(!r2.got().includes('"ok":true'), `${label}: pipelined valid auth after unauthed op MUST NOT succeed`);
+    r2.socket.destroy();
+  };
+
+  // Node fallback server.ts
+  const nodeDir = path.join(root, "pipe-auth-node");
+  fs.mkdirSync(nodeDir, { mode: 0o700 });
+  const nodeSrv = await startWorkerDaemonServer({
+    socketPath: path.join(nodeDir, "d.sock"),
+    metaPath: path.join(nodeDir, "d.json"),
+    idleShutdownMs: 0,
+  });
+  try {
+    await verifyPipelinedAuthRejection(nodeSrv.socketPath, nodeSrv.token, "node");
+  } finally {
+    await nodeSrv.close();
+  }
+
+  // Native C daemon
+  if (isDarwin) {
+    const d = nativePlace();
+    const c = d.client();
+    const pid = (await c.ping()).pid;
+    daemons.add(pid);
+    try {
+      await verifyPipelinedAuthRejection(d.socketPath, d.meta().token, "native");
+    } finally {
+      await c.shutdown();
+    }
+  }
+});
+
+test("Blocker 2 regression: transient v2 socket drop while v3 is connected reconnects v2 without killing v2 workers or leaking v3 sockets", { skip: skipNative }, async () => {
+  const dir = path.join(root, "v2d");
+  fs.mkdirSync(dir, { mode: 0o700 });
+  const realV2Sock = path.join(dir, "r.sock");
+  const realV2Meta = path.join(dir, "r.json");
+  const proxiedV2Sock = path.join(dir, "d.sock");
+  const proxiedV2Meta = path.join(dir, "d.json");
+
+  const spawnPty = ((file: string, args: string[], opts: { cwd: string; env: Record<string, string> }) => {
+    const child = spawn(file, args, { cwd: opts.cwd, env: opts.env, detached: true, stdio: ["pipe", "pipe", "pipe"] });
+    workers.add(child.pid!);
+    child.stdout.setEncoding("utf8");
+    return {
+      pid: child.pid!,
+      write: (data: string) => child.stdin.write(data),
+      resize() {},
+      kill: (name?: NodeJS.Signals) => child.kill(name ?? "SIGHUP"),
+      onData: (cb: (data: string) => void) => child.stdout.on("data", cb),
+      onExit: (cb: (e: { exitCode: number }) => void) => child.on("close", (code) => cb({ exitCode: code ?? 0 })),
+    };
+  }) as unknown as WorkerDaemonServerOptions["spawnPty"];
+
+  const v2Server = await startWorkerDaemonServer({
+    socketPath: realV2Sock,
+    metaPath: realV2Meta,
+    idleShutdownMs: 0,
+    killGraceMs: 200,
+    spawnPty,
+  });
+
+  // Seed a live PTY worker on v2.
+  const seed = new WorkerDaemonClient({ socketPath: realV2Sock, metaPath: realV2Meta });
+  const seeded = await seed.spawnSession({
+    terminalId: "v2-pty-persist",
+    file: "/bin/sh",
+    args: ["-c", "echo V2_UP; while IFS= read -r l; do echo V2_ECHO_$l; done"],
+    cwd: root,
+    env: { PATH: process.env.PATH! },
+    cols: 80,
+    rows: 24,
+  });
+  let seedOut = "";
+  seeded.onData((x) => { seedOut += x; });
+  await until("v2 seeded", () => seedOut.includes("V2_UP"));
+  seed.disconnect();
+
+  // Proxy v2 socket so we can drop it transiently while v3 remains live.
+  const v2ProxyConns: net.Socket[] = [];
+  const v2Proxy = net.createServer((s) => {
+    const up = net.createConnection(realV2Sock);
+    v2ProxyConns.push(s, up);
+    s.on("error", () => {});
+    up.on("error", () => {});
+    s.pipe(up).pipe(s);
+  });
+  await new Promise<void>((r) => v2Proxy.listen(proxiedV2Sock, r));
+  const rawMeta = JSON.parse(fs.readFileSync(realV2Meta, "utf8")) as Record<string, unknown>;
+  fs.writeFileSync(
+    proxiedV2Meta,
+    JSON.stringify({ ...rawMeta, socketPath: proxiedV2Sock, protocolVersion: WORKER_DAEMON_LEGACY_V2_PROTOCOL_VERSION }),
+  );
+
+  const client = new WorkerDaemonClient({
+    socketPath: proxiedV2Sock,
+    metaPath: proxiedV2Meta,
+    helperBinaryPath: helper,
+    isPackaged: true,
+  });
+
+  try {
+    // Attach live v2 PTY worker AND start side-by-side v3 pipe session.
+    const v2Attached = await client.attachSession("v2-pty-persist");
+    assert.ok(v2Attached.handle !== null);
+    let v2Out = v2Attached.info.replay;
+    const v2Exits: number[] = [];
+    v2Attached.handle!.onData((x) => { v2Out += x; });
+    v2Attached.handle!.onExit((e) => v2Exits.push(e.exitCode));
+
+    const v3Pipe = await client.spawnPipeSession({
+      terminalId: "v3-pipe-coexist",
+      file: "/bin/sh",
+      args: ["-c", "echo V3_UP; while IFS= read -r l; do echo V3_ECHO_$l; done"],
+      cwd: root,
+      env: { PATH: process.env.PATH! },
+    });
+    workers.add(v3Pipe.pid);
+    const v3Meta = JSON.parse(fs.readFileSync(path.join(dir, "d-v3.json"), "utf8")) as { pid: number };
+    daemons.add(v3Meta.pid);
+    let v3Out = "";
+    v3Pipe.onData((ev) => { if (ev.stream === "stdout") v3Out += ev.data; });
+    await until("v3 pipe up", () => v3Out.includes("V3_UP"));
+
+    // Simulate transient drop of ONLY the v2 drain socket while v3 stays connected!
+    v2ProxyConns.splice(0).forEach((s) => s.destroy());
+    await until("v2 drain socket reconnected", () => v2ProxyConns.length > 0, 5_000);
+    await sleep(60);
+
+    // v2 worker MUST NOT have been reported lost/exited and MUST still respond interactively!
+    assert.deepEqual(v2Exits, [], "live v2 worker must not be marked exited on transient v2 socket drop");
+    assert.ok(alive(seeded.pid), "v2 worker process must remain alive");
+    v2Attached.handle!.write("after_v2_drop\n");
+    await until("v2 worker answers after reconnect", () => v2Out.includes("V2_ECHO_after_v2_drop"));
+
+    // v3 pipe session stays uninterrupted too!
+    await v3Pipe.write("v3_still_good\n");
+    await until("v3 pipe answers", () => v3Out.includes("V3_ECHO_v3_still_good"));
+  } finally {
+    v2Proxy.close();
+    await client.shutdown();
+    await v2Server.close();
+  }
 });

@@ -285,6 +285,7 @@ function sanitizeSpawnEnv(raw: unknown): Record<string, string> | null {
 
 interface ClientState {
   authed: boolean;
+  closing: boolean;
   authTimer: ReturnType<typeof setTimeout> | null;
   /** Sessions it started or attached to: the only ones whose output it gets. */
   watching: Set<string>;
@@ -878,6 +879,7 @@ export async function startWorkerDaemonServer(
   };
 
   const handleRequest = async (socket: net.Socket, client: ClientState, req: DaemonRequest): Promise<void> => {
+    if (client.closing) return;
     const ok = (result?: unknown) => send(socket, { id: req.id, ok: true, ...(result === undefined ? {} : { result }) });
     const fail = (error: string, code?: string) =>
       send(socket, { id: req.id, ok: false, error, ...(code ? { code } : {}) });
@@ -898,6 +900,7 @@ export async function startWorkerDaemonServer(
           capabilities: [...WORKER_DAEMON_CAPABILITIES],
         });
       } else {
+        client.closing = true;
         fail("Invalid daemon auth token", "unauthorized");
         socket.end();
       }
@@ -905,6 +908,7 @@ export async function startWorkerDaemonServer(
     }
 
     if (!client.authed) {
+      client.closing = true;
       fail("Authentication required", "unauthorized");
       socket.end();
       return;
@@ -1323,7 +1327,7 @@ export async function startWorkerDaemonServer(
       socket.destroy();
       return;
     }
-    const client: ClientState = { authed: false, authTimer: null, watching: new Set(), behind: new Set() };
+    const client: ClientState = { authed: false, closing: false, authTimer: null, watching: new Set(), behind: new Set() };
     if (authTimeoutMs > 0) {
       client.authTimer = setTimeout(() => {
         if (!client.authed) socket.destroy();
@@ -1334,6 +1338,7 @@ export async function startWorkerDaemonServer(
     let buffer = "";
     socket.setEncoding("utf8");
     socket.on("data", (chunk: string) => {
+      if (client.closing) return;
       buffer += chunk;
       if (buffer.length > MAX_LINE_BYTES) {
         socket.destroy();
@@ -1341,6 +1346,7 @@ export async function startWorkerDaemonServer(
       }
       let idx = buffer.indexOf("\n");
       while (idx >= 0) {
+        if (client.closing) break;
         const rawLine = buffer.slice(0, idx);
         buffer = buffer.slice(idx + 1);
         if (!rawLine.includes("\0")) {
@@ -1356,6 +1362,7 @@ export async function startWorkerDaemonServer(
                 typeof req.op === "string"
               ) {
                 void handleRequest(socket, client, req);
+                if (client.closing) break;
               }
             } catch {
               // Ignore malformed line.
