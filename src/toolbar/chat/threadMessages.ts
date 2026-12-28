@@ -67,7 +67,22 @@ function asArgs(input: unknown): JsonObject {
   return input === undefined ? {} : { value: input };
 }
 
+/**
+ * What a message or part became, by the object it was. The transcript is
+ * immutable, so the same object always reads the same; giving back the same
+ * result lets the library and React skip everything a reply being written
+ * didn't change. Without it each piece of text redrew the whole chat (T-154).
+ */
+const partsMade = new WeakMap<ChatPart, { made: ThreadPart | null }>();
+const messagesMade = new WeakMap<ChatMessage, readonly ThreadMessage[]>();
+
 function toPart(part: ChatPart): ThreadPart | null {
+  let kept = partsMade.get(part);
+  if (!kept) partsMade.set(part, (kept = { made: makePart(part) }));
+  return kept.made;
+}
+
+function makePart(part: ChatPart): ThreadPart | null {
   switch (part.type) {
     case "text":
       return part.text ? { type: "text", text: part.text } : null;
@@ -100,74 +115,80 @@ export function noteKind(part: { type?: string; name?: string } | undefined): st
 }
 
 export function toThreadMessages(messages: readonly ChatMessage[]): ThreadMessage[] {
-  return messages.flatMap((m): ThreadMessage | ThreadMessage[] => {
-    if (m.role === "user") {
-      const host = readHostWake(m.text, !!m.attachments?.length);
-      const text = host ? host.rest : m.text;
-      const notes = (host?.wakes ?? []).map(
-        (wake, n): ThreadMessage => ({
-          // The person's words keep the message's id when there are any.
-          id: n === 0 && !text && !m.attachments?.length ? m.id : `${m.id}:wake-${n}`,
-          role: "assistant",
-          content: [{ type: "data-wake", data: wake }],
-          createdAt: new Date(m.at),
-          status: { type: "complete", reason: "stop" },
-          metadata: { custom: { note: true } },
-        }),
-      );
-      if (host && !text && !m.attachments?.length) return notes;
-      const sent: ThreadMessage = {
-        id: m.id,
-        role: "user",
-        content: text ? [{ type: "text", text }] : [],
-        createdAt: new Date(m.at),
-        ...(m.attachments?.length
-          ? {
-              attachments: m.attachments.map((a, i) => ({
-                // The held file's id, so the tile can open it.
-                id: a.id ?? `${UNHELD_PREFIX}${m.id}-${i}`,
-                type: a.kind,
-                name: a.name,
-                status: { type: "complete" as const },
-                content: a.preview ? [{ type: "image" as const, image: a.preview }] : [],
-              })),
-            }
-          : {}),
-        ...(m.steered || m.reactions ? { metadata: { custom: { ...(m.steered ? { steered: true } : {}), ...(m.reactions ? { reactions: m.reactions } : {}) } } } : {}),
-      };
-      return [...notes, sent];
-    }
-    if (m.role === "note") {
-      return {
-        id: m.id,
+  return messages.flatMap((m) => {
+    let made = messagesMade.get(m);
+    if (!made) messagesMade.set(m, (made = makeMessages(m)));
+    return made;
+  });
+}
+
+function makeMessages(m: ChatMessage): readonly ThreadMessage[] {
+  if (m.role === "user") {
+    const host = readHostWake(m.text, !!m.attachments?.length);
+    const text = host ? host.rest : m.text;
+    const notes = (host?.wakes ?? []).map(
+      (wake, n): ThreadMessage => ({
+        // The person's words keep the message's id when there are any.
+        id: n === 0 && !text && !m.attachments?.length ? m.id : `${m.id}:wake-${n}`,
         role: "assistant",
-        content:
-          m.kind === "briefing"
-            ? [{ type: "data-briefing", data: { text: m.text ?? "" } }]
-            : m.kind === "background"
-              ? [{ type: "data-background", data: m.text ? { text: m.text } : {} }]
-              : m.kind === "allowed"
-                ? [{ type: "data-allowed", data: m.text ? { text: m.text } : {} }]
-              : m.kind === "notice"
-                ? [{ type: "data-notice", data: { ...(m.text ? { text: m.text } : {}), ...(m.tone ? { tone: m.tone } : {}), ...(m.code ? { code: m.code } : {}), ...(m.model ? { model: m.model } : {}), ...(m.from ? { from: m.from } : {}), ...(m.auto ? { auto: true } : {}) } }]
-              : [{ type: "data-compacted", data: m.preTokens !== undefined ? { preTokens: m.preTokens } : {} }],
+        content: [{ type: "data-wake", data: wake }],
+        createdAt: new Date(m.at),
         status: { type: "complete", reason: "stop" },
         metadata: { custom: { note: true } },
-      };
-    }
-    const status: ThreadStatus = !m.done
-      ? { type: "running" }
-      : m.outcome === "error"
-        ? { type: "incomplete", reason: "error", ...(m.error ? { error: m.error } : {}) }
-        : m.outcome === "interrupted"
-          ? { type: "incomplete", reason: "cancelled" }
-          : { type: "complete", reason: "stop" };
-    const content = m.parts.map(toPart).filter((p): p is ThreadPart => p !== null);
-    if (m.done && (m.outcome === "interrupted" || m.outcome === "error")) {
-      content.push({ type: "data-turn-note", data: { kind: m.outcome, ...(m.error ? { error: m.error } : {}), ...(m.failure ? { failure: m.failure.kind, ...(m.failure.exited ? { exited: true } : {}) } : {}) } });
-    }
-    return { id: m.id, role: "assistant", content, status, ...(m.reactions ? { metadata: { custom: { reactions: m.reactions } } } : {}) };
-  });
+      }),
+    );
+    if (host && !text && !m.attachments?.length) return notes;
+    const sent: ThreadMessage = {
+      id: m.id,
+      role: "user",
+      content: text ? [{ type: "text", text }] : [],
+      createdAt: new Date(m.at),
+      ...(m.attachments?.length
+        ? {
+            attachments: m.attachments.map((a, i) => ({
+              // The held file's id, so the tile can open it.
+              id: a.id ?? `${UNHELD_PREFIX}${m.id}-${i}`,
+              type: a.kind,
+              name: a.name,
+              status: { type: "complete" as const },
+              content: a.preview ? [{ type: "image" as const, image: a.preview }] : [],
+            })),
+          }
+        : {}),
+      ...(m.steered || m.reactions ? { metadata: { custom: { ...(m.steered ? { steered: true } : {}), ...(m.reactions ? { reactions: m.reactions } : {}) } } } : {}),
+    };
+    return [...notes, sent];
+  }
+  if (m.role === "note") {
+    return [{
+      id: m.id,
+      role: "assistant",
+      content:
+        m.kind === "briefing"
+          ? [{ type: "data-briefing", data: { text: m.text ?? "" } }]
+          : m.kind === "background"
+            ? [{ type: "data-background", data: m.text ? { text: m.text } : {} }]
+            : m.kind === "allowed"
+              ? [{ type: "data-allowed", data: m.text ? { text: m.text } : {} }]
+            : m.kind === "notice"
+              ? [{ type: "data-notice", data: { ...(m.text ? { text: m.text } : {}), ...(m.tone ? { tone: m.tone } : {}), ...(m.code ? { code: m.code } : {}), ...(m.model ? { model: m.model } : {}), ...(m.from ? { from: m.from } : {}), ...(m.auto ? { auto: true } : {}) } }]
+            : [{ type: "data-compacted", data: m.preTokens !== undefined ? { preTokens: m.preTokens } : {} }],
+      status: { type: "complete", reason: "stop" },
+      metadata: { custom: { note: true } },
+    }];
+  }
+  const status: ThreadStatus = !m.done
+    ? { type: "running" }
+    : m.outcome === "error"
+      ? { type: "incomplete", reason: "error", ...(m.error ? { error: m.error } : {}) }
+      : m.outcome === "interrupted"
+        ? { type: "incomplete", reason: "cancelled" }
+        : { type: "complete", reason: "stop" };
+  const content = m.parts.map(toPart).filter((p): p is ThreadPart => p !== null);
+  if (m.done && (m.outcome === "interrupted" || m.outcome === "error")) {
+    content.push({ type: "data-turn-note", data: { kind: m.outcome, ...(m.error ? { error: m.error } : {}), ...(m.failure ? { failure: m.failure.kind, ...(m.failure.exited ? { exited: true } : {}) } : {}) } });
+  }
+  return [{ id: m.id, role: "assistant", content, status, ...(m.reactions ? { metadata: { custom: { reactions: m.reactions } } } : {}) }];
 }
 
 export interface CanvasToolView {

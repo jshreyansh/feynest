@@ -55,12 +55,17 @@ export function createHarness(kind) {
       h.vitePort = await freePort();
       h.cdpPort = await freePort();
       const env = { ...process.env, PATH, HOME: home, FEYNEST_DEV_USER_DATA: userData, FEYNEST_SKIP_LOCK: "1", FEYNEST_DEV_UI_CDP_PORT: String(h.cdpPort), ...extraEnv };
-      h.app = spawn("npx", ["vite", "--port", String(h.vitePort), "--strictPort"], { cwd: ROOT, detached: true, stdio: ["ignore", "pipe", "pipe"], env });
-      const logFile = path.join(logs, `app-${label}.log`);
-      for (const s of [h.app.stdout, h.app.stderr]) s.on("data", (d) => fs.appendFileSync(logFile, d));
+      // To a file, not a pipe: with a pipe, a script that ends first leaves the app
+      // writing to nothing, and Electron shows the person a "write EPIPE" dialog.
+      const log = fs.openSync(path.join(logs, `app-${label}.log`), "a");
+      h.app = spawn("npx", ["vite", "--port", String(h.vitePort), "--strictPort"], { cwd: ROOT, detached: true, stdio: ["ignore", log, log], env });
+      fs.closeSync(log);
       const portFile = path.join(feynestDir, "port");
       try { fs.rmSync(portFile); } catch {}
-      await until("Feynest's window", async () => { try { return (await (await fetch(`http://127.0.0.1:${h.cdpPort}/json/list`)).json()).some((t) => t.url.includes(`:${h.vitePort}`)); } catch { return false; } }, 240_000, 1000);
+      const failure = () => /Rollup failed to resolve|error when starting dev server|Build failed/.exec(fs.readFileSync(path.join(logs, `app-${label}.log`), "utf8"))?.[0];
+      let broke;
+      await until("Feynest's window", async () => { if ((broke = failure())) return true; try { return (await (await fetch(`http://127.0.0.1:${h.cdpPort}/json/list`)).json()).some((t) => t.url.includes(`:${h.vitePort}`)); } catch { return false; } }, 240_000, 1000);
+      if (broke) throw new Error(`${broke}: see ${logs}`);
       await until("Feynest's API", () => fs.existsSync(portFile) && fs.readFileSync(portFile, "utf8").trim().split("\n").length >= 3, 90_000);
       await until("the app to be ready", () => h.ui("!!window.__tcApi && typeof window.__tcApi.getProjects === 'function'"), 90_000);
       const [apiPort, , auth] = fs.readFileSync(portFile, "utf8").trim().split("\n");
@@ -120,6 +125,8 @@ export function createHarness(kind) {
     },
   };
   process.on("SIGINT", async () => { await h.stop(); process.exit(130); });
+  // A script that fails or just ends never leaves its app running.
+  process.on("exit", () => { if (h.app) try { process.kill(-h.app.pid, "SIGKILL"); } catch {} });
   return h;
 }
 

@@ -50,6 +50,7 @@ import type {
 } from "../shared/capture";
 import type { ManagerSessionRow, ManagerTenure } from "../shared/manager-role";
 import type { AgentDetection } from "../shared/agent-adapters";
+import type { ChatEventItem } from "../shared/chat-event-batch";
 import type { ApprovalDecision, ChatAttachResult, ChatEvent, SettleAskResult } from "../shared/chat-events";
 import type { ChatReactionEmoji } from "../shared/chat-reactions";
 import type { OpenAsk } from "../shared/chat-transcript";
@@ -535,9 +536,15 @@ contextBridge.exposeInMainWorld("feynest", {
     snapshot: (terminalId: string) =>
       ipcRenderer.invoke("chat:snapshot", terminalId) as Promise<{ running: boolean; sessionId: string | null; events: ChatEvent[] }>,
     onEvent: (callback: (payload: { terminalId: string; event: ChatEvent }) => void) => {
-      const listener = (_event: Electron.IpcRendererEvent, payload: { terminalId: string; event: ChatEvent }) => callback(payload);
-      ipcRenderer.on("chat:event", listener);
-      return () => ipcRenderer.removeListener("chat:event", listener);
+      const listener = (_event: Electron.IpcRendererEvent, items: ChatEventItem[]) => items.forEach((item) => callback(item));
+      ipcRenderer.on("chat:events", listener);
+      return () => ipcRenderer.removeListener("chat:events", listener);
+    },
+    /** The same events as they're sent, several at a time: for drawing them in one go. */
+    onEvents: (callback: (items: ChatEventItem[]) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, items: ChatEventItem[]) => callback(items);
+      ipcRenderer.on("chat:events", listener);
+      return () => ipcRenderer.removeListener("chat:events", listener);
     },
   },
   browserConnection: {

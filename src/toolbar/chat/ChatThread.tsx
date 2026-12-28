@@ -1,5 +1,5 @@
 import { agentNameOf } from "../../tasks/agentNames";
-import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FC, type PropsWithChildren } from "react";
+import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type FC, type PropsWithChildren } from "react";
 import type { MemoryNote } from "../../../shared/memory";
 import {
   AssistantRuntimeProvider,
@@ -38,7 +38,8 @@ import { todoPlan } from "../../../shared/chat-stream-claude";
 import { CompactedDivider, PlanSteps } from "./LongRunning";
 import { formatElapsed, playfulWord, turnSeed, turnStartedAt, waitsOnYou } from "./workingModel";
 import { activeStep, currentPhase, isPlayful, phaseKey, toolPhase, PLAYFUL_AFTER_MS, PLAYFUL_EVERY_MS, type Phase } from "./workingPhase";
-import { stepFailed, summarizeWork, workRowLabel, workRuns, type WorkPart } from "./workRowModel";
+import { patchHtml } from "./patchHtml";
+import { runRows, stepFailed, summarizeWork, workRowLabel, workRuns, type WorkPart } from "./workRowModel";
 import { WorkerResultsInline } from "./WorkerResultsInline";
 import { AgentOrbit } from "../../components/AgentOrbit";
 import { SentAttachments } from "./Attachments";
@@ -75,15 +76,52 @@ function describeTerminal(id: string, closedLabel: string): NodeDescription {
   return { label: agentNameOf(found.terminal), open: true };
 }
 
+/** Text this quick to draw (ms) is drawn as it comes. */
+const QUICK_TEXT_MS = 3;
+/** Slower text waits this many times what it took, so a very long reply never takes the window over. */
+const TEXT_REST = 15;
+
+/** The text to draw now: the latest, or for a reply long enough to be slow, the latest every so often. It always ends on the latest. */
+function useSteadyText(latest: string, cost: { readonly current: number }): string {
+  const [, drawAgain] = useReducer((n: number) => n + 1, 0);
+  const drawn = useRef({ text: latest, at: 0 });
+  const rest = cost.current < QUICK_TEXT_MS ? 0 : cost.current * TEXT_REST;
+  if (drawn.current.text !== latest && performance.now() - drawn.current.at >= rest) drawn.current = { text: latest, at: performance.now() };
+  const text = drawn.current.text;
+  useEffect(() => {
+    if (text === latest) return;
+    const timer = setTimeout(drawAgain, Math.max(0, drawn.current.at + rest - performance.now()) + 1);
+    return () => clearTimeout(timer);
+  }, [text, latest, rest]);
+  return text;
+}
+
 /**
  * Markdown, with terminal ids drawn as chips that read as the terminal's
  * name; clicking one shows it on the canvas.
  */
-const TextPart: FC<{ text: string }> = ({ text }) => {
+const TextPart: FC<{ text: string }> = memo(function TextPart({ text: latest }) {
   const t = useT();
-  const html = useMemo(() => renderChatMarkdown(linkNodeIds(text, (id) => describeTerminal(id, t.chat_node_closed))), [text, t]);
+  const cost = useRef(0);
+  const text = useSteadyText(latest, cost);
+  const html = useMemo(() => {
+    const from = performance.now();
+    const made = renderChatMarkdown(linkNodeIds(text, (id) => describeTerminal(id, t.chat_node_closed)));
+    cost.current = performance.now() - from;
+    return made;
+  }, [text, t]);
+  // React draws the first text; after that only what changed is replaced.
+  const [first] = useState(html);
+  const box = useRef<HTMLDivElement>(null);
+  const holds = useRef(html);
+  useLayoutEffect(() => {
+    if (!box.current || holds.current === html) return;
+    patchHtml(box.current, html);
+    holds.current = html;
+  }, [html]);
   return (
     <div
+      ref={box}
       className={`${markdownClassName} tc-chat-md tc-node-chips`}
       style={{ fontSize: "var(--text-md)", lineHeight: 1.65 }}
       onClick={(e) => {
@@ -94,10 +132,10 @@ const TextPart: FC<{ text: string }> = ({ text }) => {
         const id = link.getAttribute("href")!.slice(NODE_CHIP_HREF.length);
         showTerminalOnCanvas(id);
       }}
-      dangerouslySetInnerHTML={{ __html: html }}
+      dangerouslySetInnerHTML={{ __html: first }}
     />
   );
-};
+});
 
 const ReasoningPart: FC<{ text: string; status?: { type: string } }> = ({ text, status }) => {
   const t = useT();
@@ -499,7 +537,11 @@ function MemoryToolCard({ props, view, t }: { props: ToolCardProps; view: Memory
   );
 }
 
-const ToolCard: FC<ToolCardProps> = (props) => {
+const TOOL_CARD_PROPS = ["toolName", "toolCallId", "args", "argsText", "result", "isError", "artifact"] as const satisfies readonly (keyof ToolCardProps)[];
+const sameToolCall = (a: ToolCardProps, b: ToolCardProps) => TOOL_CARD_PROPS.every((key) => a[key] === b[key]);
+
+/** Drawn again only when its own call changes, not with every piece of the reply around it. */
+const ToolCard: FC<ToolCardProps> = memo(function ToolCard(props) {
   const t = useT();
   const chatId = useChatId();
   // A picture the agent looked at shows as the picture; a failed view stays a row, with its error.
@@ -527,7 +569,7 @@ const ToolCard: FC<ToolCardProps> = (props) => {
     );
   }
   return <PlainToolRow props={props} t={t} />;
-};
+}, sameToolCall);
 
 /** Any other tool call: what it did and what it's about, opening to its input and output. */
 function PlainToolRow({ props, t }: { props: ToolCardProps; t: Dict }) {
@@ -597,6 +639,13 @@ function keptInView(p: WorkPart, chatId: string | null): boolean {
   return view?.kind === "create" || view?.kind === "ask";
 }
 
+const staysInView = (part: WorkPart, chatId: string | null) => part.type === "tool-call" && (stepFailed(part) || keptInView(part, chatId));
+
+/** A row of a run. It follows its own part by itself, so the rest of the reply growing doesn't draw it again. */
+const RunRow = memo(function RunRow({ children }: PropsWithChildren<{ index: number }>) {
+  return <>{children}</>;
+}, (a, b) => a.index === b.index);
+
 /**
  * A run of tool calls on one line: what it's doing while it goes ("Editing
  * api-server.ts…"), then what it came to ("Worked for 42s · 5 steps"). It
@@ -611,6 +660,12 @@ function WorkRow({ indices, children }: PropsWithChildren<{ indices: readonly nu
   const messageId = useAuiState((s) => s.message.id);
   const turnMs = useContext(TurnTimesContext).get(messageId);
   const work = summarizeWork(indices.map((i) => parts[i]).filter((p) => p !== undefined), (p) => keptInView(p, chatId));
+  // Folded, only the rows that stay in view are made: a turn can hold hundreds.
+  const rows = runRows(children, indices.length);
+  const shown = rows?.flatMap((row, n) => {
+    const part = parts[indices[n]];
+    return !work.folds || open || (part && staysInView(part, chatId)) ? [<RunRow key={row.key ?? n} index={indices[n]}>{row}</RunRow>] : [];
+  });
   const label = workRowLabel(t.work, {
     steps: work.steps.length,
     doing: work.live?.toolName ? phaseWords(t, toolPhase(work.live.toolName, work.live.args ?? {})) : null,
@@ -638,7 +693,7 @@ function WorkRow({ indices, children }: PropsWithChildren<{ indices: readonly nu
         </button>
       )}
       <WorkFoldContext.Provider value={!work.folds ? "none" : open ? "open" : "folded"}>
-        <div className={work.folds && open ? "ml-1 border-l border-[var(--divider)] pl-3" : undefined}>{children}</div>
+        <div className={work.folds && open ? "ml-1 border-l border-[var(--divider)] pl-3" : undefined}>{shown ?? children}</div>
       </WorkFoldContext.Provider>
     </div>
   );
@@ -648,7 +703,7 @@ function WorkRow({ indices, children }: PropsWithChildren<{ indices: readonly nu
 function WorkStep({ part, children }: PropsWithChildren<{ part: WorkPart }>) {
   const fold = useContext(WorkFoldContext);
   const chatId = useChatId();
-  const stays = part.type === "tool-call" && (stepFailed(part) || keptInView(part, chatId));
+  const stays = staysInView(part, chatId);
   if (fold === "folded" && !stays) return null;
   return (
     <div className={fold === "open" && !stays ? "tc-work-step" : undefined}>
@@ -1426,10 +1481,14 @@ export function ChatThread({
     onCancel,
   });
   const AssistantMessage = useMemo(() => makeAssistantMessage(), []);
+  const lastTimes = useRef<ReadonlyMap<string, number>>(new Map());
   const turnTimes = useMemo(() => {
     const times = new Map<string, number>();
     for (const m of transcript.messages) if (m.role === "assistant" && m.done && m.durationMs !== undefined) times.set(m.id, m.durationMs);
-    return times;
+    // The same map until a turn ends: every run of work in the chat reads it.
+    const was = lastTimes.current;
+    if (times.size !== was.size || [...times].some(([id, ms]) => was.get(id) !== ms)) lastTimes.current = times;
+    return lastTimes.current;
   }, [transcript.messages]);
 
   return (

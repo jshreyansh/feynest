@@ -9,7 +9,7 @@ import type { CanvasRequest } from "../../shared/canvas-ops";
 import type { Column } from "../../shared/task";
 import type { Task } from "../types";
 import { agentsWaitingIds, keptWithTask, requestsByTask, shownColumn, waitingItems, type WaitingItem } from "./waitingCount";
-import { useManagerChatStore } from "../stores/managerChatStore";
+import { useChatAsks } from "../stores/managerChatStore";
 import { useAllBrowserAsks } from "../browser/browserDriving";
 import { useBrowserCardStore } from "../stores/browserCardStore";
 import type { BrowserAsk } from "../../shared/browser-permission";
@@ -18,13 +18,13 @@ import type { BrowserAsk } from "../../shared/browser-permission";
 export function useAgentsWaitingIds(): string[] {
   const projects = useProjectStore((s) => s.projects);
   const runtimeTerminals = useTerminalRuntimeStore((s) => s.terminals);
-  const transcripts = useManagerChatStore((s) => s.transcripts);
+  const asks = useChatAsks();
   const ids = useMemo(() => {
     const telemetry = new Map(Object.entries(runtimeTerminals).map(([id, runtime]) => [id, runtime.telemetry]));
     // A chat waits on you with a permission or a question of its own pending.
-    const chats = new Set(Object.entries(transcripts).filter(([, x]) => x.approvals.length > 0 || x.questions.length > 0).map(([id]) => id));
+    const chats = new Set(Object.keys(asks));
     return agentsWaitingIds(projects.flatMap((p) => p.worktrees.flatMap((w) => w.terminals)), telemetry, chats);
-  }, [projects, runtimeTerminals, transcripts]);
+  }, [projects, runtimeTerminals, asks]);
   // The same list keeps the same identity, so what's built on it doesn't redo itself on every byte of output.
   return useStableList(ids);
 }

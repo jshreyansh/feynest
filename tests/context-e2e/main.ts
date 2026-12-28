@@ -41,7 +41,7 @@ trace("ready");
 const qaWindow = new BrowserWindow({ width: 900, height: 550, webPreferences: { preload: process.env.QA_PRELOAD!, contextIsolation: true, nodeIntegration: false } });
 const engine = new ChatEngine({ spawn: () => new NativeFixture() as unknown as ChildProcessWithoutNullStreams,
   prepare: async () => ({ command: "fixture", bridgeArgs: [], env: {} }), modes: chatModeStore(path.join(process.env.QA_USER_DATA!, "chat-modes.json")),
-  onEvent: (id, event) => { if (!qaWindow.isDestroyed()) qaWindow.webContents.send("chat:event", { terminalId: id, event }); } });
+  onEvent: (id, event) => { if (!qaWindow.isDestroyed()) qaWindow.webContents.send("chat:events", [{ terminalId: id, event }]); } });
 registerContextIpc(ipcMain, engine, (event) => event.sender === qaWindow.webContents && event.senderFrame === qaWindow.webContents.mainFrame);
 ipcMain.handle("chat:start", async (_event, req) => { await engine.start(req); return { ok: true }; });
 ipcMain.handle("chat:send", (_event, id, text) => engine.send(id, text));

@@ -280,6 +280,7 @@ import { ChatAttachments, type AttachmentInfo } from "./manager-chat/chat-attach
 import { ViewedImages } from "./manager-chat/viewed-images";
 import { FileTiles } from "./file-tiles";
 import { attachmentKind, baseName } from "../shared/chat-attachments";
+import { ChatEventBatcher } from "../shared/chat-event-batch";
 import { CHAT_ANSWER_LIMITS, type ApprovalDecision, type SettleAskResult } from "../shared/chat-events";
 import {
   createDefaultComposerSubmitDeps,
@@ -1460,6 +1461,7 @@ function cloudPtyExited(terminalId: string): void {
 }
 
 const localChatChildren = new Map<string, Set<import("node:child_process").ChildProcessWithoutNullStreams>>();
+const chatEventBatcher = new ChatEventBatcher((items) => sendToWindow(mainWindow, "chat:events", items));
 const chatEngine = new ChatEngine({
   cloudRegistry,
   capabilities: agentCapabilitiesCache,
@@ -1694,7 +1696,7 @@ const chatEngine = new ChatEngine({
         }
       }
     }
-    sendToWindow(mainWindow, "chat:event", { terminalId, event });
+    chatEventBatcher.push(terminalId, event);
     mobileService?.onChatEvent(terminalId, event);
     // A chat has no screen output: what comes through its stream is how a task sees it working (T-81).
     taskRunner.chatActivity(terminalId, event);
@@ -6719,7 +6721,7 @@ function setupIpc() {
     chatDrafts.delete(terminalId);
     wakeOutbox.forgetSubscriber(terminalId);
     agentActivity.closing(terminalId);
-    chatEngine.forget(terminalId);
+    chatEventBatcher.forget(terminalId, () => chatEngine.forget(terminalId));
   });
   // One background job of the chat's agent (T-3): only a job id the chat holds, for that chat.
   ipcMain.handle("chat:stop-job", (event, terminalId: unknown, jobId: unknown) => {
@@ -6760,6 +6762,8 @@ function setupIpc() {
   });
   ipcMain.handle("chat:snapshot", (event, terminalId: unknown) => {
     if (!isMainWindowSender(event) || !chatId(terminalId)) return { running: false, sessionId: null, events: [] };
+    // What's still held is in the record too: sent after it, it would show twice.
+    chatEventBatcher.flush();
     const events = chatEngine.snapshot(terminalId);
     for (const e of events) if (e.kind === "queue") for (const item of e.queue.items) for (const a of item.attachments ?? []) chatAttachments.restore(a);
     return { running: chatEngine.isRunning(terminalId), sessionId: chatEngine.sessionIdOf(terminalId), events };

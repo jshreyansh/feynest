@@ -68,7 +68,7 @@ import { NavNotes } from "./NavNotes";
 import { NavRemoteHosts } from "../remote/NavRemoteHosts";
 import { foldedFolderLiveCount, partitionQuietWorktrees } from "./worktreeQuietModel";
 
-import { useManagerChatStore } from "../stores/managerChatStore";
+import { useChatAsks, useManagerChatStore } from "../stores/managerChatStore";
 import { useAskStore, useOpenAsksOnStart } from "../stores/askStore";
 import { useCanvasRequestStore } from "../board/canvasRequests";
 import { useTaskStore } from "../tasks/taskStore";
@@ -213,6 +213,7 @@ export function ChatList() {
   // Subscribe once for the whole navigator, using the same ask rules as the dock.
   useOpenAsksOnStart();
   const transcripts = useManagerChatStore((s) => s.transcripts);
+  const chatAsks = useChatAsks();
   const earlyAsks = useManagerChatStore((s) => s.earlyAsks);
   const readingAsks = useAskStore((s) => s.reading);
   const canvasRequests = useCanvasRequestStore((s) => s.requests);
@@ -224,13 +225,13 @@ export function ChatList() {
       const tree = chatTree(terminal.id, terminals);
       const related = allTasks.filter((task) => belongsTo(task, { chat: terminal.id, workers: tree }));
       const ask = frontAsk(dockAsks({ chat: terminal.id, tree, tasks: related,
-        asksOf: (id) => openAsksOf(id, transcripts[id], earlyAsks[id]), canvas: canvasRequests }), readingAsks[terminal.id]);
+        asksOf: (id) => openAsksOf(id, chatAsks[id], earlyAsks[id]), canvas: canvasRequests }), readingAsks[terminal.id]);
       const owned = allTasks.flatMap((task) => currentTries(task).filter((attempt) => attempt.terminal === terminal.id).map((attempt) => ({ task, attempt })))
         .sort((a, b) => Number(isLive(b.attempt.state)) - Number(isLive(a.attempt.state)) || b.attempt.at.localeCompare(a.attempt.at))[0];
       const part = owned?.task.parts.find((part) => part.id === owned.attempt.part);
       return [terminal.id, { ask, task: owned?.task, part }];
     }));
-  }, [projects, tasks, transcripts, earlyAsks, readingAsks, canvasRequests]);
+  }, [projects, tasks, chatAsks, earlyAsks, readingAsks, canvasRequests]);
   const names = useMemo(() => agentNames(agentsIn(projects)), [projects]);
   const managerId = useCanvasRegistryStore(
     (s) => (s.canvases.find((c) => c.id === s.activeCanvasId) ?? s.canvases[0])?.workspaceManagerTerminalId ?? null,

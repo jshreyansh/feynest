@@ -1,3 +1,4 @@
+import { Fragment, isValidElement, type ReactElement, type ReactNode } from "react";
 import { formatElapsed } from "./workingModel";
 
 /** What a run of tool calls says on one line, before it's put into the person's language. */
@@ -58,4 +59,15 @@ export function workRuns(parts: readonly { type: string }[]): number {
     } else if (p.type !== "reasoning") inRun = false;
   }
   return runs;
+}
+
+/**
+ * A run's rows one by one, as assistant-ui hands them over (a fragment with a
+ * row for each part, in order), or null when they come any other way: then
+ * they're drawn as they are.
+ */
+export function runRows(children: ReactNode, count: number): ReactElement[] | null {
+  if (!isValidElement<{ children?: ReactNode }>(children) || children.type !== Fragment) return null;
+  const rows = children.props.children;
+  return Array.isArray(rows) && rows.length === count && rows.every((row) => isValidElement(row)) ? (rows as ReactElement[]) : null;
 }

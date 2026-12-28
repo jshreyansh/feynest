@@ -433,9 +433,9 @@ export function answerManagerApproval(terminalId: string, requestId: string, dec
  * launch resume the right conversation.
  */
 export function installManagerChatListener(): () => void {
-  return window.feynest.chat.onEvent(({ terminalId, event }) => {
-    useManagerChatStore.getState().apply(terminalId, event);
-    if (event.kind === "session") recordChatSession(terminalId, event.sessionId);
+  return window.feynest.chat.onEvents((items) => {
+    useManagerChatStore.getState().applyAll(items);
+    for (const { terminalId, event } of items) if (event.kind === "session") recordChatSession(terminalId, event.sessionId);
   });
 }
 

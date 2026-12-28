@@ -20,6 +20,7 @@ import type {
   ProjectInstructionsStatus,
   SetUpProjectInstructionsResult,
 } from "../../shared/project-instructions";
+import type { ChatEventItem } from "../../shared/chat-event-batch";
 import type { ApprovalDecision, ChatEvent, SettleAskResult } from "../../shared/chat-events";
 import type { OpenAsk } from "../../shared/chat-transcript";
 import type {
@@ -939,7 +940,7 @@ export interface FeynestAPI {
     answer: (terminalId: string, requestId: string, decision: ApprovalDecision, note?: string) => Promise<SettleAskResult>;
     /** Answers the agent's questions, by question id; null skips them. */
     answerQuestion: (terminalId: string, requestId: string, answers: Record<string, string[]> | null) => Promise<SettleAskResult>;
-    /** Every chat's currently open asks, for initial dock hydration. `chat:event` keeps it current. */
+    /** Every chat's currently open asks, for initial dock hydration. `chat:events` keeps it current. */
     openAsks: () => Promise<OpenAsk[]>;
     /** Picks the model, effort or mode for the chat from its next step. */
     configure: (terminalId: string, settings: { model?: string | null; effort?: string | null; mode?: string | null }) => Promise<void>;
@@ -958,6 +959,8 @@ export interface FeynestAPI {
     forget: (terminalId: string) => Promise<void>;
     snapshot: (terminalId: string) => Promise<{ running: boolean; sessionId: string | null; events: ChatEvent[] }>;
     onEvent: (callback: (payload: { terminalId: string; event: ChatEvent }) => void) => () => void;
+    /** The same events as they're sent, several at a time: for drawing them in one go. */
+    onEvents: (callback: (items: ChatEventItem[]) => void) => () => void;
   };
   handoff: {
     /** A node ref (`terminal:…`, `browser:…`, `note:…`), or null for Feynest's panels. */

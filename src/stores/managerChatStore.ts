@@ -1,5 +1,6 @@
 import { useEffect } from "react";
 import { create } from "zustand";
+import type { ChatEventItem } from "../../shared/chat-event-batch";
 import type { ChatEvent } from "../../shared/chat-events";
 import { EMPTY_TRANSCRIPT, reduceChat, replayChat, type ChatTranscript, type OpenAsk } from "../../shared/chat-transcript";
 import { useChatDraftStore } from "./chatDraftStore";
@@ -13,6 +14,8 @@ import { useChatDraftStore } from "./chatDraftStore";
 interface ManagerChatStore {
   transcripts: Record<string, ChatTranscript>;
   apply: (terminalId: string, event: ChatEvent) => void;
+  /** Several events in one change, so what shows them draws once. */
+  applyAll: (items: readonly ChatEventItem[]) => void;
   hydrate: (terminalId: string, events: ChatEvent[]) => void;
   drop: (terminalId: string) => void;
   /**
@@ -71,14 +74,17 @@ export const useManagerChatStore = create<ManagerChatStore>((set, get) => ({
       const { [terminalId]: _was, ...rest } = state.pendingMoves;
       return { pendingMoves: to ? { ...rest, [terminalId]: to } : rest };
     }),
-  apply: (terminalId, event) =>
-    set((state) => ({
-      transcripts: {
-        ...state.transcripts,
-        [terminalId]: reduceChat(state.transcripts[terminalId] ?? EMPTY_TRANSCRIPT, event),
-      },
-      earlyAsks: earlyAfter(state.earlyAsks, terminalId, event),
-    })),
+  apply: (terminalId, event) => get().applyAll([{ terminalId, event }]),
+  applyAll: (items) =>
+    set((state) => {
+      const transcripts = { ...state.transcripts };
+      let earlyAsks = state.earlyAsks;
+      for (const { terminalId, event } of items) {
+        transcripts[terminalId] = reduceChat(transcripts[terminalId] ?? EMPTY_TRANSCRIPT, event);
+        earlyAsks = earlyAfter(earlyAsks, terminalId, event);
+      }
+      return { transcripts, earlyAsks };
+    }),
   hydrate: (terminalId, events) =>
     set((state) => {
       const { [terminalId]: _early, ...earlyAsks } = state.earlyAsks;
@@ -120,6 +126,30 @@ export function forgetManagerChat(terminalId: string): void {
 
 export function usePendingManagerMove(terminalId: string | null): "terminal" | "chat" | null {
   return useManagerChatStore((s) => (terminalId ? s.pendingMoves[terminalId] : undefined) ?? null);
+}
+
+let asksOf: { transcripts: Record<string, ChatTranscript>; asks: Record<string, EarlyAsks> } | null = null;
+
+/** What each chat waits on you for. The same object until an ask changes, however much the agents write. */
+export function chatAsks(transcripts: Record<string, ChatTranscript>): Record<string, EarlyAsks> {
+  if (asksOf?.transcripts === transcripts) return asksOf.asks;
+  const was = asksOf?.asks ?? {};
+  const asks: Record<string, EarlyAsks> = {};
+  let same = true;
+  for (const [id, { questions, approvals }] of Object.entries(transcripts)) {
+    if (questions.length + approvals.length === 0) continue;
+    const before = was[id];
+    const kept = before?.questions === questions && before.approvals === approvals;
+    asks[id] = kept ? before : { questions, approvals };
+    same &&= kept;
+  }
+  same &&= Object.keys(was).length === Object.keys(asks).length;
+  asksOf = { transcripts, asks: same ? was : asks };
+  return asksOf.asks;
+}
+
+export function useChatAsks(): Record<string, EarlyAsks> {
+  return useManagerChatStore((s) => chatAsks(s.transcripts));
 }
 
 export function useManagerTranscript(terminalId: string | null): ChatTranscript {

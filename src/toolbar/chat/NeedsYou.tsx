@@ -102,7 +102,7 @@ export function NeedsYou({
   const drafts = useAskStore((s) => s.drafts);
   const sending = useAskStore((s) => (front ? !!s.sending[front.key] : false));
   const problem = useAskStore((s) => (front ? s.problems[front.key] ?? null : null));
-  const transcripts = useManagerChatStore((s) => s.transcripts);
+  const targetTranscript = useManagerChatStore((s) => (front?.terminal ? s.transcripts[front.terminal] : undefined));
   const [jumpOpen, setJumpOpen] = useState(false);
   const [focusCard, setFocusCard] = useState(false);
   const [jumpIdx, setJumpIdx] = useState(0);
@@ -212,7 +212,6 @@ export function NeedsYou({
   };
 
   const targetAgent = front.terminal ? (types.get(front.terminal) ?? agent) : agent;
-  const targetTranscript = front.terminal ? transcripts[front.terminal] : undefined;
   const showSourceLink = front.source.kind !== "chat";
   const showHeader = !floating || count > 1 || showSourceLink;
 
