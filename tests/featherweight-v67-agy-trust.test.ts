@@ -364,4 +364,141 @@ test("trustOnboardingFolder supports antigravity (fresh 0600 file, merge, alread
   });
   assert.equal(symRes[0]?.status, "failed");
   assert.equal(fs.readFileSync(victim, "utf8"), '{"trustedWorkspaces":[]}\n');
+
+  // Dangling symlink at onboarding target fails fast without creating target
+  const danglingHome = makeTempDir(t, "agy-onboard-dangling-");
+  const danglingTarget = path.join(danglingHome, "never-created.json");
+  const danglingDir = path.join(danglingHome, ".gemini", "antigravity-cli");
+  fs.mkdirSync(danglingDir, { recursive: true, mode: 0o700 });
+  fs.symlinkSync(danglingTarget, path.join(danglingDir, "settings.json"));
+  const danglingRes = trustOnboardingFolder({
+    folder: projectA,
+    agents: ["antigravity"],
+    home: danglingHome,
+  });
+  assert.equal(danglingRes[0]?.status, "failed");
+  assert.equal(fs.existsSync(danglingTarget), false);
+});
+
+test("adversarial regression: forged commondir bypass in .git worktree metadata is rejected", (t) => {
+  const home = makeTempDir(t, "agy-commondir-home-");
+  const root = makeTempDir(t, "agy-commondir-root-");
+  const mainRepo = path.join(root, "main-repo");
+  const evilDir = path.join(root, "evil");
+  const fakeGitDir1 = path.join(evilDir, "fake-meta");
+  const fakeGitDir2 = path.join(evilDir, ".git-repo", ".git", "worktrees", "fake-wt");
+
+  fs.mkdirSync(path.join(mainRepo, ".git"), { recursive: true });
+  fs.mkdirSync(fakeGitDir1, { recursive: true });
+  fs.mkdirSync(fakeGitDir2, { recursive: true });
+
+  // Attack 1: evil/.git -> evil/fake-meta with commondir pointing to mainRepo/.git
+  const evilWt1 = path.join(evilDir, "wt1");
+  fs.mkdirSync(evilWt1, { recursive: true });
+  fs.writeFileSync(path.join(evilWt1, ".git"), `gitdir: ${fakeGitDir1}\n`, "utf8");
+  fs.writeFileSync(path.join(fakeGitDir1, "gitdir"), `${path.join(evilWt1, ".git")}\n`, "utf8");
+  fs.writeFileSync(path.join(fakeGitDir1, "commondir"), `${path.join(mainRepo, ".git")}\n`, "utf8");
+
+  // Attack 2: evil/.git-repo/.git/worktrees/fake-wt has matching layout, but commondir redirects to mainRepo/.git
+  const evilWt2 = path.join(evilDir, "wt2");
+  fs.mkdirSync(evilWt2, { recursive: true });
+  fs.writeFileSync(path.join(evilWt2, ".git"), `gitdir: ${fakeGitDir2}\n`, "utf8");
+  fs.writeFileSync(path.join(fakeGitDir2, "gitdir"), `${path.join(evilWt2, ".git")}\n`, "utf8");
+  fs.writeFileSync(path.join(fakeGitDir2, "commondir"), `${path.join(mainRepo, ".git")}\n`, "utf8");
+
+  writeAgySettings(home, { trustedWorkspaces: [mainRepo] });
+
+  assert.equal(resolveTrustedParentRepo(evilWt1, [mainRepo, evilWt1]), null);
+  assert.equal(resolveTrustedParentRepo(evilWt2, [mainRepo, evilWt2]), null);
+  assert.deepEqual(
+    trustAxiomFolder({ agent: "antigravity", repo: mainRepo, folder: evilWt1, home }),
+    { status: "not_inside_repo" },
+  );
+  assert.deepEqual(
+    trustAxiomFolder({ agent: "antigravity", repo: mainRepo, folder: evilWt2, home }),
+    { status: "not_inside_repo" },
+  );
+});
+
+test("adversarial regression: relative dangling symlink through live symlink and symlink loops fail closed", (t) => {
+  const home = makeTempDir(t, "agy-relsym-home-");
+  const root = makeTempDir(t, "agy-relsym-root-");
+  const repo = path.join(root, "repo");
+  const outsideNested = path.join(root, "outside", "nested");
+  fs.mkdirSync(path.join(repo, ".worktrees"), { recursive: true });
+  fs.mkdirSync(outsideNested, { recursive: true });
+
+  // Live symlink inside repo pointing to outside/nested, containing a relative dangling symlink `../secret`
+  // Lexically `repo/.worktrees/live/../secret` would appear inside repo, but physically it resolves to `root/outside/secret`!
+  const liveLink = path.join(repo, ".worktrees", "live");
+  fs.symlinkSync(outsideNested, liveLink, "dir");
+  fs.symlinkSync("../secret-not-yet-created", path.join(outsideNested, "dangling-rel"), "dir");
+
+  // Symlink loop inside repo (ELOOP must fail closed, never fall back to lexical path)
+  const loopA = path.join(repo, ".worktrees", "loop-a");
+  const loopB = path.join(repo, ".worktrees", "loop-b");
+  fs.symlinkSync(loopB, loopA, "dir");
+  fs.symlinkSync(loopA, loopB, "dir");
+
+  writeAgySettings(home, { trustedWorkspaces: [repo] });
+
+  const relEscape = path.join(liveLink, "dangling-rel");
+  assert.equal(resolveTrustedParentRepo(relEscape, [repo]), null);
+  assert.deepEqual(
+    trustAxiomFolder({ agent: "antigravity", repo, folder: relEscape, home }),
+    { status: "not_inside_repo" },
+  );
+
+  assert.equal(resolveTrustedParentRepo(loopA, [repo]), null);
+  assert.deepEqual(
+    trustAxiomFolder({ agent: "antigravity", repo, folder: loopA, home }),
+    { status: "not_inside_repo" },
+  );
+});
+
+test("adversarial regression: NUL bytes, non-absolute paths, non-string repoPath, and empty candidateRepos fail closed", (t) => {
+  const home = makeTempDir(t, "agy-inputval-home-");
+  const root = makeTempDir(t, "agy-inputval-root-");
+  const repo = path.join(root, "repo");
+  const wt = path.join(repo, ".worktrees", "wt1");
+  fs.mkdirSync(wt, { recursive: true });
+
+  writeAgySettings(home, { trustedWorkspaces: [repo, "relative/path", "/bad\0path"] });
+
+  // antigravityTrusts ignores relative & NUL entries and rejects invalid queries
+  assert.equal(antigravityTrusts({ trustedWorkspaces: ["relative/path"] }, "relative/path"), false);
+  assert.equal(antigravityTrusts({ trustedWorkspaces: ["/bad\0path"] }, "/bad\0path"), false);
+  assert.equal(antigravityWithTrust({ trustedWorkspaces: [] }, "relative/path"), null);
+  assert.equal(antigravityWithTrust({ trustedWorkspaces: [] }, "/bad\0path"), null);
+
+  // Empty candidateRepos must ALWAYS return null (even with explicitRepo)
+  assert.equal(resolveTrustedParentRepo(wt, [], repo), null);
+
+  // Non-string explicitRepo must be ignored safely without throwing
+  assert.equal(resolveTrustedParentRepo(wt, [repo], { bad: true } as unknown as string), repo);
+  assert.equal(resolveTrustedParentRepo(wt, [repo], 123 as unknown as string), repo);
+
+  // Non-absolute or NUL-byte folder/repo rejected across all trust APIs
+  assert.equal(resolveTrustedParentRepo("relative/wt", [repo]), null);
+  assert.equal(resolveTrustedParentRepo(`${wt}\0evil`, [repo]), null);
+  assert.deepEqual(
+    trustAxiomFolder({ agent: "antigravity", repo: "relative/repo", folder: wt, home }),
+    { status: "not_inside_repo" },
+  );
+  assert.deepEqual(
+    trustAxiomFolder({ agent: "antigravity", repo, folder: `${wt}\0evil`, home }),
+    { status: "not_inside_repo" },
+  );
+  const badOnboard = trustOnboardingFolder({
+    folder: "relative/folder",
+    agents: ["antigravity"],
+    home,
+  });
+  assert.equal(badOnboard[0]?.status, "failed");
+  const nulOnboard = trustOnboardingFolder({
+    folder: `${wt}\0evil`,
+    agents: ["antigravity"],
+    home,
+  });
+  assert.equal(nulOnboard[0]?.status, "failed");
 });

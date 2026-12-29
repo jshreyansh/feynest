@@ -41,6 +41,11 @@ export type TrustOutcome =
   | { status: "left_alone" }
   | { status: "failed"; detail: string };
 
+/** True when `p` is a non-empty absolute path containing no NUL bytes. */
+function isValidAbsolutePath(p: unknown): p is string {
+  return typeof p === "string" && p.length > 0 && !p.includes("\0") && path.isAbsolute(p);
+}
+
 /** Normalize an absolute path by resolving segments and stripping trailing separators except root. */
 export function normalizeTrustPath(p: string): string {
   const resolved = path.resolve(p);
@@ -130,19 +135,22 @@ export type AntigravitySettings = {
 } & Record<string, unknown>;
 
 export function antigravityTrusts(config: AntigravitySettings, folder: string): boolean {
+  if (!isValidAbsolutePath(folder)) return false;
   if (!Array.isArray(config.trustedWorkspaces)) return false;
   const target = normalizeTrustPath(folder);
   return config.trustedWorkspaces.some(
-    (entry) => typeof entry === "string" && entry.trim().length > 0 && normalizeTrustPath(entry) === target,
+    (entry) => isValidAbsolutePath(entry) && normalizeTrustPath(entry) === target,
   );
 }
 
 /**
  * The Antigravity settings with `folder` appended to `trustedWorkspaces`,
- * preserving all other keys untouched. Returns null when already trusted or
- * when `trustedWorkspaces` exists as a non-array (never clobbers user config).
+ * preserving all other keys untouched. Returns null when already trusted,
+ * when `folder` is not a valid absolute path, or when `trustedWorkspaces`
+ * exists as a non-array (never clobbers user config).
  */
 export function antigravityWithTrust(config: AntigravitySettings, folder: string): AntigravitySettings | null {
+  if (!isValidAbsolutePath(folder)) return null;
   if (antigravityTrusts(config, folder)) return null;
   if (config.trustedWorkspaces !== undefined && !Array.isArray(config.trustedWorkspaces)) return null;
   const existing = Array.isArray(config.trustedWorkspaces) ? config.trustedWorkspaces : [];
@@ -254,9 +262,10 @@ function isLexicallyInside(folder: string, repo: string): boolean {
   );
 }
 
-function resolveRealOrNearestAncestor(targetPath: string, depth = 0): string {
+function resolveRealOrNearestAncestor(targetPath: string, depth = 0): string | null {
+  if (!isValidAbsolutePath(targetPath)) return null;
+  if (depth > 16) return null;
   const normalized = normalizeTrustPath(targetPath);
-  if (depth > 16) return normalized;
   const tail: string[] = [];
   let current = normalized;
   while (true) {
@@ -266,25 +275,36 @@ function resolveRealOrNearestAncestor(targetPath: string, depth = 0): string {
     } catch (err) {
       const code = (err as NodeJS.ErrnoException)?.code;
       if (code !== "ENOENT" && code !== "ENOTDIR") {
-        return normalized;
+        // Fail closed on EACCES, ELOOP, ERR_INVALID_ARG_VALUE, etc.
+        return null;
       }
       // Guard against dangling symlinks: if `current` itself is a symlink whose
-      // target doesn't exist yet, resolve through its target rather than treating
-      // the symlink name as a literal path inside its parent directory.
+      // target doesn't exist yet, resolve its physical parent first so relative
+      // targets cannot escape through a live parent symlink.
       try {
         const lstat = fs.lstatSync(current);
         if (lstat.isSymbolicLink()) {
           const linkTarget = fs.readlinkSync(current);
-          const resolvedTarget = path.resolve(path.dirname(current), linkTarget);
+          if (!linkTarget || linkTarget.includes("\0")) return null;
+          let realParent: string;
+          try {
+            realParent = fs.realpathSync(path.dirname(current));
+          } catch {
+            return null;
+          }
+          const resolvedTarget = path.resolve(realParent, linkTarget);
           const rejoined = tail.length > 0 ? path.join(resolvedTarget, ...tail.reverse()) : resolvedTarget;
           return resolveRealOrNearestAncestor(rejoined, depth + 1);
         }
-      } catch {
-        // `current` truly doesn't exist yet; continue walking up.
+      } catch (lstatErr) {
+        const lstatCode = (lstatErr as NodeJS.ErrnoException)?.code;
+        if (lstatCode !== "ENOENT" && lstatCode !== "ENOTDIR") {
+          return null;
+        }
       }
       const parent = path.dirname(current);
       if (parent === current) {
-        return normalized;
+        return null;
       }
       tail.push(path.basename(current));
       current = parent;
@@ -293,28 +313,33 @@ function resolveRealOrNearestAncestor(targetPath: string, depth = 0): string {
 }
 
 function isInside(folder: string, repo: string): boolean {
+  if (!isValidAbsolutePath(folder) || !isValidAbsolutePath(repo)) return false;
   const normFolder = normalizeTrustPath(folder);
   const normRepo = normalizeTrustPath(repo);
   if (!isLexicallyInside(normFolder, normRepo)) return false;
   const realFolder = resolveRealOrNearestAncestor(normFolder);
   const realRepo = resolveRealOrNearestAncestor(normRepo);
+  if (!realFolder || !realRepo) return false;
   return isLexicallyInside(realFolder, realRepo);
 }
 
 function isSameOrInside(inner: string, outer: string): boolean {
-  const normInner = normalizeTrustPath(inner);
-  const normOuter = normalizeTrustPath(outer);
-  if (normInner === normOuter) return true;
-  if (resolveRealOrNearestAncestor(normInner) === resolveRealOrNearestAncestor(normOuter)) return true;
-  return isInside(normInner, normOuter);
+  if (!isValidAbsolutePath(inner) || !isValidAbsolutePath(outer)) return false;
+  const realInner = resolveRealOrNearestAncestor(inner);
+  const realOuter = resolveRealOrNearestAncestor(outer);
+  if (!realInner || !realOuter) return false;
+  if (realInner === realOuter) return true;
+  return isInside(inner, outer);
 }
 
 /**
  * Resolve a standard git worktree's main repository root via its `.git` file,
- * verified bidirectionally via `<gitdir>/gitdir` so an untrusted directory
- * cannot forge a `.git` file pointing at a trusted repo.
+ * verified strictly by standard `<mainRepo>/.git/worktrees/<name>` directory
+ * ownership, matching `commondir` (if present), and bidirectional `<gitdir>/gitdir`
+ * back-reference so an untrusted directory cannot forge `.git` metadata.
  */
 function resolveGitWorktreeMainRepo(folder: string): string | null {
+  if (!isValidAbsolutePath(folder)) return null;
   try {
     const realFolder = fs.realpathSync(folder);
     const dotGit = path.join(realFolder, ".git");
@@ -323,47 +348,51 @@ function resolveGitWorktreeMainRepo(folder: string): string | null {
 
     const raw = fs.readFileSync(dotGit, "utf8");
     const match = raw.match(/^\s*gitdir:\s*(.+?)\s*$/m);
-    if (!match?.[1]) return null;
+    if (!match?.[1] || match[1].includes("\0")) return null;
 
     const gitDir = path.resolve(realFolder, match[1]);
     const realGitDir = fs.realpathSync(gitDir);
+    if (!fs.lstatSync(realGitDir).isDirectory()) return null;
+
+    // Enforce standard `<mainRepo>/.git/worktrees/<name>` layout owned by the main repo.
+    const worktreesDir = path.dirname(realGitDir);
+    if (path.basename(worktreesDir) !== "worktrees") return null;
+    const expectedCommonGitDir = path.dirname(worktreesDir);
+    if (path.basename(expectedCommonGitDir) !== ".git") return null;
+    if (!fs.statSync(expectedCommonGitDir).isDirectory()) return null;
+    const realExpectedCommonGitDir = fs.realpathSync(expectedCommonGitDir);
+    if (realExpectedCommonGitDir !== expectedCommonGitDir) return null;
+
+    // If `commondir` exists, it must resolve strictly to `realExpectedCommonGitDir`
+    // (never allow `commondir` to redirect to an arbitrary `.git` directory).
+    const commonDirPath = path.join(realGitDir, "commondir");
+    let hasCommonDir = false;
+    try {
+      const commonStat = fs.lstatSync(commonDirPath);
+      hasCommonDir = true;
+      if (!commonStat.isFile() || commonStat.size > 4096) return null;
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException)?.code !== "ENOENT") return null;
+    }
+    if (hasCommonDir) {
+      const commonRel = fs.readFileSync(commonDirPath, "utf8").trim();
+      if (!commonRel || commonRel.includes("\0")) return null;
+      const resolvedCommon = fs.realpathSync(path.resolve(realGitDir, commonRel));
+      if (resolvedCommon !== realExpectedCommonGitDir) return null;
+    }
 
     // Bidirectional proof: the main repo's worktree metadata must point back to this worktree's `.git`.
     const backRefPath = path.join(realGitDir, "gitdir");
     const backRefStat = fs.lstatSync(backRefPath);
     if (!backRefStat.isFile() || backRefStat.size > 4096) return null;
     const backRefRaw = fs.readFileSync(backRefPath, "utf8").trim();
-    if (!backRefRaw) return null;
+    if (!backRefRaw || backRefRaw.includes("\0")) return null;
     const backRefResolved = path.resolve(realGitDir, backRefRaw);
-    const realBackRef = resolveRealOrNearestAncestor(backRefResolved);
-    if (realBackRef !== normalizeTrustPath(dotGit)) return null;
+    const realBackRef = fs.realpathSync(backRefResolved);
+    if (realBackRef !== fs.realpathSync(dotGit)) return null;
 
-    // Resolve the common `.git` directory of the main repo.
-    let commonGitDir: string | null = null;
-    const commonDirPath = path.join(realGitDir, "commondir");
-    try {
-      const commonStat = fs.lstatSync(commonDirPath);
-      if (commonStat.isFile() && commonStat.size <= 4096) {
-        const commonRel = fs.readFileSync(commonDirPath, "utf8").trim();
-        if (commonRel) {
-          commonGitDir = fs.realpathSync(path.resolve(realGitDir, commonRel));
-        }
-      }
-    } catch {
-      // Fallback to standard `<mainRepo>/.git/worktrees/<name>` structure.
-    }
-
-    if (!commonGitDir) {
-      const worktreesParent = path.dirname(realGitDir);
-      const gitDirCandidate = path.dirname(worktreesParent);
-      if (path.basename(worktreesParent) === "worktrees" && path.basename(gitDirCandidate) === ".git") {
-        commonGitDir = gitDirCandidate;
-      }
-    }
-
-    if (!commonGitDir || path.basename(commonGitDir) !== ".git") return null;
-    const mainRepo = normalizeTrustPath(path.dirname(commonGitDir));
-    if (resolveRealOrNearestAncestor(mainRepo) === normalizeTrustPath(realFolder)) return null;
+    const mainRepo = normalizeTrustPath(path.dirname(realExpectedCommonGitDir));
+    if (mainRepo === normalizeTrustPath(realFolder)) return null;
     return mainRepo;
   } catch {
     return null;
@@ -371,9 +400,12 @@ function resolveGitWorktreeMainRepo(folder: string): string | null {
 }
 
 function isVerifiedGitWorktreeOf(folder: string, repo: string): boolean {
+  if (!isValidAbsolutePath(folder) || !isValidAbsolutePath(repo)) return false;
   const mainRepo = resolveGitWorktreeMainRepo(folder);
   if (!mainRepo) return false;
-  return resolveRealOrNearestAncestor(mainRepo) === resolveRealOrNearestAncestor(repo);
+  const realMain = resolveRealOrNearestAncestor(mainRepo);
+  const realRepo = resolveRealOrNearestAncestor(repo);
+  return realMain !== null && realRepo !== null && realMain === realRepo;
 }
 
 /**
@@ -386,19 +418,22 @@ export function resolveTrustedParentRepo(
   candidateRepos: readonly string[],
   explicitRepo?: string,
 ): string | null {
-  if (!folder || typeof folder !== "string") return null;
+  if (!isValidAbsolutePath(folder)) return null;
+  if (!Array.isArray(candidateRepos) || candidateRepos.length === 0) return null;
   const normFolder = normalizeTrustPath(folder);
 
   const candidates = candidateRepos
-    .filter((c): c is string => typeof c === "string" && c.trim().length > 0)
+    .filter((c): c is string => isValidAbsolutePath(c))
     .map((c) => normalizeTrustPath(c));
+  if (candidates.length === 0) return null;
 
-  if (explicitRepo && explicitRepo.trim().length > 0) {
+  if (typeof explicitRepo === "string" && isValidAbsolutePath(explicitRepo)) {
     const normExplicit = normalizeTrustPath(explicitRepo);
-    if (isInside(normFolder, normExplicit) || isVerifiedGitWorktreeOf(normFolder, normExplicit)) {
-      if (candidates.length === 0 || candidates.some((c) => isSameOrInside(normExplicit, c))) {
-        return normExplicit;
-      }
+    if (
+      (isInside(normFolder, normExplicit) || isVerifiedGitWorktreeOf(normFolder, normExplicit)) &&
+      candidates.some((c) => isSameOrInside(normExplicit, c))
+    ) {
+      return normExplicit;
     }
   }
 
@@ -419,11 +454,14 @@ export function resolveTrustedParentRepo(
   if (mainRepo) {
     const realMain = resolveRealOrNearestAncestor(mainRepo);
     const realFolder = resolveRealOrNearestAncestor(normFolder);
-    const matched = candidates.find(
-      (c) => c === mainRepo || resolveRealOrNearestAncestor(c) === realMain,
-    );
-    if (matched && resolveRealOrNearestAncestor(matched) !== realFolder) {
-      return matched;
+    if (realMain && realFolder && realMain !== realFolder) {
+      const matched = candidates.find((c) => {
+        const realC = resolveRealOrNearestAncestor(c);
+        return realC !== null && realC === realMain;
+      });
+      if (matched) {
+        return matched;
+      }
     }
   }
 
@@ -440,7 +478,13 @@ export function trustAxiomFolder(input: {
   folder: string;
   home?: string;
 }): TrustOutcome {
+  if (!isValidAbsolutePath(input.repo) || !isValidAbsolutePath(input.folder)) {
+    return { status: "not_inside_repo" };
+  }
   const home = input.home ?? os.homedir();
+  if (!isValidAbsolutePath(home)) {
+    return { status: "failed", detail: "Home directory must be a valid absolute path" };
+  }
   const repo = normalizeTrustPath(input.repo);
   const folder = normalizeTrustPath(input.folder);
   if (!isInside(folder, repo) && !isVerifiedGitWorktreeOf(folder, repo)) {

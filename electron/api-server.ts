@@ -1279,7 +1279,7 @@ export class ApiServer {
     const parentTerminalId = body?.parentTerminalId as string | undefined;
     const workflowId = body?.workflowId as string | undefined;
     const assignmentId = body?.assignmentId as string | undefined;
-    const repoPath = body?.repoPath as string | undefined;
+    const repoPath = typeof body?.repoPath === "string" ? body.repoPath : undefined;
     if (!worktree)
       throw Object.assign(new Error("Say which of this workdesk's folders it opens in (--folder)"), {
         status: 400,
@@ -3846,11 +3846,33 @@ export class ApiServer {
       requireRealFolderScope(caller, folder);
       await this.deps.authorizeWorkerLaunch?.(caller.id, type ?? "shell", approved);
       if (connectTo !== undefined) await this.requireWorkspaceManager(terminalId);
+      const inheritWorkdeskTrust = async (targetDir: string | undefined) => {
+        if (!caller.manager || !targetDir || !isTrustAgent(type)) return;
+        const projects = (await this.execRenderer("window.__tcApi.getProjects()").catch(() => [])) as Array<{
+          worktrees?: Array<{ path?: string }>;
+        }>;
+        const candidateRepos = projects.flatMap((p) =>
+          (p.worktrees ?? [])
+            .map((w) => w.path)
+            .filter((p): p is string => typeof p === "string" && p.length > 0),
+        );
+        const parentRepo = resolveTrustedParentRepo(targetDir, candidateRepos);
+        if (!parentRepo) return;
+        const outcome = trustAxiomFolder({ agent: type, repo: parentRepo, folder: targetDir });
+        if (outcome.status === "failed") {
+          console.warn(`[folder-trust] couldn't trust ${targetDir} for ${type}: ${outcome.detail}`);
+        }
+      };
       const openIn = (at: string | undefined) => this.execRenderer(`window.__tcApi.spawnTerminal(${JSON.stringify({ requesterTerminalId: terminalId, type, prompt, position, connectTo, ...delegation, ...(newTerminalId ? { newTerminalId } : {}), ...(at ? { folder: at } : {}), ...(name ? { name } : {}), ...(nameFrom ? { nameFrom } : {}) })})`);
-      if (!steps) return openIn(folder);
+      if (!steps) {
+        await inheritWorkdeskTrust(folder);
+        return openIn(folder);
+      }
       let opened: { ok?: boolean; id?: unknown; name?: unknown; folder?: string } | null = null;
       try {
-        opened = await openIn((await steps.prepare(caller.worktree ?? undefined)) ?? folder);
+        const targetDir = (await steps.prepare(caller.worktree ?? undefined)) ?? folder;
+        await inheritWorkdeskTrust(targetDir);
+        opened = await openIn(targetDir);
       } finally {
         if (!opened?.ok || typeof opened.id !== "string") await steps.refused();
       }

@@ -179,6 +179,19 @@ function writeAtomic(file: string, content: string): void {
   writeTrustFileAtomic(file, content, { createDirs: true, defaultMode: 0o600 });
 }
 
+function readOptionalTrustFileNoFollow(file: string): string | null {
+  try {
+    return readTrustFileNoFollow(file);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === "ENOENT") return null;
+    throw err;
+  }
+}
+
+function isValidAbsolutePath(p: unknown): p is string {
+  return typeof p === "string" && p.length > 0 && !p.includes("\0") && path.isAbsolute(p);
+}
+
 /**
  * Explicitly pre-trusts a user-chosen onboarding folder for Claude, Codex,
  * and/or Antigravity ONLY after the user confirmed the Step 2 consent toggle.
@@ -191,6 +204,13 @@ export function trustOnboardingFolder(input: {
   home?: string;
 }): OnboardingTrustResult[] {
   const home = input.home ?? os.homedir();
+  if (!isValidAbsolutePath(input.folder) || !isValidAbsolutePath(home)) {
+    return input.agents.map((agent) => ({
+      agent,
+      status: "failed",
+      detail: "Folder and home paths must be absolute paths without NUL bytes",
+    }));
+  }
   const folder = normalizeTrustPath(input.folder);
   const results: OnboardingTrustResult[] = [];
 
@@ -198,10 +218,9 @@ export function trustOnboardingFolder(input: {
     try {
       if (agent === "claude") {
         const file = path.join(home, ".claude.json");
-        let config: { projects?: Record<string, Record<string, unknown>> } & Record<string, unknown> = {};
-        if (fs.existsSync(file)) {
-          config = parseTrustJsonObject(readTrustFileNoFollow(file), file) as typeof config;
-        }
+        const raw = readOptionalTrustFileNoFollow(file);
+        const config: { projects?: Record<string, Record<string, unknown>> } & Record<string, unknown> =
+          raw !== null ? (parseTrustJsonObject(raw, file) as { projects?: Record<string, Record<string, unknown>> } & Record<string, unknown>) : {};
         if (claudeTrusts(config, folder)) {
           results.push({ agent, status: "already" });
           continue;
@@ -231,10 +250,9 @@ export function trustOnboardingFolder(input: {
 
       if (agent === "antigravity") {
         const file = path.join(home, ".gemini", "antigravity-cli", "settings.json");
-        let config: AntigravitySettings = {};
-        if (fs.existsSync(file)) {
-          config = parseTrustJsonObject(readTrustFileNoFollow(file), file) as AntigravitySettings;
-        }
+        const raw = readOptionalTrustFileNoFollow(file);
+        const config: AntigravitySettings =
+          raw !== null ? (parseTrustJsonObject(raw, file) as AntigravitySettings) : {};
         if (antigravityTrusts(config, folder)) {
           results.push({ agent, status: "already" });
           continue;
@@ -250,7 +268,7 @@ export function trustOnboardingFolder(input: {
       }
 
       const file = path.join(home, ".codex", "config.toml");
-      const toml = fs.existsSync(file) ? readTrustFileNoFollow(file) : "";
+      const toml = readOptionalTrustFileNoFollow(file) ?? "";
       const current = codexTrustLevel(toml, folder);
       if (current === "trusted") {
         results.push({ agent, status: "already" });
