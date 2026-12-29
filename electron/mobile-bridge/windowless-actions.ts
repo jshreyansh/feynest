@@ -9,7 +9,7 @@
  * honest protocol-valid refusal for canvas-layout mutations.
  */
 
-import type { MobileRefusal } from "../../shared/mobile-protocol";
+import { modeNeedsFaceId, type MobileRefusal } from "../../shared/mobile-protocol";
 import type { MobileBridgeDeps, SpawnAgentResult } from "./bridge";
 import type {
   MobileNoteSnapshot,
@@ -61,7 +61,12 @@ export interface WindowlessMobileAdapterDeps {
   renderer: RendererMobileBridgeApi;
   /** Whether `chatEngine.isRunning(terminalId)` is currently true in main. */
   isChatRunning?: (terminalId: string) => boolean;
-  /** Starts or resumes a chat headlessly via `chatEngine.start(...)` when window is closed. */
+  /**
+   * Starts or resumes a chat headlessly via `chatEngine.start(...)` when window is closed.
+   * Security invariant: callers MUST pass `fullAccess: false` when windowless (and destroy
+   * any live PTY for `spec.terminalId` before starting chat). `startChat` always forces
+   * `spec.autoApprove = false` before calling this hook.
+   */
   startHeadlessChat?: (spec: SavedTerminalLaunchSpec) => Promise<MobileActionResult>;
   /** Configures a running chat headlessly via `chatEngine.configure(...)` when window is closed. */
   configureHeadlessChat?: (
@@ -112,16 +117,17 @@ export function createWindowlessMobileAdapters(
             cache.updateFromRenderer({ managers: live });
             return cache.getManagers();
           }
-          // Window closed mid-call or still unhydrated: never return [] over valid cached managers.
+          // Probe live workdesks to distinguish a genuine 0-manager workspace from an
+          // unmounted/closing renderer (eliminates Promise.all([managers, workdesks]) races
+          // and autosave source="persisted" traps).
           if (canUseRenderer(deps)) {
-            const cachedWorkdesks = cache.getWorkdesks();
-            const liveConfirmsNoManagers =
-              cache.getSource() === "renderer" &&
-              cachedWorkdesks.length > 0 &&
-              cachedWorkdesks.every((w) => w.managerId === null);
-            if (liveConfirmsNoManagers) {
-              cache.updateFromRenderer({ managers: [] }, { allowEmptyManagers: true });
-              return [];
+            const liveWds = await renderer.workdesks().catch(() => null);
+            if (Array.isArray(liveWds) && liveWds.length > 0) {
+              cache.updateFromRenderer({ workdesks: liveWds });
+              if (cache.getWorkdesks().every((w) => w.managerId === null)) {
+                cache.updateFromRenderer({ managers: [] }, { allowEmptyManagers: true });
+                return [];
+              }
             }
           }
         }
@@ -156,14 +162,20 @@ export function createWindowlessMobileAdapters(
             cache.updateFromRenderer({ notes: { workdeskId, list: live } });
             return cache.getNotes(workdeskId);
           }
+          // Probe live workdesks to distinguish genuine 0-notes / deleted workdesk from
+          // an unmounted/closing renderer.
           if (canUseRenderer(deps)) {
-            const noteCount = cache.getWorkdeskNoteCount(workdeskId);
-            if (cache.getSource() === "renderer" && noteCount === 0) {
-              cache.updateFromRenderer(
-                { notes: { workdeskId, list: [] } },
-                { allowEmptyNotes: true },
-              );
-              return [];
+            const liveWds = await renderer.workdesks().catch(() => null);
+            if (Array.isArray(liveWds) && liveWds.length > 0) {
+              cache.updateFromRenderer({ workdesks: liveWds });
+              const noteCount = cache.getWorkdeskNoteCount(workdeskId);
+              if (noteCount === 0 || noteCount === null) {
+                cache.updateFromRenderer(
+                  { notes: { workdeskId, list: [] } },
+                  { allowEmptyNotes: true },
+                );
+                return [];
+              }
             }
           }
         }
@@ -216,7 +228,9 @@ export function createWindowlessMobileAdapters(
     }
 
     try {
-      const started = await deps.startHeadlessChat(spec);
+      // Fail-closed closed-window security: NEVER inherit persisted autoApprove/full-access while windowless.
+      const safeSpec: SavedTerminalLaunchSpec = { ...spec, autoApprove: false };
+      const started = await deps.startHeadlessChat(safeSpec);
       if (started.ok) {
         cache.markTerminalChatMode(terminalId, true);
         return { ok: true };
@@ -255,6 +269,13 @@ export function createWindowlessMobileAdapters(
     }
 
     // Windowless headless configure path.
+    if (typeof change.mode === "string" && modeNeedsFaceId(change.mode)) {
+      return {
+        ok: false,
+        refusal: "failed",
+        detail: "Feynest's window is closed on your Mac. Reopen it to enable automatic approval modes.",
+      };
+    }
     if (deps.isChatRunning && !deps.isChatRunning(terminalId)) {
       return { ok: false, refusal: "not_running", detail: "This chat is not currently running." };
     }

@@ -1150,5 +1150,183 @@ test("DisposableWindowTrayController: backward-compatible without phone fields a
   assert.equal(tooltip, "Feynest");
   assert.equal(menu.find((m) => m.id === "phone-status"), undefined);
 
+  // Polish regression: partial updateStatus({ relayState: "off" | "error" }) clears stale "Phone: Connected".
+  ctrl.updateStatus({ relayState: "live", phoneConnected: true });
+  assert.equal(menu.find((m) => m.id === "phone-status")?.label, "Phone: Connected");
+  ctrl.updateStatus({ relayState: "error" });
+  assert.equal(menu.find((m) => m.id === "phone-status")?.label, "Phone: Error");
+  assert.equal(tooltip, "Feynest — Phone error");
+  ctrl.updateStatus({ relayState: "off" });
+  assert.equal(menu.find((m) => m.id === "phone-status"), undefined);
+  assert.equal(tooltip, "Feynest");
+
   ctrl.dispose();
+});
+
+// ── 6. Adversarial Review Regressions (Blockers 1, 2, 3) ─────────────────────
+
+test("Blocker 1 Regression: headless startChat forces autoApprove=false and headless configureChat rejects auto-approval modes while allowing model/effort/plan", async () => {
+  const persisted = makeSamplePersistedState();
+  const cache = new MobileSnapshotCache({ loadPersistedState: () => persisted });
+  cache.refreshFromState(persisted);
+
+  // Verify persisted spec has autoApprove: true on t-codex-pty.
+  assert.equal(cache.getTerminalSpec("t-codex-pty")?.autoApprove, true);
+
+  const startedSpecs: SavedTerminalLaunchSpec[] = [];
+  const configuredChanges: Array<{ terminalId: string; change: Record<string, unknown> }> = [];
+
+  const adapters = createWindowlessMobileAdapters({
+    cache,
+    isWindowAvailable: () => false,
+    isChatRunning: (id) => id === "t-mgr",
+    renderer: {
+      managers: async () => [],
+      workdesks: async () => [],
+      workdeskNotes: async () => [],
+    },
+    startHeadlessChat: async (spec) => {
+      startedSpecs.push(spec);
+      return { ok: true };
+    },
+    configureHeadlessChat: async (terminalId, change) => {
+      configuredChanges.push({ terminalId, change });
+      return { ok: true };
+    },
+  });
+
+  // Headless startChat MUST strip autoApprove: true -> autoApprove: false!
+  const startRes = await adapters.startChat("t-codex-pty");
+  assert.deepEqual(startRes, { ok: true });
+  assert.equal(startedSpecs.length, 1);
+  assert.equal(startedSpecs[0]!.autoApprove, false);
+
+  // Headless configureChat MUST fail closed for any automatic approval mode (modeNeedsFaceId === true).
+  for (const autoMode of ["full-access", "bypassPermissions", "acceptEdits", "dontAsk", "auto"]) {
+    const res = await adapters.configureChat("t-mgr", { mode: autoMode });
+    assert.equal(res.ok, false, `mode=${autoMode} must be rejected while windowless`);
+    if (!res.ok) {
+      assert.equal(res.refusal, "failed");
+      assert.match(res.detail ?? "", /window is closed/i);
+    }
+  }
+  assert.equal(configuredChanges.length, 0, "configureHeadlessChat must not be called for auto-approval modes");
+
+  // Safe changes (model, effort, and asking modes like plan/default/read-only) MUST still succeed while windowless!
+  assert.deepEqual(await adapters.configureChat("t-mgr", { model: "claude-opus-4-7" }), { ok: true });
+  assert.deepEqual(await adapters.configureChat("t-mgr", { effort: "high" }), { ok: true });
+  assert.deepEqual(await adapters.configureChat("t-mgr", { mode: "plan" }), { ok: true });
+  assert.deepEqual(await adapters.configureChat("t-mgr", { mode: "default" }), { ok: true });
+  assert.equal(configuredChanges.length, 4);
+});
+
+test("Blocker 2 Regression: Promise.all([managers(), workdesks()]) after removing last manager, autosave source='persisted', deleted notes/workdesk leave zero ghost data, and activeCanvasId fallback works", async () => {
+  const persisted = makeSamplePersistedState();
+  // Test activeCanvasId fallback when activeCanvasId is missing/stale.
+  const staleActiveDoc = structuredClone(persisted);
+  staleActiveDoc.workspace.activeCanvasId = "non-existent-canvas";
+  const extractedStale = extractMobileSnapshotFromState(staleActiveDoc);
+  assert.equal(extractedStale.workdesks[0]!.active, true, "first workdesk defaults active when activeCanvasId is stale");
+  assert.equal(extractedStale.workdesks[1]!.active, false);
+
+  const cache = new MobileSnapshotCache({ loadPersistedState: () => persisted });
+  cache.refreshFromState(persisted); // source === "persisted" (like after routine autosave)
+
+  let windowOpen = true;
+  let liveManagers: unknown[] = [];
+  let liveWorkdesks: unknown[] = [
+    {
+      workdeskId: "wd-active",
+      name: "App Factory",
+      active: true,
+      managerId: null, // Last manager was removed!
+      folders: [{ folderId: "proj-1:wt-main", projectName: "tacit", isPrimary: true }],
+      threads: [],
+      noteCount: 0, // All notes deleted on wd-active! (wd-bg also deleted!)
+    },
+  ];
+  let liveNotesByWd: Record<string, unknown[]> = { "wd-active": [], "wd-bg": [] };
+
+  const adapters = createWindowlessMobileAdapters({
+    cache,
+    isWindowAvailable: () => windowOpen,
+    renderer: {
+      managers: async () => liveManagers,
+      workdesks: async () => liveWorkdesks,
+      workdeskNotes: async (wdId) => liveNotesByWd[wdId] ?? [],
+    },
+  });
+
+  // 1. Concurrent Promise.all([managers(), workdesks()]) right after autosave (source="persisted")
+  //    must return [] cleanly with zero stale manager!
+  const [mgrs, wds] = await Promise.all([adapters.managers(), adapters.workdesks()]);
+  assert.deepEqual(mgrs, [], "removed last manager must return [] even after refreshFromState()");
+  assert.equal((wds as unknown[]).length, 1);
+
+  // 2. Deleting all notes on wd-active & deleting wd-bg leaves zero ghost notes both while open AND after window close!
+  assert.deepEqual(await adapters.workdeskNotes("wd-active"), []);
+  assert.deepEqual(await adapters.workdeskNotes("wd-bg"), []);
+
+  windowOpen = false;
+  assert.deepEqual(await adapters.managers(), [], "no stale manager returns after window close");
+  assert.deepEqual(await adapters.workdeskNotes("wd-active"), [], "no ghost notes on wd-active after window close");
+  assert.deepEqual(await adapters.workdeskNotes("wd-bg"), [], "deleted workdesk notes pruned after window close");
+});
+
+test("Blocker 3 Regression: compound folderName sanitization strips embedded raw paths and preserves branch slashes", () => {
+  const cache = new MobileSnapshotCache();
+  cache.updateFromRenderer({
+    workdesks: [
+      {
+        workdeskId: "wd-1",
+        name: "Work",
+        active: true,
+        managerId: null,
+        folders: [
+          {
+            folderId: "p1:w1",
+            projectName: "payments",
+            worktreeName: "/Users/secret/wt",
+            isPrimary: false,
+          },
+          {
+            folderId: "p2:w2",
+            projectName: "/Users/secret/payments",
+            worktreeName: "feat/mobile",
+            isPrimary: false,
+          },
+        ],
+        threads: [
+          {
+            terminalId: "t1",
+            name: "Worker 1",
+            type: "claude",
+            chat: true,
+            canChat: true,
+            isManager: false,
+            folderId: "p1:w1",
+            folderName: "payments · /Users/secret/wt",
+          },
+          {
+            terminalId: "t2",
+            name: "Worker 2",
+            type: "codex",
+            chat: true,
+            canChat: true,
+            isManager: false,
+            folderId: "p2:w2",
+            folderName: "/Users/secret/payments · feat/mobile",
+          },
+        ],
+        noteCount: 0,
+      },
+    ],
+  });
+
+  const wds = cache.getWorkdesks();
+  assert.equal(wds[0]!.threads[0]!.folderName, "payments · wt");
+  assert.equal(wds[0]!.threads[1]!.folderName, "payments · feat/mobile");
+  const serialized = JSON.stringify(wds);
+  assert.equal(serialized.includes("/Users/"), false);
+  assert.equal(serialized.includes("secret"), false);
 });

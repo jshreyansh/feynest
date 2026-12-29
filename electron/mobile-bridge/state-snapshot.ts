@@ -185,6 +185,24 @@ function sanitizeFolderLabel(raw: unknown, fallback: string): string {
   return parts.at(-1) || fallback;
 }
 
+/**
+ * Sanitizes compound `"Project · Worktree"` folder labels segment-by-segment so
+ * embedded absolute paths (e.g. `"payments · /Users/secret/wt"` or
+ * `"/Users/secret/payments · feat/mobile"`) never leak while branch slashes stay intact.
+ */
+function sanitizeCompoundFolderLabel(raw: unknown, fallback: string): string {
+  const text = nonEmptyString(raw);
+  if (!text) return fallback;
+  if (!text.includes(" · ")) {
+    return sanitizeFolderLabel(text, fallback);
+  }
+  const segments = text
+    .split(" · ")
+    .map((segment) => sanitizeFolderLabel(segment, ""))
+    .filter(Boolean);
+  return segments.length > 0 ? segments.join(" · ") : fallback;
+}
+
 function extractNoteTitle(text: string): string {
   const line = text.split("\n").find((l) => l.trim());
   return line ? line.trim().replace(/^#+\s*/, "").slice(0, MOBILE_NOTE_TITLE_MAX) : "Note";
@@ -420,6 +438,11 @@ export function extractMobileSnapshotFromState(
     });
   }
 
+  // Match canvasRegistryStore.hydrate: if activeCanvasId was missing/stale, default first workdesk active.
+  if (workdesks.length > 0 && !workdesks.some((w) => w.active)) {
+    workdesks[0]!.active = true;
+  }
+
   return {
     managers,
     workdesks,
@@ -463,6 +486,7 @@ function sanitizeRendererWorkdesks(raw: unknown): MobileWorkdeskSnapshot[] | nul
     const managerId = nonEmptyString(w.managerId) ?? null;
 
     const folders: MobileFolder[] = [];
+    const folderNameById = new Map<string, string>();
     if (Array.isArray(w.folders)) {
       for (const f of w.folders) {
         const fo = asObject(f);
@@ -471,12 +495,17 @@ function sanitizeRendererWorkdesks(raw: unknown): MobileWorkdeskSnapshot[] | nul
         if (!folderId) continue;
         const projectName = sanitizeFolderLabel(fo.projectName, "Folder");
         const worktreeName = fo.worktreeName !== undefined ? sanitizeFolderLabel(fo.worktreeName, "") : "";
+        const isPrimary = fo.isPrimary === true;
         folders.push({
           folderId,
           projectName,
           ...(worktreeName ? { worktreeName } : {}),
-          isPrimary: fo.isPrimary === true,
+          isPrimary,
         });
+        folderNameById.set(
+          folderId,
+          worktreeName && !isPrimary ? `${projectName} · ${worktreeName}` : projectName,
+        );
       }
     }
 
@@ -490,6 +519,8 @@ function sanitizeRendererWorkdesks(raw: unknown): MobileWorkdeskSnapshot[] | nul
         const type = nonEmptyString(to.type) ?? "shell";
         const parentTerminalId = nonEmptyString(to.parentTerminalId);
         const origin = to.origin === "agent" || to.origin === "user" ? to.origin : undefined;
+        const folderId = nonEmptyString(to.folderId) ?? "";
+        const fallbackFolderName = (folderId && folderNameById.get(folderId)) || "Folder";
         threads.push({
           terminalId,
           name: nonEmptyString(to.name) ?? "Agent",
@@ -499,8 +530,8 @@ function sanitizeRendererWorkdesks(raw: unknown): MobileWorkdeskSnapshot[] | nul
           isManager: to.isManager === true || terminalId === managerId,
           ...(parentTerminalId ? { parentTerminalId } : {}),
           ...(origin ? { origin } : {}),
-          folderId: nonEmptyString(to.folderId) ?? "",
-          folderName: sanitizeFolderLabel(to.folderName, "Folder"),
+          folderId,
+          folderName: sanitizeCompoundFolderLabel(to.folderName, fallbackFolderName),
         });
       }
     }
@@ -721,6 +752,18 @@ export class MobileSnapshotCache {
       const parsed = sanitizeRendererWorkdesks(update.workdesks);
       if (parsed !== null && parsed.length > 0) {
         this.workdesks = parsed;
+        // Prune cached notes for deleted workdesks and zero notes for workdesks with noteCount === 0.
+        const validWorkdeskIds = new Set(parsed.map((w) => w.workdeskId));
+        for (const existingId of Object.keys(this.notesByWorkdesk)) {
+          if (!validWorkdeskIds.has(existingId)) {
+            delete this.notesByWorkdesk[existingId];
+          }
+        }
+        for (const wd of parsed) {
+          if (wd.noteCount === 0) {
+            this.notesByWorkdesk[wd.workdeskId] = [];
+          }
+        }
         // Clear any headless overrides that the renderer has already caught up on.
         for (const wd of parsed) {
           for (const t of wd.threads) {

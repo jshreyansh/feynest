@@ -109,18 +109,20 @@ function safeCount(value: unknown, fallback = 0): number {
 }
 
 function formatPhoneMenuLabel(status: Readonly<DisposableWindowStatus>): string | null {
+  if (status.relayState === "off" || status.relayState === "not_configured") return null;
+  if (status.relayState === "error") return "Phone: Error";
+  if (status.relayState === "connecting") return "Phone: Connecting…";
   if (status.phoneConnected === true) return "Phone: Connected";
   if (status.relayState === "live") return "Phone: Ready";
-  if (status.relayState === "connecting") return "Phone: Connecting…";
-  if (status.relayState === "error") return "Phone: Error";
   return null;
 }
 
 function formatPhoneTooltipSuffix(status: Readonly<DisposableWindowStatus>): string | null {
+  if (status.relayState === "off" || status.relayState === "not_configured") return null;
+  if (status.relayState === "error") return "Phone error";
+  if (status.relayState === "connecting") return "Phone connecting";
   if (status.phoneConnected === true) return "Phone connected";
   if (status.relayState === "live") return "Phone ready";
-  if (status.relayState === "connecting") return "Phone connecting";
-  if (status.relayState === "error") return "Phone error";
   return null;
 }
 
