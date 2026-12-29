@@ -1,0 +1,675 @@
+{
+  "schema": "feynest/weight-bench/v1",
+  "timestamp": "2026-12-28T22:38:49.703Z",
+  "target": {
+    "kind": "checkout-production-build",
+    "appPath": null,
+    "version": "0.65.1",
+    "gitCommit": "56cc84dc"
+  },
+  "host": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "cpus": 8,
+    "totalMemGb": 16,
+    "speedCheckMs": 212
+  },
+  "config": {
+    "modes": [
+      "bundle",
+      "idle",
+      "startup",
+      "heavy",
+      "replay",
+      "disk"
+    ],
+    "runs": 3,
+    "authStallMs": 1500,
+    "replayRounds": 6,
+    "steadyStallThresholdMs": 50
+  },
+  "isolation": {
+    "isolatedProfile": true,
+    "mockKeychain": true,
+    "realFeynestUntouched": true,
+    "protocolHandlerBefore": "com.jshreyansh.feynest",
+    "protocolHandlerAfter": "com.jshreyansh.feynest",
+    "protocolRestored": true
+  },
+  "bundle": {
+    "steady": true,
+    "rendererEntryJsBytes": 2073307,
+    "rendererEntryJsMb": 2.07,
+    "rendererEagerJsBytes": 2347552,
+    "rendererEagerJsMb": 2.35,
+    "rendererTotalJsBytes": 5495013,
+    "rendererTotalJsMb": 5.5,
+    "rendererCssBytes": 354923,
+    "rendererCssKb": 354.9,
+    "mainEntryJsBytes": 3155977,
+    "mainEntryJsMb": 3.16,
+    "mainTotalJsBytes": 4752299,
+    "mainTotalJsMb": 4.75,
+    "eagerRendererFiles": [
+      {
+        "file": "./assets/main-fXo9YyJc.js",
+        "bytes": 2073307
+      },
+      {
+        "file": "./assets/markdownClass-NUIbk9lL.js",
+        "bytes": 274245
+      }
+    ],
+    "eagerCssFiles": [
+      {
+        "file": "./assets/main-87WT9RpJ.css",
+        "bytes": 354923
+      }
+    ],
+    "staticMainFiles": [
+      {
+        "file": "main-BmwBKxys.js",
+        "bytes": 3155788
+      },
+      {
+        "file": "main.js",
+        "bytes": 189
+      }
+    ],
+    "topRendererChunks": [
+      {
+        "file": "assets/main-fXo9YyJc.js",
+        "bytes": 2073307
+      },
+      {
+        "file": "assets/ChatThread-BrV_hZ9n.js",
+        "bytes": 374318
+      },
+      {
+        "file": "assets/CodeMirrorEditor-PztNs-k0.js",
+        "bytes": 367248
+      },
+      {
+        "file": "assets/markdownClass-NUIbk9lL.js",
+        "bytes": 274245
+      },
+      {
+        "file": "assets/SettingsModal-Cba8QxZ4.js",
+        "bytes": 189109
+      },
+      {
+        "file": "assets/zh-TQNVzpEP.js",
+        "bytes": 187970
+      },
+      {
+        "file": "assets/UsageOverlayImpl-BZqYvB28.js",
+        "bytes": 119335
+      },
+      {
+        "file": "assets/index-BhFSeMwW.js",
+        "bytes": 103990
+      }
+    ],
+    "topMainChunks": [
+      {
+        "file": "main-BmwBKxys.js",
+        "bytes": 3155788
+      },
+      {
+        "file": "vega.module-BAVOKvEQ.js",
+        "bytes": 546571
+      },
+      {
+        "file": "pptxgen.cjs-Cu_dECsI.js",
+        "bytes": 404558
+      },
+      {
+        "file": "index-4DiSFAbJ.js",
+        "bytes": 257990
+      },
+      {
+        "file": "index-DgU1RaFQ.js",
+        "bytes": 190088
+      },
+      {
+        "file": "insights-engine-CEppA0Dr.js",
+        "bytes": 66235
+      },
+      {
+        "file": "preload.cjs",
+        "bytes": 43810
+      },
+      {
+        "file": "memory-worker.cjs",
+        "bytes": 41181
+      }
+    ]
+  },
+  "idle": {
+    "runs": 3,
+    "steadyRuns": 3,
+    "steady": true,
+    "median": {
+      "mainMb": 88,
+      "rendererMb": 70,
+      "gpuMb": 346,
+      "webviewsMb": 22,
+      "helpersMb": 7.2,
+      "totalMb": 533.3
+    },
+    "min": {
+      "mainMb": 87,
+      "rendererMb": 64,
+      "gpuMb": 345,
+      "webviewsMb": 21,
+      "helpersMb": 7.2,
+      "totalMb": 533.3
+    },
+    "max": {
+      "mainMb": 89,
+      "rendererMb": 70,
+      "gpuMb": 385,
+      "webviewsMb": 22,
+      "helpersMb": 7.3,
+      "totalMb": 564.3
+    },
+    "samples": [
+      {
+        "run": 1,
+        "steady": true,
+        "stallWorstMs": 4,
+        "othersCpuPct": 83,
+        "mainMb": 87,
+        "rendererMb": 64,
+        "gpuMb": 385,
+        "webviewsMb": 21,
+        "helpersMb": 7.3,
+        "totalMb": 564.3,
+        "processCount": 7
+      },
+      {
+        "run": 2,
+        "steady": true,
+        "stallWorstMs": 3,
+        "othersCpuPct": 169,
+        "mainMb": 89,
+        "rendererMb": 70,
+        "gpuMb": 345,
+        "webviewsMb": 22,
+        "helpersMb": 7.2,
+        "totalMb": 533.3,
+        "processCount": 7
+      },
+      {
+        "run": 3,
+        "steady": true,
+        "stallWorstMs": 5,
+        "othersCpuPct": 91,
+        "mainMb": 88,
+        "rendererMb": 70,
+        "gpuMb": 346,
+        "webviewsMb": 22,
+        "helpersMb": 7.2,
+        "totalMb": 533.3,
+        "processCount": 7
+      }
+    ]
+  },
+  "startup": {
+    "steady": true,
+    "authStallMs": 1500,
+    "offlineAuthMockActive": true,
+    "authBlockingDeltaMs": 7,
+    "signedOut": {
+      "runs": 3,
+      "steadyRuns": 3,
+      "steady": true,
+      "median": {
+        "firstPixelsMs": 472,
+        "usableWindowMs": 649
+      },
+      "min": {
+        "firstPixelsMs": 456,
+        "usableWindowMs": 573
+      },
+      "max": {
+        "firstPixelsMs": 486,
+        "usableWindowMs": 655
+      },
+      "samples": [
+        {
+          "run": 1,
+          "steady": true,
+          "stallWorstMs": 29,
+          "othersCpuPct": 129,
+          "firstPixelsMs": 486,
+          "usableWindowMs": 649
+        },
+        {
+          "run": 2,
+          "steady": true,
+          "stallWorstMs": 2,
+          "othersCpuPct": 111,
+          "firstPixelsMs": 456,
+          "usableWindowMs": 655
+        },
+        {
+          "run": 3,
+          "steady": true,
+          "stallWorstMs": 13,
+          "othersCpuPct": 102,
+          "firstPixelsMs": 472,
+          "usableWindowMs": 573
+        }
+      ]
+    },
+    "offlineSignedIn": {
+      "runs": 3,
+      "steadyRuns": 3,
+      "steady": true,
+      "median": {
+        "firstPixelsMs": 479,
+        "usableWindowMs": 656,
+        "authRequestsObserved": 1
+      },
+      "min": {
+        "firstPixelsMs": 478,
+        "usableWindowMs": 568,
+        "authRequestsObserved": 1
+      },
+      "max": {
+        "firstPixelsMs": 493,
+        "usableWindowMs": 671,
+        "authRequestsObserved": 1
+      },
+      "samples": [
+        {
+          "run": 1,
+          "steady": true,
+          "stallWorstMs": 2,
+          "othersCpuPct": 93,
+          "firstPixelsMs": 493,
+          "usableWindowMs": 656,
+          "authStallMs": 1500,
+          "authRequestsObserved": 1
+        },
+        {
+          "run": 2,
+          "steady": true,
+          "stallWorstMs": 1,
+          "othersCpuPct": 96,
+          "firstPixelsMs": 479,
+          "usableWindowMs": 671,
+          "authStallMs": 1500,
+          "authRequestsObserved": 1
+        },
+        {
+          "run": 3,
+          "steady": true,
+          "stallWorstMs": 7,
+          "othersCpuPct": 100,
+          "firstPixelsMs": 478,
+          "usableWindowMs": 568,
+          "authStallMs": 1500,
+          "authRequestsObserved": 1
+        }
+      ]
+    }
+  },
+  "heavy": {
+    "runs": 3,
+    "steadyRuns": 3,
+    "steady": true,
+    "median": {
+      "mainMb": 111,
+      "rendererMb": 127,
+      "gpuMb": 342,
+      "webviewsMb": 178,
+      "helpersMb": 8.4,
+      "totalMb": 766.5,
+      "agentCliMb": 49,
+      "liveWebviews": 8
+    },
+    "min": {
+      "mainMb": 111,
+      "rendererMb": 126,
+      "gpuMb": 340,
+      "webviewsMb": 177,
+      "helpersMb": 8.4,
+      "totalMb": 762.5,
+      "agentCliMb": 48,
+      "liveWebviews": 8
+    },
+    "max": {
+      "mainMb": 111,
+      "rendererMb": 132,
+      "gpuMb": 347,
+      "webviewsMb": 178,
+      "helpersMb": 8.4,
+      "totalMb": 776.4,
+      "agentCliMb": 49,
+      "liveWebviews": 8
+    },
+    "samples": [
+      {
+        "run": 1,
+        "steady": true,
+        "stallWorstMs": 7,
+        "othersCpuPct": 57,
+        "mainMb": 111,
+        "rendererMb": 127,
+        "gpuMb": 342,
+        "webviewsMb": 178,
+        "helpersMb": 8.4,
+        "totalMb": 766.5,
+        "agentCliMb": 48,
+        "processCount": 15,
+        "liveWebviews": 8,
+        "artifactTiles": 6,
+        "chatMessages": 6
+      },
+      {
+        "run": 2,
+        "steady": true,
+        "stallWorstMs": 3,
+        "othersCpuPct": 46,
+        "mainMb": 111,
+        "rendererMb": 132,
+        "gpuMb": 347,
+        "webviewsMb": 178,
+        "helpersMb": 8.4,
+        "totalMb": 776.4,
+        "agentCliMb": 49,
+        "processCount": 15,
+        "liveWebviews": 8,
+        "artifactTiles": 6,
+        "chatMessages": 6
+      },
+      {
+        "run": 3,
+        "steady": true,
+        "stallWorstMs": 3,
+        "othersCpuPct": 49,
+        "mainMb": 111,
+        "rendererMb": 126,
+        "gpuMb": 340,
+        "webviewsMb": 177,
+        "helpersMb": 8.4,
+        "totalMb": 762.5,
+        "agentCliMb": 49,
+        "processCount": 15,
+        "liveWebviews": 8,
+        "artifactTiles": 6,
+        "chatMessages": 6
+      }
+    ]
+  },
+  "replay": {
+    "runs": 3,
+    "steadyRuns": 3,
+    "steady": true,
+    "median": {
+      "rendererGrowthMb": 16,
+      "rendererAfterMb": 97,
+      "mainAfterMb": 108,
+      "mainGrowthMb": 8,
+      "totalGrowthMb": 11,
+      "workdeskReturnMs": null
+    },
+    "min": {
+      "rendererGrowthMb": 16,
+      "rendererAfterMb": 97,
+      "mainAfterMb": 107,
+      "mainGrowthMb": 7,
+      "totalGrowthMb": 10.9,
+      "workdeskReturnMs": null
+    },
+    "max": {
+      "rendererGrowthMb": 16,
+      "rendererAfterMb": 99,
+      "mainAfterMb": 110,
+      "mainGrowthMb": 10,
+      "totalGrowthMb": 17.7,
+      "workdeskReturnMs": null
+    },
+    "samples": [
+      {
+        "run": 1,
+        "steady": true,
+        "stallWorstMs": 3,
+        "othersCpuPct": 64,
+        "roundsCompleted": 6,
+        "rendererBeforeMb": 81,
+        "rendererAfterMb": 97,
+        "rendererGrowthMb": 16,
+        "mainBeforeMb": 100,
+        "mainAfterMb": 108,
+        "mainGrowthMb": 8,
+        "totalBeforeMb": 685,
+        "totalAfterMb": 695.9,
+        "totalGrowthMb": 10.9,
+        "jsHeapBeforeMb": 18.3,
+        "jsHeapAfterMb": 25.98,
+        "workdeskReturnMs": null
+      },
+      {
+        "run": 2,
+        "steady": true,
+        "stallWorstMs": 2,
+        "othersCpuPct": 71,
+        "roundsCompleted": 6,
+        "rendererBeforeMb": 83,
+        "rendererAfterMb": 99,
+        "rendererGrowthMb": 16,
+        "mainBeforeMb": 100,
+        "mainAfterMb": 110,
+        "mainGrowthMb": 10,
+        "totalBeforeMb": 700,
+        "totalAfterMb": 717.7,
+        "totalGrowthMb": 17.7,
+        "jsHeapBeforeMb": 18.27,
+        "jsHeapAfterMb": 25.84,
+        "workdeskReturnMs": null
+      },
+      {
+        "run": 3,
+        "steady": true,
+        "stallWorstMs": 2,
+        "othersCpuPct": 70,
+        "roundsCompleted": 6,
+        "rendererBeforeMb": 81,
+        "rendererAfterMb": 97,
+        "rendererGrowthMb": 16,
+        "mainBeforeMb": 100,
+        "mainAfterMb": 107,
+        "mainGrowthMb": 7,
+        "totalBeforeMb": 689,
+        "totalAfterMb": 700,
+        "totalGrowthMb": 11,
+        "jsHeapBeforeMb": 18.26,
+        "jsHeapAfterMb": 25.96,
+        "workdeskReturnMs": null
+      }
+    ]
+  },
+  "disk": {
+    "steady": true,
+    "appPath": null,
+    "appBundleBytes": null,
+    "appBundleMb": null,
+    "appBreakdownMb": null,
+    "transcriptCompression": {
+      "source": "synthetic",
+      "fileCount": 3,
+      "rawBytes": 1354062,
+      "rawMb": 1.35,
+      "gzipBytes": 860276,
+      "gzipMb": 0.86,
+      "gzipRatio": 1.57,
+      "zstdBytes": 402846,
+      "zstdMb": 0.4,
+      "zstdRatio": 3.36,
+      "roundTripExact": true
+    }
+  },
+  "gate": {
+    "passed": false,
+    "unsteady": false,
+    "exitCode": 1,
+    "wave": "1",
+    "summary": {
+      "total": 10,
+      "evaluated": 8,
+      "passed": 6,
+      "failedTarget": 2,
+      "failedRegression": 0,
+      "failedMissing": 1,
+      "failedInvalid": 0,
+      "skippedUnsteady": 0,
+      "notMeasured": 1
+    },
+    "checks": [
+      {
+        "id": "idle_total_mb",
+        "mode": "idle",
+        "label": "Empty workdesk, total memory",
+        "owner": "T5, T11",
+        "unit": "MB",
+        "actual": 533.3,
+        "baseline": 558.3,
+        "target": 380,
+        "deltaFromBaseline": -25,
+        "meetsTarget": false,
+        "regressed": false,
+        "status": "fail_target"
+      },
+      {
+        "id": "heavy_total_mb",
+        "mode": "heavy",
+        "label": "3 chats + 10 local pages, total memory",
+        "owner": "T6",
+        "unit": "MB",
+        "actual": 766.5,
+        "baseline": 850.4,
+        "target": 700,
+        "deltaFromBaseline": -83.9,
+        "meetsTarget": false,
+        "regressed": false,
+        "status": "fail_target"
+      },
+      {
+        "id": "replay_renderer_growth_mb",
+        "mode": "replay",
+        "label": "Window growth in accelerated replay",
+        "owner": "T7",
+        "unit": "MB",
+        "actual": 16,
+        "baseline": 15,
+        "target": 150,
+        "deltaFromBaseline": 1,
+        "meetsTarget": true,
+        "regressed": false,
+        "status": "pass"
+      },
+      {
+        "id": "replay_main_after_mb",
+        "mode": "replay",
+        "label": "Main process after replay",
+        "owner": "T11",
+        "unit": "MB",
+        "actual": 108,
+        "baseline": 122,
+        "target": 180,
+        "deltaFromBaseline": -14,
+        "meetsTarget": true,
+        "regressed": false,
+        "status": "pass"
+      },
+      {
+        "id": "replay_workdesk_return_ms",
+        "mode": "replay",
+        "label": "Return to workdesk with 3 chats",
+        "owner": "T7",
+        "unit": "ms",
+        "actual": null,
+        "baseline": 53.5,
+        "target": 150,
+        "deltaFromBaseline": null,
+        "meetsTarget": false,
+        "regressed": false,
+        "detail": "Required metric \"replay.median.workdeskReturnMs\" missing for mode \"replay\".",
+        "status": "fail_missing"
+      },
+      {
+        "id": "startup_signed_out_first_pixels_ms",
+        "mode": "startup",
+        "label": "Second start, first pixels (signed out)",
+        "owner": "T11, T0",
+        "unit": "ms",
+        "actual": 472,
+        "baseline": 497,
+        "target": 700,
+        "deltaFromBaseline": -25,
+        "meetsTarget": true,
+        "regressed": false,
+        "status": "pass"
+      },
+      {
+        "id": "startup_offline_signed_in_first_pixels_ms",
+        "mode": "startup",
+        "label": "Second start, first pixels (signed in, offline)",
+        "owner": "T11, T0",
+        "unit": "ms",
+        "actual": 479,
+        "baseline": 23696,
+        "target": 700,
+        "deltaFromBaseline": -23217,
+        "meetsTarget": true,
+        "regressed": false,
+        "status": "pass"
+      },
+      {
+        "id": "bundle_renderer_entry_mb",
+        "mode": "bundle",
+        "label": "Window code loaded at start",
+        "owner": "T5",
+        "unit": "MB",
+        "actual": 2.07,
+        "baseline": 3.92,
+        "target": 2.5,
+        "deltaFromBaseline": -1.85,
+        "meetsTarget": true,
+        "regressed": false,
+        "status": "pass"
+      },
+      {
+        "id": "disk_app_bundle_mb",
+        "mode": "disk",
+        "label": "Packaged .app size",
+        "owner": "T10",
+        "unit": "MB",
+        "actual": null,
+        "baseline": null,
+        "target": 305,
+        "deltaFromBaseline": null,
+        "meetsTarget": null,
+        "regressed": false,
+        "status": "not_measured"
+      },
+      {
+        "id": "disk_transcript_roundtrip_ok",
+        "mode": "disk",
+        "label": "Transcript compression byte-for-byte restore",
+        "owner": "T9",
+        "unit": "bool",
+        "actual": true,
+        "baseline": true,
+        "target": true,
+        "deltaFromBaseline": null,
+        "meetsTarget": true,
+        "regressed": false,
+        "status": "pass"
+      }
+    ]
+  }
+}

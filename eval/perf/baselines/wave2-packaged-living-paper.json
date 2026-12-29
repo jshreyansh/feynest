@@ -1,0 +1,281 @@
+{
+  "schema": "feynest/weight-bench/v1",
+  "timestamp": "2026-12-29T10:00:26.577Z",
+  "target": {
+    "kind": "packaged-app",
+    "appPath": "/Users/openclaw/tacit/out/mac-arm64/Feynest.app",
+    "version": "0.65.1",
+    "gitCommit": "421af9d5"
+  },
+  "host": {
+    "platform": "darwin",
+    "arch": "arm64",
+    "cpus": 8,
+    "totalMemGb": 16,
+    "speedCheckMs": 219
+  },
+  "config": {
+    "modes": [
+      "heavy"
+    ],
+    "runs": 3,
+    "authStallMs": 1500,
+    "replayRounds": 10,
+    "steadyStallThresholdMs": 50
+  },
+  "isolation": {
+    "isolatedProfile": true,
+    "mockKeychain": true,
+    "realFeynestUntouched": true,
+    "protocolHandlerBefore": "com.jshreyansh.feynest",
+    "protocolHandlerAfter": "com.jshreyansh.feynest",
+    "protocolRestored": false
+  },
+  "heavy": {
+    "runs": 3,
+    "steadyRuns": 3,
+    "steady": true,
+    "median": {
+      "mainMb": 101.1,
+      "rendererMb": 131,
+      "gpuMb": 243,
+      "webviewsMb": 97,
+      "helpersMb": 8.6,
+      "totalMb": 580.7,
+      "agentCliMb": 49,
+      "liveWebviews": 4
+    },
+    "min": {
+      "mainMb": 98.1,
+      "rendererMb": 128,
+      "gpuMb": 242,
+      "webviewsMb": 74,
+      "helpersMb": 8.6,
+      "totalMb": 551.7,
+      "agentCliMb": 48,
+      "liveWebviews": 4
+    },
+    "max": {
+      "mainMb": 102.1,
+      "rendererMb": 132,
+      "gpuMb": 249,
+      "webviewsMb": 97,
+      "helpersMb": 8.6,
+      "totalMb": 587.7,
+      "agentCliMb": 49,
+      "liveWebviews": 4
+    },
+    "samples": [
+      {
+        "run": 1,
+        "steady": true,
+        "stallWorstMs": 27,
+        "othersCpuPct": 79,
+        "mainMb": 102.1,
+        "rendererMb": 131,
+        "gpuMb": 249,
+        "webviewsMb": 97,
+        "helpersMb": 8.6,
+        "totalMb": 587.7,
+        "agentCliMb": 48,
+        "processCount": 10,
+        "liveWebviews": 4,
+        "artifactTiles": 6,
+        "chatMessages": 6
+      },
+      {
+        "run": 2,
+        "steady": true,
+        "stallWorstMs": 3,
+        "othersCpuPct": 98,
+        "mainMb": 98.1,
+        "rendererMb": 128,
+        "gpuMb": 243,
+        "webviewsMb": 74,
+        "helpersMb": 8.6,
+        "totalMb": 551.7,
+        "agentCliMb": 49,
+        "processCount": 9,
+        "liveWebviews": 4,
+        "artifactTiles": 6,
+        "chatMessages": 6
+      },
+      {
+        "run": 3,
+        "steady": true,
+        "stallWorstMs": 8,
+        "othersCpuPct": 170,
+        "mainMb": 101.1,
+        "rendererMb": 132,
+        "gpuMb": 242,
+        "webviewsMb": 97,
+        "helpersMb": 8.6,
+        "totalMb": 580.7,
+        "agentCliMb": 49,
+        "processCount": 10,
+        "liveWebviews": 4,
+        "artifactTiles": 6,
+        "chatMessages": 6
+      }
+    ]
+  },
+  "gate": {
+    "passed": false,
+    "unsteady": false,
+    "exitCode": 1,
+    "wave": "2",
+    "summary": {
+      "total": 10,
+      "evaluated": 1,
+      "passed": 0,
+      "failedTarget": 1,
+      "failedRegression": 0,
+      "failedMissing": 0,
+      "failedInvalid": 0,
+      "skippedUnsteady": 0,
+      "notMeasured": 9
+    },
+    "checks": [
+      {
+        "id": "idle_total_mb",
+        "mode": "idle",
+        "label": "Empty workdesk, total memory",
+        "owner": "T5, T11",
+        "unit": "MB",
+        "actual": null,
+        "baseline": 558.3,
+        "target": 380,
+        "deltaFromBaseline": null,
+        "meetsTarget": null,
+        "regressed": false,
+        "status": "not_measured"
+      },
+      {
+        "id": "heavy_total_mb",
+        "mode": "heavy",
+        "label": "3 chats + 10 local pages, total memory",
+        "owner": "T6",
+        "unit": "MB",
+        "actual": 580.7,
+        "baseline": 850.4,
+        "target": 550,
+        "deltaFromBaseline": -269.7,
+        "meetsTarget": false,
+        "regressed": false,
+        "status": "fail_target"
+      },
+      {
+        "id": "replay_renderer_growth_mb",
+        "mode": "replay",
+        "label": "Window growth in accelerated replay",
+        "owner": "T7",
+        "unit": "MB",
+        "actual": null,
+        "baseline": 15,
+        "target": 150,
+        "deltaFromBaseline": null,
+        "meetsTarget": null,
+        "regressed": false,
+        "status": "not_measured"
+      },
+      {
+        "id": "replay_main_after_mb",
+        "mode": "replay",
+        "label": "Main process after replay",
+        "owner": "T11",
+        "unit": "MB",
+        "actual": null,
+        "baseline": 122,
+        "target": 180,
+        "deltaFromBaseline": null,
+        "meetsTarget": null,
+        "regressed": false,
+        "status": "not_measured"
+      },
+      {
+        "id": "replay_workdesk_return_ms",
+        "mode": "replay",
+        "label": "Return to workdesk with 3 chats",
+        "owner": "T7",
+        "unit": "ms",
+        "actual": null,
+        "baseline": 53.5,
+        "target": 150,
+        "deltaFromBaseline": null,
+        "meetsTarget": null,
+        "regressed": false,
+        "status": "not_measured"
+      },
+      {
+        "id": "startup_signed_out_first_pixels_ms",
+        "mode": "startup",
+        "label": "Second start, first pixels (signed out)",
+        "owner": "T11, T0",
+        "unit": "ms",
+        "actual": null,
+        "baseline": 497,
+        "target": 700,
+        "deltaFromBaseline": null,
+        "meetsTarget": null,
+        "regressed": false,
+        "status": "not_measured"
+      },
+      {
+        "id": "startup_offline_signed_in_first_pixels_ms",
+        "mode": "startup",
+        "label": "Second start, first pixels (signed in, offline)",
+        "owner": "T11, T0",
+        "unit": "ms",
+        "actual": null,
+        "baseline": 23696,
+        "target": 700,
+        "deltaFromBaseline": null,
+        "meetsTarget": null,
+        "regressed": false,
+        "status": "not_measured"
+      },
+      {
+        "id": "bundle_renderer_entry_mb",
+        "mode": "bundle",
+        "label": "Window code loaded at start",
+        "owner": "T5",
+        "unit": "MB",
+        "actual": null,
+        "baseline": 3.92,
+        "target": 2.5,
+        "deltaFromBaseline": null,
+        "meetsTarget": null,
+        "regressed": false,
+        "status": "not_measured"
+      },
+      {
+        "id": "disk_app_bundle_mb",
+        "mode": "disk",
+        "label": "Packaged .app size",
+        "owner": "T10",
+        "unit": "MB",
+        "actual": null,
+        "baseline": null,
+        "target": 305,
+        "deltaFromBaseline": null,
+        "meetsTarget": null,
+        "regressed": false,
+        "status": "not_measured"
+      },
+      {
+        "id": "disk_transcript_roundtrip_ok",
+        "mode": "disk",
+        "label": "Transcript compression byte-for-byte restore",
+        "owner": "T9",
+        "unit": "bool",
+        "actual": null,
+        "baseline": true,
+        "target": true,
+        "deltaFromBaseline": null,
+        "meetsTarget": null,
+        "regressed": false,
+        "status": "not_measured"
+      }
+    ]
+  }
+}

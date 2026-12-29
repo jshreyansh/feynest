@@ -4,6 +4,25 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.66.0] - 2026-12-29
+
+### Added
+- **Per-Workdesk Artifact Sandboxes**: Every workdesk now isolates its local artifacts in its own `persist:feynest-artifacts-<workdesk>` session partition with strict `feynest-artifact://` lookup containment and cookie/navigation guards.
+- **Fail-Closed Closed-Window Approvals & Durable Approval Ledger**: Pending agent approvals are now backed by an atomic, single-settlement ledger (`askId = instanceId:requestId`, SHA-256 `actionHash`) and always wait for explicit human approval when the window is closed, firing secret-masked native macOS notifications that reopen straight to the waiting agent instead of auto-approving.
+- **Opt-In Featherweight Preview Flags**: Early-access flags (`FEYNEST_FW_LIVING_PAPER`, `FEYNEST_FW_PIPE_CHATS`, `FEYNEST_FW_DAEMON_USER_TERMINALS`, `FEYNEST_FW_DISPOSABLE_WINDOW`, `FEYNEST_FW_COMPRESSED_TRANSCRIPTS`) are wired behind default-off rollback switches for unified browser+artifact Living Paper snapshots (`feynest-paper://` + offscreen agent pool + freeze-first wake), daemon-hosted pipe chats, daemonized user shells, and menu-bar disposable windows.
+
+### Changed
+- **44 MB Lighter Mac App**: Trimmed 267 unused Electron language packs while keeping English, Chinese, hardened runtime fuses, native helpers, and the full offline memory engine intact (arm64 bundle down from 351 MB to 303 MB).
+- **Near-Instant Offline Startup**: Auth verification now runs non-blocking after the window paints and tolerates transient offline/5xx/captive-portal responses without logging you out, cutting signed-in offline cold starts from ~23.7 s to ~0.5 s.
+- **Nearly Half the Startup Window Code**: Heavy modals, overlays, non-active locales, and `@xterm/addon-image` now load lazily on demand (renderer startup entry trimmed from 3.92 MB to 2.05 MB).
+- **Stillness-by-Default & Lazy Notch Window**: Idle animations, pet physics loops, and inactive wire flights now pause when the window is still, obscured, or in Grid mode; the Notch window is created lazily only when needed and reclaimed after 30 s hidden, saving ~22 MB on empty startup.
+- **Bounded Memory Across Chats, Attachments, Terminals & Main**: Capped per-chat and global `ChatEngine` memory (32 MiB global ceiling, 4-chat inactive LRU), moved chat attachment previews out of RAM onto bounded disk storage, capped PTY output buffers (256 KiB) and parked Grid/terminal caches (`MAX_WEBGL_CONTEXTS = 6`, `MAX_WARM_PARKED_WORKDESKS = 1`), and bounded usage/session/telemetry caches in main.
+- **Native Worker Daemon Protocol v3**: Hardened the C worker daemon with `mmap`-backed burst buffers (4.3 MB burst RSS vs 66 MB), peer-UID checks, symlink guards, and pipe-session support alongside dual-format native `zstd` transcript readers.
+
+### Fixed
+- **Window Hide/Show & Workdesk Switch Terminal Recovery**: Fixed macOS `tc:lifecycle:visible` recovery races, DOM fallback repaints for 7th+ visible terminals, chunk-split iTerm2 OSC 1337 inline images, and Grid/Panel unmount borrows re-activating outgoing workdesk terminals.
+- **Main-Process Auth & Usage Memory Leaks**: Removed unused full-transcript replay paths in Notch aggregation, added bounded head-reads for session metadata, and ensured closed chats unregister telemetry and API caches.
+
 ## [0.65.1] - 2026-12-28
 
 ### Fixed
