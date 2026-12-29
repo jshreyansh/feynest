@@ -18,6 +18,11 @@ import {
   type NativeImageLike,
   type PaperSnapshotMeta,
 } from "./paper-protocol";
+import {
+  OffscreenBrowserPool,
+  registerOffscreenBrowserIpc,
+  type OffscreenBrowserPoolOptions,
+} from "./offscreen-browser-pool";
 
 /**
  * Main-process Living Paper surface lifecycle & capture guard controller
@@ -340,6 +345,7 @@ export class SurfaceLifecycleController {
   /** Monotonic per-tile and per-WebContents secret-lock epochs (ABA race defense). */
   private readonly secretLockEpochByTile = new Map<string, number>();
   private readonly secretLockEpochByWc = new Map<number, number>();
+  private offscreenPool: OffscreenBrowserPool | null = null;
   private inFlightCaptures = 0;
   private captureWaiters: Array<() => void> = [];
 
@@ -421,7 +427,42 @@ export class SurfaceLifecycleController {
       const nextWcEpoch = (this.secretLockEpochByWc.get(webContentsId) ?? 0) + 1;
       this.secretLockEpochByWc.set(webContentsId, nextWcEpoch);
     }
+    // Evict any previously stored snapshot for this tile immediately (credential safety).
+    this.paperStore.deleteByTile(tileId);
+    this.offscreenPool?.notifySecretLock(tileId);
     return this.getSecretLockEpoch(tileId, webContentsId);
+  }
+
+  /**
+   * Attaches (or creates) an `OffscreenBrowserPool` sharing this controller's
+   * `PaperSnapshotStore`, `GuestDebuggerHub`, and `secretLocks` + monotonic
+   * `secretLockEpoch` security guards.
+   */
+  attachOffscreenPool(pool: OffscreenBrowserPool | null): void {
+    this.offscreenPool = pool;
+  }
+
+  getOffscreenPool(): OffscreenBrowserPool | null {
+    return this.offscreenPool;
+  }
+
+  createOffscreenPool(
+    opts: Omit<OffscreenBrowserPoolOptions, "paperStore" | "debuggerHub" | "guards"> = {},
+  ): OffscreenBrowserPool {
+    const pool = new OffscreenBrowserPool({
+      ...opts,
+      paperStore: this.paperStore,
+      debuggerHub: this.debuggerHub,
+      nativeImageFactory: opts.nativeImageFactory ?? this.imageFactory,
+      now: opts.now ?? this.now,
+      guards: {
+        isSecretLocked: (tileId, wcId) => Boolean(this.guards.isSecretLocked?.(tileId, wcId)),
+        getSecretLockEpoch: (tileId, wcId) => this.getSecretLockEpoch(tileId, wcId),
+        isAuthInProgress: (tileId, wcId) => Boolean(this.guards.isAuthInProgress?.(tileId, wcId)),
+      },
+    });
+    this.offscreenPool = pool;
+    return pool;
   }
 
   /** Returns the combined monotonic secret-lock epoch for `(tileId, webContentsId)`. */
@@ -731,10 +772,13 @@ export class SurfaceLifecycleController {
 
   clearWorkdeskPapers(workdeskId: string): number {
     if (!isValidPaperWorkdeskId(workdeskId)) return 0;
+    this.offscreenPool?.clearWorkdesk(workdeskId);
     return this.paperStore.clearWorkdesk(workdeskId);
   }
 
   dispose(): void {
+    this.offscreenPool?.dispose();
+    this.offscreenPool = null;
     this.tracked.clear();
     this.secretLockEpochByTile.clear();
     this.secretLockEpochByWc.clear();
@@ -749,6 +793,8 @@ export interface RegisterSurfaceLifecycleIpcOptions {
   isAppSender: (event: IpcMainInvokeEvent) => boolean;
   /** Optional hook wired to `ArtifactSandboxRegistry.getSession(workdeskId)`. */
   ensureArtifactPartition?: (workdeskId: string) => { partition: string };
+  /** Optional offscreen agent pool (defaults to `controller.getOffscreenPool()`). */
+  offscreenPool?: OffscreenBrowserPool | null;
 }
 
 /**
@@ -840,6 +886,15 @@ export function registerSurfaceLifecycleIpc(opts: RegisterSurfaceLifecycleIpcOpt
         throw new Error("Invalid workdeskId");
       }
       return ensure(workdeskId.trim());
+    });
+  }
+
+  const offscreenPool = opts.offscreenPool ?? controller.getOffscreenPool();
+  if (offscreenPool) {
+    registerOffscreenBrowserIpc({
+      ipcMain,
+      pool: offscreenPool,
+      isAppSender,
     });
   }
 }

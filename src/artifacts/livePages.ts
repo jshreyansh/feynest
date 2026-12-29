@@ -127,8 +127,13 @@ export function setPageWanted(id: string, wanted: boolean): void {
   if (isLivingPaperEnabled()) {
     const store = useSurfaceLeaseStore.getState();
     const sid = artifactSurfaceId(id);
-    if (page.audible()) {
-      store.setGuardReason(sid, "media_playing", true);
+    const audible = page.audible();
+    store.setGuardReason(sid, "media_playing", audible);
+    if (!wanted && !audible) {
+      // Off-screen / zoomed-out / Grid-hidden artifacts release transient
+      // interaction leases so freeze-first idle demotion can reclaim them.
+      store.releaseSurfaceLease(sid, "focus");
+      store.releaseSurfaceLease(sid, "hover");
     }
     soon();
     return;

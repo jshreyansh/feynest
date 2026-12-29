@@ -14,12 +14,18 @@ import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import { useNearScreen } from "../canvas/useNearScreen";
 import { openNodeFullScreen } from "../workdesk/workdeskModeSwitch";
 import { createHoverWakeController } from "../surfaces/hoverWake";
-import { PinLiveButton, SurfacePaperOverlay } from "../surfaces/SurfacePaperOverlay";
+import {
+  PinLiveButton,
+  SurfacePaperOverlay,
+  useSurfaceRevealFade,
+} from "../surfaces/SurfacePaperOverlay";
 import {
   artifactSurfaceId,
   hydrateLivingPaperFlag,
+  registerSurfaceRuntimeHandle,
   useSurfaceLeaseStore,
 } from "../surfaces/surfaceLeaseStore";
+import { ensureLivingPaperGovernor } from "../surfaces/surfaceLifecycleDriver";
 import { ArtifactFrame, ArtifactGlyph, SandboxPill, editorName, useAgo } from "./ArtifactFrame";
 import { markPageUsed, registerPage, setPageWanted, useLivePagesStore } from "./livePages";
 import "./artifacts.css";
@@ -47,6 +53,10 @@ export function ArtifactTileNode({ tileId, path }: { tileId: string; path: strin
     void hydrateLivingPaperFlag();
   }, []);
 
+  useEffect(() => {
+    if (livingPaper) ensureLivingPaperGovernor();
+  }, [livingPaper]);
+
   const handleResizeEnd = useCallback(
     (_e: unknown, p: { x: number; y: number; width: number; height: number }) => {
       useFileTileStore.getState().update(tileId, { x: Math.round(p.x), y: Math.round(p.y), w: Math.round(p.width), h: Math.round(p.height) });
@@ -54,6 +64,7 @@ export function ArtifactTileNode({ tileId, path }: { tileId: string; path: strin
     [tileId],
   );
   const previewRef = useRef<HTMLDivElement>(null);
+  const frameWrapRef = useRef<HTMLDivElement>(null);
   const gridMode = useWorkdeskViewStore((s) => s.mode === "grid");
   const near = useNearScreen(tile);
   const legacyLive = useLivePagesStore((s) => tileId in s.live);
@@ -99,6 +110,10 @@ export function ArtifactTileNode({ tileId, path }: { tileId: string; path: strin
     : legacyLive
       ? "live"
       : "paper";
+  const { showOverlay: revealOverlay, fading: paperFading } = useSurfaceRevealFade(
+    livingPaper && !!artifact && !far,
+    surfaceState,
+  );
   useEffect(() => {
     if (!livingPaper || surfaceState !== "waking") return;
     const timer = window.setTimeout(() => {
@@ -106,6 +121,46 @@ export function ArtifactTileNode({ tileId, path }: { tileId: string; path: strin
     }, 1_000);
     return () => window.clearTimeout(timer);
   }, [livingPaper, surfaceState, surfaceId]);
+
+  const live = livingPaper
+    ? surfaceState === "live" || surfaceState === "pinned" || surfaceState === "waking" || surfaceState === "frozen"
+    : legacyLive;
+
+  // Register live artifact `<webview>` runtime handle so frozen->live wakes
+  // unhide DOM synchronously (<= 300 ms) and idle demotion captures guarded paper.
+  useEffect(() => {
+    if (!livingPaper || !artifact || !live) return;
+    return registerSurfaceRuntimeHandle({
+      surfaceId,
+      kind: "artifact",
+      workdeskId: workdeskId ?? "default",
+      getWebContentsId: () => {
+        try {
+          const wv = previewRef.current?.querySelector("webview") as
+            | (Element & { getWebContentsId?: () => number })
+            | null;
+          return wv?.getWebContentsId?.() ?? null;
+        } catch {
+          return null;
+        }
+      },
+      getCssSize: () => (tile ? { width: tile.w, height: tile.h } : null),
+      revealSync: () => {
+        const wrap = frameWrapRef.current;
+        if (wrap) {
+          wrap.style.visibility = "";
+          wrap.style.contentVisibility = "";
+          wrap.style.pointerEvents = "";
+        }
+        const wv = previewRef.current?.querySelector("webview") as HTMLElement | null;
+        if (wv) {
+          wv.style.visibility = "";
+          wv.style.contentVisibility = "";
+          wv.style.pointerEvents = "";
+        }
+      },
+    });
+  }, [livingPaper, artifact?.key, live, surfaceId, workdeskId, tile?.w, tile?.h]);
 
   const hoverWake = useMemo(
     () =>
@@ -127,17 +182,10 @@ export function ArtifactTileNode({ tileId, path }: { tileId: string; path: strin
   const who = artifact ? editorName(artifact, t.art.person) : undefined;
   const folderRel = artifact ? `artifacts/${artifact.dir.split("/").pop()}` : "";
 
-  const live = livingPaper
-    ? surfaceState === "live" || surfaceState === "pinned" || surfaceState === "waking" || surfaceState === "frozen"
-    : legacyLive;
   const surfaceLeased = livingPaper
     ? surfaceState === "live" || surfaceState === "pinned" || surfaceState === "waking"
     : legacyLive;
-  const showPaperOverlay =
-    livingPaper &&
-    !!artifact &&
-    !far &&
-    (surfaceState === "paper" || surfaceState === "waking" || surfaceState === "frozen");
+  const showPaperOverlay = revealOverlay && !!artifact && !far;
   const paperUrl = surface?.snapshot.snapshotPath ?? artifact?.thumbnail ?? null;
   const paperCapturedAt = surface?.snapshot.capturedAt ?? artifact?.modified ?? null;
 
@@ -238,15 +286,37 @@ export function ArtifactTileNode({ tileId, path }: { tileId: string; path: strin
             <img className="art-thumbimg" src={artifact.thumbnail} alt="" draggable={false} />
           )}
           {artifact && live && (
-            <ArtifactFrame
-              artifact={artifact}
-              stamp={stamp}
-              workdeskId={workdeskId}
-              hidden={(far && !!artifact.thumbnail) || (livingPaper && surfaceState === "frozen")}
-              onDomReady={() => {
-                if (livingPaper) useSurfaceLeaseStore.getState().markSurfaceLive(surfaceId);
-              }}
-            />
+            livingPaper ? (
+              <div
+                ref={frameWrapRef}
+                className="absolute inset-0"
+                style={
+                  surfaceState === "frozen"
+                    ? { visibility: "hidden", contentVisibility: "hidden", pointerEvents: "none" }
+                    : undefined
+                }
+              >
+                <ArtifactFrame
+                  artifact={artifact}
+                  stamp={stamp}
+                  workdeskId={workdeskId}
+                  hidden={(far && !!artifact.thumbnail) || surfaceState === "frozen"}
+                  onDomReady={() => {
+                    if (!useSurfaceLeaseStore.getState().livingPaperEnabled) return;
+                    window.requestAnimationFrame(() => {
+                      useSurfaceLeaseStore.getState().markSurfaceLive(surfaceId);
+                    });
+                  }}
+                />
+              </div>
+            ) : (
+              <ArtifactFrame
+                artifact={artifact}
+                stamp={stamp}
+                workdeskId={workdeskId}
+                hidden={far && !!artifact.thumbnail}
+              />
+            )
           )}
           {showPaperOverlay && (
             <SurfacePaperOverlay
@@ -256,6 +326,7 @@ export function ArtifactTileNode({ tileId, path }: { tileId: string; path: strin
               capturedAt={paperCapturedAt}
               redactedReason={redactedReason}
               kind="artifact"
+              fading={paperFading}
               onWakeClick={() => {
                 useSurfaceLeaseStore.getState().wakeSurface(surfaceId, "focus");
               }}

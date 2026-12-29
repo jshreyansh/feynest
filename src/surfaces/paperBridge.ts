@@ -2,6 +2,7 @@ import {
   DEFAULT_FEATHERWEIGHT_FLAGS,
   type FeatherweightFlagsSnapshot,
 } from "../../shared/featherweight-flags";
+import type { SurfaceMemorySample } from "../../shared/surface-lease";
 
 /**
  * Optional typed bridge helper for Living Paper main-process APIs
@@ -57,6 +58,26 @@ export interface SurfacePaperMetaResponse {
   capturedAt: number;
 }
 
+export interface OffscreenHandoffResponse {
+  tileId: string;
+  workdeskId: string;
+  url: string;
+  title: string;
+  partition: string;
+  scrollOffset: { x: number; y: number };
+  paper: SurfacePaperMetaResponse | null;
+  paperBlocked: boolean;
+}
+
+export interface PaperUpdatedEventPayload {
+  workdeskId: string;
+  tileId: string;
+  url: string;
+  capturedAt: number;
+  width?: number;
+  height?: number;
+}
+
 export interface FeynestSurfaceBridge {
   capturePaper?(args: PaperCaptureRequest): Promise<PaperCaptureResponse | null>;
   setLifecycleState?(args: {
@@ -71,6 +92,23 @@ export interface FeynestSurfaceBridge {
   deletePaper?(args: { workdeskId: string; tileId: string }): Promise<boolean | void>;
   clearWorkdesk?(workdeskId: string): Promise<number | void>;
   ensureArtifactPartition?(workdeskId: string): Promise<{ partition: string }>;
+  offscreenAcquire?(args: {
+    workdeskId: string;
+    tileId: string;
+    url: string;
+    partition: string;
+    width?: number;
+    height?: number;
+    driven?: boolean;
+    theme?: "dark" | "light";
+  }): Promise<
+    | { ok: true; tileId: string; workdeskId: string; webContentsId: number; partition: string; url: string; reused: boolean }
+    | { ok: false; code: string; message: string }
+  >;
+  offscreenSetDriven?(args: { tileId: string; driven: boolean }): Promise<boolean>;
+  offscreenHandoff?(args: { tileId: string }): Promise<OffscreenHandoffResponse | null>;
+  offscreenClose?(args: { tileId: string }): Promise<boolean>;
+  onPaperUpdated?(cb: (payload: PaperUpdatedEventPayload) => void): () => void;
 }
 
 interface OptionalFeynestWindow {
@@ -81,7 +119,7 @@ interface OptionalFeynestWindow {
       getFlags?: () => Promise<FeatherweightFlagsSnapshot>;
     };
     app?: {
-      getMemoryInfo?: () => Promise<{ totalBytes: number; availableBytes: number }>;
+      getMemoryInfo?: () => Promise<SurfaceMemorySample>;
     };
   };
 }
@@ -92,6 +130,29 @@ export function getSurfacePaperBridge(): FeynestSurfaceBridge | null {
   const feynest = (window as unknown as OptionalFeynestWindow).feynest;
   if (!feynest) return null;
   return feynest.surfaces ?? feynest.paper ?? null;
+}
+
+/** Reads optional host memory telemetry via `window.feynest.app.getMemoryInfo()`. */
+export async function fetchHostMemorySample(): Promise<SurfaceMemorySample | undefined> {
+  if (typeof window === "undefined") return undefined;
+  const getter = (window as unknown as OptionalFeynestWindow).feynest?.app?.getMemoryInfo;
+  if (typeof getter !== "function") return undefined;
+  try {
+    const sample = await getter();
+    if (
+      sample &&
+      typeof sample.totalBytes === "number" &&
+      typeof sample.availableBytes === "number" &&
+      Number.isFinite(sample.totalBytes) &&
+      Number.isFinite(sample.availableBytes) &&
+      sample.totalBytes > 0
+    ) {
+      return sample;
+    }
+    return undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** True iff `url` is a protocol-served paper or artifact thumbnail URL (never a base64 `data:` URL). */
