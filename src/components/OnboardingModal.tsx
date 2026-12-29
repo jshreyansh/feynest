@@ -621,19 +621,28 @@ export function OnboardingModal() {
   }, [closeReplay, setDismissed]);
 
   /**
-   * Which CLIs the pre-trust switch writes to. Only Claude Code and Codex keep a
-   * trusted-folder list: the seated Manager when it is one of them, otherwise
-   * whichever of the two is installed (so terminals started later skip the prompt).
+   * Which CLIs the pre-trust switch writes to. Claude Code, Codex, and Antigravity
+   * keep a trusted-folder list: the seated Manager when it is one of them, otherwise
+   * whichever of them are installed (so terminals started later skip the prompt).
    */
-  const trustTargets = useMemo<Array<"claude" | "codex">>(() => {
-    if (activeManager?.kind === "builtin" && (activeManager.id === "claude" || activeManager.id === "codex")) {
+  const trustTargets = useMemo<Array<"claude" | "codex" | "antigravity">>(() => {
+    if (
+      activeManager?.kind === "builtin" &&
+      (activeManager.id === "claude" || activeManager.id === "codex" || activeManager.id === "antigravity")
+    ) {
       return [activeManager.id];
     }
-    const out: Array<"claude" | "codex"> = [];
+    const out: Array<"claude" | "codex" | "antigravity"> = [];
     if (availability.claude?.installed) out.push("claude");
     if (availability.codex?.installed) out.push("codex");
+    if (availability.antigravity?.installed) out.push("antigravity");
     return out;
-  }, [activeManager, availability.claude?.installed, availability.codex?.installed]);
+  }, [
+    activeManager,
+    availability.claude?.installed,
+    availability.codex?.installed,
+    availability.antigravity?.installed,
+  ]);
 
   const completeAndOpenWorkdesk = useCallback(async () => {
     if (closedRef.current) return;
@@ -729,9 +738,11 @@ export function OnboardingModal() {
   if (!open || closedRef.current) return null;
 
   const home = window.feynest?.app.homePath ?? "";
-  const trustLabel = trustTargets
-    .map((id) => BUILTIN_AGENTS.find((a) => a.id === id)?.name ?? id)
-    .join(" and ");
+  const trustNames = trustTargets.map((id) => BUILTIN_AGENTS.find((a) => a.id === id)?.name ?? id);
+  const trustLabel =
+    trustNames.length <= 2
+      ? trustNames.join(" and ")
+      : `${trustNames.slice(0, -1).join(", ")}, and ${trustNames[trustNames.length - 1]}`;
   const customFolder = folder && !folder.isStarter ? folder : null;
   const starterPicked = folder?.isStarter === true;
   const mark = { "--mark": `url(${feynestMark})` } as CSSProperties;

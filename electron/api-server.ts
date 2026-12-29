@@ -60,7 +60,7 @@ import { WireAsks, interruptedText, questionText, type PendingAsk } from "./wire
 import { notManagerText } from "../shared/manager-role";
 import { TrackedHandoffs, restartReminder, trackedNotice, type TrackedHandoff } from "./tracked-handoff";
 import { WireStateFile, WIRE_STATE_VERSION, type WireState } from "./wire-state";
-import { trustAxiomFolder } from "./agent-folder-trust";
+import { isTrustAgent, resolveTrustedParentRepo, trustAxiomFolder } from "./agent-folder-trust";
 import { folderKey, notAFolderHere, pickFolder } from "../shared/workdesk-folders";
 import { loadRole } from "../axiom/src/roles/loader";
 import { AxiomStatusFeed, readAxiomStatus, workerNeedsYou } from "./axiom-wire-status";
@@ -1279,7 +1279,7 @@ export class ApiServer {
     const parentTerminalId = body?.parentTerminalId as string | undefined;
     const workflowId = body?.workflowId as string | undefined;
     const assignmentId = body?.assignmentId as string | undefined;
-    const repoPath = body?.repoPath as string | undefined;
+    const repoPath = typeof body?.repoPath === "string" ? body.repoPath : undefined;
     if (!worktree)
       throw Object.assign(new Error("Say which of this workdesk's folders it opens in (--folder)"), {
         status: 400,
@@ -1316,8 +1316,16 @@ export class ApiServer {
       if (live) requireRealFolderScope(live, dir);
       if (live) await this.deps.authorizeWorkerLaunch?.(live.id, type, false);
       if (delegation && autoApprove === false) delegation.autoApprove = false;
-      folderTrust = (!live || live.manager) && workflowId && assignmentId && repoPath && (type === "claude" || type === "codex")
-        ? trustAxiomFolder({ agent: type, repo: repoPath, folder: dir }) : null;
+      if ((!live || live.manager) && isTrustAgent(type)) {
+        const parentRepo = resolveTrustedParentRepo(
+          dir,
+          folders.map((f) => f.path),
+          repoPath,
+        );
+        if (parentRepo) {
+          folderTrust = trustAxiomFolder({ agent: type, repo: parentRepo, folder: dir });
+        }
+      }
       if (folderTrust?.status === "failed") console.warn(`[folder-trust] couldn't trust ${dir} for ${type}: ${folderTrust.detail}`);
       return this.execRenderer(
         `window.__tcApi.addTerminal(${JSON.stringify(projectId)}, ${JSON.stringify(worktreeId)}, ${JSON.stringify(type)}, ${JSON.stringify(prompt)}, ${JSON.stringify(delegation?.autoApprove ?? !!autoApprove)}, ${JSON.stringify(parent)}, ${JSON.stringify(workflowId && assignmentId && repoPath ? { workflowId, assignmentId, repoPath } : null)}, ${JSON.stringify({ ...delegation, origin: byAgent ? "agent" : "user" })})`,
@@ -1328,7 +1336,7 @@ export class ApiServer {
     this.deps.telemetryService.registerTerminal({
       terminalId: terminal.id,
       worktreePath: dir,
-      provider: type === "claude" || type === "codex" ? type : "unknown",
+      provider: isTrustAgent(type) ? type : "unknown",
       workflowId,
       assignmentId,
       repoPath,
@@ -3838,11 +3846,33 @@ export class ApiServer {
       requireRealFolderScope(caller, folder);
       await this.deps.authorizeWorkerLaunch?.(caller.id, type ?? "shell", approved);
       if (connectTo !== undefined) await this.requireWorkspaceManager(terminalId);
+      const inheritWorkdeskTrust = async (targetDir: string | undefined) => {
+        if (!caller.manager || !targetDir || !isTrustAgent(type)) return;
+        const projects = (await this.execRenderer("window.__tcApi.getProjects()").catch(() => [])) as Array<{
+          worktrees?: Array<{ path?: string }>;
+        }>;
+        const candidateRepos = projects.flatMap((p) =>
+          (p.worktrees ?? [])
+            .map((w) => w.path)
+            .filter((p): p is string => typeof p === "string" && p.length > 0),
+        );
+        const parentRepo = resolveTrustedParentRepo(targetDir, candidateRepos);
+        if (!parentRepo) return;
+        const outcome = trustAxiomFolder({ agent: type, repo: parentRepo, folder: targetDir });
+        if (outcome.status === "failed") {
+          console.warn(`[folder-trust] couldn't trust ${targetDir} for ${type}: ${outcome.detail}`);
+        }
+      };
       const openIn = (at: string | undefined) => this.execRenderer(`window.__tcApi.spawnTerminal(${JSON.stringify({ requesterTerminalId: terminalId, type, prompt, position, connectTo, ...delegation, ...(newTerminalId ? { newTerminalId } : {}), ...(at ? { folder: at } : {}), ...(name ? { name } : {}), ...(nameFrom ? { nameFrom } : {}) })})`);
-      if (!steps) return openIn(folder);
+      if (!steps) {
+        await inheritWorkdeskTrust(folder);
+        return openIn(folder);
+      }
       let opened: { ok?: boolean; id?: unknown; name?: unknown; folder?: string } | null = null;
       try {
-        opened = await openIn((await steps.prepare(caller.worktree ?? undefined)) ?? folder);
+        const targetDir = (await steps.prepare(caller.worktree ?? undefined)) ?? folder;
+        await inheritWorkdeskTrust(targetDir);
+        opened = await openIn(targetDir);
       } finally {
         if (!opened?.ok || typeof opened.id !== "string") await steps.refused();
       }
