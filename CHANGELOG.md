@@ -4,6 +4,22 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.67.0] - 2026-12-29
+
+### Added
+- **Living Paper On by Default**: Unified browser and artifact surface leasing (`3 live + 1 frozen` shared pool + `feynest-paper://` snapshots + freeze-first wake + offscreen agent browsing) is now enabled out of the box for every workdesk, cutting heavy-load memory by ~270 MB (instant rollback remains available via `FEYNEST_FW_LIVING_PAPER=0` or persisted config `livingPaper: false`).
+- **Windowless Mobile Bridge & Daemon Relay Continuity**: Closing the desktop window no longer drops your iPhone to empty workdesks. The main process now serves a zero-path-leak state snapshot overlaid with live agent activity, chats, tasks, artifacts, schedules, notes, and fail-closed phone approvals even with zero desktop windows open, supports headless `start_chat` and safe `configure_chat` from iPhone, surfaces phone connection status in the disposable menu-bar tray, and flushes state cleanly before shutdown.
+- **Antigravity (`agy`) Folder Trust & Workdesk Worktree Inheritance**: Extended folder trust inheritance to Antigravity (`~/.gemini/antigravity-cli/settings.json` `trustedWorkspaces`), wired Manager-spawned isolated worktrees (`spawn_terminal` with `isolate: "worktree"`) for Claude, Codex, and Antigravity (strictly inheriting trust only when the parent repo in the same workdesk is already trusted, with fail-closed symlink and `.git/worktrees` ownership verification), and added Antigravity to Onboarding's opt-in pre-trust toggle.
+
+### Changed
+- **Lighter Onboarding GPU Footprint**: Folded the Onboarding modal's top lamp glow and dot grid into a single flat background stack with canonical `--shadow-elev-2` and `backwards` entrance animation fill-modes, removing oversized Retina `IOSurface` compositing layers while keeping Quiet Surface Design System v1.0 identical visually.
+- **Codex Closed-Window Sandbox Hardening**: While the desktop window is closed, Codex turns now also cap `dangerFullAccess` (or inherited unset) sandbox policy to `workspaceWrite` alongside forcing `approvalPolicy: "on-request"`.
+
+### Fixed
+- **Full Access Mode Interrupted After Update (v0.66.0 Regression)**: Fixed `isMainWindowOpen()` falsely flipping to closed after subframe/iframe/webview `did-start-loading` events (which do not fire `did-finish-load`), which caused the closed-window approval guard to downgrade Antigravity, Claude, and Codex out of Full Access and prompt on every tool call while the desktop window was open. Window open state now tracks strictly main-frame cross-document navigations, renderer crashes, and window close/dispose via `MainWindowOpenTracker`.
+- **Living Paper Wake & Rollback Races**: Added per-`webContentsId` sequence guards in `SurfaceLifecycleController.setLifecycleState` so a slower CDP freeze can never overwrite a newer wake or rollback, stabilized `<webview>` JSX slot mounting across rollback, prevented hover wakes from acquiring sticky focus leases, and wired eager boot flag hydration.
+- **Mobile Thread Live Activity Forwarding**: Fixed `MobileBridge.toMobileThread()` dropping `agentState` and `stateSince` computed from host activity telemetry.
+
 ## [0.66.0] - 2026-12-29
 
 ### Added
