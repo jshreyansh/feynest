@@ -60,7 +60,7 @@ import { WireAsks, interruptedText, questionText, type PendingAsk } from "./wire
 import { notManagerText } from "../shared/manager-role";
 import { TrackedHandoffs, restartReminder, trackedNotice, type TrackedHandoff } from "./tracked-handoff";
 import { WireStateFile, WIRE_STATE_VERSION, type WireState } from "./wire-state";
-import { trustAxiomFolder } from "./agent-folder-trust";
+import { isTrustAgent, resolveTrustedParentRepo, trustAxiomFolder } from "./agent-folder-trust";
 import { folderKey, notAFolderHere, pickFolder } from "../shared/workdesk-folders";
 import { loadRole } from "../axiom/src/roles/loader";
 import { AxiomStatusFeed, readAxiomStatus, workerNeedsYou } from "./axiom-wire-status";
@@ -1316,8 +1316,16 @@ export class ApiServer {
       if (live) requireRealFolderScope(live, dir);
       if (live) await this.deps.authorizeWorkerLaunch?.(live.id, type, false);
       if (delegation && autoApprove === false) delegation.autoApprove = false;
-      folderTrust = (!live || live.manager) && workflowId && assignmentId && repoPath && (type === "claude" || type === "codex")
-        ? trustAxiomFolder({ agent: type, repo: repoPath, folder: dir }) : null;
+      if ((!live || live.manager) && isTrustAgent(type)) {
+        const parentRepo = resolveTrustedParentRepo(
+          dir,
+          folders.map((f) => f.path),
+          repoPath,
+        );
+        if (parentRepo) {
+          folderTrust = trustAxiomFolder({ agent: type, repo: parentRepo, folder: dir });
+        }
+      }
       if (folderTrust?.status === "failed") console.warn(`[folder-trust] couldn't trust ${dir} for ${type}: ${folderTrust.detail}`);
       return this.execRenderer(
         `window.__tcApi.addTerminal(${JSON.stringify(projectId)}, ${JSON.stringify(worktreeId)}, ${JSON.stringify(type)}, ${JSON.stringify(prompt)}, ${JSON.stringify(delegation?.autoApprove ?? !!autoApprove)}, ${JSON.stringify(parent)}, ${JSON.stringify(workflowId && assignmentId && repoPath ? { workflowId, assignmentId, repoPath } : null)}, ${JSON.stringify({ ...delegation, origin: byAgent ? "agent" : "user" })})`,
@@ -1328,7 +1336,7 @@ export class ApiServer {
     this.deps.telemetryService.registerTerminal({
       terminalId: terminal.id,
       worktreePath: dir,
-      provider: type === "claude" || type === "codex" ? type : "unknown",
+      provider: isTrustAgent(type) ? type : "unknown",
       workflowId,
       assignmentId,
       repoPath,

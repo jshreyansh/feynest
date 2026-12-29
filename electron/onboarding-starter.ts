@@ -1,7 +1,19 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { claudeTrusts, codexTrustLevel, codexWithTrust, type TrustAgent } from "./agent-folder-trust";
+import {
+  antigravityTrusts,
+  antigravityWithTrust,
+  claudeTrusts,
+  codexTrustLevel,
+  codexWithTrust,
+  normalizeTrustPath,
+  parseTrustJsonObject,
+  readTrustFileNoFollow,
+  writeTrustFileAtomic,
+  type AntigravitySettings,
+  type TrustAgent,
+} from "./agent-folder-trust";
 
 /**
  * Scoped main-process helpers for first-run onboarding:
@@ -164,22 +176,14 @@ export function inspectOnboardingFolder(
 }
 
 function writeAtomic(file: string, content: string): void {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  let mode = 0o600;
-  try {
-    mode = fs.statSync(file).mode & 0o777;
-  } catch {
-    // New file: keep restrictive user permissions.
-  }
-  const temp = `${file}.feynest-${process.pid}-${Date.now()}.tmp`;
-  fs.writeFileSync(temp, content, { mode });
-  fs.renameSync(temp, file);
+  writeTrustFileAtomic(file, content, { createDirs: true, defaultMode: 0o600 });
 }
 
 /**
- * Explicitly pre-trusts a user-chosen onboarding folder for Claude and/or Codex
- * ONLY after the user confirmed the Step 2 consent toggle.
- * Never overrides an explicit `false` or existing non-trusted decision.
+ * Explicitly pre-trusts a user-chosen onboarding folder for Claude, Codex,
+ * and/or Antigravity ONLY after the user confirmed the Step 2 consent toggle.
+ * Never overrides an explicit `false`, existing non-trusted decision, or
+ * malformed user configuration.
  */
 export function trustOnboardingFolder(input: {
   folder: string;
@@ -187,7 +191,7 @@ export function trustOnboardingFolder(input: {
   home?: string;
 }): OnboardingTrustResult[] {
   const home = input.home ?? os.homedir();
-  const folder = path.resolve(input.folder);
+  const folder = normalizeTrustPath(input.folder);
   const results: OnboardingTrustResult[] = [];
 
   for (const agent of input.agents) {
@@ -196,7 +200,7 @@ export function trustOnboardingFolder(input: {
         const file = path.join(home, ".claude.json");
         let config: { projects?: Record<string, Record<string, unknown>> } & Record<string, unknown> = {};
         if (fs.existsSync(file)) {
-          config = JSON.parse(fs.readFileSync(file, "utf8")) as typeof config;
+          config = parseTrustJsonObject(readTrustFileNoFollow(file), file) as typeof config;
         }
         if (claudeTrusts(config, folder)) {
           results.push({ agent, status: "already" });
@@ -225,8 +229,28 @@ export function trustOnboardingFolder(input: {
         continue;
       }
 
+      if (agent === "antigravity") {
+        const file = path.join(home, ".gemini", "antigravity-cli", "settings.json");
+        let config: AntigravitySettings = {};
+        if (fs.existsSync(file)) {
+          config = parseTrustJsonObject(readTrustFileNoFollow(file), file) as AntigravitySettings;
+        }
+        if (antigravityTrusts(config, folder)) {
+          results.push({ agent, status: "already" });
+          continue;
+        }
+        const next = antigravityWithTrust(config, folder);
+        if (!next) {
+          results.push({ agent, status: "left_alone" });
+          continue;
+        }
+        writeAtomic(file, `${JSON.stringify(next, null, 2)}\n`);
+        results.push({ agent, status: "trusted" });
+        continue;
+      }
+
       const file = path.join(home, ".codex", "config.toml");
-      const toml = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : "";
+      const toml = fs.existsSync(file) ? readTrustFileNoFollow(file) : "";
       const current = codexTrustLevel(toml, folder);
       if (current === "trusted") {
         results.push({ agent, status: "already" });

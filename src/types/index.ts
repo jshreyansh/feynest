@@ -1494,13 +1494,13 @@ export interface FeynestAPI {
       hasPackageJson: boolean;
       fileCount: number;
     }>;
-    /** Explicitly pre-trusts a folder for Claude/Codex when the user opts in. */
+    /** Explicitly pre-trusts a folder for Claude/Codex/Antigravity when the user opts in. */
     trustFolder: (input: {
       folder: string;
-      agents: Array<"claude" | "codex">;
+      agents: Array<"claude" | "codex" | "antigravity">;
     }) => Promise<
       Array<{
-        agent: "claude" | "codex";
+        agent: "claude" | "codex" | "antigravity";
         status: "trusted" | "already" | "left_alone" | "failed";
         detail?: string;
       }>
