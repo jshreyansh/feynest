@@ -282,23 +282,25 @@ test("Step 3A: terminal scrollback is 10,000 lines, warm workdesk parking enforc
     useCanvasRegistryStore.setState({ activeCanvasId: "canvas-2" });
     store.ensureTerminalRuntime(makeMeta("term-2"));
     store.parkWorkdeskTerminalRuntimes("canvas-2");
-    assert.deepEqual([...store.getWarmParkedWorkdeskIds()], ["canvas-1", "canvas-2"]);
+    // Wave 2 T3 tightened warm-parked LRU cap from 2 -> 1 (evicting canvas-1 without destroying its live PTY).
+    assert.deepEqual([...store.getWarmParkedWorkdeskIds()], ["canvas-2"]);
+    assert.equal(store.getTerminalRuntime("term-1"), null);
+    assert.ok(store.getTerminalRuntime("term-2"));
 
     useCanvasRegistryStore.setState({ activeCanvasId: "canvas-3" });
     store.ensureTerminalRuntime(makeMeta("term-3"));
     store.parkWorkdeskTerminalRuntimes("canvas-3");
 
-    // LRU cap of 2 evicts canvas-1 without destroying its live PTY.
-    assert.deepEqual([...store.getWarmParkedWorkdeskIds()], ["canvas-2", "canvas-3"]);
+    // LRU cap of 1 evicts canvas-2 without destroying its live PTY.
+    assert.deepEqual([...store.getWarmParkedWorkdeskIds()], ["canvas-3"]);
     assert.equal(store.getTerminalRuntime("term-1"), null);
-    assert.ok(store.getTerminalRuntime("term-2"));
+    assert.equal(store.getTerminalRuntime("term-2"), null);
     assert.ok(store.getTerminalRuntime("term-3"));
     assert.deepEqual(destroyedPtys, []);
 
-    // Targeted deletion of canvas-2's terminals leaves canvas-3 warm-parked intact.
-    store.destroyTerminalRuntimesById(["term-2"]);
-    assert.equal(store.getTerminalRuntime("term-2"), null);
-    assert.ok(store.getTerminalRuntime("term-3"));
+    // Targeted deletion of canvas-3's terminals clears it cleanly.
+    store.destroyTerminalRuntimesById(["term-3"]);
+    assert.equal(store.getTerminalRuntime("term-3"), null);
 
     store.destroyAllTerminalRuntimes();
   } finally {
@@ -348,8 +350,8 @@ test("Step 3C: CodeMirror 6 language detection and zero Monaco imports in src/",
   assert.deepEqual(monacoImporters, []);
 });
 
-test("Step 3D: WebGL context pool cap is lowered to 8", () => {
-  assert.equal(MAX_WEBGL_CONTEXTS, 8);
+test("Step 3D: WebGL context pool cap is lowered to 6 (Wave 2 T3)", () => {
+  assert.equal(MAX_WEBGL_CONTEXTS, 6);
 });
 
 test("Round 2 P0-1: useBrowserDiscardStore.wake is idempotent and non-forced wakes don't pin forcedAwake", () => {

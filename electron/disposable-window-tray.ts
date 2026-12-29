@@ -392,20 +392,28 @@ export class DisposableWindowTrayController {
  * Helper for Electron main (`electron/main.ts`) to create a real native `Tray` adapter
  * without pulling Electron runtime imports into Node test suites.
  */
-export function createElectronTrayFactory(electron: {
-  Tray: new (icon: unknown) => {
+export function createElectronTrayFactory<
+  TIcon extends { isEmpty(): boolean; setTemplateImage?(flag: boolean): void },
+  TMenu,
+>(electron: {
+  Tray: new (icon: TIcon) => {
     setToolTip(text: string): void;
     setTitle?(text: string): void;
-    setContextMenu(menu: unknown): void;
-    on(event: string, listener: () => void): void;
+    setContextMenu(menu: TMenu): void;
+    on(event: "click", listener: () => void): void;
     destroy(): void;
   };
   Menu: {
-    buildFromTemplate(template: Array<Record<string, unknown>>): unknown;
+    buildFromTemplate(
+      template: Array<
+        | { type: "separator" }
+        | { label: string; enabled: boolean; click?: () => void }
+      >,
+    ): TMenu;
   };
   nativeImage: {
-    createFromPath(path: string): { isEmpty(): boolean; setTemplateImage?(flag: boolean): void };
-    createEmpty(): unknown;
+    createFromPath(path: string): TIcon;
+    createEmpty(): TIcon;
   };
   iconPath?: string;
 }): () => TrayHandle {

@@ -1,4 +1,11 @@
 import { flushChatStateFiles, flushChatStateFilesSync } from "./manager-chat/chat-state-file";
+import { DurableApprovalLedger } from "./manager-chat/approval-ledger";
+import { pipeChatPointerStore } from "./manager-chat/daemon-pipe-process";
+import {
+  DisposableWindowTrayController,
+  createElectronTrayFactory,
+  resolveDisposableWindowFlag,
+} from "./disposable-window-tray";
 import { readFeatherweightFlagsFromDisk, runStartupPhases } from "./startup-phases";
 import { HandoffService, validateMoveRequest, validateBringRequest, validateListRemoteBranchesRequest, validateHandoffId } from "./cloud-sessions/handoff-service";
 import { PullOnWakeService } from "./cloud-sessions/pull-on-wake-service";
@@ -31,6 +38,7 @@ import {
   ipcMain,
   dialog,
   Menu,
+  Tray,
   nativeImage,
   nativeTheme,
   shell,
@@ -693,6 +701,10 @@ function emitSessionHistoryChanged(payload: SessionHistoryChangedEvent) {
 }
 
 let mainWindow: BrowserWindow | null = null;
+let mainRendererReady = false;
+function isMainWindowOpen(): boolean {
+  return Boolean(mainWindow && !mainWindow.isDestroyed() && mainRendererReady);
+}
 /**
  * Terminals outlive the window (T-22): closing it, reopening it from the
  * Dock, a reload and a crashed page all keep the agents running, and the
@@ -738,6 +750,10 @@ const workerDaemonClient =
 // Workers that outlive the app keep the credentials they were started with.
 if (workerDaemonClient) terminalCredentials.usePersistedSecret(path.join(FEYNEST_DIR, "terminal-credentials.key"));
 const ptyManager = new PtyManager(workerDaemonClient ? { daemon: workerDaemonClient } : {});
+const featherweightStartupFlags = readFeatherweightFlagsFromDisk({ feynestDir: FEYNEST_DIR }).flags;
+ptyManager.setDaemonUserTerminalsEnabled(
+  workerDaemonActive && featherweightStartupFlags.daemonUserTerminals,
+);
 /** Settled once workers that outlived the last launch have been found. Tiles wait for it, or they'd start a second one. */
 let survivorsFound: Promise<void> = Promise.resolve();
 /** What became of each delegation's worker at this start: `<subscriber>|<target>`. */
@@ -866,21 +882,70 @@ const webReads = new WebReadTracker();
 // System notifications when an agent or a task needs the person, and the
 // dock badge (T16); see attention-notifier.ts. Shown notifications are
 // held here so a click still reaches its handler.
+const approvalLedger = new DurableApprovalLedger({
+  filePath: path.join(FEYNEST_DIR, "approval-ledger.json"),
+  log: (line) => dbg(line),
+});
+const pipePointers = pipeChatPointerStore(
+  path.join(FEYNEST_DIR, "pipe-chat-pointers.json"),
+  (line) => dbg(line),
+);
+const disposableTray = new DisposableWindowTrayController({
+  enabled: resolveDisposableWindowFlag({ env: process.env, config: featherweightStartupFlags }),
+  createTray: createElectronTrayFactory({
+    Tray,
+    Menu,
+    nativeImage,
+  }),
+  onShowWindow: (target) => {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      createWindow();
+      return;
+    }
+    if (target) {
+      openAttentionTarget(target);
+      return;
+    }
+    if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
+    if (process.platform === "darwin") app.focus({ steal: true });
+    mainWindow.focus();
+  },
+  onWindowDisposed: () => {
+    mainWindow = null;
+    mainRendererReady = false;
+    attention.windowGone();
+    chatEngine.onWindowOpenChanged(false);
+  },
+  onQuitKeepAgents: () => app.quit(),
+  onQuitStopAllAgents: () => app.quit(),
+  log: (line) => dbg(line),
+});
+function syncDisposableTrayStatus(): void {
+  disposableTray.updateStatus({
+    pendingApprovals: chatEngine.openAsks().length,
+    activeAgents: ptyManager.runningIds().length,
+    windowOpen: isMainWindowOpen(),
+  });
+}
 const shownNotifications = new Map<string, Notification>();
 let isWatchedByActiveManager: ((terminalId: string) => boolean) | null = null;
 const attention = new AttentionNotifier({
   isFocused: () => !!mainWindow && !mainWindow.isDestroyed() && mainWindow.isFocused(),
+  isWindowOpen: isMainWindowOpen,
+  onOpenWindow: (target) => disposableTray.openWindowForTarget(target),
   harnessOf: (terminalId) => recordNodes.harnessOf(`terminal:${terminalId}`),
   startedByAgent: (terminalId) => recordNodes.startedByAgent(terminalId),
   isWatchedByActiveManager: (terminalId) => isWatchedByActiveManager?.(terminalId) === true,
   requestText: (notice) => sendToWindow(mainWindow, "attention:notice", notice),
-  show: ({ id, title, body, target }) => {
+  show: ({ id, title, body, target, onClick }) => {
     if (!Notification.isSupported()) return;
     const notification = new Notification({ title, body });
     const release = () => shownNotifications.delete(id);
     notification.on("click", () => {
       release();
-      openAttentionTarget(target);
+      if (onClick) onClick();
+      else openAttentionTarget(target);
     });
     notification.on("close", release);
     shownNotifications.set(id, notification);
@@ -1493,6 +1558,26 @@ const localChatChildren = new Map<string, Set<import("node:child_process").Child
 const chatEngine = new ChatEngine({
   cloudRegistry,
   capabilities: agentCapabilitiesCache,
+  pipeChats: () => readFeatherweightFlagsFromDisk({ feynestDir: FEYNEST_DIR }).flags.pipeChats,
+  workerDaemon: workerDaemonClient ?? undefined,
+  pipePointers,
+  approvalLedger,
+  isWindowOpen: isMainWindowOpen,
+  onPendingApproval: (info) => {
+    if (!info.windowOpen) {
+      attention.notifyPendingApproval({
+        terminalId: info.terminalId,
+        askId: info.askId,
+        agent: info.agent,
+        toolName: info.toolName,
+      });
+    }
+    syncDisposableTrayStatus();
+  },
+  onAskSettled: (info) => {
+    attention.clearPendingApproval(info.terminalId, info.remainingOpenCount);
+    syncDisposableTrayStatus();
+  },
   spawn: (command, args, options) => {
     const child = spawnChild(command, [...args], { ...options, stdio: "pipe" });
     const id = options.env?.FEYNEST_TERMINAL_ID;
@@ -1939,6 +2024,7 @@ const CHAT_ATTACHMENTS_DIR = path.join(FEYNEST_DIR, "chat-attachments");
 const chatAttachments = new ChatAttachments({
   dir: CHAT_ATTACHMENTS_DIR,
   preview: attachmentPreview,
+  usePreviewUrl: true,
   log: (line) => dbg(line),
 });
 
@@ -3859,7 +3945,10 @@ const TITLE_STRIP_HEIGHT = 28;
     });
     mainWindow = null;
     rendererReady = false;
+    mainRendererReady = false;
     attention.windowGone();
+    chatEngine.onWindowOpenChanged(false);
+    disposableTray.updateStatus({ windowOpen: false });
     // Nobody can reattach without a window; the next one sweeps for itself.
     if (orphanSweepTimer) clearTimeout(orphanSweepTimer);
     orphanSweepTimer = null;
@@ -3955,7 +4044,11 @@ const TITLE_STRIP_HEIGHT = 28;
 
   let rendererReady = false;
   // Reloading: its count is gone until it has loaded what it counts again.
-  mainWindow.webContents.on("did-start-loading", () => attention.windowGone());
+  mainWindow.webContents.on("did-start-loading", () => {
+    mainRendererReady = false;
+    attention.windowGone();
+    chatEngine.onWindowOpenChanged(false);
+  });
   // A new page is a new generation before any of its scripts run, so its
   // reattaches count for it (see rendererGeneration).
   mainWindow.webContents.on("did-start-navigation", (details) => {
@@ -3975,6 +4068,11 @@ const TITLE_STRIP_HEIGHT = 28;
     // reattaches to them (T-22). Before, a reload stopped them all and the
     // agents were started again, which showed every task as interrupted.
     rendererReady = true;
+    mainRendererReady = true;
+    chatEngine.onWindowOpenChanged(true);
+    syncDisposableTrayStatus();
+    const pendingTarget = disposableTray.consumePendingTarget();
+    if (pendingTarget) openAttentionTarget(pendingTarget);
     // A new renderer has no copy of a previously published, unchanged list.
     sessionListPublisher.reset();
     publishSessionList();
@@ -4007,11 +4105,14 @@ const TITLE_STRIP_HEIGHT = 28;
     }
   });
   installRendererRecovery(mainWindow);
-  mainWindow.on("close", () => {
+  mainWindow.on("close", (event) => {
     renderDiagnostics.recordMainEvent("browser_window_close_requested", {
       renderer_ready: rendererReady,
       window_id: windowId,
     });
+    if (mainWindow && disposableTray.handleWindowClose(event, mainWindow)) {
+      return;
+    }
   });
   // Register navigation/recovery before starting the first load. loadURL
   // emits its initial navigation immediately, including on a reopened window.
@@ -4536,7 +4637,7 @@ async function findSurvivingWorkers(): Promise<void> {
       terminalId,
       worktreePath: info.cwd,
       provider: telemetryProvider(info.provider),
-      agentTerminal: true,
+      agentTerminal: !!info.provider && info.provider !== "shell" && info.provider !== "lazygit",
       ptyId,
       shellPid: info.pid,
     });
@@ -6336,6 +6437,9 @@ function setupIpc() {
     if (workerDaemonAvailable && workerDaemonEnv === null) {
       writeWorkerDaemonPreference(workerDaemonPrefPath, enabled);
       workerDaemonActive = enabled;
+      ptyManager.setDaemonUserTerminalsEnabled(
+        workerDaemonActive && readFeatherweightFlagsFromDisk({ feynestDir: FEYNEST_DIR }).flags.daemonUserTerminals,
+      );
     }
     return readWorkerDaemonStatus(workerDaemonClient, {
       enabled: workerDaemonActive,
@@ -9545,6 +9649,21 @@ app.whenReady().then(async () => {
       isAgentActive: (tileId) => apiServer.browser.isDriven(tileId.replace(/^browser:/, "")),
     },
   });
+  surfaceLifecycle.createOffscreenPool({
+    guestPreloadPath: guestObserverPreloadPath(),
+    shouldRefreshPaper: () =>
+      Boolean(mainWindow && !mainWindow.isDestroyed() && mainWindow.isVisible() && !mainWindow.isMinimized()),
+    onPaperUpdated: (meta) => {
+      sendToWindow(mainWindow, "surface:paper-updated", {
+        workdeskId: meta.workdeskId,
+        tileId: meta.tileId,
+        url: meta.url,
+        capturedAt: meta.capturedAt,
+        width: meta.width,
+        height: meta.height,
+      });
+    },
+  });
   installArtifactThumbnails(session.defaultSession, {
     lookup: (key) => artifactService.lookup(key),
     viewersDir: artifactViewersDir,
@@ -9581,7 +9700,14 @@ app.whenReady().then(async () => {
         return await serveLocalFile(held, request);
       }
       if (url.host === "chat") {
-        const held = chatAttachments.get(decodeURIComponent(url.pathname.slice(1)));
+        const parts = url.pathname.slice(1).split("/").map(decodeURIComponent);
+        if (parts.length === 2 && parts[1] === "preview") {
+          const preview = chatAttachments.previewPath(parts[0]);
+          if (!preview) return new Response("not found", { status: 404 });
+          return await serveLocalFile(preview, request);
+        }
+        if (parts.length !== 1) return new Response("not found", { status: 404 });
+        const held = chatAttachments.get(parts[0]);
         if (!held) return new Response("not found", { status: 404 });
         return await serveLocalFile(held.path, request);
       }
@@ -9937,9 +10063,15 @@ app.whenReady().then(async () => {
       windowCreate: () => {
         // Before the window opens: workers that outlived the last launch get their
         // process back, and those that ended while Feynest was closed are reported.
-        survivorsFound = findSurvivingWorkers().catch((err) => {
-          console.error("[delegations] couldn't take stock after the restart:", err);
-        });
+        survivorsFound = findSurvivingWorkers()
+          .then(async () => {
+            if (readFeatherweightFlagsFromDisk({ feynestDir: FEYNEST_DIR }).flags.pipeChats) {
+              await chatEngine.reattachPipeSessions();
+            }
+          })
+          .catch((err) => {
+            console.error("[delegations] couldn't take stock after the restart:", err);
+          });
         createWindow();
       },
       postWindowServices: () => {
@@ -10326,7 +10458,7 @@ app.whenReady().then(async () => {
         react: (id, messageId, emoji) => chatEngine.react(id, messageId, emoji),
         viewedImage: (id, toolCallId) => chatEngine.viewedImage(id, toolCallId),
         interrupt: (id) => chatEngine.interrupt(id),
-        answer: (id, requestId, decision, note) => chatEngine.answer(id, requestId, decision, note),
+        answer: (id, requestId, decision, note) => chatEngine.answer(id, requestId, decision, note, { source: "phone" }),
         answerQuestion: (id, requestId, answers) => chatEngine.answerQuestion(id, requestId, answers),
         openAsks: () => chatEngine.openAsks(),
         lastReply: (id) => chatEngine.lastAssistantReply(id)?.text ?? null,
@@ -10383,6 +10515,8 @@ app.whenReady().then(async () => {
     proService = null;
   }
   notchIsland.start();
+  disposableTray.start();
+  syncDisposableTrayStatus();
   if (mainWindow) setupAutoUpdater(mainWindow);
 
   onAuthStateChange((user) => {
@@ -10500,9 +10634,16 @@ function requestFinalFlushAndWait(win: BrowserWindow | null): Promise<void> {
 }
 
 let isQuitting = false;
+app.on("before-quit", () => {
+  if (!disposableTray.isQuitting()) {
+    disposableTray.beginQuit("keep_agents");
+  }
+});
 app.on("will-quit", (event) => {
   flushChatStateFilesSync();
   notchIsland.dispose();
+  surfaceLifecycle?.dispose();
+  disposableTray.dispose();
   memoryEngine.dispose();
   if (isQuitting) return;
   event.preventDefault();
@@ -10528,8 +10669,12 @@ app.on("will-quit", (event) => {
   void mobileService?.shutdown().catch(() => {});
   proService?.stop();
   pullOnWakeService.close();
-  // Chat-mode managers are child processes; they end with the app.
-  chatEngine.stopAll("restart");
+  // Chat-mode managers: detach daemon-hosted pipe chats cleanly unless stopping all.
+  if (disposableTray.getQuitMode() === "stop_all") {
+    chatEngine.stopAll("restart");
+  } else {
+    chatEngine.detachForShutdown();
+  }
   renderDiagnostics.recordMainEvent("app_will_quit", {
     platform: process.platform,
   });
@@ -10591,6 +10736,7 @@ ipcMain.on("app:set-quit-on-last-window-closed", (_event, value: unknown) => {
 });
 
 app.on("window-all-closed", () => {
+  if (disposableTray.handleWindowAllClosed()) return;
   if (process.platform !== "darwin" || quitOnLastWindowClosed) {
     app.quit();
   }

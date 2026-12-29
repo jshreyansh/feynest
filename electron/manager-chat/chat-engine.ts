@@ -536,7 +536,7 @@ export function boundChatEvent<T extends ChatEvent>(event: T): T {
     event = { ...event, attachments: strippedAttachments } as T;
   }
   if (
-    !["tool_result", "text_delta", "thinking_delta", "tool_input_delta", "block_done", "user_message", "approval_request"].includes(event.kind) ||
+    !["tool_result", "text_delta", "thinking_delta", "tool_input_delta", "block_done", "user_message"].includes(event.kind) ||
     sizeOf(event) <= MAX_CHAT_SINGLE_EVENT_BYTES
   ) {
     return event;
@@ -554,7 +554,6 @@ export function boundChatEvent<T extends ChatEvent>(event: T): T {
     if (event.kind === "tool_input_delta") return { ...event, json: shrink(event.json) } as T;
     if (event.kind === "block_done") return { ...event, ...(event.text !== undefined ? { text: shrink(event.text) } : {}), ...(event.input !== undefined ? { input: shrink(event.input) } : {}) } as T;
     if (event.kind === "user_message") return { ...event, text: shrink(event.text) } as T;
-    if (event.kind === "approval_request") return { ...event, input: shrink(event.input) } as T;
     return event;
   };
   let bounded = trim();

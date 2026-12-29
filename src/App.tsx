@@ -24,6 +24,7 @@ import { useManagerSetupStore, seatManager, workdeskHasWork } from "./actions/ma
 import { NotificationToast } from "./components/NotificationToast";
 import { useAttention } from "./attention/useAttention";
 import { useNotchBridge } from "./hooks/useNotchBridge";
+import { useWindowStillness } from "./hooks/useWindowStillness";
 import { AgentApprovalDialog } from "./terminal/AgentApprovalDialog";
 import { isTerminalType } from "./terminal/cliConfig";
 import { useNotificationStore } from "./stores/notificationStore";
@@ -624,6 +625,7 @@ export function App() {
   useKeyboardShortcuts();
   useAttention();
   useNotchBridge();
+  useWindowStillness();
   const t = useT();
   const composerEnabled = usePreferencesStore((s) => s.composerEnabled);
   const gridMode = useWorkdeskViewStore((s) => s.mode === "grid");

@@ -2368,6 +2368,50 @@ export interface FeynestAPI {
     } | null>;
     deletePaper: (args: { workdeskId: string; tileId: string }) => Promise<boolean>;
     clearWorkdesk: (workdeskId: string) => Promise<number>;
+    offscreenAcquire?: (args: {
+      workdeskId: string;
+      tileId: string;
+      url: string;
+      partition: string;
+      width?: number;
+      height?: number;
+      driven?: boolean;
+      theme?: "dark" | "light";
+    }) => Promise<
+      | { ok: true; tileId: string; workdeskId: string; webContentsId: number; partition: string; url: string; reused: boolean }
+      | { ok: false; code: string; message: string }
+    >;
+    offscreenSetDriven?: (args: { tileId: string; driven: boolean }) => Promise<boolean>;
+    offscreenHandoff?: (args: { tileId: string }) => Promise<{
+      tileId: string;
+      workdeskId: string;
+      url: string;
+      title: string;
+      partition: string;
+      scrollOffset: { x: number; y: number };
+      paper: {
+        workdeskId: string;
+        tileId: string;
+        version: number;
+        url: string;
+        width: number;
+        height: number;
+        bytes: number;
+        capturedAt: number;
+      } | null;
+      paperBlocked: boolean;
+    } | null>;
+    offscreenClose?: (args: { tileId: string }) => Promise<boolean>;
+    onPaperUpdated?: (
+      callback: (payload: {
+        workdeskId: string;
+        tileId: string;
+        url: string;
+        capturedAt: number;
+        width?: number;
+        height?: number;
+      }) => void,
+    ) => () => void;
     ensureArtifactPartition: (workdeskId: string) => Promise<{ partition: string }>;
   };
   cloud: {

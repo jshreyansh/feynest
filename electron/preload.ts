@@ -2489,5 +2489,45 @@ contextBridge.exposeInMainWorld("feynest", {
       ipcRenderer.invoke("surface:ensure-artifact-partition", workdeskId) as Promise<{
         partition: string;
       }>,
+    offscreenAcquire: (args: {
+      workdeskId: string;
+      tileId: string;
+      url: string;
+      partition: string;
+      width?: number;
+      height?: number;
+      driven?: boolean;
+      theme?: "dark" | "light";
+    }) => ipcRenderer.invoke("surface:offscreen-acquire", args),
+    offscreenSetDriven: (args: { tileId: string; driven: boolean }) =>
+      ipcRenderer.invoke("surface:offscreen-set-driven", args) as Promise<boolean>,
+    offscreenHandoff: (args: { tileId: string }) =>
+      ipcRenderer.invoke("surface:offscreen-handoff", args),
+    offscreenClose: (args: { tileId: string }) =>
+      ipcRenderer.invoke("surface:offscreen-close", args) as Promise<boolean>,
+    onPaperUpdated: (
+      callback: (payload: {
+        workdeskId: string;
+        tileId: string;
+        url: string;
+        capturedAt: number;
+        width?: number;
+        height?: number;
+      }) => void,
+    ) => {
+      const handler = (
+        _event: Electron.IpcRendererEvent,
+        payload: {
+          workdeskId: string;
+          tileId: string;
+          url: string;
+          capturedAt: number;
+          width?: number;
+          height?: number;
+        },
+      ) => callback(payload);
+      ipcRenderer.on("surface:paper-updated", handler);
+      return () => ipcRenderer.removeListener("surface:paper-updated", handler);
+    },
   },
 });
