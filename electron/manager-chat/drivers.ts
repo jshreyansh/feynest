@@ -8,6 +8,8 @@ import type { ChatJobPatch } from "../../shared/chat-jobs";
 import type { AcpStreamState } from "../../shared/chat-stream-acp";
 import { AcpTerminalError, AcpTerminals, commandLabel, type TerminalSpawn } from "./acp-terminals";
 import { startAcpDriver, type AcpMcpServer } from "./acp-driver";
+import type { PendingApprovalRpcMeta } from "./approval-ledger";
+import { isDaemonPipeProcess } from "./daemon-pipe-process";
 import { returnUnsent } from "./unsent";
 import { readOpenCodeShellEnds } from "./opencode-shells";
 import { elicitationResult, type Elicitation } from "../../shared/chat-elicitation";
@@ -72,6 +74,19 @@ export interface DriverOptions {
   sessionId: string | null;
   spawn: SpawnFn;
   emit: (event: ChatEvent) => void;
+  /**
+   * Audit 2 Section 2.2 Bug 2: live check for whether the desktop window is open.
+   * When returning `false`, NO driver may auto-approve or auto-allow any pending ask.
+   */
+  isWindowOpen?: () => boolean;
+  /**
+   * True when attaching to an already-running daemon pipe process (Track T4).
+   * Skips initial handshake (`initialize` / `thread/start` / `session/load`) so
+   * the live session resumes seamlessly with cursor replay.
+   */
+  reattached?: boolean;
+  /** True when the reattached session was mid-turn at detach time (B4 ACP reattach). */
+  initialInTurn?: boolean;
   /** For the debug log; never shown in the chat. */
   log?: (line: string) => void;
 }
@@ -102,9 +117,23 @@ export interface ChatDriver {
   answerQuestion(requestId: string, answers: ChatAnswers | null): "sent" | "gone";
   /** Restores an unanswered afterTurn question loaded from history after restart (Codex). */
   restoreAsyncQuestion?(question: { requestId: string; toolCallId?: string; questions: readonly import("../../shared/chat-events").ChatQuestion[] }): void;
+  /** Returns minimal non-secret RPC metadata for an open approval so it can survive detach/reattach (B4). */
+  getPendingApprovalRpcMeta?(requestId: string): PendingApprovalRpcMeta | null;
+  /** Restores a pre-detach pending approval into the driver's pending map after daemon reattach (B4). */
+  restorePendingApproval?(ask: { requestId: string; toolName: string; rpcMeta?: PendingApprovalRpcMeta }): void;
+  /**
+   * Syncs CLI-native permission mode when the desktop window closes or reopens (B1).
+   * Closing immediately downgrades permissive auto modes; reopening restores user's desired mode.
+   */
+  syncWindowOpen?(open: boolean): void;
   /** Changes the model, effort or mode from the next thing the agent does. */
   configure(settings: Partial<ChatSettings>): void;
   stop(): void;
+  /**
+   * Detaches from a daemon-hosted pipe process without killing the agent,
+   * closing remote stdin, or cancelling pending asks (Track T4).
+   */
+  detach?(): void;
   /** Sends SIGKILL if the process did not exit after graceful stop(). */
   forceKill?(): void;
   /** Resolves once the driver's underlying child process has exited (or errored). */
@@ -119,6 +148,17 @@ export interface ChatDriver {
 }
 
 const INIT_REQUEST = "feynest-initialize";
+
+/**
+ * Audit 2 B1: Permissive Claude CLI modes that auto-approve tools inside the CLI
+ * and MUST be downgraded to `"default"` whenever `!isWindowOpen()`.
+ */
+export const CLAUDE_AUTO_MODES: ReadonlySet<string> = new Set([
+  "bypassPermissions",
+  "acceptEdits",
+  "auto",
+  "dontAsk",
+]);
 
 /** Splits a stream into lines, keeping a partial last line for the next chunk. */
 function lineReader(onLine: (line: string) => void): (chunk: Buffer | string) => void {
@@ -205,7 +245,9 @@ export function startClaudeDriver(options: DriverOptions): ChatDriver {
   });
   /** Stopped by Feynest (moved to the terminal, closed): not a failure. */
   let stopping = false;
+  let detaching = false;
   const err = stderrTail();
+  const windowIsOpen = () => options.isWindowOpen?.() ?? true;
 
   const child = options.spawn(options.command, claudeArgs(options.sessionId, options.bridgeArgs), {
     cwd: options.cwd,
@@ -240,8 +282,12 @@ export function startClaudeDriver(options: DriverOptions): ChatDriver {
             if (commands && (Array.isArray(commands.commands) || Array.isArray(commands.slash_commands))) options.emit({ kind: "context_controls", controls: { compact: advertisedCompact(commands.commands ?? commands.slash_commands) } });
             const caps = claudeCapabilities(reply.response.response);
             options.emit({ kind: "capabilities", models: caps.models, modes: caps.modes });
+            // Track actual mode active on CLI (including inherited ~/.claude/settings.json).
+            if (appliedMode === null) appliedMode = caps.settings.mode;
             settings = { ...caps.settings, ...withoutNulls(settings) };
             options.emit({ kind: "settings", settings });
+            // B1: Downgrade any inherited permissive CLI mode immediately when window is closed.
+            if (!windowIsOpen()) syncClaudePermissionMode(false);
           }
           return;
         }
@@ -260,12 +306,34 @@ export function startClaudeDriver(options: DriverOptions): ChatDriver {
         }
         if (raw.type === "control_request" && raw.request?.subtype === "can_use_tool" && raw.request_id) {
           const toolName = raw.request.tool_name ?? "tool";
-          // Allowed always earlier in this chat: answered without asking again.
-          if (alwaysAllowed.has(allowKey(toolName, raw.request.input))) {
+          // Audit 2 Section 2.2 Bug 2: NEVER auto-approve when window is closed.
+          // Allowed always earlier in this chat: answered without asking again only while window is open.
+          if (windowIsOpen() && alwaysAllowed.has(allowKey(toolName, raw.request.input))) {
             write(claudeApprovalLine(raw.request_id, true, raw.request.input));
             return;
           }
           pendingInputs.set(raw.request_id, { input: raw.request.input, suggestions: raw.request.permission_suggestions, toolName });
+        }
+        // Reattached mid-turn: message_start arrived before detach, so seed a synthetic
+        // messageId & block_start before parseClaudeLine drops orphaned content_block_delta frames.
+        if (options.reattached && raw.type === "stream_event") {
+          const ev = (raw as { event?: { type?: string; index?: unknown; delta?: { type?: string } } }).event;
+          if (ev && ev.type !== "message_start" && !state.messageId) {
+            state.messageId = `reattached-${options.sessionId ?? "turn"}`;
+          }
+          if (ev && ev.type === "content_block_delta" && typeof ev.index === "number" && state.messageId) {
+            const key = `${state.messageId}:${ev.index}`;
+            if (!state.streamed.has(key)) {
+              state.streamed.add(key);
+              const block =
+                ev.delta?.type === "thinking_delta"
+                  ? "thinking"
+                  : ev.delta?.type === "input_json_delta"
+                    ? "tool"
+                    : "text";
+              options.emit({ kind: "block_start", key, block });
+            }
+          }
         }
       } catch {
         // parseClaudeLine ignores it too.
@@ -287,13 +355,13 @@ export function startClaudeDriver(options: DriverOptions): ChatDriver {
   );
   child.stderr.on("data", (chunk) => err.push(chunk));
   child.on("error", (error) => {
-    if (exited) return;
+    if (exited || detaching) return;
     exited = true;
     resolveExited();
     options.emit(stopping ? { kind: "exited", code: null, error: error.message } : brokenProcess(error.message));
   });
   child.on("exit", (code, signal) => {
-    if (exited) return;
+    if (exited || detaching) return;
     exited = true;
     resolveExited();
     options.log?.(`claude chat exited code=${code} signal=${signal ?? ""} ${stopping ? "(asked)" : "(unexpected)"} ${err.text()}`);
@@ -302,20 +370,54 @@ export function startClaudeDriver(options: DriverOptions): ChatDriver {
   });
 
   const write = (line: string) => {
-    if (!exited && child.stdin.writable) child.stdin.write(line);
+    if (!exited && !detaching && child.stdin.writable) child.stdin.write(line);
   };
   let settings: ChatSettings = { model: null, effort: null, mode: null };
+  /** Actual permission mode currently active on the Claude CLI (distinct from desired `settings.mode`). */
+  let appliedMode: string | null = null;
   let controlSeq = 0;
   const control = (request: Record<string, unknown>) => write(claudeControlLine(`feynest-control-${++controlSeq}`, request));
-  write(claudeControlLine(INIT_REQUEST, { subtype: "initialize" }));
+
+  /**
+   * Audit 2 B1: Enforces safe `"default"` mode on the Claude CLI whenever `!open`,
+   * without overwriting the user's desired `settings.mode`, and restores when `open`.
+   */
+  const syncClaudePermissionMode = (open: boolean) => {
+    if (!open) {
+      if (appliedMode === null || CLAUDE_AUTO_MODES.has(appliedMode)) {
+        control({ subtype: "set_permission_mode", mode: "default" });
+        appliedMode = "default";
+      }
+      return;
+    }
+    if (settings.mode && settings.mode !== appliedMode) {
+      control({ subtype: "set_permission_mode", mode: settings.mode });
+      appliedMode = settings.mode;
+    }
+  };
+
+  if (!options.reattached) {
+    write(claudeControlLine(INIT_REQUEST, { subtype: "initialize" }));
+  }
 
   return {
     compact: () => { claudeSent(state); write(claudeUserLine("/compact")); },
     // Claude reads each `@path` as an attachment: an image as an image.
     send: (text, attachments = []) => {
+      // B1: Ensure CLI permission mode is safe before starting a turn while window is closed.
+      if (!windowIsOpen()) syncClaudePermissionMode(false);
       // The turn it starts is the person's: no note that a background job woke Claude.
       claudeSent(state);
       write(claudeUserLine(withMentions(text, attachments.map((a) => a.path))));
+    },
+    getPendingApprovalRpcMeta: (requestId) => (pendingInputs.has(requestId) ? { protocol: "claude" } : null),
+    restorePendingApproval: ({ requestId, toolName }) => {
+      if (!pendingInputs.has(requestId)) {
+        pendingInputs.set(requestId, { input: {}, suggestions: null, toolName });
+      }
+    },
+    syncWindowOpen: (open) => {
+      syncClaudePermissionMode(open);
     },
     answerQuestion: (requestId, answers) => {
       const pending = pendingInputs.get(requestId);
@@ -335,7 +437,14 @@ export function startClaudeDriver(options: DriverOptions): ChatDriver {
     configure: (change) => {
       if (change.model !== undefined && change.model !== settings.model && change.model) control({ subtype: "set_model", model: change.model });
       if (change.effort !== undefined && change.effort !== settings.effort && change.effort) control({ subtype: "apply_flag_settings", settings: { effortLevel: change.effort } });
-      if (change.mode !== undefined && change.mode !== settings.mode && change.mode) control({ subtype: "set_permission_mode", mode: change.mode });
+      if (change.mode !== undefined && change.mode) {
+        // B1: Never push ANY CLAUDE_AUTO_MODES value while window is closed; keep desired settings.mode intact.
+        const effectiveMode = !windowIsOpen() && CLAUDE_AUTO_MODES.has(change.mode) ? "default" : change.mode;
+        if (effectiveMode !== appliedMode) {
+          control({ subtype: "set_permission_mode", mode: effectiveMode });
+          appliedMode = effectiveMode;
+        }
+      }
       settings = { ...settings, ...change };
       options.emit({ kind: "settings", settings });
     },
@@ -374,13 +483,20 @@ export function startClaudeDriver(options: DriverOptions): ChatDriver {
       write(claudeControlLine(requestId, { subtype: "stop_task", task_id: jobId }));
     },
     stop: () => {
-      if (exited) return;
+      if (exited || detaching) return;
       stopping = true;
       child.stdin.end();
       child.kill("SIGTERM");
     },
+    detach: () => {
+      if (detaching) return;
+      detaching = true;
+      exited = true;
+      resolveExited();
+      if (isDaemonPipeProcess(child)) child.detach();
+    },
     forceKill: () => {
-      if (exited) return;
+      if (exited || detaching) return;
       try {
         child.kill("SIGKILL");
       } catch {
@@ -402,7 +518,12 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
   });
   /** Stopped by Feynest (moved to the terminal, closed): not a failure. */
   let stopping = false;
-  let ready = false;
+  let detaching = false;
+  let ready = Boolean(options.reattached);
+  if (options.reattached && options.sessionId) {
+    state.threadId = options.sessionId;
+  }
+  const windowIsOpen = () => options.isWindowOpen?.() ?? true;
   const queued: Array<{ text: string; attachments: readonly ChatAttachment[]; id?: string }> = [];
   const pending = new Map<number, (result: { result?: unknown; error?: { code?: number; message?: string } }) => void>();
   const err = stderrTail();
@@ -413,7 +534,7 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
   });
 
   const writeMessage = (message: Record<string, unknown>) => {
-    if (!exited && child.stdin.writable) child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+    if (!exited && !detaching && child.stdin.writable) child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
   };
   const request = (method: string, params: unknown): Promise<{ result?: unknown; error?: { code?: number; message?: string } }> =>
     new Promise((resolve) => {
@@ -429,6 +550,8 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
   let chosen: Partial<ChatSettings> = {};
   /** The mode Codex is actually working in: what its thread started with, or the last turn/start set. A pick applies from the next turn. */
   let applied: string | null = null;
+  /** Actual approvalPolicy active on the current/last Codex turn (tracks `never` to prevent unsafe `turn/steer` when closed). */
+  let appliedApprovalPolicy: string | null = null;
   const emitSettings = () => options.emit({ kind: "settings", settings: { ...settings, appliedMode: applied } });
   /** What each ask on screen is about, for the line that says Full access allowed it. */
   const asking = new Map<string, string>();
@@ -439,6 +562,8 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
    * questions aren't sandbox asks and still go to the person.
    */
   const allowForFullAccess = (requestId: string, what: string): boolean => {
+    // Audit 2 Section 2.2 Bug 2: NEVER auto-approve when window is closed.
+    if (!windowIsOpen()) return false;
     const held = state.approvals.get(requestId);
     if (settings.mode !== FULL_ACCESS || !held || !fullAccessAllows(held)) return false;
     state.approvals.delete(requestId);
@@ -465,10 +590,15 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
         ? { collaborationMode: { mode: wantsPlan ? "plan" : "default", settings: { model, reasoning_effort: chosen.effort ?? settings.effort ?? null, developer_instructions: null } } }
         : {};
     if (model) planning = wantsPlan;
+    const closed = !windowIsOpen();
+    // B1: When window is closed, UNCONDITIONALLY force `approvalPolicy: "on-request"`
+    // even when `chosen.mode` is undefined (e.g. reattach/resume or ~/.codex/config.toml defaulting to "never").
+    const approvalPolicy = closed ? "on-request" : mode?.approvalPolicy;
     return {
       ...(chosen.model ? { model: chosen.model } : {}),
       ...(chosen.effort ? { effort: chosen.effort } : {}),
-      ...(mode ? { approvalPolicy: mode.approvalPolicy, sandboxPolicy: mode.sandboxPolicy } : {}),
+      ...(approvalPolicy ? { approvalPolicy } : {}),
+      ...(mode ? { sandboxPolicy: mode.sandboxPolicy } : {}),
       ...collaboration,
     };
   };
@@ -489,17 +619,28 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
   const startTurn = async (text: string, attachments: readonly ChatAttachment[] = []) => {
     if (!state.threadId) return;
     const input = codexUserInput(text, attachments);
-    if (state.turnId) {
+    const closed = !windowIsOpen();
+    // B1: NEVER steer onto an open `approvalPolicy: "never"` turn while window is closed!
+    if (state.turnId && (!closed || appliedApprovalPolicy === "on-request")) {
       // Mid-turn: steer the running turn, as Codex's own app does.
       const steered = await request("turn/steer", { threadId: state.threadId, input, expectedTurnId: state.turnId });
       if (!steered.error) return;
     }
     const overrides = turnOverrides();
     const started = await request("turn/start", { threadId: state.threadId, input, ...overrides });
-    if (started.error) fail(started.error.message ?? "Codex didn't start the turn.");
-    else if ("approvalPolicy" in overrides && chosen.mode && chosen.mode !== applied) {
-      applied = chosen.mode;
-      emitSettings();
+    if (started.error) {
+      fail(started.error.message ?? "Codex didn't start the turn.");
+    } else if (typeof overrides.approvalPolicy === "string") {
+      appliedApprovalPolicy = overrides.approvalPolicy;
+      // B1: Never falsely record `applied = "full-access"` when downgraded to `"on-request"`.
+      const effectiveMode =
+        overrides.approvalPolicy === "on-request" && chosen.mode === FULL_ACCESS
+          ? "auto"
+          : (chosen.mode ?? applied);
+      if (effectiveMode !== applied) {
+        applied = effectiveMode;
+        emitSettings();
+      }
     }
   };
 
@@ -596,14 +737,14 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
   );
   child.stderr.on("data", (chunk) => err.push(chunk));
   child.on("error", (error) => {
-    if (exited) return;
+    if (exited || detaching) return;
     exited = true;
     resolveExited();
     stopJobsTimer();
     options.emit(stopping ? { kind: "exited", code: null, error: error.message } : brokenProcess(error.message));
   });
   child.on("exit", (code, signal) => {
-    if (exited) return;
+    if (exited || detaching) return;
     exited = true;
     resolveExited();
     stopJobsTimer();
@@ -614,41 +755,49 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
     else options.emit(unexpectedExit("Codex", code, signal, err.text()));
   });
 
-  void (async () => {
-    // Experimental API for plan mode (collaboration modes and plan items).
-    const init = await request("initialize", {
-      clientInfo: { name: "feynest", title: "Feynest", version: "1" },
-      capabilities: { experimentalApi: true, requestAttestation: false },
-    });
-    if (init.error) return fail(init.error.message ?? "Codex didn't start.");
-    writeMessage({ method: "initialized" });
-    const opened = options.sessionId
-      ? await request("thread/resume", { threadId: options.sessionId, cwd: options.cwd })
-      : await request("thread/start", { cwd: options.cwd });
-    const thread = (opened.result as { thread?: { id?: string } } | undefined)?.thread;
-    if (opened.error || typeof thread?.id !== "string") {
-      return fail(opened.error?.message ?? "Codex didn't open the conversation.");
-    }
-    state.threadId = thread.id;
-    options.emit({ kind: "session", sessionId: thread.id });
-    // What it offers, and what this thread is on now.
-    const listed = await request("model/list", {});
-    const caps = codexCapabilities(listed.result, opened.result);
-    options.emit({ kind: "capabilities", models: caps.models, modes: caps.modes });
-    // What the thread is on now; a mode picked before it opened applies from its first turn.
-    applied = caps.settings.mode;
-    settings = { ...caps.settings, ...withoutNulls(settings) };
-    emitSettings();
-    // How much of the usage limit is used, known before the first turn
-    // (the rolling updates only come with turns).
-    void request("account/rateLimits/read", { excludeResetCreditDetails: true }).then((read) => {
-      const limit = codexRateLimit((read.result as { rateLimits?: unknown } | undefined)?.rateLimits);
-      if (limit) options.emit(limit);
-    });
-    options.emit({ kind: "context_controls", controls: { compact: true } });
-    ready = true;
-    for (const message of queued.splice(0)) await startTurn(message.text, message.attachments);
-  })();
+  if (!options.reattached) {
+    void (async () => {
+      // Experimental API for plan mode (collaboration modes and plan items).
+      const init = await request("initialize", {
+        clientInfo: { name: "feynest", title: "Feynest", version: "1" },
+        capabilities: { experimentalApi: true, requestAttestation: false },
+      });
+      if (init.error) return fail(init.error.message ?? "Codex didn't start.");
+      writeMessage({ method: "initialized" });
+      const opened = options.sessionId
+        ? await request("thread/resume", { threadId: options.sessionId, cwd: options.cwd })
+        : await request("thread/start", { cwd: options.cwd });
+      const thread = (opened.result as { thread?: { id?: string } } | undefined)?.thread;
+      if (opened.error || typeof thread?.id !== "string") {
+        return fail(opened.error?.message ?? "Codex didn't open the conversation.");
+      }
+      state.threadId = thread.id;
+      options.emit({ kind: "session", sessionId: thread.id });
+      // What it offers, and what this thread is on now.
+      const listed = await request("model/list", {});
+      const caps = codexCapabilities(listed.result, opened.result);
+      options.emit({ kind: "capabilities", models: caps.models, modes: caps.modes });
+      // What the thread is on now; a mode picked before it opened applies from its first turn.
+      applied = caps.settings.mode;
+      appliedApprovalPolicy =
+        typeof (opened.result as { approvalPolicy?: unknown } | undefined)?.approvalPolicy === "string"
+          ? ((opened.result as { approvalPolicy: string }).approvalPolicy)
+          : caps.settings.mode === FULL_ACCESS
+            ? "never"
+            : null;
+      settings = { ...caps.settings, ...withoutNulls(settings) };
+      emitSettings();
+      // How much of the usage limit is used, known before the first turn
+      // (the rolling updates only come with turns).
+      void request("account/rateLimits/read", { excludeResetCreditDetails: true }).then((read) => {
+        const limit = codexRateLimit((read.result as { rateLimits?: unknown } | undefined)?.rateLimits);
+        if (limit) options.emit(limit);
+      });
+      options.emit({ kind: "context_controls", controls: { compact: true } });
+      ready = true;
+      for (const message of queued.splice(0)) await startTurn(message.text, message.attachments);
+    })();
+  }
 
   return {
     compact: () => {
@@ -725,6 +874,33 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
         state.asyncQuestions.set(q.requestId, { itemId, questions: [...q.questions] });
       }
     },
+    getPendingApprovalRpcMeta: (requestId) => {
+      const held = state.approvals.get(requestId);
+      if (!held) return null;
+      return {
+        protocol: "codex",
+        rpcId: held.rpcId,
+        method: held.method,
+        ...(held.toolCallId ? { toolCallId: held.toolCallId } : {}),
+      };
+    },
+    restorePendingApproval: ({ requestId, toolName, rpcMeta }) => {
+      if (rpcMeta?.protocol !== "codex" || rpcMeta.rpcId === undefined || !rpcMeta.method) return;
+      if (!state.approvals.has(requestId)) {
+        state.approvals.set(requestId, {
+          rpcId: rpcMeta.rpcId,
+          method: rpcMeta.method,
+          ...(rpcMeta.toolCallId ? { toolCallId: rpcMeta.toolCallId } : {}),
+        });
+        asking.set(requestId, toolName);
+      }
+    },
+    syncWindowOpen: (open) => {
+      if (!open && applied === FULL_ACCESS) {
+        applied = "auto";
+        emitSettings();
+      }
+    },
     configure: (change) => {
       if (change.mode === "plan" && chosen.mode !== "plan") beforePlan = chosen.mode ?? settings.mode ?? null;
       chosen = { ...chosen, ...change };
@@ -737,14 +913,27 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
       if (implementTimer && change.mode && change.mode !== "plan") implementPlan();
     },
     stop: () => {
-      if (exited) return;
+      if (exited || detaching) return;
       stopping = true;
       stopJobsTimer();
+      if (implementTimer) clearTimeout(implementTimer);
+      implementTimer = null;
       child.stdin.end();
       child.kill("SIGTERM");
     },
+    detach: () => {
+      if (detaching) return;
+      detaching = true;
+      exited = true;
+      resolveExited();
+      stopJobsTimer();
+      if (implementTimer) clearTimeout(implementTimer);
+      implementTimer = null;
+      pending.clear();
+      if (isDaemonPipeProcess(child)) child.detach();
+    },
     forceKill: () => {
-      if (exited) return;
+      if (exited || detaching) return;
       try {
         child.kill("SIGKILL");
       } catch {
@@ -925,7 +1114,11 @@ export function startOpenCodeDriver(options: DriverOptions, deps: OpenCodeDriver
       }
       return event;
     },
-    onDispose: () => {
+    onDispose: (reason) => {
+      if (reason === "detach") {
+        stopShellChecks();
+        return;
+      }
       closing = true;
       terminals.releaseAll();
       stopShellChecks();
@@ -1067,7 +1260,8 @@ export function startGenericAcpDriver(
       }
       return event;
     },
-    onDispose: () => {
+    onDispose: (reason) => {
+      if (reason === "detach") return;
       closing = true;
       terminals.releaseAll();
     },
