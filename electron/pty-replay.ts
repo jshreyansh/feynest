@@ -52,20 +52,54 @@ export class PtyReplay {
     this.chunks.push(data);
     this.size += data.length;
     if (this.size <= this.maxChars) return;
-    // Drop whole chunks while the rest still covers the limit; cut the
-    // oldest one left at a line start, so the replay doesn't begin inside
-    // an escape sequence.
-    while (this.chunks.length > 1 && this.size - this.chunks[0].length >= this.maxChars) {
-      this.size -= this.chunks.shift()!.length;
+    this.trimTo(this.maxChars);
+  }
+
+  /**
+   * Trims retained replay text down to at most `maxChars` from the head on a
+   * clean line boundary while keeping tracked terminal modes intact. Used when
+   * a PTY enters sleep so idle terminals release excess replay memory.
+   */
+  shrinkTo(maxChars: number): void {
+    if (!Number.isFinite(maxChars)) return;
+    const target = Math.max(0, Math.floor(maxChars));
+    if (this.size <= target) return;
+    this.trimTo(target);
+  }
+
+  /** Current retained character count (excluding any mode prefix added on read). */
+  charLength(): number {
+    return this.size;
+  }
+
+  private trimTo(limit: number): void {
+    // Drop whole chunks in one splice while the rest still covers the limit;
+    // cut the oldest one left at a line start, so the replay doesn't begin
+    // inside an escape sequence.
+    let dropCount = 0;
+    while (
+      this.chunks.length - dropCount > 1 &&
+      this.size - this.chunks[dropCount].length >= limit
+    ) {
+      this.size -= this.chunks[dropCount].length;
+      dropCount += 1;
     }
-    if (this.size > this.maxChars) {
-      const first = this.chunks[0];
-      let cut = this.size - this.maxChars;
-      const newline = first.indexOf("\n", cut);
-      cut = newline >= 0 ? newline + 1 : first.length;
-      this.chunks[0] = first.slice(cut);
-      this.size -= cut;
-      if (!this.chunks[0]) this.chunks.shift();
+    if (dropCount > 0) {
+      this.chunks.splice(0, dropCount);
+    }
+    if (this.size > limit) {
+      if (limit === 0) {
+        this.chunks = [];
+        this.size = 0;
+      } else {
+        const first = this.chunks[0];
+        let cut = this.size - limit;
+        const newline = first.indexOf("\n", cut);
+        cut = newline >= 0 ? newline + 1 : first.length;
+        this.chunks[0] = first.slice(cut);
+        this.size -= cut;
+        if (!this.chunks[0]) this.chunks.shift();
+      }
     }
     this.truncated = true;
   }

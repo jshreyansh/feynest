@@ -61,10 +61,90 @@ const FLUSH_SETTLE_MAX_MS = 2000;
 type PtySpawnFn = typeof pty.spawn;
 type BuildLaunchSpecFn = typeof buildLaunchSpec;
 
-interface PtyManagerDeps {
+/** Maximum total UTF-8 bytes retained per PTY in `outputBuffers` (256 KiB). */
+export const MAX_OUTPUT_BUFFER_BYTES = 256 * 1024;
+/** Maximum UTF-8 bytes retained for a single line in `outputBuffers` (bounds `\r`-overwriting TUIs). */
+export const MAX_OUTPUT_LINE_BYTES = 4 * 1024;
+/** Maximum replay characters kept while a PTY is asleep (64 KiB). */
+export const SLEEP_REPLAY_CHARS = 64 * 1024;
+
+/**
+ * Collapses mid-line carriage-return overwrites (progress bars / TUI spinners)
+ * to the latest overwritten segment while preserving normal CRLF trailing `\r`.
+ */
+export function collapseCarriageReturns(line: string): string {
+  if (!line.includes("\r")) return line;
+  const endsWithCr = line.endsWith("\r");
+  let end = endsWithCr ? line.length - 1 : line.length;
+  const lastCr = end > 0 ? line.lastIndexOf("\r", end - 1) : -1;
+  if (lastCr < 0) return line;
+  while (end > 0) {
+    const prevCr = line.lastIndexOf("\r", end - 1);
+    const segStart = prevCr + 1;
+    if (segStart < end) {
+      const segment = line.slice(segStart, end);
+      return endsWithCr ? `${segment}\r` : segment;
+    }
+    if (prevCr < 0) break;
+    end = prevCr;
+  }
+  return endsWithCr ? "\r" : "";
+}
+
+/**
+ * Trims a string from its head so its UTF-8 byte length is strictly `<= maxBytes`
+ * without splitting any multi-byte UTF-8 codepoint or UTF-16 surrogate pair.
+ */
+export function trimHeadToMaxUtf8Bytes(input: string, maxBytes: number): string {
+  if (!Number.isFinite(maxBytes)) {
+    return maxBytes === Number.POSITIVE_INFINITY ? input : "";
+  }
+  const cap = Math.max(0, Math.floor(maxBytes));
+  if (cap === 0 || input.length === 0) return "";
+  // Fast upper bound: each UTF-16 code unit encodes to at most 3 UTF-8 bytes
+  // (surrogate pairs are 2 code units -> 4 bytes = 2 bytes/unit).
+  if (input.length * 3 <= cap) return input;
+  if (input.length <= cap && Buffer.byteLength(input, "utf8") <= cap) return input;
+
+  // Every UTF-16 code unit encodes to >= 1 UTF-8 byte, so the trailing `cap`
+  // UTF-8 bytes always fit inside the last `cap` UTF-16 code units.
+  let sliceStart = Math.max(0, input.length - cap);
+  const firstUnit = input.charCodeAt(sliceStart);
+  if (firstUnit >= 0xdc00 && firstUnit <= 0xdfff && sliceStart < input.length) {
+    // Avoid starting on a dangling UTF-16 low surrogate.
+    sliceStart += 1;
+  }
+  if (sliceStart >= input.length) return "";
+  const buf = Buffer.from(sliceStart > 0 ? input.slice(sliceStart) : input, "utf8");
+  if (buf.length <= cap) return buf.toString("utf8");
+
+  let start = buf.length - cap;
+  // Advance past any UTF-8 continuation bytes (10xxxxxx) to land cleanly on a
+  // codepoint boundary.
+  while (start < buf.length && (buf[start] & 0xc0) === 0x80) {
+    start += 1;
+  }
+  return buf.subarray(start).toString("utf8");
+}
+
+interface OutputBufferState {
+  lines: string[];
+  lineBytes: number[];
+  /** Sum of UTF-8 byte lengths of all entries in `lines` (excluding `\n` separators). */
+  totalBytes: number;
+}
+
+export interface PtyManagerDeps {
   spawn: PtySpawnFn;
   buildLaunchSpec: BuildLaunchSpecFn;
   daemon?: WorkerDaemonClient;
+  /**
+   * Opt-in Featherweight flag (`daemonUserTerminals`, default `false`).
+   * When enabled alongside `daemon`, user-opened terminals (plain shells,
+   * dev servers, REPLs) spawn and reattach inside the detached Worker Daemon
+   * unless explicitly opted out with `daemonize: false`.
+   */
+  daemonUserTerminals?: boolean;
 }
 
 const RETRYABLE_PTY_SPAWN_ERRORS = [
@@ -127,8 +207,10 @@ export class PtyManager {
   /** Latest input or output per terminal, and when its current process started: for idle sleep. */
   private activity = new Map<number, number>();
   private startedAt = new Map<number, number>();
-  private outputBuffers = new Map<number, string[]>();
+  private outputBuffers = new Map<number, OutputBufferState>();
   private readonly MAX_OUTPUT_LINES = 1000;
+  private readonly maxOutputBufferBytes = MAX_OUTPUT_BUFFER_BYTES;
+  private daemonUserTerminalsEnabled: boolean;
   private nextId = 1;
   /**
    * The tile each terminal belongs to. A terminal outlives its window, and
@@ -150,6 +232,21 @@ export class PtyManager {
       buildLaunchSpec,
       ...deps,
     };
+    this.daemonUserTerminalsEnabled = deps.daemonUserTerminals === true;
+  }
+
+  /**
+   * Toggles whether plain/user-opened terminals default to hosting inside the
+   * detached Worker Daemon (Featherweight `daemonUserTerminals` switch).
+   * Defaults to `false` for exact legacy `node-pty` rollback parity.
+   */
+  setDaemonUserTerminalsEnabled(enabled: boolean): void {
+    this.daemonUserTerminalsEnabled = enabled === true;
+  }
+
+  /** True when user-opened terminals default to spawning in the detached Worker Daemon. */
+  isDaemonUserTerminalsEnabled(): boolean {
+    return this.daemonUserTerminalsEnabled;
   }
 
   create(options: PtyCreateOptions): Promise<number> {
@@ -212,6 +309,7 @@ export class PtyManager {
     this.instances.set(id, proc);
     this.startedAt.set(id, Date.now());
     proc.onData((data) => {
+      if (this.instances.get(id) !== proc) return;
       this.activity.set(id, Date.now());
       for (const listener of this.dataListeners.get(id) ?? []) listener(data);
     });
@@ -240,7 +338,17 @@ export class PtyManager {
     const launch = await this.deps.buildLaunchSpec(options);
     const size = validPtySize(options.cols, options.rows) ?? DEFAULT_PTY_SIZE;
 
-    if (options.daemonize && options.terminalId && this.deps.daemon) {
+    const shouldDaemonize =
+      Boolean(options.terminalId && this.deps.daemon) &&
+      (options.daemonize === true ||
+        (options.daemonize !== false && this.daemonUserTerminalsEnabled));
+
+    if (shouldDaemonize && options.terminalId && this.deps.daemon) {
+      const daemonMeta: DaemonSessionMeta | undefined =
+        options.daemonMeta ??
+        (options.daemonize !== true
+          ? { provider: options.terminalType ?? "shell" }
+          : undefined);
       try {
         return await this.deps.daemon.spawnSession({
           terminalId: options.terminalId,
@@ -250,7 +358,7 @@ export class PtyManager {
           env: launch.env,
           cols: size.cols,
           rows: size.rows,
-          ...(options.daemonMeta ? { meta: options.daemonMeta } : {}),
+          ...(daemonMeta ? { meta: daemonMeta } : {}),
         });
       } catch (error) {
         console.warn(
@@ -376,6 +484,7 @@ export class PtyManager {
     this.quietExits.add(proc);
     this.sleepers.set(id, { launch, pending: [], waking: null });
     this.instances.delete(id);
+    this.replays.get(id)?.shrinkTo(SLEEP_REPLAY_CHARS);
     const reported = new Promise<void>((resolve) => {
       const listener = proc.onExit(() => {
         listener.dispose();
@@ -588,24 +697,61 @@ export class PtyManager {
   }
 
   captureOutput(id: number, data: string) {
+    if (!this.isAlive(id)) return;
     this.replays.get(id)?.push(data);
-    let buffer = this.outputBuffers.get(id);
-    if (!buffer) {
-      buffer = [];
-      this.outputBuffers.set(id, buffer);
+    let state = this.outputBuffers.get(id);
+    if (!state) {
+      state = { lines: [], lineBytes: [], totalBytes: 0 };
+      this.outputBuffers.set(id, state);
     }
+    const maxLineBytes = Math.min(MAX_OUTPUT_LINE_BYTES, this.maxOutputBufferBytes);
     const lines = data.split("\n");
-    for (const line of lines) {
-      buffer.push(line);
+    for (const rawLine of lines) {
+      const collapsed = collapseCarriageReturns(rawLine);
+      const bounded = trimHeadToMaxUtf8Bytes(collapsed, maxLineBytes);
+      const bytes = Buffer.byteLength(bounded, "utf8");
+      state.lines.push(bounded);
+      state.lineBytes.push(bytes);
+      state.totalBytes += bytes;
     }
-    if (buffer.length > this.MAX_OUTPUT_LINES) {
-      buffer.splice(0, buffer.length - this.MAX_OUTPUT_LINES);
+
+    // Head-trim oldest lines in one batch so both line count and total UTF-8
+    // byte budget (including `\n` line separators) stay strictly bounded.
+    let dropCount = 0;
+    let remainingLines = state.lines.length;
+    let remainingBytes = state.totalBytes;
+    while (
+      remainingLines > 0 &&
+      (remainingLines > this.MAX_OUTPUT_LINES ||
+        remainingBytes + Math.max(0, remainingLines - 1) > this.maxOutputBufferBytes)
+    ) {
+      remainingBytes -= state.lineBytes[dropCount];
+      dropCount += 1;
+      remainingLines -= 1;
+    }
+    if (dropCount > 0) {
+      state.lines.splice(0, dropCount);
+      state.lineBytes.splice(0, dropCount);
+      state.totalBytes = remainingBytes;
     }
   }
 
   getOutput(id: number, lineCount: number = 50): string[] {
-    const buffer = this.outputBuffers.get(id) ?? [];
-    return buffer.slice(-lineCount);
+    const state = this.outputBuffers.get(id);
+    if (!state) return [];
+    return state.lines.slice(-lineCount);
+  }
+
+  /** Total UTF-8 bytes currently retained in `outputBuffers` for `id` (including line breaks). */
+  getOutputBufferBytes(id: number): number {
+    const state = this.outputBuffers.get(id);
+    if (!state || state.lines.length === 0) return 0;
+    return state.totalBytes + Math.max(0, state.lines.length - 1);
+  }
+
+  /** True when an `outputBuffers` entry is currently retained for `id`. */
+  hasOutputBuffer(id: number): boolean {
+    return this.outputBuffers.has(id);
   }
 
   async destroy(id: number): Promise<void> {
@@ -630,7 +776,14 @@ export class PtyManager {
         resolve();
       });
     });
-    await this.stopProcess(instance, reported);
+    try {
+      await this.stopProcess(instance, reported);
+    } finally {
+      // Guarantee zero residual buffers or listeners even if exit timed out.
+      this.forget(id);
+      this.dataListeners.delete(id);
+      this.exitListeners.delete(id);
+    }
   }
 
   /** True when the given PTY is hosted by the detached local Worker Daemon. */
@@ -670,6 +823,7 @@ export class PtyManager {
     }
 
     for (const session of sessions) {
+      if (session.mode === "pipe") continue;
       if (session.closing) continue;
       if (!session.alive) {
         exitedTargets.set(session.terminalId, {
@@ -710,6 +864,15 @@ export class PtyManager {
     }
 
     return result;
+  }
+
+  /**
+   * Detaches all daemonized PTY sessions (agent workers and daemonized user
+   * terminals) on normal window/app shutdown so their processes keep running
+   * inside the Worker Daemon without being killed.
+   */
+  detachDaemonSessions(): number {
+    return this.detachAllDaemonized();
   }
 
   /**

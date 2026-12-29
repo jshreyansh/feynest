@@ -1,18 +1,29 @@
 import { useSyncExternalStore } from "react";
 import { create } from "zustand";
 import * as xtermModule from "@xterm/xterm";
-import type { Terminal as XtermTerminal, ILink, ILinkProvider } from "@xterm/xterm";
+import type {
+  Terminal as XtermTerminal,
+  ILink,
+  ILinkProvider,
+  ITerminalAddon,
+} from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
-import { ImageAddon } from "@xterm/addon-image";
 import { SearchAddon } from "@xterm/addon-search";
 import { SerializeAddon } from "@xterm/addon-serialize";
 import {
   acquireWebGL,
+  MAX_WEBGL_CONTEXTS,
+  releaseAllWebGL,
   releaseWebGL,
   touch as touchWebGL,
   rebuildTerminalAtlas,
-  resetWebGL,
 } from "./webglContextPool";
+import {
+  DEFAULT_IMAGE_ADDON_STORAGE_LIMIT_MB,
+  createImageSequenceScanner,
+  loadImageAddonConstructor,
+  type ImageSequenceScanner,
+} from "./lazyImageAddon";
 import {
   installRenderDiagnosticsListeners,
   recordRenderDiagnostic,
@@ -159,8 +170,19 @@ interface ManagedTerminalRuntime {
   detached?: boolean;
   fitAddon: FitAddon | null;
   globalDisposers: Array<() => void>;
+  /** Disposers scoped to the current xterm/host instance (drained on detachTerminalRenderer). */
+  rendererDisposers: Array<() => void>;
   hasRespawned: boolean;
+  /** True while the terminal's tile/viewport is offscreen or hidden (defers WebGL allocation). */
+  hidden: boolean;
   hostElement: HTMLDivElement | null;
+  imageAddon: ITerminalAddon | null;
+  imageAddonStatus: "idle" | "loading" | "loaded" | "failed";
+  imageAddonLoadPromise: Promise<boolean> | null;
+  imageAddonPendingWrites: Array<{ data: string; callback?: () => void }>;
+  imageAddonPendingBytes: number;
+  imageAddonPendingOverflow: boolean;
+  imageSequenceScanner: ImageSequenceScanner;
   /** A font size for while its view is borrowed (the workdesk tab), over the preference. */
   viewFontSize: number | null;
   inputDisposable: { dispose(): void } | null;
@@ -175,6 +197,7 @@ interface ManagedTerminalRuntime {
   previewSnapshotTimer: ReturnType<typeof setTimeout> | null;
   previewReplayedToRenderer: boolean;
   previewReplayInFlight: boolean;
+  refreshCancel: (() => void) | null;
   rendererMode: TerminalRendererMode;
   hookFallbackTimer: ReturnType<typeof setTimeout> | null;
   lastPushAt: number;
@@ -196,6 +219,7 @@ interface ManagedTerminalRuntime {
   sessionCancel: (() => void) | null;
   /** Claude and Codex have no session until they're answered: each Enter restarts the capture clock, until one is found. */
   onSubmitCaptureSession: (() => void) | null;
+  spawnTimer: ReturnType<typeof setTimeout> | null;
   started: boolean;
   /** Workdesk canvas id this runtime belongs to (for bounded warm parking across switches). */
   canvasId: string | null;
@@ -234,7 +258,7 @@ const runtimeRegistry = new Map<string, ManagedTerminalRuntime>();
 /** LRU order of warm-parked background workdesk canvas ids (newest last). */
 const warmParkedWorkdesks: string[] = [];
 /** Maximum number of recent background workdesks kept warm in the off-DOM parking root. */
-export const MAX_WARM_PARKED_WORKDESKS = 2;
+export const MAX_WARM_PARKED_WORKDESKS = 1;
 /** Default xterm.js in-RAM scrollback cap (lines). Keeps per-terminal heap bounded. */
 export const TERMINAL_SCROLLBACK_LINES = 10_000;
 /** O(1) dispatch table for the single shared `terminal:output` IPC listener. */
@@ -500,12 +524,185 @@ function replayPreviewIntoRenderer(runtime: ManagedTerminalRuntime) {
   // let captureRuntimePreview refuse to overwrite previewAnsi while it's
   // open. See the comment there for what that used to destroy.
   runtime.previewReplayInFlight = true;
-  xterm.write(readPreviewAnsi(runtime), () => {
+  writeToRuntimeXterm(runtime, readPreviewAnsi(runtime), () => {
     runtime.previewReplayInFlight = false;
     if (!runtime.disposed && runtime.xterm === xterm) {
       xterm.scrollToBottom();
     }
   });
+}
+
+/** Maximum bytes buffered in `imageAddonPendingWrites` while `@xterm/addon-image` dynamically loads (4 MiB). */
+export const MAX_IMAGE_ADDON_PENDING_BYTES = 4 * 1024 * 1024;
+
+function flushImageAddonPendingWrites(
+  runtime: ManagedTerminalRuntime,
+  targetXterm: XtermTerminal | null,
+): void {
+  const pending = runtime.imageAddonPendingWrites.splice(0);
+  runtime.imageAddonPendingBytes = 0;
+  if (targetXterm && !runtime.disposed && runtime.xterm === targetXterm) {
+    for (const item of pending) {
+      if (item.callback) targetXterm.write(item.data, item.callback);
+      else targetXterm.write(item.data);
+    }
+  } else {
+    for (const item of pending) item.callback?.();
+  }
+}
+
+function enqueueOrFlushWhileLoading(
+  runtime: ManagedTerminalRuntime,
+  xterm: XtermTerminal,
+  data: string,
+  callback?: () => void,
+): void {
+  if (runtime.imageAddonPendingOverflow) {
+    if (callback) xterm.write(data, callback);
+    else xterm.write(data);
+    return;
+  }
+  if (runtime.imageAddonPendingBytes + data.length > MAX_IMAGE_ADDON_PENDING_BYTES) {
+    runtime.imageAddonPendingOverflow = true;
+    recordRuntimeDiagnostic(runtime, "terminal_image_addon_pending_overflow", {
+      incoming_bytes: data.length,
+      max_bytes: MAX_IMAGE_ADDON_PENDING_BYTES,
+      pending_bytes: runtime.imageAddonPendingBytes,
+    });
+    flushImageAddonPendingWrites(runtime, xterm);
+    if (callback) xterm.write(data, callback);
+    else xterm.write(data);
+    return;
+  }
+  runtime.imageAddonPendingWrites.push({ data, callback });
+  runtime.imageAddonPendingBytes += data.length;
+}
+
+function attachLazyImageAddon(runtime: ManagedTerminalRuntime): Promise<boolean> {
+  if (runtime.disposed || !runtime.xterm) {
+    flushImageAddonPendingWrites(runtime, null);
+    return Promise.resolve(false);
+  }
+  if (runtime.imageAddonStatus === "loaded") {
+    return Promise.resolve(true);
+  }
+  if (runtime.imageAddonStatus === "failed") {
+    return Promise.resolve(false);
+  }
+  if (runtime.imageAddonLoadPromise) {
+    return runtime.imageAddonLoadPromise;
+  }
+
+  const targetXterm = runtime.xterm;
+  const withheldIntro = runtime.imageSequenceScanner.takeHeld();
+  runtime.imageAddonStatus = "loading";
+  runtime.imageAddonPendingOverflow = false;
+  let loadPromise: Promise<boolean> | null = null;
+  loadPromise = (async (): Promise<boolean> => {
+    try {
+      const ImageAddonCtor = await loadImageAddonConstructor();
+      if (
+        runtime.disposed ||
+        runtime.xterm !== targetXterm ||
+        runtime.imageAddonLoadPromise !== loadPromise
+      ) {
+        return false;
+      }
+      const addon = new ImageAddonCtor({
+        storageLimit: DEFAULT_IMAGE_ADDON_STORAGE_LIMIT_MB,
+      });
+      targetXterm.loadAddon(addon);
+      runtime.imageAddon = addon;
+      runtime.imageAddonStatus = "loaded";
+      recordRuntimeDiagnostic(runtime, "terminal_image_addon_loaded");
+      return true;
+    } catch (error) {
+      if (
+        runtime.xterm === targetXterm &&
+        runtime.imageAddonLoadPromise === loadPromise
+      ) {
+        runtime.imageAddonStatus = "failed";
+      }
+      recordRuntimeDiagnostic(runtime, "terminal_image_addon_failed", {
+        error: error instanceof Error ? error.message : String(error),
+      });
+      return false;
+    } finally {
+      // Only the currently owning load promise may clear state and drain
+      // `imageAddonPendingWrites`; a stale promise from a prior detached xterm
+      // must never steal or drop writes queued for a recreated xterm.
+      if (runtime.imageAddonLoadPromise === loadPromise) {
+        runtime.imageAddonLoadPromise = null;
+        runtime.imageAddonPendingOverflow = false;
+        flushImageAddonPendingWrites(runtime, targetXterm);
+      }
+    }
+  })();
+
+  runtime.imageAddonLoadPromise = loadPromise;
+  if (withheldIntro) {
+    enqueueOrFlushWhileLoading(runtime, targetXterm, withheldIntro);
+  }
+  return loadPromise;
+}
+
+function writeToRuntimeXterm(
+  runtime: ManagedTerminalRuntime,
+  data: string,
+  callback?: () => void,
+): void {
+  const xterm = runtime.xterm;
+  if (!xterm || runtime.disposed) {
+    callback?.();
+    return;
+  }
+
+  if (runtime.imageAddonStatus === "loading") {
+    enqueueOrFlushWhileLoading(runtime, xterm, data, callback);
+    return;
+  }
+
+  if (runtime.imageAddonStatus === "idle") {
+    const { emit, triggerLoad } = runtime.imageSequenceScanner.consume(data);
+    if (triggerLoad) {
+      void attachLazyImageAddon(runtime);
+      if (emit) {
+        enqueueOrFlushWhileLoading(runtime, xterm, emit, callback);
+      } else {
+        callback?.();
+      }
+      return;
+    }
+    if (!emit) {
+      callback?.();
+      return;
+    }
+    if (callback) {
+      xterm.write(emit, callback);
+    } else {
+      xterm.write(emit);
+    }
+    return;
+  }
+
+  if (callback) {
+    xterm.write(data, callback);
+  } else {
+    xterm.write(data);
+  }
+}
+
+/** Explicitly loads and attaches `@xterm/addon-image` to a live terminal on demand. */
+export function ensureTerminalImageAddon(terminalId: string): Promise<boolean> {
+  const runtime = runtimeRegistry.get(terminalId);
+  if (!runtime) return Promise.resolve(false);
+  return attachLazyImageAddon(runtime);
+}
+
+/** True when `@xterm/addon-image` has been dynamically loaded and attached to `terminalId`. */
+export function hasTerminalImageAddon(terminalId: string): boolean {
+  const runtime = runtimeRegistry.get(terminalId);
+  return Boolean(runtime && runtime.imageAddonStatus === "loaded" && runtime.imageAddon);
 }
 
 // Park/detach snapshot the live buffer back into previewAnsi so the next
@@ -1194,12 +1391,28 @@ function shouldFitAttachedRuntime(runtime: ManagedTerminalRuntime) {
   return !!runtime.attachedContainer;
 }
 
+function isRuntimeWebGLEligible(runtime: ManagedTerminalRuntime): boolean {
+  if (runtime.disposed || !runtime.xterm) return false;
+  if (runtime.mode !== "live") return false;
+  if (runtime.meta.terminal.minimized && !runtime.borrow) return false;
+  if (runtime.hidden) return false;
+  if (runtime.hostElement !== null && runtime.attachedContainer === null) {
+    return false;
+  }
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+    return false;
+  }
+  return true;
+}
+
 function ensureRuntimeWebGL(runtime: ManagedTerminalRuntime) {
-  if (!runtime.xterm) {
+  if (!isRuntimeWebGLEligible(runtime) || !runtime.xterm) {
     return false;
   }
 
-  return acquireWebGL(runtime.meta.terminal.id, runtime.xterm);
+  return acquireWebGL(runtime.meta.terminal.id, runtime.xterm, {
+    visible: true,
+  });
 }
 
 function syncRuntimeRenderer(runtime: ManagedTerminalRuntime) {
@@ -1209,7 +1422,7 @@ function syncRuntimeRenderer(runtime: ManagedTerminalRuntime) {
 
   recordRuntimeDiagnostic(runtime, "terminal_renderer_sync");
 
-  if (runtime.rendererMode === "webgl") {
+  if (runtime.rendererMode === "webgl" && isRuntimeWebGLEligible(runtime)) {
     return ensureRuntimeWebGL(runtime);
   }
 
@@ -1217,13 +1430,33 @@ function syncRuntimeRenderer(runtime: ManagedTerminalRuntime) {
   return true;
 }
 
-function scheduleRuntimeRefresh(callback: () => void) {
+function scheduleRuntimeRefresh(
+  runtime: ManagedTerminalRuntime,
+  callback: () => void,
+) {
+  runtime.refreshCancel?.();
   if (typeof requestAnimationFrame === "function") {
-    requestAnimationFrame(callback);
+    const frameId = requestAnimationFrame(() => {
+      runtime.refreshCancel = null;
+      if (runtime.disposed) return;
+      callback();
+    });
+    runtime.refreshCancel = () => {
+      if (typeof cancelAnimationFrame === "function") {
+        cancelAnimationFrame(frameId);
+      }
+    };
     return;
   }
 
-  setTimeout(callback, 0);
+  const timerId = setTimeout(() => {
+    runtime.refreshCancel = null;
+    if (runtime.disposed) return;
+    callback();
+  }, 0);
+  runtime.refreshCancel = () => {
+    clearTimeout(timerId);
+  };
 }
 
 function ensureParkingRoot(): HTMLDivElement | null {
@@ -1413,6 +1646,17 @@ function detachTerminalRenderer(
     captureRuntimePreview(runtime);
   }
 
+  runtime.refreshCancel?.();
+  runtime.refreshCancel = null;
+
+  for (const dispose of runtime.rendererDisposers.splice(0)) {
+    try {
+      dispose();
+    } catch {
+      // best-effort cleanup
+    }
+  }
+
   disposeRendererBindings(runtime);
   unregisterTerminal(runtime.meta.terminal.id);
   releaseWebGL(runtime.meta.terminal.id);
@@ -1421,6 +1665,12 @@ function detachTerminalRenderer(
   runtime.fitAddon = null;
   runtime.serializeAddon = null;
   runtime.searchAddon = null;
+  runtime.imageAddon = null;
+  runtime.imageAddonStatus = "idle";
+  runtime.imageAddonLoadPromise = null;
+  runtime.imageAddonPendingOverflow = false;
+  flushImageAddonPendingWrites(runtime, null);
+  runtime.imageSequenceScanner.reset();
   removeTerminalHost(runtime);
 }
 
@@ -1432,6 +1682,9 @@ function parkTerminalRenderer(
   recordRuntimeDiagnostic(runtime, "terminal_renderer_park", {
     ...getLifecycleDiagnosticData(cause),
   });
+
+  runtime.refreshCancel?.();
+  runtime.refreshCancel = null;
 
   if (!runtime.xterm) {
     parkTerminalHost(runtime);
@@ -1681,17 +1934,17 @@ function createTerminalRenderer(
   // produce zero results for some paths under the WebGL renderer pool.
   xterm.loadAddon(searchAddon);
 
-  try {
-    xterm.loadAddon(new ImageAddon());
-  } catch {}
+  // `@xterm/addon-image` is NOT loaded eagerly here — it is dynamically
+  // imported on demand when this terminal actually emits a Sixel or iTerm2
+  // inline image escape sequence (see `lazyImageAddon.ts`).
 
   // Pre-scales mouse coords inside xterm's hit-test so selection/drag/mouse-
   // report stay accurate when React Flow's viewport transform is non-identity.
   // See xtermMouseScalePatch.ts for the why.
-  runtime.globalDisposers.push(
+  runtime.rendererDisposers.push(
     patchXtermMouseService(xterm, () => getRuntimeMouseScale(runtime)),
   );
-  runtime.globalDisposers.push(registerModifierAwareLinkProvider(xterm, host));
+  runtime.rendererDisposers.push(registerModifierAwareLinkProvider(xterm, host));
 
   xterm.attachCustomKeyEventHandler((event) => {
     if (event.type === "keydown" && isRegisteredAppShortcutEvent(event)) {
@@ -1718,7 +1971,7 @@ function createTerminalRenderer(
   replayPreviewIntoRenderer(runtime);
 
   wireRendererBindings(runtime, host);
-  scheduleRuntimeRefresh(() => {
+  scheduleRuntimeRefresh(runtime, () => {
     syncAttachedTerminalGeometry(runtime);
     runtime.xterm?.refresh(0, (runtime.xterm?.rows ?? 1) - 1);
   });
@@ -1743,6 +1996,16 @@ function clearRuntimeTimers(runtime: ManagedTerminalRuntime) {
     clearTimeout(runtime.previewSnapshotTimer);
     runtime.previewSnapshotTimer = null;
   }
+  if (runtime.hookFallbackTimer) {
+    clearTimeout(runtime.hookFallbackTimer);
+    runtime.hookFallbackTimer = null;
+  }
+  if (runtime.spawnTimer) {
+    clearTimeout(runtime.spawnTimer);
+    runtime.spawnTimer = null;
+  }
+  runtime.refreshCancel?.();
+  runtime.refreshCancel = null;
 }
 
 function setupRuntimeSubscriptions(runtime: ManagedTerminalRuntime) {
@@ -2019,7 +2282,7 @@ function triggerDetection(runtime: ManagedTerminalRuntime) {
 
 function handleRuntimeOutput(runtime: ManagedTerminalRuntime, data: string) {
   appendPreview(runtime, data);
-  runtime.xterm?.write(data);
+  writeToRuntimeXterm(runtime, data);
   recordTerminalActivity(runtime.meta.terminal.id, data.length);
   triggerDetection(runtime);
 
@@ -2077,9 +2340,18 @@ function buildTerminalRuntime(
     disposed: false,
     fitAddon: null,
     globalDisposers: [],
+    rendererDisposers: [],
     hasRespawned: false,
+    hidden: false,
     asleep: false,
     hostElement: null,
+    imageAddon: null,
+    imageAddonStatus: "idle",
+    imageAddonLoadPromise: null,
+    imageAddonPendingWrites: [],
+    imageAddonPendingBytes: 0,
+    imageAddonPendingOverflow: false,
+    imageSequenceScanner: createImageSequenceScanner(),
     viewFontSize: null,
     inputDisposable: null,
     meta: resolvedMeta,
@@ -2093,6 +2365,7 @@ function buildTerminalRuntime(
     previewSnapshotTimer: null,
     previewReplayedToRenderer: false,
     previewReplayInFlight: false,
+    refreshCancel: null,
     rendererMode: usePreferencesStore.getState().terminalRenderer,
     hookFallbackTimer: null,
     lastPushAt: 0,
@@ -2111,6 +2384,7 @@ function buildTerminalRuntime(
     serializeAddon: null,
     sessionCancel: null,
     onSubmitCaptureSession: null,
+    spawnTimer: null,
     started: false,
     canvasId: useCanvasRegistryStore.getState().activeCanvasId,
     lastTelemetryPollAt: 0,
@@ -2400,8 +2674,7 @@ async function spawnPty(
 
     wireInteractiveBindings(runtime);
     syncAttachedTerminalGeometry(runtime);
-    scheduleRuntimeRefresh(() => {
-      if (runtime.disposed) return;
+    scheduleRuntimeRefresh(runtime, () => {
       syncAttachedTerminalGeometry(runtime);
       runtime.xterm?.refresh(0, (runtime.xterm?.rows ?? 1) - 1);
     });
@@ -2501,8 +2774,7 @@ async function reattachPty(runtime: ManagedTerminalRuntime): Promise<boolean> {
   });
   wireInteractiveBindings(runtime);
   syncAttachedTerminalGeometry(runtime);
-  scheduleRuntimeRefresh(() => {
-    if (runtime.disposed) return;
+  scheduleRuntimeRefresh(runtime, () => {
     syncAttachedTerminalGeometry(runtime);
     runtime.xterm?.refresh(0, (runtime.xterm?.rows ?? 1) - 1);
   });
@@ -2534,17 +2806,43 @@ function installRenderRecoveryListeners() {
     },
   });
   observer.install();
+  observer.onHidden((reason) => {
+    releaseAllWebGL(reason);
+  });
   observer.onRecovery(({ reason, severity }) => {
-    refreshAllTerminalRenderers(reason);
     if (severity === "heavy") {
       // WebGL canvases lose their framebuffer when the page is genuinely
-      // hidden (sleep/wake, minimize, OS Space switch). For light triggers
-      // (bare window.focus where the page may have just briefly lost focus)
-      // a refresh is enough. If WebGL's renderer state is corrupted,
-      // clearing the atlas can still leave new glyphs wrong; cycling the
-      // addon matches the user-visible DOM -> WebGL recovery path.
-      resetWebGL(undefined, reason);
+      // hidden (sleep/wake, minimize, OS Space switch), and on hide we release
+      // every context so Chromium's GPU process reclaims VRAM. On return,
+      // re-acquire WebGL strictly for currently visible/mounted terminals
+      // (prioritizing the focused terminal) up to MAX_WEBGL_CONTEXTS.
+      releaseAllWebGL(reason);
+      const eligible: ManagedTerminalRuntime[] = [];
+      let focusedRuntime: ManagedTerminalRuntime | null = null;
+      for (const runtime of runtimeRegistry.values()) {
+        if (runtime.rendererMode === "webgl" && isRuntimeWebGLEligible(runtime)) {
+          if (runtime.meta.terminal.focused) {
+            focusedRuntime = runtime;
+          } else {
+            eligible.push(runtime);
+          }
+        }
+      }
+      if (focusedRuntime) eligible.push(focusedRuntime);
+      for (const runtime of eligible.slice(-MAX_WEBGL_CONTEXTS)) {
+        if (!runtime.xterm) continue;
+        acquireWebGL(runtime.meta.terminal.id, runtime.xterm, { visible: true });
+        if (runtime.meta.terminal.focused) {
+          touchWebGL(runtime.meta.terminal.id);
+        }
+      }
+      // Refresh EVERY live terminal AFTER WebGL release & re-acquisition so
+      // both re-acquired WebGL surfaces and 7th+ visible DOM-fallback surfaces
+      // repaint cleanly without blank frames.
+      refreshAllTerminalRenderers(reason);
+      return;
     }
+    refreshAllTerminalRenderers(reason);
   });
 }
 
@@ -2620,7 +2918,7 @@ function startTerminalRuntime(runtime: ManagedTerminalRuntime) {
       if (ptyId !== runtime.ptyId) return;
       const notice = `\r\n\x1b[31m[${getT().agent_wake_failed(error)}]\x1b[0m\r\n`;
       appendPreview(runtime, notice);
-      runtime.xterm?.write(notice);
+      writeToRuntimeXterm(runtime, notice);
     }),
   ];
   for (const unsubscribe of sleepUnsubscribers) if (unsubscribe) runtime.globalDisposers.push(unsubscribe);
@@ -2643,7 +2941,7 @@ function startTerminalRuntime(runtime: ManagedTerminalRuntime) {
         const expiredNotice =
           "\r\n\x1b[33m[Session expired, starting fresh...]\x1b[0m\r\n";
         appendPreview(runtime, expiredNotice);
-        runtime.xterm?.write(expiredNotice);
+        writeToRuntimeXterm(runtime, expiredNotice);
         void spawnPty(runtime);
         return;
       }
@@ -2677,7 +2975,7 @@ function startTerminalRuntime(runtime: ManagedTerminalRuntime) {
         // to clear it; passing `undefined` is a silent no-op).
         const fallbackNotice = `\r\n\x1b[2m[${previousType} exited with code ${exitCode}; dropped to shell]\x1b[0m\r\n`;
         appendPreview(runtime, fallbackNotice);
-        runtime.xterm?.write(fallbackNotice);
+        writeToRuntimeXterm(runtime, fallbackNotice);
         void spawnPty(runtime);
         return;
       }
@@ -2799,7 +3097,12 @@ function startTerminalRuntime(runtime: ManagedTerminalRuntime) {
   const scheduleSpawn = (spawn: () => void) => {
     const delay = runtime.meta.terminal.focused ? 0 : nextSpawnDelay();
     if (delay > 0) {
-      setTimeout(spawn, delay);
+      if (runtime.spawnTimer) clearTimeout(runtime.spawnTimer);
+      runtime.spawnTimer = setTimeout(() => {
+        runtime.spawnTimer = null;
+        if (runtime.disposed) return;
+        spawn();
+      }, delay);
     } else {
       spawn();
     }
@@ -2869,6 +3172,7 @@ export function ensureTerminalRuntime(meta: TerminalRuntimeMeta) {
   const resolvedMeta = withResolvedRuntimeMeta(meta);
   const existing = runtimeRegistry.get(meta.terminal.id);
   if (existing) {
+    const wasMinimized = !!existing.meta.terminal.minimized;
     const activeCanvasId = useCanvasRegistryStore.getState().activeCanvasId;
     existing.meta = resolvedMeta;
     existing.canvasId = activeCanvasId;
@@ -2877,6 +3181,11 @@ export function ensureTerminalRuntime(meta: TerminalRuntimeMeta) {
     existing.cliOverride =
       usePreferencesStore.getState().cliCommands[resolvedMeta.terminal.type] ??
       undefined;
+    if (resolvedMeta.terminal.minimized && !existing.borrow) {
+      releaseWebGL(existing.meta.terminal.id);
+    } else if (wasMinimized && !resolvedMeta.terminal.minimized) {
+      syncRuntimeRenderer(existing);
+    }
     // Re-hydrate overlay state in case a workdesk switch reset it while warm-parked.
     const runtimeState = useTerminalRuntimeStateStore.getState();
     if (existing.ptyId !== null) runtimeState.setPtyId(meta.terminal.id, existing.ptyId);
@@ -2898,6 +3207,8 @@ export function ensureTerminalRuntime(meta: TerminalRuntimeMeta) {
 
 export function updateTerminalRuntime(meta: TerminalRuntimeMeta) {
   const resolvedMeta = withResolvedRuntimeMeta(meta);
+  const previous = runtimeRegistry.get(resolvedMeta.terminal.id);
+  const wasMinimized = !!previous?.meta.terminal.minimized;
   const runtime = ensureTerminalRuntime(resolvedMeta);
   if (!runtime) return;
   runtime.meta = resolvedMeta;
@@ -2905,10 +3216,56 @@ export function updateTerminalRuntime(meta: TerminalRuntimeMeta) {
     usePreferencesStore.getState().cliCommands[resolvedMeta.terminal.type] ??
     undefined;
 
+  if (resolvedMeta.terminal.minimized && !runtime.borrow) {
+    releaseWebGL(runtime.meta.terminal.id);
+  } else if (wasMinimized && !resolvedMeta.terminal.minimized) {
+    syncRuntimeRenderer(runtime);
+  }
+
   if (!readPreviewAnsi(runtime) && resolvedMeta.terminal.scrollback) {
     pushPreview(runtime, resolvedMeta.terminal.scrollback);
   }
   replayPreviewIntoRenderer(runtime);
+}
+
+/**
+ * Updates whether a terminal's rendered container is currently visible inside
+ * the viewport. Offscreen/hidden terminals release their WebGL context
+ * immediately so Chromium's GPU process reclaims shader/texture RAM, and
+ * visible terminals reacquire WebGL cleanly on return.
+ */
+export function setTerminalRuntimeVisibility(
+  terminalId: string,
+  visible: boolean,
+): void {
+  const runtime = runtimeRegistry.get(terminalId);
+  if (!runtime || runtime.disposed) return;
+  // Canvas tile offscreen notifications must not strip WebGL while the live
+  // terminal view is actively borrowed in a Grid tab or Manager panel.
+  if (!visible && runtime.borrow) return;
+  const nextHidden = !visible;
+  if (runtime.hidden === nextHidden) {
+    if (!visible) releaseWebGL(terminalId);
+    return;
+  }
+  runtime.hidden = nextHidden;
+  recordRuntimeDiagnostic(runtime, "terminal_runtime_visibility_changed", {
+    visible,
+  });
+  if (!visible) {
+    releaseWebGL(terminalId);
+    return;
+  }
+  if (runtime.rendererMode === "webgl" && isRuntimeWebGLEligible(runtime) && runtime.xterm) {
+    acquireWebGL(terminalId, runtime.xterm, { visible: true });
+  }
+  if (runtime.xterm) {
+    try {
+      runtime.xterm.refresh(0, Math.max(0, runtime.xterm.rows - 1));
+    } catch {
+      // terminal may be mid-disposal
+    }
+  }
 }
 
 export function setTerminalRuntimeMode(
@@ -2973,6 +3330,11 @@ export function attachTerminalContainer(
   }
 
   runtime.attachOptions = options;
+  if (runtime.mode !== "live") {
+    runtime.mode = "live";
+    updateRuntimeSnapshot(terminalId, { mode: "live" });
+  }
+  runtime.hidden = false;
   recordRuntimeDiagnostic(runtime, "terminal_container_attach", {
     has_existing_xterm: !!runtime.xterm,
   });
@@ -2992,7 +3354,7 @@ export function attachTerminalContainer(
 
   syncRuntimeRenderer(runtime);
   wireRendererBindings(runtime, host);
-  scheduleRuntimeRefresh(() => {
+  scheduleRuntimeRefresh(runtime, () => {
     syncAttachedTerminalGeometry(runtime);
     runtime.xterm?.refresh(0, (runtime.xterm?.rows ?? 1) - 1);
   });
@@ -3163,10 +3525,11 @@ export function wakeTerminalRuntime(terminalId: string) {
 }
 
 export function touchTerminalRuntime(terminalId: string) {
-  if (runtimeRegistry.get(terminalId)?.xterm) {
-    const runtime = runtimeRegistry.get(terminalId);
-    if (runtime) {
-      recordRuntimeDiagnostic(runtime, "terminal_runtime_touch");
+  const runtime = runtimeRegistry.get(terminalId);
+  if (runtime?.xterm) {
+    recordRuntimeDiagnostic(runtime, "terminal_runtime_touch");
+    if (runtime.rendererMode === "webgl" && isRuntimeWebGLEligible(runtime)) {
+      acquireWebGL(terminalId, runtime.xterm, { visible: true });
     }
     touchWebGL(terminalId);
   }
@@ -3265,6 +3628,13 @@ function teardownTerminalRuntime(
   }
   runtime.globalDisposers = [];
 
+  if (runtime.borrow) {
+    runtime.borrow = null;
+    viewHolderChanged();
+  }
+  runtime.ptyResizer?.dispose();
+  runtime.ptyResizer = null;
+
   if (runtime.ptyId !== null) {
     const ptyId = runtime.ptyId;
     setPtyId(runtime, null);
@@ -3284,6 +3654,21 @@ function teardownTerminalRuntime(
   }
 
   runtimeRegistry.delete(terminalId);
+  if (runtime.canvasId) {
+    const warmIdx = warmParkedWorkdesks.indexOf(runtime.canvasId);
+    if (warmIdx >= 0) {
+      let hasRemainingForCanvas = false;
+      for (const other of runtimeRegistry.values()) {
+        if (other.canvasId === runtime.canvasId) {
+          hasRemainingForCanvas = true;
+          break;
+        }
+      }
+      if (!hasRemainingForCanvas) {
+        warmParkedWorkdesks.splice(warmIdx, 1);
+      }
+    }
+  }
   maybeReleaseSharedOutputListener();
   maybeReleaseSharedTelemetryTicker();
   removeRuntimeSnapshot(terminalId);
@@ -3376,6 +3761,11 @@ export async function destroyTerminalRuntimeAndWait(
 
 export function destroyAllTerminalRuntimes() {
   warmParkedWorkdesks.length = 0;
+  if (spawnStaggerResetTimer) {
+    clearTimeout(spawnStaggerResetTimer);
+    spawnStaggerResetTimer = null;
+  }
+  spawnStaggerCount = 0;
   for (const terminalId of [...runtimeRegistry.keys()]) {
     destroyTerminalRuntime(terminalId, {
       caller: "destroyAllTerminalRuntimes",
@@ -3424,10 +3814,25 @@ export function parkWorkdeskTerminalRuntimes(
   fromCanvasId: string,
   maxWarmWorkdesks = MAX_WARM_PARKED_WORKDESKS,
 ) {
+  // If we are switching back to a previously warm-parked workdesk, remove it
+  // from the parked LRU first so enforcing `maxWarmWorkdesks = 1` does not
+  // evict the incoming workdesk right before its tiles mount.
+  const incomingCanvasId = useCanvasRegistryStore.getState().activeCanvasId;
+  if (incomingCanvasId && incomingCanvasId !== fromCanvasId) {
+    const incomingIdx = warmParkedWorkdesks.indexOf(incomingCanvasId);
+    if (incomingIdx >= 0) warmParkedWorkdesks.splice(incomingIdx, 1);
+  }
+
   let parkedCount = 0;
+  let borrowCleared = false;
   for (const [terminalId, runtime] of runtimeRegistry) {
     if (runtime.canvasId !== fromCanvasId) continue;
     parkedCount += 1;
+    if (runtime.borrow) {
+      runtime.borrow = null;
+      setViewFontSize(runtime, null);
+      borrowCleared = true;
+    }
     runtime.mode = "parked";
     updateRuntimeSnapshot(terminalId, { mode: "parked" });
     parkTerminalRenderer(
@@ -3436,6 +3841,9 @@ export function parkWorkdeskTerminalRuntimes(
       { skipSerialize: runtime.ptyId !== null && !runtime.asleep },
     );
   }
+  if (borrowCleared) {
+    viewHolderChanged();
+  }
 
   const existingIdx = warmParkedWorkdesks.indexOf(fromCanvasId);
   if (existingIdx >= 0) warmParkedWorkdesks.splice(existingIdx, 1);
@@ -3443,7 +3851,8 @@ export function parkWorkdeskTerminalRuntimes(
     warmParkedWorkdesks.push(fromCanvasId);
   }
 
-  while (warmParkedWorkdesks.length > maxWarmWorkdesks) {
+  const cap = Math.max(0, Math.floor(maxWarmWorkdesks));
+  while (warmParkedWorkdesks.length > cap) {
     const evictedCanvasId = warmParkedWorkdesks.shift()!;
     for (const [terminalId, runtime] of [...runtimeRegistry.entries()]) {
       if (runtime.canvasId === evictedCanvasId) {
