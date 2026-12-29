@@ -55,7 +55,7 @@ export function encodeBrowserThumbnail(
  *      so JPEG bytes stay in main's bounded LRU store (ZERO base64 in renderer)
  *      and capture guards (`secretLocks`, audio, downloads, agent lease) are
  *      enforced cleanly.
- * - When `livingPaper` is disabled (default): preserves exact legacy behavior.
+ * - When `livingPaper` is disabled (rollback): preserves exact legacy behavior.
  */
 export async function captureBrowser(id: string): Promise<string | null> {
   if (isLivingPaperEnabled()) {

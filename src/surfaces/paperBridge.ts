@@ -168,7 +168,7 @@ export function isInlineDataUrl(url: string | null | undefined): boolean {
 
 /**
  * Fetches the `livingPaper` feature flag from `window.feynest.featherweight.getFlags()`.
- * Safely defaults to `false` (exact legacy behavior) when unavailable or on error.
+ * Falls back to `DEFAULT_FEATHERWEIGHT_FLAGS.livingPaper` (`true` in v0.67) when unavailable or on error.
  */
 export async function fetchLivingPaperFlag(): Promise<boolean> {
   if (typeof window === "undefined") return DEFAULT_FEATHERWEIGHT_FLAGS.livingPaper;
@@ -176,7 +176,10 @@ export async function fetchLivingPaperFlag(): Promise<boolean> {
   if (typeof getter !== "function") return DEFAULT_FEATHERWEIGHT_FLAGS.livingPaper;
   try {
     const snap = await getter();
-    return snap?.flags?.livingPaper === true;
+    if (typeof snap?.flags?.livingPaper === "boolean") {
+      return snap.flags.livingPaper;
+    }
+    return DEFAULT_FEATHERWEIGHT_FLAGS.livingPaper;
   } catch {
     return DEFAULT_FEATHERWEIGHT_FLAGS.livingPaper;
   }

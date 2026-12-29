@@ -1575,7 +1575,8 @@ async function runHeavyMode(runRoot, opts) {
         await Promise.all(ids.map((id) => say(id, "tools 150 400")));
         for (const id of ids) await waitQuiet(id);
 
-        // 4 browser tiles positioned within the default viewport so all 4 stay live
+        // 4 browser tiles positioned within the default viewport (Living Paper default-on
+        // shares a <= 4 mounted webview budget across browsers + artifacts)
         for (let b = 0; b < 4; b += 1) {
           await app.cdp.ev(`window.__tcApi.addBrowserCard("http://127.0.0.1:${site.port}/browser-${b}", ${(b % 2) * 520}, ${420 + Math.floor(b / 2) * 320})`);
         }
@@ -1590,11 +1591,19 @@ async function runHeavyMode(runRoot, opts) {
         // Allow webviews and artifacts to render and settle while stall probe runs
         const probe = await startStallProbe();
         await wait(7000);
-        const domCounts = await app.cdp.ev(`({
-          webviews: document.querySelectorAll("webview").length,
-          artifactTiles: document.querySelectorAll("[data-artifact-tile]").length,
-          chatMessages: document.querySelectorAll("[data-msg-id]").length
-        })`);
+        const domCounts = await app.cdp.ev(`(() => {
+          const surfaceStates = { live: 0, frozen: 0, paper: 0, waking: 0, pinned: 0 };
+          for (const el of document.querySelectorAll("[data-surface-tile]")) {
+            const st = el.getAttribute("data-surface-state");
+            if (st && st in surfaceStates) surfaceStates[st] += 1;
+          }
+          return {
+            webviews: document.querySelectorAll("webview").length,
+            artifactTiles: document.querySelectorAll("[data-artifact-tile]").length,
+            chatMessages: document.querySelectorAll("[data-msg-id]").length,
+            surfaceStates,
+          };
+        })()`);
         const mem = sampleAppMemory(app.pid, profile.userData);
         const steadiness = await probe.stop(new Set(mem.processes.map((p) => p.pid)));
 
@@ -1614,9 +1623,11 @@ async function runHeavyMode(runRoot, opts) {
           liveWebviews: domCounts.webviews,
           artifactTiles: domCounts.artifactTiles,
           chatMessages: domCounts.chatMessages,
+          surfaceStates: domCounts.surfaceStates,
         });
+        const ss = domCounts.surfaceStates;
         console.log(
-          `[heavy ${i}/${opts.runs}] total=${mem.totalMb} MB (main=${mem.mainMb}, win=${mem.rendererMb}, gpu=${mem.gpuMb}, webviews=${mem.webviewsMb}, helpers=${mem.helpersMb}; clis=${mem.agentCliMb}) webviews=${domCounts.webviews} steady=${steadiness.steady} (worst=${steadiness.worst}ms)`,
+          `[heavy ${i}/${opts.runs}] total=${mem.totalMb} MB (main=${mem.mainMb}, win=${mem.rendererMb}, gpu=${mem.gpuMb}, webviews=${mem.webviewsMb}, helpers=${mem.helpersMb}; clis=${mem.agentCliMb}) webviews=${domCounts.webviews} (live=${ss.live}, frozen=${ss.frozen}, paper=${ss.paper}) steady=${steadiness.steady} (worst=${steadiness.worst}ms)`,
         );
       } finally {
         await app.close();
@@ -2029,9 +2040,10 @@ export function formatSummaryTable(report, gateResult = null) {
   }
   if (report.heavy) {
     const m = report.heavy.median;
+    const wvSuffix = typeof m.liveWebviews === "number" ? `, ${m.liveWebviews} mounted webviews` : "";
     rows.push([
       `Heavy 3 chats + 10 pages (${report.heavy.runs} runs)`,
-      `${m.totalMb} MB (main ${m.mainMb}, win ${m.rendererMb}, gpu ${m.gpuMb}, webviews ${m.webviewsMb}, helpers ${m.helpersMb})`,
+      `${m.totalMb} MB (main ${m.mainMb}, win ${m.rendererMb}, gpu ${m.gpuMb}, webviews ${m.webviewsMb}, helpers ${m.helpersMb}${wvSuffix})`,
       "≤ 700 (W1) / ≤ 550 (W2)",
     ]);
   }

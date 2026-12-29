@@ -13,6 +13,7 @@ import {
   selectDiscardCandidates,
   useBrowserDiscardStore,
 } from "../src/stores/browserDiscardStore.ts";
+import { useSurfaceLeaseStore } from "../src/surfaces/surfaceLeaseStore.ts";
 import type { BrowserCardData } from "../src/stores/browserCardStore.ts";
 import { BrowserService, type BrowserTileContext, type GuestPage } from "../electron/browser-service.ts";
 import { managedBrowserBinding } from "../shared/browser-controller.ts";
@@ -51,86 +52,98 @@ function makeCard(id: string, connected = false): BrowserCardData {
 }
 
 test("Step 3B: selectDiscardCandidates respects soft limit, idle threshold, and protection invariants", () => {
-  const now = 1_000_000;
-  const old = now - BROWSER_IDLE_DISCARD_MS - 60_000;
-  const recent = now - 30_000;
+  // Exercise legacy 6-browser soft limit (Living Paper rolled back to false).
+  useSurfaceLeaseStore.getState().resetForTests({ enabled: false });
+  try {
+    const now = 1_000_000;
+    const old = now - BROWSER_IDLE_DISCARD_MS - 60_000;
+    const recent = now - 30_000;
 
-  const cards = [
-    makeCard("c-vis"),
-    makeCard("c-proj"),
-    makeCard("c-aud"),
-    makeCard("c-drv"),
-    makeCard("c-recent"),
-    makeCard("c-conn", true),
-    makeCard("c-idle-1"),
-    makeCard("c-idle-2"),
-    makeCard("c-idle-3"),
-    makeCard("c-idle-4"),
-  ];
-  const mountedIds = new Set(cards.map((c) => c.id));
+    const cards = [
+      makeCard("c-vis"),
+      makeCard("c-proj"),
+      makeCard("c-aud"),
+      makeCard("c-drv"),
+      makeCard("c-recent"),
+      makeCard("c-conn", true),
+      makeCard("c-idle-1"),
+      makeCard("c-idle-2"),
+      makeCard("c-idle-3"),
+      makeCard("c-idle-4"),
+    ];
+    const mountedIds = new Set(cards.map((c) => c.id));
 
-  // Below limit (only 5 embedded live): nothing discarded even when idle.
-  const underLimit = selectDiscardCandidates({
-    cards: cards.slice(0, 5),
-    mountedIds,
-    visibleIds: new Set(),
-    projectedIds: new Set(),
-    audibleIds: new Set(),
-    drivenIds: new Set(),
-    discardedIds: new Set(),
-    lastActiveAt: Object.fromEntries(cards.map((c) => [c.id, old])),
-    now,
-  });
-  assert.deepEqual(underLimit, []);
+    // Below limit (only 5 embedded live): nothing discarded even when idle.
+    const underLimit = selectDiscardCandidates({
+      cards: cards.slice(0, 5),
+      mountedIds,
+      visibleIds: new Set(),
+      projectedIds: new Set(),
+      audibleIds: new Set(),
+      drivenIds: new Set(),
+      discardedIds: new Set(),
+      lastActiveAt: Object.fromEntries(cards.map((c) => [c.id, old])),
+      now,
+    });
+    assert.deepEqual(underLimit, []);
 
-  // 9 live embedded cards (c-conn is connected-tab so excluded) vs soft limit 6 -> excess = 3.
-  // Protected: c-vis, c-proj, c-aud, c-drv, c-recent -> eligible: c-idle-1..4.
-  // Ordered oldest-first: c-idle-3 (oldest), c-idle-1, c-idle-4, leaving c-idle-2.
-  const candidates = selectDiscardCandidates({
-    cards,
-    mountedIds,
-    visibleIds: new Set(["c-vis"]),
-    projectedIds: new Set(["c-proj"]),
-    audibleIds: new Set(["c-aud"]),
-    drivenIds: new Set(["c-drv"]),
-    discardedIds: new Set(),
-    lastActiveAt: {
-      "c-vis": old,
-      "c-proj": old,
-      "c-aud": old,
-      "c-drv": old,
-      "c-recent": recent,
-      "c-idle-1": old + 2_000,
-      "c-idle-2": old + 4_000,
-      "c-idle-3": old + 1_000,
-      "c-idle-4": old + 3_000,
-    },
-    now,
-    maxLive: BROWSER_SOFT_LIVE_LIMIT,
-  });
-  assert.deepEqual(candidates, ["c-idle-3", "c-idle-1", "c-idle-4"]);
+    // 9 live embedded cards (c-conn is connected-tab so excluded) vs soft limit 6 -> excess = 3.
+    // Protected: c-vis, c-proj, c-aud, c-drv, c-recent -> eligible: c-idle-1..4.
+    // Ordered oldest-first: c-idle-3 (oldest), c-idle-1, c-idle-4, leaving c-idle-2.
+    const candidates = selectDiscardCandidates({
+      cards,
+      mountedIds,
+      visibleIds: new Set(["c-vis"]),
+      projectedIds: new Set(["c-proj"]),
+      audibleIds: new Set(["c-aud"]),
+      drivenIds: new Set(["c-drv"]),
+      discardedIds: new Set(),
+      lastActiveAt: {
+        "c-vis": old,
+        "c-proj": old,
+        "c-aud": old,
+        "c-drv": old,
+        "c-recent": recent,
+        "c-idle-1": old + 2_000,
+        "c-idle-2": old + 4_000,
+        "c-idle-3": old + 1_000,
+        "c-idle-4": old + 3_000,
+      },
+      now,
+      maxLive: BROWSER_SOFT_LIVE_LIMIT,
+    });
+    assert.deepEqual(candidates, ["c-idle-3", "c-idle-1", "c-idle-4"]);
+  } finally {
+    useSurfaceLeaseStore.getState().resetForTests();
+  }
 });
 
 test("Step 3B: useBrowserDiscardStore discard/wake/prune lifecycle", () => {
+  // Exercise legacy base64 thumbnail retention when Living Paper is rolled back.
+  useSurfaceLeaseStore.getState().resetForTests({ enabled: false });
   const store = useBrowserDiscardStore;
-  store.setState({ discarded: {}, lastActiveAt: {}, forcedAwake: {} });
+  try {
+    store.setState({ discarded: {}, lastActiveAt: {}, forcedAwake: {} });
 
-  store.getState().discard("b-1", "data:image/jpeg;base64,abc", 1000);
-  assert.equal(store.getState().discarded["b-1"]?.thumbnail, "data:image/jpeg;base64,abc");
-  assert.equal(store.getState().forcedAwake["b-1"], undefined);
+    store.getState().discard("b-1", "data:image/jpeg;base64,abc", 1000);
+    assert.equal(store.getState().discarded["b-1"]?.thumbnail, "data:image/jpeg;base64,abc");
+    assert.equal(store.getState().forcedAwake["b-1"], undefined);
 
-  store.getState().wake("b-1", 2000);
-  assert.equal(store.getState().discarded["b-1"], undefined);
-  assert.equal(store.getState().forcedAwake["b-1"], true);
-  assert.equal(store.getState().lastActiveAt["b-1"], 2000);
+    store.getState().wake("b-1", 2000);
+    assert.equal(store.getState().discarded["b-1"], undefined);
+    assert.equal(store.getState().forcedAwake["b-1"], true);
+    assert.equal(store.getState().lastActiveAt["b-1"], 2000);
 
-  store.getState().clearForcedAwake("b-1");
-  assert.equal(store.getState().forcedAwake["b-1"], undefined);
+    store.getState().clearForcedAwake("b-1");
+    assert.equal(store.getState().forcedAwake["b-1"], undefined);
 
-  store.getState().discard("b-2", null, 3000);
-  store.getState().prune(new Set(["b-1"]));
-  assert.equal(store.getState().discarded["b-2"], undefined);
-  assert.equal(store.getState().lastActiveAt["b-1"], 2000);
+    store.getState().discard("b-2", null, 3000);
+    store.getState().prune(new Set(["b-1"]));
+    assert.equal(store.getState().discarded["b-2"], undefined);
+    assert.equal(store.getState().lastActiveAt["b-1"], 2000);
+  } finally {
+    useSurfaceLeaseStore.getState().resetForTests();
+  }
 });
 
 test("Step 3B: BrowserService.drive wakes a discarded managed tile before executing", async () => {

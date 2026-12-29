@@ -110,6 +110,11 @@ export function registerPage(id: string, audible: () => boolean): () => void {
     useCanvasStore.subscribe((s, prev) => {
       if (s.viewport !== prev.viewport) movedAt = Date.now();
     });
+    useSurfaceLeaseStore.subscribe((s, prev) => {
+      if (s.livingPaperEnabled !== prev.livingPaperEnabled && pages.size > 0) {
+        soon();
+      }
+    });
   }
   pages.set(id, { live: false, wanted: false, seenAt: 0, used: false, audible });
   return () => {

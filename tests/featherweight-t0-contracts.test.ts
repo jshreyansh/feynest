@@ -61,21 +61,23 @@ import {
 const REPO_ROOT = path.resolve(import.meta.dirname, "..");
 
 describe("Featherweight Wave 0 (T0) — Feature Flags", () => {
-  it("defaults every rollback switch to false", () => {
+  it("defaults livingPaper to true (v0.67) and all other rollback switches to false", () => {
     for (const key of FEATHERWEIGHT_FLAG_KEYS) {
-      assert.equal(DEFAULT_FEATHERWEIGHT_FLAGS[key], false);
-      assert.equal(FEATHERWEIGHT_FLAG_SPECS[key].defaultValue, false);
+      const expectedDefault = key === "livingPaper";
+      assert.equal(DEFAULT_FEATHERWEIGHT_FLAGS[key], expectedDefault);
+      assert.equal(FEATHERWEIGHT_FLAG_SPECS[key].defaultValue, expectedDefault);
       assert.ok(FEATHERWEIGHT_FLAG_ENV_VARS[key].startsWith("FEYNEST_FW_"));
     }
     const resolved = resolveFeatherweightFlags();
     assert.deepEqual(resolved, {
       pipeChats: false,
       daemonUserTerminals: false,
-      livingPaper: false,
+      livingPaper: true,
       compressedTranscripts: false,
       sharedArtifactProcess: false,
     });
-    assert.equal(isFeatherweightFlagEnabled(resolved, "livingPaper"), false);
+    assert.equal(isFeatherweightFlagEnabled(resolved, "livingPaper"), true);
+    assert.equal(isFeatherweightFlagEnabled(resolved, "pipeChats"), false);
   });
 
   it("parses strict boolean env values and ignores unrecognized strings", () => {
@@ -579,7 +581,7 @@ describe("Featherweight Wave 0 (T0) — Startup Phases & Modular Seams", () => {
   it("reads Featherweight flags from disk safely and honors env overrides", () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-fw-flags-"));
     try {
-      // Missing file -> all false defaults
+      // Missing file -> default flags
       const missing = readFeatherweightFlagsFromDisk({ feynestDir: tmpDir, env: {} });
       assert.deepEqual(missing.flags, DEFAULT_FEATHERWEIGHT_FLAGS);
 

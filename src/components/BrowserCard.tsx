@@ -312,7 +312,13 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
     (reason: "hover" | "focus", immediateLive = false) => {
       const completeWake = () => {
         if (!mountedRef.current || !(card.id in useBrowserCardStore.getState().cards)) return;
-        useBrowserDiscardStore.getState().wake(card.id, undefined, { force: false });
+        const lpActive = useSurfaceLeaseStore.getState().livingPaperEnabled;
+        // Under Living Paper, hovering a paper tile must NOT acquire a sticky
+        // `"focus"` lease via `browserDiscardStore.wake` so hovered-but-unclicked
+        // tiles can still freeze after 45s idle. Preserve legacy wake on click or !livingPaper.
+        if (!lpActive || reason !== "hover") {
+          useBrowserDiscardStore.getState().wake(card.id, undefined, { force: false });
+        }
         useSurfaceLeaseStore.getState().wakeSurface(cardId, reason, { immediateLive });
       };
       // For any unmounted paper tile when the offscreen pool bridge exists, run
@@ -1077,13 +1083,15 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
             </p>
             <p className="tc-meta tc-mono mt-3 max-w-full truncate text-[var(--text-secondary)]">{card.title}</p>
           </div>
-        ) : livingPaper ? (
+        ) : (
           <>
             {shouldMountWebview && (
               <webview
                 // Electron only honors `partition` at first mount — changing it
                 // on a live element does not re-partition it — so keying on the
                 // identity forces a remount when the user switches identities.
+                // Kept in one stable JSX fragment position across `livingPaper`
+                // `true`/`false` so rollback NEVER unmounts/remounts live guests.
                 key={card.identityId}
                 ref={webviewRef as React.Ref<HTMLElement>}
                 src={mountUrl}
@@ -1099,13 +1107,13 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
                   border: "none",
                   backgroundColor: browserCanvasColor(tab.canvasScheme),
                   colorScheme: "normal",
-                  ...(effectiveSurfaceState === "frozen"
+                  ...(livingPaper && effectiveSurfaceState === "frozen"
                     ? { visibility: "hidden", contentVisibility: "hidden", pointerEvents: "none" }
                     : {}),
                 }}
               />
             )}
-            {showPaperOverlay && (
+            {livingPaper && showPaperOverlay && (
               <SurfacePaperOverlay
                 state={effectiveSurfaceState}
                 title={card.title || card.url}
@@ -1125,57 +1133,38 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
                 onPointerLeave={() => hoverWake.onPointerLeave()}
               />
             )}
-          </>
-        ) : discarded ? (
-          <button
-            type="button"
-            className="group relative flex h-full w-full flex-col items-center justify-center overflow-hidden bg-[var(--bg)] text-center focus:outline-none"
-            onClick={(e) => {
-              e.stopPropagation();
-              useBrowserDiscardStore.getState().wake(card.id, undefined, { force: false });
-            }}
-          >
-            {discarded.thumbnail && (
-              <img
-                src={discarded.thumbnail}
-                alt=""
-                draggable={false}
-                className="pointer-events-none absolute inset-0 h-full w-full object-cover object-top opacity-45 transition-opacity group-hover:opacity-65"
-              />
+            {!livingPaper && discarded && (
+              <button
+                type="button"
+                className="group relative flex h-full w-full flex-col items-center justify-center overflow-hidden bg-[var(--bg)] text-center focus:outline-none"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  useBrowserDiscardStore.getState().wake(card.id, undefined, { force: false });
+                }}
+              >
+                {discarded.thumbnail && (
+                  <img
+                    src={discarded.thumbnail}
+                    alt=""
+                    draggable={false}
+                    className="pointer-events-none absolute inset-0 h-full w-full object-cover object-top opacity-45 transition-opacity group-hover:opacity-65"
+                  />
+                )}
+                <div className="relative z-10 flex flex-col items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface)_92%,transparent)] px-4 py-2.5 shadow-sm">
+                  <span className="tc-body-sm font-medium text-[var(--text-primary)]">
+                    {t.browser_paused_memory}
+                  </span>
+                  <span className="tc-caption max-w-[280px] truncate text-[var(--text-muted)]">
+                    {card.title || card.url}
+                  </span>
+                  <span className="tc-meta mt-0.5 text-[var(--text-secondary)]">
+                    {t.browser_click_to_resume}
+                  </span>
+                </div>
+              </button>
             )}
-            <div className="relative z-10 flex flex-col items-center gap-1.5 rounded-lg border border-[var(--border)] bg-[color-mix(in_srgb,var(--surface)_92%,transparent)] px-4 py-2.5 shadow-sm">
-              <span className="tc-body-sm font-medium text-[var(--text-primary)]">
-                {t.browser_paused_memory}
-              </span>
-              <span className="tc-caption max-w-[280px] truncate text-[var(--text-muted)]">
-                {card.title || card.url}
-              </span>
-              <span className="tc-meta mt-0.5 text-[var(--text-secondary)]">
-                {t.browser_click_to_resume}
-              </span>
-            </div>
-          </button>
-        ) : <webview
-          // Electron only honors `partition` at first mount — changing it
-          // on a live element does not re-partition it — so keying on the
-          // identity forces a remount when the user switches identities.
-          key={card.identityId}
-          ref={webviewRef as React.Ref<HTMLElement>}
-          src={mountUrl}
-          partition={partitionForIdentity(card.identityId)}
-          // A string: React drops `true` for an attribute it doesn't know, and
-          // without it Chromium blocks every popup before main's handler sees it.
-          {...({ allowpopups: "true" } as Record<string, string>)}
-          className="w-full h-full"
-          // Electron `<webview>` guests render with a transparent backdrop and
-          // inherit host `color-scheme`; isolate `colorScheme` and paint the
-          // page's resolved Canvas color behind it just like a normal browser tab.
-          style={{
-            border: "none",
-            backgroundColor: browserCanvasColor(tab.canvasScheme),
-            colorScheme: "normal",
-          }}
-        />}
+          </>
+        )}
         {!connectedBinding && <BrowserFindBar cardId={card.id} />}
         {!connectedBinding && loadError && (
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-[var(--surface)] text-[var(--text-muted)]">

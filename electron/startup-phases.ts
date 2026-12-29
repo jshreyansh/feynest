@@ -155,7 +155,7 @@ export const FEATHERWEIGHT_FLAGS_FILENAME = "featherweight-flags.json";
 /**
  * Resolves Featherweight feature flags from disk (`<feynestDir>/featherweight-flags.json`)
  * merged with `FEYNEST_FW_*` environment overrides. Missing or corrupt files
- * safely fall back to all-false defaults.
+ * safely fall back to `DEFAULT_FEATHERWEIGHT_FLAGS`.
  */
 export function readFeatherweightFlagsFromDisk(options: {
   feynestDir: string;
