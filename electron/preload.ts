@@ -1340,10 +1340,10 @@ contextBridge.exposeInMainWorld("feynest", {
         hasPackageJson: boolean;
         fileCount: number;
       }>,
-    trustFolder: (input: { folder: string; agents: Array<"claude" | "codex"> }) =>
+    trustFolder: (input: { folder: string; agents: Array<"claude" | "codex" | "antigravity"> }) =>
       ipcRenderer.invoke("onboarding:trust-folder", input) as Promise<
         Array<{
-          agent: "claude" | "codex";
+          agent: "claude" | "codex" | "antigravity";
           status: "trusted" | "already" | "left_alone" | "failed";
           detail?: string;
         }>

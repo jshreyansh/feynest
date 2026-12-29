@@ -592,13 +592,21 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
     if (model) planning = wantsPlan;
     const closed = !windowIsOpen();
     // B1: When window is closed, UNCONDITIONALLY force `approvalPolicy: "on-request"`
-    // even when `chosen.mode` is undefined (e.g. reattach/resume or ~/.codex/config.toml defaulting to "never").
+    // even when `chosen.mode` is undefined (e.g. reattach/resume or ~/.codex/config.toml defaulting to "never"),
+    // and cap `dangerFullAccess` (or unknown/inherited thread sandbox) to `workspaceWrite` while windowless
+    // without ever widening `readOnly`.
     const approvalPolicy = closed ? "on-request" : mode?.approvalPolicy;
+    const effectiveMode = mode ?? CODEX_MODES.find((m) => m.id === settings.mode);
+    const sandboxPolicy = closed
+      ? !effectiveMode || effectiveMode.sandboxPolicy.type === "dangerFullAccess"
+        ? { type: "workspaceWrite" as const }
+        : effectiveMode.sandboxPolicy
+      : mode?.sandboxPolicy;
     return {
       ...(chosen.model ? { model: chosen.model } : {}),
       ...(chosen.effort ? { effort: chosen.effort } : {}),
       ...(approvalPolicy ? { approvalPolicy } : {}),
-      ...(mode ? { sandboxPolicy: mode.sandboxPolicy } : {}),
+      ...(sandboxPolicy ? { sandboxPolicy } : {}),
       ...collaboration,
     };
   };

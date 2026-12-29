@@ -25,6 +25,7 @@ import { NotificationToast } from "./components/NotificationToast";
 import { useAttention } from "./attention/useAttention";
 import { useNotchBridge } from "./hooks/useNotchBridge";
 import { useWindowStillness } from "./hooks/useWindowStillness";
+import { hydrateLivingPaperFlag } from "./surfaces/surfaceLeaseStore";
 import { AgentApprovalDialog } from "./terminal/AgentApprovalDialog";
 import { isTerminalType } from "./terminal/cliConfig";
 import { useNotificationStore } from "./stores/notificationStore";
@@ -811,6 +812,9 @@ export function App() {
       u2();
       u3();
     };
+  }, []);
+  useEffect(() => {
+    void hydrateLivingPaperFlag();
   }, []);
   useEffect(() => installRereadNotes(), []);
   // Where pasted text came from (SHR-62): which node has focus, and copies

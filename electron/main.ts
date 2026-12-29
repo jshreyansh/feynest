@@ -6,6 +6,10 @@ import {
   createElectronTrayFactory,
   resolveDisposableWindowFlag,
 } from "./disposable-window-tray";
+import { MainWindowOpenTracker } from "./window-open-state";
+import { MobileSnapshotCache } from "./mobile-bridge/state-snapshot";
+import { createWindowlessMobileAdapters } from "./mobile-bridge/windowless-actions";
+import { isTrustAgent } from "./agent-folder-trust";
 import { readFeatherweightFlagsFromDisk, runStartupPhases } from "./startup-phases";
 import { HandoffService, validateMoveRequest, validateBringRequest, validateListRemoteBranchesRequest, validateHandoffId } from "./cloud-sessions/handoff-service";
 import { PullOnWakeService } from "./cloud-sessions/pull-on-wake-service";
@@ -701,9 +705,18 @@ function emitSessionHistoryChanged(payload: SessionHistoryChangedEvent) {
 }
 
 let mainWindow: BrowserWindow | null = null;
-let mainRendererReady = false;
+const mainWindowOpenTracker = new MainWindowOpenTracker({
+  onChange: (open) => {
+    if (!open) {
+      attention.windowGone();
+    }
+    chatEngine.onWindowOpenChanged(open);
+    syncDisposableTrayStatus();
+    void mobileService?.notifyWindowStateChanged(open);
+  },
+});
 function isMainWindowOpen(): boolean {
-  return Boolean(mainWindow && !mainWindow.isDestroyed() && mainRendererReady);
+  return mainWindowOpenTracker.isOpen();
 }
 /**
  * Terminals outlive the window (T-22): closing it, reopening it from the
@@ -912,20 +925,26 @@ const disposableTray = new DisposableWindowTrayController({
     mainWindow.focus();
   },
   onWindowDisposed: () => {
+    mobileSnapshotCache.refreshFromState(statePersistence.load());
     mainWindow = null;
-    mainRendererReady = false;
-    attention.windowGone();
-    chatEngine.onWindowOpenChanged(false);
+    mainWindowOpenTracker.onWindowClosed();
   },
   onQuitKeepAgents: () => app.quit(),
   onQuitStopAllAgents: () => app.quit(),
   log: (line) => dbg(line),
 });
 function syncDisposableTrayStatus(): void {
+  const mobileSt = mobileService?.status();
   disposableTray.updateStatus({
     pendingApprovals: chatEngine.openAsks().length,
     activeAgents: ptyManager.runningIds().length,
     windowOpen: isMainWindowOpen(),
+    ...(mobileSt?.enabled
+      ? {
+          relayState: mobileSt.relay,
+          phoneConnected: mobileSt.devices.some((d) => d.kind === "phone" && d.online === true),
+        }
+      : { relayState: "off", phoneConnected: false }),
   });
 }
 const shownNotifications = new Map<string, Notification>();
@@ -1298,6 +1317,11 @@ const customAgentStore = new CustomAgentStore(
   path.join(FEYNEST_DIR, "custom-agents.json"),
   path.join(FEYNEST_DIR, "acp-agents"),
 );
+const mobileSnapshotCache = new MobileSnapshotCache({
+  loadPersistedState: () => statePersistence.load(),
+  customAgentSupportsChat: (customAgentId) =>
+    customAgentStore.get(customAgentId)?.protocol === "acp",
+});
 let cachedRunners: { npx: boolean; uvx: boolean } | null = null;
 async function getRunnerAvailability(force = false): Promise<{ npx: boolean; uvx: boolean }> {
   if (!force && cachedRunners) return cachedRunners;
@@ -3857,6 +3881,10 @@ const TITLE_STRIP_HEIGHT = 28;
       }),
   });
   const windowId = mainWindow.id;
+  const createdWin = mainWindow;
+  mainWindowOpenTracker.attachWindow(() =>
+    Boolean(mainWindow === createdWin && !createdWin.isDestroyed() && !createdWin.webContents.isCrashed()),
+  );
   renderDiagnostics.recordMainEvent("browser_window_created", {
     isDev,
     window_id: windowId,
@@ -3943,12 +3971,10 @@ const TITLE_STRIP_HEIGHT = 28;
     renderDiagnostics.recordMainEvent("browser_window_closed", {
       window_id: windowId,
     });
+    mobileSnapshotCache.refreshFromState(statePersistence.load());
     mainWindow = null;
     rendererReady = false;
-    mainRendererReady = false;
-    attention.windowGone();
-    chatEngine.onWindowOpenChanged(false);
-    disposableTray.updateStatus({ windowOpen: false });
+    mainWindowOpenTracker.onWindowClosed();
     // Nobody can reattach without a window; the next one sweeps for itself.
     if (orphanSweepTimer) clearTimeout(orphanSweepTimer);
     orphanSweepTimer = null;
@@ -4043,16 +4069,12 @@ const TITLE_STRIP_HEIGHT = 28;
   }
 
   let rendererReady = false;
-  // Reloading: its count is gone until it has loaded what it counts again.
-  mainWindow.webContents.on("did-start-loading", () => {
-    mainRendererReady = false;
-    attention.windowGone();
-    chatEngine.onWindowOpenChanged(false);
-  });
-  // A new page is a new generation before any of its scripts run, so its
-  // reattaches count for it (see rendererGeneration).
+  // A new main-frame cross-document page load is a new generation before any
+  // of its scripts run, so its reattaches count for it (see rendererGeneration).
+  // Subframe & same-document navigations NEVER mark the main window closed.
   mainWindow.webContents.on("did-start-navigation", (details) => {
     if (!details.isMainFrame || details.isSameDocument) return;
+    mainWindowOpenTracker.onDidStartNavigation(details);
     rendererGeneration += 1;
     if (orphanSweepTimer) clearTimeout(orphanSweepTimer);
     orphanSweepTimer = null;
@@ -4068,8 +4090,7 @@ const TITLE_STRIP_HEIGHT = 28;
     // reattaches to them (T-22). Before, a reload stopped them all and the
     // agents were started again, which showed every task as interrupted.
     rendererReady = true;
-    mainRendererReady = true;
-    chatEngine.onWindowOpenChanged(true);
+    mainWindowOpenTracker.onDidFinishLoad();
     syncDisposableTrayStatus();
     const pendingTarget = disposableTray.consumePendingTarget();
     if (pendingTarget) openAttentionTarget(pendingTarget);
@@ -4154,6 +4175,9 @@ function installRendererRecovery(win: BrowserWindow): void {
   let endedForHang = false;
   win.webContents.on("render-process-gone", (_event, details) => {
     clearHang();
+    if (mainWindow === win) {
+      mainWindowOpenTracker.onRenderProcessGone();
+    }
     const reload = (endedForHang || shouldReloadAfterGone(details.reason)) && !win.isDestroyed();
     const allowed = reload && (endedForHang || rendererReloads.take());
     endedForHang = false;
@@ -7107,7 +7131,9 @@ function setupIpc() {
   );
 
   ipcMain.handle("state:load", () => {
-    return statePersistence.open();
+    const opened = statePersistence.open();
+    if (opened) mobileSnapshotCache.refreshFromState(opened);
+    return opened;
   });
 
   registerCanvasIpc({
@@ -7136,6 +7162,7 @@ function setupIpc() {
 
   ipcMain.handle("state:save", (_event, state: unknown) => {
     const saved = statePersistence.saveAsync(state);
+    mobileSnapshotCache.refreshFromState(state);
     // An agent can have moved to another workdesk, or be on one for the first time.
     activityPublisher.touchAll();
     return saved;
@@ -7466,12 +7493,22 @@ function setupIpc() {
       event,
       input: { folder?: unknown; agents?: unknown } = {},
     ) => {
-      if (!isMainWindowSender(event) || typeof input.folder !== "string" || !input.folder.trim()) {
+      if (
+        !isMainWindowSender(event) ||
+        typeof input.folder !== "string" ||
+        !input.folder.trim() ||
+        input.folder.includes("\0") ||
+        !path.isAbsolute(input.folder)
+      ) {
         return [];
       }
-      if (!fs.existsSync(input.folder)) return [];
+      try {
+        if (!fs.statSync(input.folder).isDirectory()) return [];
+      } catch {
+        return [];
+      }
       const agents = Array.isArray(input.agents)
-        ? input.agents.filter((a): a is "claude" | "codex" => a === "claude" || a === "codex")
+        ? [...new Set(input.agents.filter(isTrustAgent))]
         : [];
       if (agents.length === 0) return [];
       return trustOnboardingFolder({ folder: input.folder, agents });
@@ -10118,6 +10155,68 @@ app.whenReady().then(async () => {
         // here and on the phone.
         setTimeout(() => void prewarmUsage(), USAGE_PREWARM_DELAY_MS).unref();
   try {
+    const mobileAdapters = createWindowlessMobileAdapters({
+      cache: mobileSnapshotCache,
+      isWindowAvailable: isMainWindowOpen,
+      isChatRunning: (id) => chatEngine.isRunning(id),
+      renderer: {
+        managers: () => mainWindow!.webContents.executeJavaScript("window.__tcApi?.mobileManagers?.() ?? []"),
+        workdesks: () => mainWindow!.webContents.executeJavaScript("window.__tcApi?.mobileWorkdesks?.() ?? []"),
+        workdeskNotes: (workdeskId) =>
+          mainWindow!.webContents.executeJavaScript(`window.__tcApi?.mobileNotes?.(${JSON.stringify(workdeskId)}) ?? []`),
+        startChat: (terminalId) =>
+          mainWindow!.webContents.executeJavaScript(
+            `window.__tcApi?.mobileStartChat?.(${JSON.stringify(terminalId)}) ?? { ok: false, refusal: "unsupported" }`,
+          ),
+        configureChat: (terminalId, change) =>
+          mainWindow!.webContents.executeJavaScript(
+            `window.__tcApi?.mobileConfigureChat?.(${JSON.stringify(terminalId)}, ${JSON.stringify(change)}) ?? { ok: false, refusal: "unsupported" }`,
+          ),
+        spawnAgent: (req) =>
+          mainWindow!.webContents.executeJavaScript(
+            `window.__tcApi?.mobileSpawnAgent?.(${JSON.stringify(req)}) ?? { ok: false, refusal: "unsupported" }`,
+          ),
+        spawnCloudAgent: (req) =>
+          mainWindow!.webContents.executeJavaScript(
+            `window.__tcApi?.mobileSpawnCloudAgent?.(${JSON.stringify(req)}) ?? { ok: false, refusal: "unsupported" }`,
+          ),
+        assignManager: (req) =>
+          mainWindow!.webContents.executeJavaScript(
+            `window.__tcApi?.mobileAssignManager?.(${JSON.stringify(req)}) ?? { ok: false, refusal: "unsupported" }`,
+          ),
+        removeManager: (req) =>
+          mainWindow!.webContents.executeJavaScript(
+            `window.__tcApi?.mobileRemoveManager?.(${JSON.stringify(req)}) ?? { ok: false, refusal: "unsupported" }`,
+          ),
+      },
+      startHeadlessChat: async (spec) => {
+        if (!path.isAbsolute(spec.cwd) || !fs.existsSync(spec.cwd) || !fs.statSync(spec.cwd).isDirectory()) {
+          return { ok: false, refusal: "failed", detail: "The terminal's folder doesn't exist." };
+        }
+        const livePty = ptyManager.findByTerminal(spec.terminalId);
+        if (livePty !== undefined) {
+          await ptyManager.destroy(livePty);
+        }
+        await chatEngine.start({
+          terminalId: spec.terminalId,
+          agent: spec.type as ChatAgent,
+          cwd: spec.cwd,
+          sessionId: spec.sessionId,
+          ...(spec.profileId ? { profileId: spec.profileId } : {}),
+          ...(spec.customAgentId ? { customAgentId: spec.customAgentId } : {}),
+          ...(spec.accountId ? { accountId: spec.accountId } : {}),
+          // Fail-closed closed-window invariant: never enable fullAccess while windowless.
+          ...(spec.type === "codex" || spec.type === "antigravity" ? { fullAccess: false } : {}),
+        });
+        return { ok: true };
+      },
+      configureHeadlessChat: async (terminalId, change) => {
+        chatEngine.configure(terminalId, change);
+        return { ok: true };
+      },
+      log: (line) => console.log(line),
+    });
+
     mobileService = new MobileService({
       activityOf: (id) => activityPublisher.snapshot().items.find(item => item.terminalId === id) ?? null,
       executionOf: (id) => cloudRegistry.get(id),
@@ -10145,64 +10244,7 @@ app.whenReady().then(async () => {
         encrypt: (text) => safeStorage.encryptString(text),
         decrypt: (data) => safeStorage.decryptString(data),
       },
-      managers: async () => {
-        const win = mainWindow;
-        if (!win || win.isDestroyed() || win.webContents.isCrashed()) return [];
-        return win.webContents.executeJavaScript("window.__tcApi?.mobileManagers?.() ?? []");
-      },
-      workdesks: async () => {
-        const win = mainWindow;
-        if (!win || win.isDestroyed() || win.webContents.isCrashed()) return [];
-        return win.webContents.executeJavaScript("window.__tcApi?.mobileWorkdesks?.() ?? []");
-      },
-      spawnAgent: async (req) => {
-        const win = mainWindow;
-        if (!win || win.isDestroyed() || win.webContents.isCrashed()) return { ok: false, refusal: "failed", detail: "Window unavailable" };
-        const res = await win.webContents.executeJavaScript(
-          `window.__tcApi?.mobileSpawnAgent?.(${JSON.stringify(req)}) ?? { ok: false, refusal: "unsupported" }`,
-        );
-        return res ?? { ok: false, refusal: "failed" };
-      },
-      spawnCloudAgent: async (req) => {
-        const win = mainWindow;
-        if (!win || win.isDestroyed() || win.webContents.isCrashed()) return { ok: false, refusal: "failed", detail: "Window unavailable" };
-        const res = await win.webContents.executeJavaScript(
-          `window.__tcApi?.mobileSpawnCloudAgent?.(${JSON.stringify(req)}) ?? { ok: false, refusal: "unsupported" }`,
-        );
-        return res ?? { ok: false, refusal: "failed" };
-      },
-      startChat: async (terminalId) => {
-        const win = mainWindow;
-        if (!win || win.isDestroyed() || win.webContents.isCrashed()) return { ok: false, refusal: "failed", detail: "Window unavailable" };
-        const res = await win.webContents.executeJavaScript(
-          `window.__tcApi?.mobileStartChat?.(${JSON.stringify(terminalId)}) ?? { ok: false, refusal: "unsupported" }`,
-        );
-        return res ?? { ok: false, refusal: "failed" };
-      },
-      configureChat: async (terminalId, change) => {
-        const win = mainWindow;
-        if (!win || win.isDestroyed() || win.webContents.isCrashed()) return { ok: false, refusal: "failed", detail: "Window unavailable" };
-        const res = await win.webContents.executeJavaScript(
-          `window.__tcApi?.mobileConfigureChat?.(${JSON.stringify(terminalId)}, ${JSON.stringify(change)}) ?? { ok: false, refusal: "unsupported" }`,
-        );
-        return res ?? { ok: false, refusal: "failed" };
-      },
-      assignManager: async (req) => {
-        const win = mainWindow;
-        if (!win || win.isDestroyed() || win.webContents.isCrashed()) return { ok: false, refusal: "failed", detail: "Window unavailable" };
-        const res = await win.webContents.executeJavaScript(
-          `window.__tcApi?.mobileAssignManager?.(${JSON.stringify(req)}) ?? { ok: false, refusal: "unsupported" }`,
-        );
-        return res ?? { ok: false, refusal: "failed" };
-      },
-      removeManager: async (req) => {
-        const win = mainWindow;
-        if (!win || win.isDestroyed() || win.webContents.isCrashed()) return { ok: false, refusal: "failed", detail: "Window unavailable" };
-        const res = await win.webContents.executeJavaScript(
-          `window.__tcApi?.mobileRemoveManager?.(${JSON.stringify(req)}) ?? { ok: false, refusal: "unsupported" }`,
-        );
-        return res ?? { ok: false, refusal: "failed" };
-      },
+      ...mobileAdapters,
       workdeskTasks: (workdeskId) => sortMobileTasks(taskStore.list(workdeskId).map(toMobileTaskSummary)),
       taskDetail: (workdeskId, taskId) => {
         const found = taskStore.find(workdeskId, taskId);
@@ -10244,11 +10286,6 @@ app.whenReady().then(async () => {
         }
         if (!image && !markdown) return null;
         return { ...(image ? { image } : {}), ...(markdown ? { markdown } : {}) };
-      },
-      workdeskNotes: async (workdeskId) => {
-        const win = mainWindow;
-        if (!win || win.isDestroyed() || win.webContents.isCrashed()) return [];
-        return win.webContents.executeJavaScript(`window.__tcApi?.mobileNotes?.(${JSON.stringify(workdeskId)}) ?? []`);
       },
       taskAsks: (id) => taskAsksForTerminal(taskStore.all(), id),
       answerTaskRequest: async ({ workdeskId, taskId, requestId, text }) => {
@@ -10474,7 +10511,10 @@ app.whenReady().then(async () => {
       },
       shrinkImage: async (data) => phoneImage(nativeImage.createFromBuffer(data)),
       tasks: (id) => chatTasks(taskStore.all(), id),
-      changed: (status: MobileStatus) => sendToWindow(mainWindow, "mobile:changed", status),
+      changed: (status: MobileStatus) => {
+        sendToWindow(mainWindow, "mobile:changed", status);
+        syncDisposableTrayStatus();
+      },
       remoteHostsChanged: (hosts) => sendToWindow(mainWindow, "hosts:changed", hosts),
       remoteHostRemoved: (hostId) => multiDeviceUsageAggregator.clearCachedHost(hostId),
       remoteEvent: (hostId, remote) => {
@@ -10666,11 +10706,11 @@ app.on("will-quit", (event) => {
   wakeOutbox.stop();
   scheduleRunner.stop();
   memoryNightlyTidy.stop();
-  void mobileService?.shutdown().catch(() => {});
+  const quitMode = disposableTray.getQuitMode() === "stop_all" ? "stop_all" : "keep_agents";
   proService?.stop();
   pullOnWakeService.close();
   // Chat-mode managers: detach daemon-hosted pipe chats cleanly unless stopping all.
-  if (disposableTray.getQuitMode() === "stop_all") {
+  if (quitMode === "stop_all") {
     chatEngine.stopAll("restart");
   } else {
     chatEngine.detachForShutdown();
@@ -10685,6 +10725,7 @@ app.on("will-quit", (event) => {
     // waiting on a process that will never die.
     try {
       await requestFinalFlushAndWait(mainWindow);
+      await mobileService?.prepareForShutdown(quitMode).catch(() => {});
       outputBatcher.dispose();
       // Phase 3: Detach daemonized workers WITHOUT killing them so long-running
       // agents survive app quits, crashes, and auto-updates.
