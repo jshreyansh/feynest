@@ -74,6 +74,10 @@ export interface DisposableWindowStatus {
   pendingApprovals: number;
   activeAgents: number;
   windowOpen: boolean;
+  /** Optional mobile relay state (e.g. "off" | "not_configured" | "connecting" | "live" | "error"). */
+  relayState?: string;
+  /** Optional indicator of whether at least one paired phone is online. */
+  phoneConnected?: boolean;
 }
 
 export type DisposableWindowQuitMode = "keep_agents" | "stop_all";
@@ -104,6 +108,24 @@ function safeCount(value: unknown, fallback = 0): number {
   return typeof value === "number" && Number.isFinite(value) ? Math.max(0, Math.floor(value)) : fallback;
 }
 
+function formatPhoneMenuLabel(status: Readonly<DisposableWindowStatus>): string | null {
+  if (status.relayState === "off" || status.relayState === "not_configured") return null;
+  if (status.relayState === "error") return "Phone: Error";
+  if (status.relayState === "connecting") return "Phone: Connecting…";
+  if (status.phoneConnected === true) return "Phone: Connected";
+  if (status.relayState === "live") return "Phone: Ready";
+  return null;
+}
+
+function formatPhoneTooltipSuffix(status: Readonly<DisposableWindowStatus>): string | null {
+  if (status.relayState === "off" || status.relayState === "not_configured") return null;
+  if (status.relayState === "error") return "Phone error";
+  if (status.relayState === "connecting") return "Phone connecting";
+  if (status.phoneConnected === true) return "Phone connected";
+  if (status.relayState === "live") return "Phone ready";
+  return null;
+}
+
 export function buildDisposableTrayMenuItems(
   status: Readonly<DisposableWindowStatus>,
   actions: {
@@ -115,6 +137,7 @@ export function buildDisposableTrayMenuItems(
 ): TrayMenuItemSpec[] {
   const pending = safeCount(status.pendingApprovals, 0);
   const active = safeCount(status.activeAgents, 0);
+  const phoneLabel = formatPhoneMenuLabel(status);
   return [
     {
       id: "show-feynest",
@@ -136,6 +159,16 @@ export function buildDisposableTrayMenuItems(
       type: "normal",
       enabled: false,
     },
+    ...(phoneLabel
+      ? [
+          {
+            id: "phone-status",
+            label: phoneLabel,
+            type: "normal" as const,
+            enabled: false,
+          },
+        ]
+      : []),
     { type: "separator" },
     {
       id: "quit-keep-agents",
@@ -157,16 +190,21 @@ export function buildDisposableTrayMenuItems(
 export function formatDisposableTrayTooltip(status: Readonly<DisposableWindowStatus>): string {
   const pending = safeCount(status.pendingApprovals, 0);
   const active = safeCount(status.activeAgents, 0);
+  let base = "";
   if (pending > 0) {
     const pWord = pending === 1 ? "approval" : "approvals";
     const aWord = active === 1 ? "agent" : "agents";
-    return active > 0
-      ? `Feynest — ${pending} pending ${pWord}, ${active} active ${aWord}`
-      : `Feynest — ${pending} pending ${pWord}`;
+    base =
+      active > 0
+        ? `${pending} pending ${pWord}, ${active} active ${aWord}`
+        : `${pending} pending ${pWord}`;
+  } else if (active > 0) {
+    base = `${active} active ${active === 1 ? "agent" : "agents"} running`;
   }
-  if (active > 0) {
-    return `Feynest — ${active} active ${active === 1 ? "agent" : "agents"} running`;
-  }
+  const phone = formatPhoneTooltipSuffix(status);
+  if (base && phone) return `Feynest — ${base} · ${phone}`;
+  if (base) return `Feynest — ${base}`;
+  if (phone) return `Feynest — ${phone}`;
   return "Feynest";
 }
 
@@ -285,15 +323,21 @@ export class DisposableWindowTrayController {
 
   /** Updates live tray status counts & window state, refreshing tooltip, badge, and menu. */
   updateStatus(patch: Partial<DisposableWindowStatus>): void {
+    const nextRelayState = "relayState" in patch ? patch.relayState : this.status.relayState;
+    const nextPhoneConnected = "phoneConnected" in patch ? patch.phoneConnected : this.status.phoneConnected;
     const next: DisposableWindowStatus = {
       pendingApprovals: safeCount(patch.pendingApprovals, this.status.pendingApprovals),
       activeAgents: safeCount(patch.activeAgents, this.status.activeAgents),
       windowOpen: patch.windowOpen ?? this.status.windowOpen,
+      ...(nextRelayState !== undefined ? { relayState: nextRelayState } : {}),
+      ...(nextPhoneConnected !== undefined ? { phoneConnected: nextPhoneConnected } : {}),
     };
     const unchanged =
       next.pendingApprovals === this.status.pendingApprovals &&
       next.activeAgents === this.status.activeAgents &&
-      next.windowOpen === this.status.windowOpen;
+      next.windowOpen === this.status.windowOpen &&
+      next.relayState === this.status.relayState &&
+      next.phoneConnected === this.status.phoneConnected;
     this.status = next;
     if (!this.enabled || this.disposed) return;
     if (!unchanged || this.lastMenuSnapshot.length === 0) {

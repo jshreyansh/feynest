@@ -96,6 +96,9 @@ export interface ManagerRef {
   terminalActivity?: MobileTerminalActivity;
   /** Active foreground tool name when a terminal-mode worker is working. */
   terminalTool?: string;
+  /** Unified activity state overlaid by host `ActivityPublisher` (`overlayThreadActivity`). */
+  agentState?: MobileThread["agentState"];
+  stateSince?: string;
   isManager?: boolean;
   folderId?: string;
   folderName?: string;
@@ -699,6 +702,8 @@ export class MobileBridge {
       ...(m.canChat !== undefined ? { canChat: m.canChat } : {}),
       running,
       busy,
+      ...(m.agentState ? { agentState: m.agentState } : {}),
+      ...(m.stateSince ? { stateSince: m.stateSince } : {}),
       ...(!m.chat && m.terminalActivity ? { terminalActivity: m.terminalActivity } : {}),
       ...(!m.chat && m.terminalActivity === "working" && m.terminalTool ? { terminalTool: m.terminalTool } : {}),
       openAsks: chatAskCount + taskAskCount,
