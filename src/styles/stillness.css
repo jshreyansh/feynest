@@ -1,0 +1,194 @@
+/* Featherweight Feynest Wave 2 — Track T8: Stillness-by-Default Canvas & GPU Diet.
+ *
+ * Quiet Surface Design System v1.0 invariants:
+ * - Zero hardcoded #hex colors, zero backdrop-filter additions, zero app-wide z-index >= 100.
+ * - Preserves .tc-float floating-chrome allowlist and transparent Grid browser
+ *   projection apertures (.tc-wd-main[data-window], .tc-pane[data-browser]:not([data-phase])).
+ * - NEVER pauses `*` (universal selector): one-shot `from { opacity: 0 }` entrances
+ *   (modals, toasts, chat messages, approval dialogs, seat faces, waypoints) must
+ *   always run to `opacity: 1` even when `data-window-still="true"` or under
+ *   `prefers-reduced-motion: reduce`. Only infinite/ambient/looping selectors pause.
+ */
+
+/* 1. Window hidden, blurred, or idle without leased motion: pause infinite/ambient loops only. */
+[data-window-still="true"] :is(
+  .status-pulse,
+  .tc-live-pip,
+  .tc-working-word,
+  .tc-seat-pulse,
+  .tc-br-driven-dot,
+  .tc-br-loading::after,
+  .lp-waking-bar::after,
+  .mp-led,
+  .mh-dot,
+  .pb-te-cursor,
+  .notch-radar,
+  .tc-ob-listen-dot::after,
+  .tc-ob-agent.is-ghost,
+  .tc-ob-agent-status[data-tone="checking"] .tc-ob-dot,
+  .tc-ob-reg-row.is-ghost,
+  .tc-ob-mini-wires path,
+  .tc-ob-mini-live,
+  .tc-tour-ring,
+  .tc-tour-mark::after,
+  .tc-tour-port-a,
+  .tc-tour-port-b,
+  .tc-tour-wire-path,
+  .tc-tour-wire-pill,
+  .tc-tour-wirepanel,
+  .tc-tour-cursor,
+  .animate-spin,
+  .animate-pulse,
+  .animate-bounce,
+  [style*="tc-spin"]
+) {
+  animation-play-state: paused !important;
+}
+
+/* Spotlight ring combines an infinite pulse with a one-shot entrance (`tc-bd-spot-in`):
+   pause only the infinite pulse while letting the entrance settle visibly. */
+[data-window-still="true"] .tc-bd-spotlight-ring {
+  animation-play-state: paused, running !important;
+}
+
+/* 2. Reduced motion preference: pause infinite/ambient loops only so src/index.css's
+      1ms / 0.001ms reduced-motion duration finishes one-shot entrances at opacity: 1. */
+@media (prefers-reduced-motion: reduce) {
+  :is(
+    .status-pulse,
+    .tc-live-pip,
+    .tc-working-word,
+    .tc-seat-pulse,
+    .tc-br-driven-dot,
+    .tc-br-loading::after,
+    .lp-waking-bar::after,
+    .mp-led,
+    .mh-dot,
+    .pb-te-cursor,
+    .notch-radar,
+    .tc-ob-listen-dot::after,
+    .tc-ob-agent.is-ghost,
+    .tc-ob-agent-status[data-tone="checking"] .tc-ob-dot,
+    .tc-ob-reg-row.is-ghost,
+    .tc-ob-mini-wires path,
+    .tc-ob-mini-live,
+    .tc-tour-ring,
+    .tc-tour-mark::after,
+    .tc-tour-port-a,
+    .tc-tour-port-b,
+    .tc-tour-wire-path,
+    .tc-tour-wire-pill,
+    .tc-tour-wirepanel,
+    .tc-tour-cursor,
+    .animate-spin,
+    .animate-pulse,
+    .animate-bounce,
+    [style*="tc-spin"]
+  ) {
+    animation-play-state: paused !important;
+  }
+
+  .tc-bd-spotlight-ring {
+    animation-play-state: paused, running !important;
+  }
+}
+
+/* 3. Grid covering canvas: pause infinite/ambient loops inside the hidden React Flow
+      canvas and non-projected canvas browser cards (`[data-scene-card]`), while keeping
+      Grid-projected browser cards (which omit `data-scene-card`) fully functional. */
+[data-grid-active="true"] .react-flow :is(
+  .status-pulse,
+  .tc-live-pip,
+  .tc-working-word,
+  .tc-br-driven-dot,
+  .tc-br-loading::after,
+  .lp-waking-bar::after,
+  .pb-te-cursor,
+  .animate-spin,
+  .animate-pulse,
+  .animate-bounce,
+  [style*="tc-spin"]
+),
+[data-grid-active="true"] #canvas-card-layer [data-surface-tile][data-scene-card] :is(
+  .status-pulse,
+  .tc-live-pip,
+  .tc-working-word,
+  .tc-br-driven-dot,
+  .tc-br-loading::after,
+  .lp-waking-bar::after,
+  .pb-te-cursor,
+  .animate-spin,
+  .animate-pulse,
+  .animate-bounce,
+  [style*="tc-spin"]
+) {
+  animation-play-state: paused !important;
+}
+
+[data-grid-active="true"] .react-flow .tc-bd-spotlight-ring {
+  animation-play-state: paused, running !important;
+}
+
+/* 4. Stillness by default on unleased, paper, or frozen surface tiles (infinite/ambient loops only). */
+:is(
+  [data-surface-leased="false"],
+  [data-surface-tile][data-surface-state="paper"],
+  [data-surface-tile][data-surface-state="frozen"]
+) :is(
+  .status-pulse,
+  .tc-live-pip,
+  .tc-working-word,
+  .tc-br-driven-dot,
+  .tc-br-loading::after,
+  .lp-waking-bar::after,
+  .pb-te-cursor,
+  .animate-spin,
+  .animate-pulse,
+  .animate-bounce,
+  [style*="tc-spin"]
+) {
+  animation-play-state: paused !important;
+}
+
+/* 5. During active canvas pan/zoom/drag: pause ambient infinite pulses/shimmers/spinners
+      so 100% of compositor budget serves smooth 60fps transforms. */
+[data-canvas-moving="true"] :is(
+  .status-pulse,
+  .tc-live-pip,
+  .tc-working-word,
+  .tc-seat-pulse,
+  .tc-br-driven-dot,
+  .tc-br-loading::after,
+  .lp-waking-bar::after,
+  .animate-spin,
+  .animate-pulse,
+  .animate-bounce,
+  [style*="tc-spin"]
+) {
+  animation-play-state: paused !important;
+}
+
+[data-canvas-moving="true"] .tc-bd-spotlight-ring {
+  animation-play-state: paused, running !important;
+}
+
+/* 6. Step Tailwind utility infinite loops inside canvas/workdesk tiles so active
+      working spinners tick at gentle stepped cadence (~8 Hz) instead of 60-120 Hz. */
+[data-canvas-surface] .animate-spin,
+[data-canvas-surface] .animate-pulse,
+[data-canvas-surface] .animate-bounce,
+[data-workdesk-grid] .animate-spin,
+[data-workdesk-grid] .animate-pulse,
+[data-workdesk-grid] .animate-bounce {
+  animation-timing-function: steps(8, jump-none);
+}
+
+/* 7. No permanent GPU layer promotion on idle canvas nodes or .tc-seat.
+      Apply transform promotion transiently ONLY while actively dragging/moving. */
+.tc-seat {
+  will-change: auto;
+}
+
+[data-canvas-moving="true"] .tc-xyflow .react-flow__viewport {
+  will-change: transform;
+}

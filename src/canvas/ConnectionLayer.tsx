@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useNodes, ViewportPortal } from "@xyflow/react";
 import { useCanvasStore } from "../stores/canvasStore";
 import {
@@ -57,6 +57,14 @@ import { handoffKey, useWireMailboxStore } from "../stores/wireMailboxStore";
 import { abilitiesFor } from "./wireEnds";
 import { beginCanvasDrag } from "./canvasDrag";
 import { findFallbackDropEndpoint, orientManualEndpoints } from "./wireDropTarget";
+import { visibleWorldRect } from "./browserMountOrder";
+import {
+  getCurrentStillness,
+  subscribeStillness,
+  type StillnessAttributes,
+} from "../hooks/useWindowStillness";
+import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
+import { prefersReducedMotion } from "../utils/motion";
 
 /**
  * Draws every connection between canvas items — terminals, browser tiles and
@@ -213,6 +221,58 @@ function handlePoints(rect: EndpointRect): Point[] {
     { x: cx, y: rect.y + rect.h }, // bottom
     { x: rect.x, y: cy }, // left
   ];
+}
+
+export interface WireMotionGateInput {
+  /** True only while a live call, handoff, or message flight is actively in progress. */
+  hasActiveTransfer: boolean;
+  /** True when the window is hidden, blurred, or idle (`data-window-still="true"`). */
+  windowStill: boolean;
+  /** True when Grid mode covers the canvas. */
+  gridActive: boolean;
+  /** Map-mode crossfade opacity (`>= 1` hides detailed wire motion). */
+  overviewOpacity: number;
+  /** True while pan/zoom/drag is in progress (`data-canvas-moving="true"`). */
+  canvasMoving?: boolean;
+  /** True under `prefers-reduced-motion: reduce`. */
+  reducedMotion?: boolean;
+  /** False when both endpoints and their connecting span are off-screen. */
+  endpointsInViewport?: boolean;
+}
+
+/**
+ * Stillness-by-default gate for SVG SMIL `<animateMotion>` on canvas wires.
+ * Idle wires NEVER mount `<animateMotion>`; active wires animate ONLY while the
+ * window is awake, the canvas is visible and settled, and the wire intersects
+ * the current viewport.
+ */
+export function shouldAnimateWireMotion(input: WireMotionGateInput): boolean {
+  if (!input.hasActiveTransfer) return false;
+  if (input.windowStill) return false;
+  if (input.gridActive) return false;
+  if (input.overviewOpacity >= 1) return false;
+  if (input.canvasMoving) return false;
+  if (input.reducedMotion) return false;
+  if (input.endpointsInViewport === false) return false;
+  return true;
+}
+
+/** True when the bounding box spanning two endpoints intersects the visible world rect. */
+export function wireIntersectsViewport(
+  from: Pick<EndpointRect, "x" | "y" | "w" | "h">,
+  to: Pick<EndpointRect, "x" | "y" | "w" | "h">,
+  viewRect: { x: number; y: number; w: number; h: number },
+): boolean {
+  const minX = Math.min(from.x, to.x);
+  const minY = Math.min(from.y, to.y);
+  const maxX = Math.max(from.x + from.w, to.x + to.w);
+  const maxY = Math.max(from.y + from.h, to.y + to.h);
+  return (
+    minX < viewRect.x + viewRect.w &&
+    maxX > viewRect.x &&
+    minY < viewRect.y + viewRect.h &&
+    maxY > viewRect.y
+  );
 }
 
 /** Orthogonal route with its arrow ends pulled back, so the stroke stops at the arrowhead. */
@@ -407,6 +467,157 @@ function PannedLabels({ children }: { children: ReactNode }) {
     </div>
   );
 }
+
+interface ActiveCallMotionItem {
+  id: string;
+  from: EndpointRect;
+  to: EndpointRect;
+  route: ReturnType<typeof orthogonalWire>;
+  motionPath: string;
+  pulseColor: string;
+  isError: boolean;
+}
+
+interface ActiveFlightMotionItem {
+  requestId: string;
+  source: EndpointRect;
+  target: EndpointRect;
+  route: ReturnType<typeof orthogonalWire>;
+  failed: boolean;
+}
+
+/**
+ * Mounted ONLY while at least one active call or message flight is in progress.
+ * Isolates live viewport, window-resize, Grid-mode, and stillness subscriptions
+ * here so resting `ConnectionLayer` performs zero re-renders on pan/resize/idle
+ * toggles when no wire is active, while keeping `viewWorldRect` always fresh.
+ */
+const ActiveWireMotionLayer = memo(function ActiveWireMotionLayer({
+  calls,
+  flights,
+  overviewOpacity,
+}: {
+  calls: readonly ActiveCallMotionItem[];
+  flights: readonly ActiveFlightMotionItem[];
+  overviewOpacity: number;
+}) {
+  const viewport = useCanvasStore((s) => s.viewport);
+  const gridMode = useWorkdeskViewStore((s) => s.mode === "grid");
+  const [stillness, setStillness] = useState<StillnessAttributes>(() => getCurrentStillness());
+  const [windowSize, setWindowSize] = useState(() => ({
+    w: typeof window !== "undefined" ? window.innerWidth : 1440,
+    h: typeof window !== "undefined" ? window.innerHeight : 900,
+  }));
+
+  useEffect(() => {
+    setStillness(getCurrentStillness());
+    return subscribeStillness(setStillness);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onResize = () => {
+      setWindowSize({ w: window.innerWidth, h: window.innerHeight });
+    };
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  const windowStill = stillness["data-window-still"] === "true";
+  const canvasMoving = stillness["data-canvas-moving"] === "true";
+  const reducedMotion = prefersReducedMotion();
+  const viewWorldRect = visibleWorldRect(viewport, windowSize.w, windowSize.h);
+  const scale = viewport.scale;
+
+  return (
+    <>
+      {calls.map((item) => {
+        const inViewport = wireIntersectsViewport(item.from, item.to, viewWorldRect);
+        const animateMotion = shouldAnimateWireMotion({
+          hasActiveTransfer: true,
+          windowStill,
+          gridActive: gridMode,
+          overviewOpacity,
+          canvasMoving,
+          reducedMotion,
+          endpointsInViewport: inViewport,
+        });
+        if (animateMotion) {
+          return (
+            <circle
+              key={`call-motion:${item.id}`}
+              r={FLIGHT_DOT_PX / scale}
+              fill={item.pulseColor}
+              stroke="var(--surface-pane)"
+              strokeWidth={1}
+              vectorEffect="non-scaling-stroke"
+            >
+              <animateMotion
+                dur={item.isError ? "0.6s" : "1.2s"}
+                repeatCount="indefinite"
+                path={item.motionPath}
+              />
+            </circle>
+          );
+        }
+        if (gridMode || overviewOpacity >= 1 || !inViewport) return null;
+        const restMid = orthogonalMidpoint(item.route);
+        return (
+          <circle
+            key={`call-static:${item.id}`}
+            cx={restMid.x}
+            cy={restMid.y}
+            r={FLIGHT_DOT_PX / scale}
+            fill={item.pulseColor}
+            stroke="var(--surface-pane)"
+            strokeWidth={1}
+            vectorEffect="non-scaling-stroke"
+          />
+        );
+      })}
+
+      {overviewOpacity < 1 &&
+        flights.map((flight) => {
+          const inViewport = wireIntersectsViewport(flight.source, flight.target, viewWorldRect);
+          if (
+            !shouldAnimateWireMotion({
+              hasActiveTransfer: true,
+              windowStill,
+              gridActive: gridMode,
+              overviewOpacity,
+              canvasMoving,
+              reducedMotion,
+              endpointsInViewport: inViewport,
+            })
+          ) {
+            return null;
+          }
+          return (
+            <circle
+              key={`flight:${flight.requestId}`}
+              r={FLIGHT_DOT_PX / scale}
+              fill={flight.failed ? "var(--status-err)" : "var(--accent)"}
+              stroke="var(--surface-pane)"
+              strokeWidth={1}
+              vectorEffect="non-scaling-stroke"
+              style={{ opacity: 1 - overviewOpacity }}
+            >
+              <animateMotion
+                ref={(el) => (el as SVGAnimationElement | null)?.beginElement()}
+                begin="indefinite"
+                dur="0.9s"
+                fill="freeze"
+                calcMode="spline"
+                keyTimes="0;1"
+                keySplines="0.4 0 0.2 1"
+                path={orthogonalPath(flight.route)}
+              />
+            </circle>
+          );
+        })}
+    </>
+  );
+});
 
 export function ConnectionLayer() {
   // useNodes()'s generic is a type hint only — it does not filter at
@@ -753,6 +964,63 @@ export function ConnectionLayer() {
     };
   }, [pending !== null]);
 
+  const activeCallMotionItems = useMemo<ActiveCallMotionItem[]>(() => {
+    if (Object.keys(activeCalls).length === 0) return [];
+    const cornerRadius = 14 / Math.max(0.5, Math.min(1.5, scale));
+    const items: ActiveCallMotionItem[] = [];
+    for (const connection of Object.values(connections)) {
+      const browserEndpoint =
+        connection.from.kind === "browser" ? connection.from : connection.to;
+      const activeCall =
+        browserEndpoint.kind === "browser"
+          ? activeCalls[browserEndpoint.id]
+          : undefined;
+      if (!activeCall) continue;
+      const eventPairKey = connectionEventPairKey(connection.from, connection.to);
+      if (activeConnectionEvents[eventPairKey]) continue;
+      const from = rectByKey.get(`${connection.from.kind}:${connection.from.id}`);
+      const to = rectByKey.get(`${connection.to.kind}:${connection.to.id}`);
+      if (!from || !to) continue;
+      const pair = distributedAnchors.get(connection.id);
+      const [a1, a2] = pair ?? facingAnchors(from, to);
+      const route = orthogonalWire(a1, a2, cornerRadius);
+      const isError = activeCall.status === "error";
+      items.push({
+        id: connection.id,
+        from,
+        to,
+        route,
+        motionPath: orthogonalPath(
+          from.kind === "terminal" ? route : orthogonalWire(a2, a1, cornerRadius),
+        ),
+        pulseColor: isError ? "var(--status-err)" : "var(--accent)",
+        isError,
+      });
+    }
+    return items;
+  }, [activeCalls, activeConnectionEvents, connections, rectByKey, distributedAnchors, scale]);
+
+  const activeFlightMotionItems = useMemo<ActiveFlightMotionItem[]>(() => {
+    const list = Object.values(flights);
+    if (list.length === 0) return [];
+    const cornerRadius = 14 / Math.max(0.5, Math.min(1.5, scale));
+    const items: ActiveFlightMotionItem[] = [];
+    for (const flight of list) {
+      const source = rectByKey.get(endpointKey(flight.source));
+      const target = rectByKey.get(endpointKey(flight.target));
+      if (!source || !target) continue;
+      const [s1, s2] = facingAnchors(source, target);
+      items.push({
+        requestId: flight.requestId,
+        source,
+        target,
+        route: orthogonalWire(s1, s2, cornerRadius),
+        failed: flight.status === "failed",
+      });
+    }
+    return items;
+  }, [flights, rectByKey, scale]);
+
   return (
     <div ref={containerRef} className="absolute inset-0" style={{ pointerEvents: "none" }}>
       <svg
@@ -906,59 +1174,17 @@ export function ConnectionLayer() {
                     }}
                   />
                 )}
-                {activeCall && !activeEvent && (
-                  <circle
-                    r={FLIGHT_DOT_PX / scale}
-                    fill={pulseColor}
-                    stroke="var(--surface-pane)"
-                    strokeWidth={1}
-                    vectorEffect="non-scaling-stroke"
-                  >
-                    <animateMotion
-                      dur={isError ? "0.6s" : "1.2s"}
-                      repeatCount="indefinite"
-                      path={orthogonalPath(
-                        from.kind === "terminal" ? route : orthogonalWire(a2, a1, cornerRadius),
-                      )}
-                    />
-                  </circle>
-                )}
               </g>
             );
           })}
 
-          {/* Each message travels its wire once, from the node that sent it. */}
-          {overviewOpacity < 1 &&
-            Object.values(flights).map((flight) => {
-              const source = rectByKey.get(endpointKey(flight.source));
-              const target = rectByKey.get(endpointKey(flight.target));
-              if (!source || !target) return null;
-              const [s1, s2] = facingAnchors(source, target);
-              const flightRoute = orthogonalWire(s1, s2, 14 / Math.max(0.5, Math.min(1.5, scale)));
-              const failed = flight.status === "failed";
-              return (
-                <circle
-                  key={`flight:${flight.requestId}`}
-                  r={FLIGHT_DOT_PX / scale}
-                  fill={failed ? "var(--status-err)" : "var(--accent)"}
-                  stroke="var(--surface-pane)"
-                  strokeWidth={1}
-                  vectorEffect="non-scaling-stroke"
-                  style={{ opacity: 1 - overviewOpacity }}
-                >
-                  <animateMotion
-                    ref={(el) => (el as SVGAnimationElement | null)?.beginElement()}
-                    begin="indefinite"
-                    dur="0.9s"
-                    fill="freeze"
-                    calcMode="spline"
-                    keyTimes="0;1"
-                    keySplines="0.4 0 0.2 1"
-                    path={orthogonalPath(flightRoute)}
-                  />
-                </circle>
-              );
-            })}
+          {(activeCallMotionItems.length > 0 || activeFlightMotionItems.length > 0) && (
+            <ActiveWireMotionLayer
+              calls={activeCallMotionItems}
+              flights={activeFlightMotionItems}
+              overviewOpacity={overviewOpacity}
+            />
+          )}
 
           {pending &&
             (() => {

@@ -2,6 +2,7 @@
 @import "@xyflow/react/dist/style.css";
 @import "@xterm/xterm/css/xterm.css";
 @import "@wterm/react/css";
+@import "./styles/stillness.css";
 
 @theme {
   --duration-instant: 80ms;
@@ -1593,7 +1594,7 @@ a.tc-kbd[data-dragover="true"] {
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  animation: tc-working-shimmer 2.4s steps(30, jump-none) infinite; /* loop-frame-rate */
+  animation: tc-working-shimmer 2.4s steps(12, jump-none) infinite; /* loop-frame-rate */
 }
 @media (prefers-reduced-motion: reduce) {
   .tc-working-word {
@@ -2060,7 +2061,6 @@ a.tc-kbd[data-dragover="true"] {
     background 420ms ease,
     border-color 420ms ease,
     box-shadow 420ms ease;
-  will-change: width, height;
 }
 
 /* Expanded, it is a reading surface. Black rather than a step lighter:
@@ -2152,15 +2152,16 @@ a.tc-kbd[data-dragover="true"] {
 }
 
 /* A working manager breathes. A collapsed control that only sits there is
-   wasted space; this is the cheapest possible way to make it report. */
+   wasted space; this uses composited opacity/scale instead of box-shadow repaint. */
 .tc-seat-avatar .tc-seat-pulse {
-  position: absolute; inset: -2px; pointer-events: none;
+  position: absolute; inset: -3px; pointer-events: none;
   border-radius: 12px; corner-shape: squircle;
+  border: 1.5px solid color-mix(in srgb, var(--status-ok) 50%, transparent);
   animation: tc-seat-breathe 2.4s steps(8, jump-none) infinite; /* loop-frame-rate */
 }
 @keyframes tc-seat-breathe {
-  0%, 100% { box-shadow: 0 0 0 0 color-mix(in srgb, var(--green) 46%, transparent); }
-  55% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--green) 0%, transparent); }
+  0%, 100% { opacity: 0.75; transform: scale(1); }
+  55% { opacity: 0; transform: scale(1.24); }
 }
 
 /* Reading a predecessor's tenure. Tinted with the seat hue, which is that
@@ -2528,7 +2529,7 @@ a.tc-kbd[data-dragover="true"] {
 .tc-ob-listen-dot { position: relative; width: 7px; height: 7px; border-radius: var(--radius-pill); background: var(--status-ok); }
 .tc-ob-listen-dot::after {
   content: ""; position: absolute; inset: -4px; border-radius: inherit; border: 1.5px solid var(--status-ok);
-  animation: tc-ob-ping 1.8s var(--ease-glide) infinite;
+  animation: tc-ob-ping 1.8s steps(10, jump-none) infinite;
 }
 
 /* ── Step 1 · agent cards ─────────────────────────────────────────── */
@@ -2564,7 +2565,7 @@ a.tc-kbd[data-dragover="true"] {
 .tc-ob-agent[data-fresh] { animation: tc-ob-fresh 900ms var(--ease-glide) both; }
 .tc-ob-agent.is-ghost {
   background: var(--surface-inset); border-style: dashed; box-shadow: none;
-  animation: tc-ob-breathe 1.6s ease-in-out infinite;
+  animation: tc-ob-breathe 1.6s steps(6, jump-none) infinite;
 }
 .tc-ob-agent.is-ghost:nth-child(2) { animation-delay: 120ms; }
 .tc-ob-agent.is-ghost:nth-child(3) { animation-delay: 240ms; }
@@ -2618,7 +2619,7 @@ a.tc-kbd[data-dragover="true"] {
 .tc-ob-dot { width: 7px; height: 7px; flex-shrink: 0; border-radius: var(--radius-pill); background: var(--text-faint); }
 .tc-ob-agent-status[data-tone="ok"] .tc-ob-dot { background: var(--status-ok); box-shadow: 0 0 0 3px var(--status-ok-soft); }
 .tc-ob-agent-status[data-tone="warn"] .tc-ob-dot { background: var(--status-warn); box-shadow: 0 0 0 3px var(--status-warn-soft); }
-.tc-ob-agent-status[data-tone="checking"] .tc-ob-dot { animation: tc-ob-breathe 1.1s ease-in-out infinite; }
+.tc-ob-agent-status[data-tone="checking"] .tc-ob-dot { animation: tc-ob-breathe 1.1s steps(6, jump-none) infinite; }
 .tc-ob-agent-action { flex-shrink: 0; }
 .tc-ob-agent .tc-ob-cmd.tc-ob-agent-action { max-width: 62%; }
 
@@ -2702,7 +2703,7 @@ a.tc-kbd[data-dragover="true"] {
   transition: background var(--duration-quick) var(--ease-standard);
 }
 .tc-ob-reg-row:hover { background: var(--fill-hover); }
-.tc-ob-reg-row.is-ghost { min-height: 44px; margin: 3px 0; background: var(--surface-inset); animation: tc-ob-breathe 1.4s ease-in-out infinite; }
+.tc-ob-reg-row.is-ghost { min-height: 44px; margin: 3px 0; background: var(--surface-inset); animation: tc-ob-breathe 1.4s steps(6, jump-none) infinite; }
 .tc-ob-reg-well {
   width: 34px; height: 34px; flex-shrink: 0; display: grid; place-items: center;
   border-radius: 10px; corner-shape: squircle; background: var(--surface-inset); border: 1px solid var(--divider);
@@ -2838,7 +2839,7 @@ a.tc-kbd[data-dragover="true"] {
 }
 .tc-ob-mini-wires circle { fill: var(--text-secondary); }
 .tc-ob-tile:hover .tc-ob-mini-wires path, .tc-ob-tile[data-selected] .tc-ob-mini-wires path {
-  stroke: color-mix(in srgb, var(--text-primary) 52%, transparent); animation: tc-ob-wire-flow 900ms linear infinite;
+  stroke: color-mix(in srgb, var(--text-primary) 52%, transparent); animation: tc-ob-wire-flow 900ms steps(12, jump-none) infinite;
 }
 @keyframes tc-ob-wire-flow { to { stroke-dashoffset: -18; } }
 .tc-ob-mini-card {
@@ -2858,7 +2859,7 @@ a.tc-kbd[data-dragover="true"] {
 .tc-ob-mini-live {
   width: 6px; height: 6px; margin-left: auto; border-radius: 50%; background: var(--green);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--green) 22%, transparent);
-  animation: tc-ob-breathe 2.4s var(--ease-standard) infinite;
+  animation: tc-ob-breathe 2.4s steps(6, jump-none) infinite;
 }
 .tc-ob-mini-bubble { display: block; height: 11px; width: 74%; border-radius: 6px; background: var(--surface-inset); border: 1px solid var(--divider); }
 .tc-ob-mini-bubble.is-me { align-self: flex-end; width: 56%; background: color-mix(in srgb, var(--text-primary) 14%, var(--surface-pane)); border-color: transparent; }
@@ -2976,7 +2977,7 @@ a.tc-kbd[data-dragover="true"] {
   border: 1.5px solid color-mix(in srgb, var(--text-primary) 85%, transparent);
   box-shadow: 0 0 0 4px var(--accent-soft), 0 0 28px 2px color-mix(in srgb, var(--accent) 22%, transparent);
   transition: left var(--duration-natural) var(--ease-glide), top var(--duration-natural) var(--ease-glide), width var(--duration-natural) var(--ease-glide), height var(--duration-natural) var(--ease-glide);
-  animation: tc-tour-breathe 2.6s var(--ease-standard) infinite;
+  animation: tc-tour-breathe 2.6s steps(8, jump-none) infinite;
 }
 @keyframes tc-tour-breathe {
   0%, 100% { box-shadow: 0 0 0 4px var(--accent-soft), 0 0 28px 2px color-mix(in srgb, var(--accent) 22%, transparent); }
@@ -3042,7 +3043,7 @@ a.tc-kbd[data-dragover="true"] {
 .tc-tour-mark::after {
   content: ""; position: absolute; inset: -5px; border-radius: 17px; corner-shape: squircle; pointer-events: none;
   border: 1px solid color-mix(in srgb, var(--text-primary) 22%, transparent);
-  animation: tc-tour-mark-breathe 2.6s var(--ease-standard) infinite;
+  animation: tc-tour-mark-breathe 2.6s steps(8, jump-none) infinite;
 }
 @keyframes tc-tour-mark-breathe { 0%, 100% { opacity: 0.9; transform: scale(1); } 50% { opacity: 0.25; transform: scale(1.06); } }
 /* Several Pebbles sit in the mark like they sit on the rail: a little row. */
@@ -3140,27 +3141,27 @@ a.tc-kbd[data-dragover="true"] {
   position: absolute; top: 50%; width: 9px; height: 9px; border-radius: var(--radius-pill);
   background: var(--text-primary); border: 2px solid var(--surface-pane); transform: translateY(-50%) scale(0.6); opacity: 0.35;
 }
-.tc-tour-port-a { right: -5px; animation: tc-demo-port-a 6s infinite; }
-.tc-tour-port-b { left: -5px; animation: tc-demo-port-b 6s infinite; }
+.tc-tour-port-a { right: -5px; animation: tc-demo-port-a 6s steps(36, jump-none) infinite; }
+.tc-tour-port-b { left: -5px; animation: tc-demo-port-b 6s steps(36, jump-none) infinite; }
 .tc-tour-mini-wire { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .tc-tour-wire-path {
   stroke: var(--text-primary); stroke-width: 1.8; stroke-linecap: round;
   stroke-dasharray: 100; stroke-dashoffset: 100;
-  animation: tc-demo-wire 6s infinite;
+  animation: tc-demo-wire 6s steps(36, jump-none) infinite;
 }
 .tc-tour-wire-pill {
   position: absolute; left: 50%; top: 52px; transform: translate(-50%, -50%) scale(0.92);
   display: inline-flex; align-items: center; gap: 4px; padding: 2px 8px;
   border-radius: var(--radius-pill); background: var(--surface-card); border: 1px solid var(--divider-strong);
   font-family: var(--font-mono); font-size: 10px; color: var(--text-primary); white-space: nowrap;
-  opacity: 0; animation: tc-demo-pill 6s infinite;
+  opacity: 0; animation: tc-demo-pill 6s steps(36, jump-none) infinite;
 }
 .tc-tour-pill-dot { width: 5px; height: 5px; border-radius: var(--radius-pill); background: var(--status-ok); }
 .tc-tour-wirepanel {
   position: absolute; left: 50%; top: 82px; transform: translateX(-50%) translateY(6px); width: 204px; padding: 9px 10px;
   border-radius: 10px; corner-shape: squircle; background: var(--surface-card); border: 1px solid var(--divider-strong);
   box-shadow: var(--shadow-elev-2); display: flex; flex-direction: column; gap: 7px;
-  opacity: 0; animation: tc-demo-panel 6s infinite;
+  opacity: 0; animation: tc-demo-panel 6s steps(36, jump-none) infinite;
 }
 .tc-tour-wp-head { display: flex; align-items: center; justify-content: space-between; font-size: 11px; font-weight: 600; color: var(--text-primary); }
 .tc-tour-wp-badge { font-family: var(--font-mono); font-size: 9px; padding: 1px 6px; border-radius: var(--radius-pill); background: var(--status-ok-soft); color: var(--status-ok-ink); }
@@ -3169,7 +3170,7 @@ a.tc-kbd[data-dragover="true"] {
 .tc-tour-wp-seg span.is-on { background: var(--surface-card); color: var(--text-primary); font-weight: 600; }
 .tc-tour-cursor {
   position: absolute; left: 0; top: 0; width: 15px; height: 18px; pointer-events: none;
-  animation: tc-demo-cursor 6s infinite;
+  animation: tc-demo-cursor 6s steps(36, jump-none) infinite;
 }
 .tc-tour-demo-toggle {
   position: absolute; left: 10px; bottom: 10px; width: 26px; height: 26px; display: grid; place-items: center;
@@ -3947,8 +3948,8 @@ button.tc-br-in:hover { background: color-mix(in srgb, var(--text-primary) 9%, t
   .tc-br-address { margin: 0 3px; padding: 0 4px 0 8px; gap: 5px; }
 }
 /* An agent driving this page (electron/browser-service.ts): who, and Stop. */
-.tc-br-driven { position: absolute; z-index: 3; top: 6px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; max-width: calc(100% - 16px); padding: 4px 4px 4px 10px; border-radius: 999px; background: color-mix(in srgb, var(--surface) 92%, transparent); box-shadow: 0 0 0 1px var(--border), 0 4px 14px rgb(0 0 0 / 0.18); font-size: 12px; color: var(--text-primary); backdrop-filter: blur(8px); }
-.tc-br-driven-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--cyan, #22b8cf); animation: tc-br-driven-pulse 1.6s steps(6, jump-none) infinite; /* loop-frame-rate */ }
+.tc-br-driven { position: absolute; z-index: 3; top: 6px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 8px; max-width: calc(100% - 16px); padding: 4px 4px 4px 10px; border-radius: 999px; background: var(--surface-card); border: 1px solid var(--divider-strong); box-shadow: var(--shadow-elev-2); font-size: 12px; color: var(--text-primary); }
+.tc-br-driven-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--status-info); animation: tc-br-driven-pulse 1.6s steps(6, jump-none) infinite; /* loop-frame-rate */ }
 .tc-br-driven-dot[data-held] { background: var(--amber); animation: none; }
 .tc-br-driven-btn { flex: none; border-radius: 999px; padding: 2px 10px; background: color-mix(in srgb, var(--text-primary) 8%, transparent); color: var(--text-primary); font-weight: 500; }
 .tc-br-driven-btn:hover { background: color-mix(in srgb, var(--text-primary) 14%, transparent); }
@@ -3997,7 +3998,7 @@ button.tc-br-in:hover { background: color-mix(in srgb, var(--text-primary) 9%, t
 /* Kept drawn while driven though off screen or behind the grid: inside the window, nearly invisible, behind everything (src/browser/browserDriving.ts). */
 [data-browser-card][data-awake="1"] { translate: var(--tc-awake-x, 0) var(--tc-awake-y, 0) !important; opacity: 0.01 !important; z-index: -1 !important; visibility: visible !important; }
 .tc-br-loading { position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; overflow: hidden; }
-.tc-br-loading::after { content: ""; position: absolute; inset: 0; width: 32%; background: var(--accent); animation: tc-br-load 1.1s var(--ease-out-soft) infinite; }
+.tc-br-loading::after { content: ""; position: absolute; inset: 0; width: 32%; background: var(--accent); animation: tc-br-load 1.2s steps(12, jump-none) infinite; /* loop-frame-rate */ }
 @keyframes tc-br-load { from { transform: translateX(-100%); } to { transform: translateX(320%); } }
 @media (prefers-reduced-motion: reduce) { .tc-br-loading::after { width: 100%; animation: none; opacity: 0.5; } }
 

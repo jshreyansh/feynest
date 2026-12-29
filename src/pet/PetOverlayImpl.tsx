@@ -2,9 +2,16 @@ import { useEffect, useRef, useCallback, useState } from "react";
 import { usePetStore } from "./petStore";
 import type { AttentionPriority } from "./petStore";
 import { useCanvasStore } from "../stores/canvasStore";
+import { usePreferencesStore } from "../stores/preferencesStore";
+import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
+import {
+  getCurrentStillness,
+  subscribeStillness,
+} from "../hooks/useWindowStillness";
 import { SpriteRenderer } from "./SpriteRenderer";
 import { getCurrentFrame, getFrameInterval } from "./sprites";
 import { stepToward } from "./petMovement";
+import { createPetAnimationScheduler } from "./petAnimationScheduler";
 import { usePetEventBridge } from "./eventBridge";
 import {
   getLeftPanelInset,
@@ -140,8 +147,19 @@ export function PetOverlay() {
   const viewport = useCanvasStore((s) => s.viewport);
   const rightPanelCollapsed = useCanvasStore((s) => s.rightPanelCollapsed);
   const rightPanelWidth = useCanvasStore((s) => s.rightPanelWidth);
+  const petEnabled = usePreferencesStore((s) => s.petEnabled);
+  const gridActive = useWorkdeskViewStore((s) => s.mode === "grid");
 
-  const animFrameRef = useRef<number>(0);
+  const [windowStill, setWindowStill] = useState(
+    () => getCurrentStillness()["data-window-still"] === "true",
+  );
+  useEffect(() => {
+    setWindowStill(getCurrentStillness()["data-window-still"] === "true");
+    return subscribeStillness((next) => {
+      setWindowStill(next["data-window-still"] === "true");
+    });
+  }, []);
+
   const lastFrameTimeRef = useRef(0);
   const lastWalkDustRef = useRef(0);
 
@@ -155,84 +173,118 @@ export function PetOverlay() {
     setParticles((prev) => [...prev, p]);
   }, []);
 
-  // Main animation loop
+  // Stillness-aware animation loop:
+  // - 0 rAF & 0 timers when hidden, disabled, in Grid mode, or data-window-still="true".
+  // - 0 rAF (stepped idle timer >= 250ms) while resting/idle/sleeping.
+  // - Wakes rAF ONLY during grab/throw/walk and cancels immediately when settled.
   useEffect(() => {
-    let running = true;
-    let lastTickTime = performance.now();
-
-    function tick(timestamp: number) {
-      if (!running) return;
-      const dt = timestamp - lastTickTime;
-      lastTickTime = timestamp;
-
+    const readLoopInput = () => {
       const state = usePetStore.getState();
-      const interval = getFrameInterval(
-        state.isMoving ? "walking" : state.stateInfo.state,
-      );
+      const stillness = getCurrentStillness();
+      return {
+        enabled: usePreferencesStore.getState().petEnabled,
+        documentHidden: typeof document !== "undefined" ? document.hidden : false,
+        windowStill: stillness["data-window-still"] === "true",
+        gridActive: useWorkdeskViewStore.getState().mode === "grid",
+        isGrabbed: state.isGrabbed,
+        isThrown: state.isThrown,
+        hasMoveTarget: state.moveTarget !== null,
+        state: state.stateInfo.state,
+        isMoving: state.isMoving,
+      };
+    };
 
-      if (timestamp - lastFrameTimeRef.current >= interval) {
+    const scheduler = createPetAnimationScheduler({
+      getState: readLoopInput,
+      onIdleTick: (timestamp) => {
         lastFrameTimeRef.current = timestamp;
         advanceFrame();
-      }
+      },
+      onRafTick: (timestamp, dt) => {
+        const state = usePetStore.getState();
+        const interval = getFrameInterval(
+          state.isMoving ? "walking" : state.stateInfo.state,
+        );
 
-      // Grabbed: user is holding the pet via mouse. All auto-move
-      // paths below must be inert; position is driven entirely by
-      // the grab/drag pointer handlers below.
-      if (state.isGrabbed) {
-        animFrameRef.current = requestAnimationFrame(tick);
-        return;
-      }
-
-      // Thrown: simulate friction-decayed linear motion until the
-      // velocity drops below a land threshold, then land with a
-      // dust puff and hand control back to the normal loop.
-      if (state.isThrown) {
-        tickThrow(dt);
-        const next = usePetStore.getState();
-        const speed = Math.hypot(next.velocity.vx, next.velocity.vy);
-        // Emit walk dust periodically while skidding; reads as
-        // ground friction.
-        if (speed > 60 && timestamp - lastWalkDustRef.current > 90) {
-          lastWalkDustRef.current = timestamp;
-          spawnParticle(spawnWalkDust(next.facingRight));
-        }
-        if (speed < 12) {
-          // Land: one last dust poof + state reset.
-          spawnParticles(spawnDust());
-          landThrow();
-        }
-        animFrameRef.current = requestAnimationFrame(tick);
-        return;
-      }
-
-      // Normal auto-move path (idle wander, attention chases, etc.).
-      if (state.moveTarget) {
-        const result = stepToward(state.position, state.moveTarget);
-        setPosition(result.position);
-        setFacingRight(result.facingRight);
-
-        if (result.arrived) {
-          setMoveTarget(null);
-          setIsMoving(false);
-        } else if (!state.isMoving) {
-          setIsMoving(true);
+        if (timestamp - lastFrameTimeRef.current >= interval) {
+          lastFrameTimeRef.current = timestamp;
+          advanceFrame();
         }
 
-        // Drop a small dust puff behind the trailing foot while walking
-        if (!result.arrived && timestamp - lastWalkDustRef.current > 420) {
-          lastWalkDustRef.current = timestamp;
-          spawnParticle(spawnWalkDust(result.facingRight));
-        }
-      }
+        // Grabbed: user is holding the pet via mouse. All auto-move paths stay inert.
+        if (state.isGrabbed) return;
 
-      animFrameRef.current = requestAnimationFrame(tick);
+        // Thrown: simulate friction-decayed linear motion until settled, then land.
+        if (state.isThrown) {
+          tickThrow(dt);
+          const next = usePetStore.getState();
+          const speed = Math.hypot(next.velocity.vx, next.velocity.vy);
+          if (speed > 60 && timestamp - lastWalkDustRef.current > 90) {
+            lastWalkDustRef.current = timestamp;
+            spawnParticle(spawnWalkDust(next.facingRight));
+          }
+          if (speed < 12) {
+            spawnParticles(spawnDust());
+            landThrow();
+          }
+          return;
+        }
+
+        // Normal auto-move path (idle wander, attention chases, etc.).
+        if (state.moveTarget) {
+          const result = stepToward(state.position, state.moveTarget);
+          setPosition(result.position);
+          setFacingRight(result.facingRight);
+
+          if (result.arrived) {
+            setMoveTarget(null);
+            setIsMoving(false);
+          } else if (!state.isMoving) {
+            setIsMoving(true);
+          }
+
+          if (!result.arrived && timestamp - lastWalkDustRef.current > 420) {
+            lastWalkDustRef.current = timestamp;
+            spawnParticle(spawnWalkDust(result.facingRight));
+          }
+        }
+      },
+    });
+
+    scheduler.sync();
+
+    const unsubPet = usePetStore.subscribe((next, prev) => {
+      if (
+        next.isGrabbed !== prev.isGrabbed ||
+        next.isThrown !== prev.isThrown ||
+        next.moveTarget !== prev.moveTarget ||
+        next.isMoving !== prev.isMoving ||
+        next.stateInfo.state !== prev.stateInfo.state
+      ) {
+        scheduler.sync();
+      }
+    });
+    const unsubPrefs = usePreferencesStore.subscribe((next, prev) => {
+      if (next.petEnabled !== prev.petEnabled) scheduler.sync();
+    });
+    const unsubView = useWorkdeskViewStore.subscribe((next, prev) => {
+      if (next.mode !== prev.mode) scheduler.sync();
+    });
+    const unsubStillness = subscribeStillness(() => scheduler.sync());
+    const onVisibility = () => scheduler.sync();
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibility);
     }
 
-    animFrameRef.current = requestAnimationFrame(tick);
-
     return () => {
-      running = false;
-      cancelAnimationFrame(animFrameRef.current);
+      unsubPet();
+      unsubPrefs();
+      unsubView();
+      unsubStillness();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibility);
+      }
+      scheduler.dispose();
     };
   }, [
     advanceFrame,
@@ -246,10 +298,18 @@ export function PetOverlay() {
     landThrow,
   ]);
 
-  // Random idle emote — while the pet is peacefully idling, occasionally
-  // drift a heart, music note, or sparkle upward to signal personality.
+  // Random idle emote — while the pet is peacefully idling on a visible, awake
+  // canvas, occasionally drift a heart, music note, or star upward.
   useEffect(() => {
-    if (stateInfo.state !== "idle" || isMoving) return;
+    if (
+      stateInfo.state !== "idle" ||
+      isMoving ||
+      !petEnabled ||
+      gridActive ||
+      windowStill
+    ) {
+      return;
+    }
     let timeoutId: ReturnType<typeof setTimeout> | null = null;
     let cancelled = false;
 
@@ -258,26 +318,44 @@ export function PetOverlay() {
       const delay = 7000 + Math.random() * 11000;
       timeoutId = setTimeout(() => {
         if (cancelled) return;
+        if (typeof document !== "undefined" && document.hidden) {
+          scheduleNext();
+          return;
+        }
         spawnParticle(spawnIdleEmote());
         scheduleNext();
       }, delay);
     };
 
-    // First emote arrives sooner the first time so the pet feels alive quickly
     timeoutId = setTimeout(
       () => {
         if (cancelled) return;
+        if (typeof document !== "undefined" && document.hidden) {
+          scheduleNext();
+          return;
+        }
         spawnParticle(spawnIdleEmote());
         scheduleNext();
       },
       3500 + Math.random() * 5000,
     );
 
+    const onVisibility = () => {
+      if (cancelled || (typeof document !== "undefined" && document.hidden)) return;
+      if (timeoutId === null) scheduleNext();
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibility);
+    }
+
     return () => {
       cancelled = true;
       if (timeoutId) clearTimeout(timeoutId);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibility);
+      }
     };
-  }, [stateInfo.state, isMoving, spawnParticle]);
+  }, [stateInfo.state, isMoving, petEnabled, gridActive, windowStill, spawnParticle]);
 
   // Prune expired particles periodically
   useEffect(() => {

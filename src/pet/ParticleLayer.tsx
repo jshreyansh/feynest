@@ -1,5 +1,12 @@
 import { memo, useEffect, useState, type ReactElement } from "react";
 import { C } from "./sprites/colors";
+import {
+  getCurrentStillness,
+  subscribeStillness,
+} from "../hooks/useWindowStillness";
+import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
+
+const PARTICLE_TICK_MS = 50; // 20 fps stepped timer instead of 60-120 Hz rAF
 
 export type ParticleKind = "heart" | "dust" | "note" | "star" | "splash";
 
@@ -145,16 +152,63 @@ function renderParticle(p: Particle, now: number) {
 export const ParticleLayer = memo(function ParticleLayer({ particles }: Props) {
   const [now, setNow] = useState(() => Date.now());
 
-  // While particles exist, drive a 60fps clock for smooth animation.
+  // Drive a throttled 20fps timer ONLY while particles exist and the canvas is
+  // visible & awake — zero 60-120 Hz rAF and zero background ticks when still.
   useEffect(() => {
     if (particles.length === 0) return;
-    let raf = 0;
-    const loop = () => {
-      setNow(Date.now());
-      raf = requestAnimationFrame(loop);
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    let disposed = false;
+
+    const isPaused = () => {
+      const s = getCurrentStillness();
+      return (
+        (typeof document !== "undefined" && document.hidden) ||
+        s["data-window-still"] === "true" ||
+        s["data-grid-active"] === "true" ||
+        useWorkdeskViewStore.getState().mode === "grid"
+      );
     };
-    raf = requestAnimationFrame(loop);
-    return () => cancelAnimationFrame(raf);
+
+    const schedule = () => {
+      if (disposed || timer !== null || isPaused()) return;
+      timer = setTimeout(() => {
+        timer = null;
+        if (disposed || isPaused()) return;
+        setNow(Date.now());
+        schedule();
+      }, PARTICLE_TICK_MS);
+    };
+
+    const sync = () => {
+      if (isPaused()) {
+        if (timer !== null) {
+          clearTimeout(timer);
+          timer = null;
+        }
+      } else {
+        setNow(Date.now());
+        schedule();
+      }
+    };
+
+    sync();
+    const unsubStillness = subscribeStillness(sync);
+    const unsubView = useWorkdeskViewStore.subscribe((next, prev) => {
+      if (next.mode !== prev.mode) sync();
+    });
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", sync);
+    }
+
+    return () => {
+      disposed = true;
+      unsubStillness();
+      unsubView();
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", sync);
+      }
+      if (timer !== null) clearTimeout(timer);
+    };
   }, [particles.length]);
 
   if (particles.length === 0) return null;
