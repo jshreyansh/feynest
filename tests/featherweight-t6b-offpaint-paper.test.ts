@@ -1652,3 +1652,60 @@ test("B8 & Polish regressions: synchronous reveal fade without pin/unpin stickin
     pool.dispose();
   }
 });
+
+test("T6b Regression: late dom-ready markSurfaceLive NEVER resurrects frozen/paper tiles past 3+1 pool cap", () => {
+  const store = useSurfaceLeaseStore.getState();
+  store.resetForTests({ enabled: true, wave2Defaults: true });
+  try {
+    // Register 4 browsers + 6 artifacts as live in rapid succession (simulating heavy benchmark).
+    const cleanups: Array<() => void> = [];
+    for (let b = 0; b < 4; b += 1) {
+      cleanups.push(
+        store.registerSurface({
+          surfaceId: `browser:b${b}`,
+          kind: "browser",
+          workdeskId: "wd-heavy",
+          initialState: "live",
+          now: 1000 + b * 10,
+        }),
+      );
+    }
+    for (let a = 0; a < 6; a += 1) {
+      cleanups.push(
+        store.registerSurface({
+          surfaceId: `artifact:a${a}`,
+          kind: "artifact",
+          workdeskId: "wd-heavy",
+          initialState: "live",
+          now: 2000 + a * 10,
+        }),
+      );
+    }
+
+    // Fire late dom-ready `markSurfaceLive` on EVERY registered tile (browsers + artifacts).
+    for (let b = 0; b < 4; b += 1) store.markSurfaceLive(`browser:b${b}`, 3000 + b);
+    for (let a = 0; a < 6; a += 1) store.markSurfaceLive(`artifact:a${a}`, 3100 + a);
+
+    const surfaces = Object.values(useSurfaceLeaseStore.getState().surfaces);
+    const liveCount = surfaces.filter((s) => s.state === "live" || s.state === "pinned" || s.state === "waking").length;
+    const frozenCount = surfaces.filter((s) => s.state === "frozen").length;
+    const paperCount = surfaces.filter((s) => s.state === "paper").length;
+    assert.equal(liveCount, 3, `expected 3 live surfaces, got ${liveCount}`);
+    assert.equal(frozenCount, 1, `expected 1 frozen surface, got ${frozenCount}`);
+    assert.equal(paperCount, 6, `expected 6 paper surfaces, got ${paperCount}`);
+
+    // Even when a blocked-freeze revert occurs, pool cap (<= 3 live + <= 1 frozen) still holds!
+    const frozenTile = surfaces.find((s) => s.state === "frozen")!;
+    store.revertBlockedFreeze(frozenTile.surfaceId, 4000);
+    const afterRevert = Object.values(useSurfaceLeaseStore.getState().surfaces);
+    const liveAfter = afterRevert.filter((s) => s.state === "live" || s.state === "pinned" || s.state === "waking").length;
+    const frozenAfter = afterRevert.filter((s) => s.state === "frozen").length;
+    assert.ok(liveAfter <= 3, `expected <= 3 live after revertBlockedFreeze, got ${liveAfter}`);
+    assert.ok(frozenAfter <= 1, `expected <= 1 frozen after revertBlockedFreeze, got ${frozenAfter}`);
+    assert.ok(liveAfter + frozenAfter <= 4, `expected <= 4 mounted after revertBlockedFreeze, got ${liveAfter + frozenAfter}`);
+
+    for (const c of cleanups) c();
+  } finally {
+    store.resetForTests({ enabled: false });
+  }
+});

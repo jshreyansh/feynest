@@ -302,9 +302,13 @@ export function ArtifactTileNode({ tileId, path }: { tileId: string; path: strin
                   workdeskId={workdeskId}
                   hidden={(far && !!artifact.thumbnail) || surfaceState === "frozen"}
                   onDomReady={() => {
-                    if (!useSurfaceLeaseStore.getState().livingPaperEnabled) return;
+                    const st = useSurfaceLeaseStore.getState();
+                    if (!st.livingPaperEnabled || st.surfaces[surfaceId]?.state !== "waking") return;
                     window.requestAnimationFrame(() => {
-                      useSurfaceLeaseStore.getState().markSurfaceLive(surfaceId);
+                      const cur = useSurfaceLeaseStore.getState();
+                      if (cur.surfaces[surfaceId]?.state === "waking") {
+                        cur.markSurfaceLive(surfaceId);
+                      }
                     });
                   }}
                 />

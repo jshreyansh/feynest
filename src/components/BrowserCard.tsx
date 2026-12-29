@@ -537,9 +537,13 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
       // Cancel any prior pending reveal frame if dom-ready fires twice.
       if (revealRaf) window.cancelAnimationFrame(revealRaf);
       // Settle one paint frame before fading paper overlay out so wake has zero flash.
+      // Only complete waking -> live; never resurrect a tile already frozen/evicted by pool cap.
       revealRaf = window.requestAnimationFrame(() => {
         revealRaf = 0;
-        useSurfaceLeaseStore.getState().markSurfaceLive(cardId);
+        const cur = useSurfaceLeaseStore.getState();
+        if (cur.surfaces[cardId]?.state === "waking") {
+          cur.markSurfaceLive(cardId);
+        }
       });
     };
     wv.addEventListener("dom-ready", onDomReady);

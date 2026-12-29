@@ -51,7 +51,7 @@ export function CanvasDragoverCue({ active, showChip }: CanvasDragoverCueProps) 
         <div
           role="status"
           aria-live="polite"
-          className="tc-canvas-dragover-chip flex items-center gap-2.5 rounded-full border px-3 py-1 backdrop-blur-sm"
+          className={`tc-canvas-dragover-chip flex items-center gap-2.5 rounded-full border px-3 py-1${showChip ? " backdrop-blur-sm" : ""}`}
           data-active={showChip ? "true" : "false"}
         >
           <span

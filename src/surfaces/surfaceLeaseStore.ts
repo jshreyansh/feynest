@@ -357,10 +357,15 @@ export class LivingPaperLeaseBroker implements SurfaceLeaseBroker {
     return this.records.get(surfaceId) ?? next;
   }
 
-  /** Completes `waking -> live` (or preserves `pinned`). */
+  /**
+   * Completes `waking -> live` (or clears `stale` on already `live`/`pinned`).
+   * NEVER resurrects a `"frozen"` or `"paper"` surface (prevents late `dom-ready`
+   * callbacks from escaping `enforcePoolCap()`).
+   */
   markLive(surfaceId: string, now = this.clock()): SurfaceLeaseRecord | null {
     const rec = this.records.get(surfaceId);
     if (!rec) return null;
+    if (rec.state === "frozen" || rec.state === "paper") return rec;
     this.frozenAtById.delete(surfaceId);
     const nextState: SurfaceLifecycleState = rec.reasons.includes("pinned") ? "pinned" : "live";
     if (rec.state === nextState && !rec.snapshot.stale) return rec;
@@ -374,6 +379,28 @@ export class LivingPaperLeaseBroker implements SurfaceLeaseBroker {
     this.records.set(surfaceId, next);
     this.notify();
     return next;
+  }
+
+  /**
+   * Explicitly reverts a `"frozen"` surface back to `"live"` when a main-process
+   * guard blocked freeze, while immediately re-enforcing the unified pool cap.
+   */
+  revertBlockedFreeze(surfaceId: string, now = this.clock()): SurfaceLeaseRecord | null {
+    const rec = this.records.get(surfaceId);
+    if (!rec || rec.state !== "frozen") return rec ?? null;
+    this.frozenAtById.delete(surfaceId);
+    const nextState: SurfaceLifecycleState = rec.reasons.includes("pinned") ? "pinned" : "live";
+    const next: SurfaceLeaseRecord = {
+      ...rec,
+      state: nextState,
+      leasedAt: rec.leasedAt ?? now,
+      lastInteractedAt: now,
+      snapshot: { ...rec.snapshot, stale: false },
+    };
+    this.records.set(surfaceId, next);
+    this.enforcePoolCap(surfaceId, now);
+    this.notify();
+    return this.records.get(surfaceId) ?? next;
   }
 
   releaseLease(
@@ -874,6 +901,7 @@ export interface SurfaceLeaseStoreState {
     now?: number,
     perfNow?: number,
   ) => SurfaceLeaseRecord | null;
+  revertBlockedFreeze: (surfaceId: string, now?: number) => SurfaceLeaseRecord | null;
   releaseSurfaceLease: (
     surfaceId: string,
     reason: SurfaceLeaseReason,
@@ -1051,6 +1079,17 @@ export const useSurfaceLeaseStore = create<SurfaceLeaseStoreState>((set, get) =>
           pending.fromState === "frozen" ? "frozen-to-live" : "paper-to-live";
         recordWakeMetric(surfaceId, kind, endPerf - pending.startedAtPerf, now ?? Date.now());
       }
+      return rec;
+    },
+
+    revertBlockedFreeze: (surfaceId, now) => {
+      if (!get().livingPaperEnabled) {
+        const rec = noopFallbackBroker.getSurface(surfaceId) ?? null;
+        sync();
+        return rec;
+      }
+      const rec = activeLivingPaperBroker.revertBlockedFreeze(surfaceId, now);
+      sync();
       return rec;
     },
 

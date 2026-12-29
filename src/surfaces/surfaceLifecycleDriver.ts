@@ -190,7 +190,7 @@ export async function captureAndFreezeSurface(
           // Only revert if the surface is STILL frozen (never resurrect a tile already demoted to paper!).
           if (useSurfaceLeaseStore.getState().surfaces[surfaceId]?.state === "frozen") {
             getSurfaceRuntimeHandle(surfaceId)?.revealSync?.();
-            useSurfaceLeaseStore.getState().markSurfaceLive(surfaceId, now());
+            useSurfaceLeaseStore.getState().revertBlockedFreeze(surfaceId, now());
           }
           return { ok: false, reason: "main_blocked" };
         }
@@ -360,7 +360,7 @@ function syncMainTransition(
             // Guard active in main: restore live ONLY if still frozen (never resurrect paper!).
             if (useSurfaceLeaseStore.getState().surfaces[surfaceId]?.state === "frozen") {
               getSurfaceRuntimeHandle(surfaceId)?.revealSync?.();
-              useSurfaceLeaseStore.getState().markSurfaceLive(surfaceId);
+              useSurfaceLeaseStore.getState().revertBlockedFreeze(surfaceId);
             }
             return;
           }
@@ -374,7 +374,7 @@ function syncMainTransition(
         if (res && !res.ok && res.mode === "blocked") {
           if (useSurfaceLeaseStore.getState().surfaces[surfaceId]?.state === "frozen") {
             getSurfaceRuntimeHandle(surfaceId)?.revealSync?.();
-            useSurfaceLeaseStore.getState().markSurfaceLive(surfaceId);
+            useSurfaceLeaseStore.getState().revertBlockedFreeze(surfaceId);
           }
         }
       } finally {
