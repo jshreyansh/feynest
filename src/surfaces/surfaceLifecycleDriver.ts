@@ -443,6 +443,14 @@ export function ensureLivingPaperGovernor(): void {
 
   unsubStore = useSurfaceLeaseStore.subscribe((state, prev) => {
     if (!state.livingPaperEnabled) {
+      // On rollback (`true -> false`), unhide & unfreeze any surface previously
+      // frozen under Living Paper before tearing down the governor.
+      for (const [surfaceId, prevState] of prevStates) {
+        if (prevState === "frozen") {
+          getSurfaceRuntimeHandle(surfaceId)?.revealSync?.();
+          notifyMainSurfaceActive(surfaceId);
+        }
+      }
       stopLivingPaperGovernor();
       return;
     }

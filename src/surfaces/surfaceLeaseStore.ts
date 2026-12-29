@@ -27,8 +27,8 @@ import { fetchLivingPaperFlag, isInlineDataUrl } from "./paperBridge";
  * (Featherweight Feynest Wave 1 & Wave 2 — Track T6 / T6b).
  *
  * Wraps `shared/surface-lease.ts` behind the `livingPaper` feature flag
- * (`shared/featherweight-flags.ts`, defaulting to `false` for exact legacy
- * behavior until explicitly enabled):
+ * (`shared/featherweight-flags.ts`, default-on `true` in v0.67 with clean
+ * rollback to `false` via `FEYNEST_FW_LIVING_PAPER=0` or config):
  *
  * - Single shared memory-aware live + frozen pool across BOTH managed browsers
  *   (`browser:<id>`) and artifacts (`artifact:<id>`):
@@ -845,7 +845,7 @@ export function getSurfaceRuntimeHandle(surfaceId: string): SurfaceRuntimeHandle
 
 let activeLivingPaperBroker = new LivingPaperLeaseBroker(WAVE2_LIVING_PAPER_BROKER_OPTS);
 let noopFallbackBroker = createNoopSurfaceLeaseBroker({ legacyAlwaysAnimate: true });
-let flagHydrationStarted = false;
+let flagHydrationPromise: Promise<boolean> | null = null;
 
 export function getActiveSurfaceBroker(): SurfaceLeaseBroker {
   return useSurfaceLeaseStore.getState().livingPaperEnabled
@@ -866,7 +866,7 @@ function snapshotRecordMap(broker: SurfaceLeaseBroker): Record<string, SurfaceLe
 }
 
 export interface SurfaceLeaseStoreState {
-  /** Gated by `shared/featherweight-flags.ts` `livingPaper` (defaults `false`). */
+  /** Gated by `shared/featherweight-flags.ts` `livingPaper` (defaults `true` in v0.67). */
   livingPaperEnabled: boolean;
   /** Snapshot of all registered surfaces for reactive selectors. */
   surfaces: Record<string, SurfaceLeaseRecord>;
@@ -972,6 +972,9 @@ export const useSurfaceLeaseStore = create<SurfaceLeaseStoreState>((set, get) =>
 
     setLivingPaperEnabled: (enabled) => {
       if (get().livingPaperEnabled === enabled) return;
+      if (!enabled) {
+        pendingWakeStarts.clear();
+      }
       set({
         livingPaperEnabled: enabled,
         surfaces: snapshotRecordMap(enabled ? activeLivingPaperBroker : noopFallbackBroker),
@@ -979,11 +982,13 @@ export const useSurfaceLeaseStore = create<SurfaceLeaseStoreState>((set, get) =>
     },
 
     hydrateFlag: async () => {
-      if (flagHydrationStarted) return get().livingPaperEnabled;
-      flagHydrationStarted = true;
-      const enabled = await fetchLivingPaperFlag();
-      get().setLivingPaperEnabled(enabled);
-      return enabled;
+      if (!flagHydrationPromise) {
+        flagHydrationPromise = fetchLivingPaperFlag().then((enabled) => {
+          get().setLivingPaperEnabled(enabled);
+          return enabled;
+        });
+      }
+      return flagHydrationPromise;
     },
 
     registerSurface: (input) => {
@@ -1240,7 +1245,7 @@ export const useSurfaceLeaseStore = create<SurfaceLeaseStoreState>((set, get) =>
     },
 
     resetForTests: (opts = {}) => {
-      flagHydrationStarted = false;
+      flagHydrationPromise = null;
       pendingWakeStarts.clear();
       runtimeHandles.clear();
       const baseOpts: LivingPaperBrokerOptions = opts.wave2Defaults

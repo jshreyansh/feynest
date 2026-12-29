@@ -1,12 +1,14 @@
 /**
- * Featherweight Feynest feature flags & rollback switches (Wave 0 — Track T0).
+ * Featherweight Feynest feature flags & rollback switches (Wave 0 — Track T0;
+ * updated in v0.67 to promote `livingPaper` to default-on).
  *
  * Canonical spec: docs/research/2026-12-29-featherweight-feynest-architecture.md
  * (Section 4.5 — Shipping and undoing).
  *
- * Every switch defaults to `false` so Wave 0 ships with zero behavior change
- * and any Wave 1–2 feature can be rolled back cleanly by flipping its flag off
- * via environment override (`FEYNEST_FW_*`) or persisted config/preferences.
+ * `livingPaper` defaults to `true` in v0.67 (with instant rollback via
+ * `FEYNEST_FW_LIVING_PAPER=0` or persisted config `{ livingPaper: false }`),
+ * while all other switches (`pipeChats`, `daemonUserTerminals`,
+ * `compressedTranscripts`, `sharedArtifactProcess`) remain default-off (`false`).
  *
  * Pure shared module: zero Electron or Node built-in imports so renderer,
  * Electron main, and headless runtimes can all consume the exact same types
@@ -35,7 +37,7 @@ export interface FeatherweightFlagsSnapshot {
 export interface FeatherweightFlagSpec {
   readonly key: FeatherweightFlagKey;
   readonly envVar: string;
-  readonly defaultValue: false;
+  readonly defaultValue: boolean;
   readonly ownerTrack: "T3" | "T4" | "T6" | "T9";
   readonly rolloutWave: "Wave 1" | "Wave 2" | "Post-security-review";
   readonly description: string;
@@ -69,7 +71,7 @@ export const FEATHERWEIGHT_FLAG_SPECS: Readonly<Record<FeatherweightFlagKey, Fea
   livingPaper: Object.freeze({
     key: "livingPaper",
     envVar: FEATHERWEIGHT_FLAG_ENV_VARS.livingPaper,
-    defaultValue: false,
+    defaultValue: true,
     ownerTrack: "T6",
     rolloutWave: "Wave 2",
     description: "Unified Living Paper surface lease broker (shared browser + artifact live budget and stillness by default).",
@@ -93,12 +95,14 @@ export const FEATHERWEIGHT_FLAG_SPECS: Readonly<Record<FeatherweightFlagKey, Fea
 });
 
 /**
- * Safe Wave 0 defaults: every Featherweight switch starts disabled (`false`).
+ * Default Featherweight switches (v0.67): `livingPaper` is default-on (`true`,
+ * rollback via `FEYNEST_FW_LIVING_PAPER=0` or `{ livingPaper: false }`), while
+ * all other switches remain default-off (`false`).
  */
 export const DEFAULT_FEATHERWEIGHT_FLAGS: Readonly<FeatherweightFlags> = Object.freeze({
   pipeChats: false,
   daemonUserTerminals: false,
-  livingPaper: false,
+  livingPaper: true,
   compressedTranscripts: false,
   sharedArtifactProcess: false,
 });
@@ -171,7 +175,7 @@ export interface ResolveFeatherweightFlagsOptions {
 
 /**
  * Resolves all Featherweight feature flags together with the source of each value.
- * Precedence: `env` (`FEYNEST_FW_*`) > `config` (persisted prefs) > `default` (`false`).
+ * Precedence: `env` (`FEYNEST_FW_*`) > `config` (persisted prefs) > `default` (`DEFAULT_FEATHERWEIGHT_FLAGS`).
  */
 export function resolveFeatherweightFlagsWithSources(
   options: ResolveFeatherweightFlagsOptions = {},
@@ -203,7 +207,7 @@ export function resolveFeatherweightFlagsWithSources(
 
 /**
  * Resolves all Featherweight feature flags into a plain boolean map.
- * Precedence: `env` (`FEYNEST_FW_*`) > `config` (persisted prefs) > `default` (`false`).
+ * Precedence: `env` (`FEYNEST_FW_*`) > `config` (persisted prefs) > `default` (`DEFAULT_FEATHERWEIGHT_FLAGS`).
  */
 export function resolveFeatherweightFlags(
   options: ResolveFeatherweightFlagsOptions = {},
