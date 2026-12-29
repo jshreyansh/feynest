@@ -978,6 +978,7 @@ export const useSurfaceLeaseStore = create<SurfaceLeaseStoreState>((set, get) =>
       set({
         livingPaperEnabled: enabled,
         surfaces: snapshotRecordMap(enabled ? activeLivingPaperBroker : noopFallbackBroker),
+        ...(!enabled ? { redactedReasons: {} } : {}),
       });
     },
 

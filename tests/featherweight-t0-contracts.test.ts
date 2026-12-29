@@ -581,7 +581,7 @@ describe("Featherweight Wave 0 (T0) — Startup Phases & Modular Seams", () => {
   it("reads Featherweight flags from disk safely and honors env overrides", () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-fw-flags-"));
     try {
-      // Missing file -> all false defaults
+      // Missing file -> default flags
       const missing = readFeatherweightFlagsFromDisk({ feynestDir: tmpDir, env: {} });
       assert.deepEqual(missing.flags, DEFAULT_FEATHERWEIGHT_FLAGS);
 

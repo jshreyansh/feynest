@@ -345,6 +345,8 @@ export class SurfaceLifecycleController {
   /** Monotonic per-tile and per-WebContents secret-lock epochs (ABA race defense). */
   private readonly secretLockEpochByTile = new Map<string, number>();
   private readonly secretLockEpochByWc = new Map<number, number>();
+  /** Monotonic per-WebContents lifecycle sequence so a slower "frozen" never overwrites a newer "active". */
+  private readonly lifecycleSeqByWc = new Map<number, number>();
   private offscreenPool: OffscreenBrowserPool | null = null;
   private inFlightCaptures = 0;
   private captureWaiters: Array<() => void> = [];
@@ -476,6 +478,7 @@ export class SurfaceLifecycleController {
 
   clearWebContentsState(webContentsId: number): void {
     this.tracked.delete(webContentsId);
+    this.lifecycleSeqByWc.delete(webContentsId);
     this.debuggerHub.releaseAll(webContentsId);
   }
 
@@ -706,6 +709,10 @@ export class SurfaceLifecycleController {
    * Chromium rejects `Page.setWebLifecycleState` (Electron 41 hidden-state rule).
    */
   async setLifecycleState(req: LifecycleStateRequest): Promise<LifecycleStateResult> {
+    const seq = (this.lifecycleSeqByWc.get(req.webContentsId) ?? 0) + 1;
+    this.lifecycleSeqByWc.set(req.webContentsId, seq);
+    const isSuperseded = () => this.lifecycleSeqByWc.get(req.webContentsId) !== seq;
+
     const wc = this.getWebContents(req.webContentsId);
     if (!wc || wc.isDestroyed()) {
       return { ok: false, mode: "unavailable", reasons: ["webcontents_unavailable"] };
@@ -721,19 +728,37 @@ export class SurfaceLifecycleController {
         return { ok: false, mode: "blocked", reasons: eviction.freezeBlockers };
       }
 
+      if (isSuperseded()) {
+        return { ok: false, mode: "blocked", reasons: ["superseded"] };
+      }
       wc.setBackgroundThrottling?.(true);
+      let superseded = false;
       try {
         await this.debuggerHub.withLease(
           wc,
           "lifecycle",
           async (lease) => {
+            if (isSuperseded()) {
+              superseded = true;
+              return;
+            }
             await lease.sendCommand("Emulation.setFocusEmulationEnabled", { enabled: false });
+            if (isSuperseded()) {
+              superseded = true;
+              return;
+            }
             await lease.sendCommand("Page.setWebLifecycleState", { state: "frozen" });
           },
           { refuseIfDevToolsOpen: true },
         );
+        if (superseded || isSuperseded()) {
+          return { ok: false, mode: "blocked", reasons: ["superseded"] };
+        }
         return { ok: true, mode: "cdp-frozen" };
       } catch (err) {
+        if (superseded || isSuperseded()) {
+          return { ok: false, mode: "blocked", reasons: ["superseded"] };
+        }
         if (err instanceof DebuggerHubError && err.code === "devtools_open") {
           return { ok: false, mode: "blocked", reasons: ["devtools_open"] };
         }
@@ -782,6 +807,7 @@ export class SurfaceLifecycleController {
     this.tracked.clear();
     this.secretLockEpochByTile.clear();
     this.secretLockEpochByWc.clear();
+    this.lifecycleSeqByWc.clear();
     this.debuggerHub.releaseAll();
     this.paperStore.clearAll();
   }

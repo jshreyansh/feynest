@@ -51,7 +51,9 @@ export interface SurfaceDriverOptions {
   memory?: SurfaceMemorySample;
 }
 
-const inFlightTransitions = new Set<string>();
+let governorEpoch = 0;
+let nextTransitionToken = 0;
+const inFlightTransitions = new Map<string, number>();
 
 function resolveBridge(override?: FeynestSurfaceBridge | null): FeynestSurfaceBridge | null {
   return override !== undefined ? override : getSurfacePaperBridge();
@@ -85,6 +87,7 @@ function isProtectedOrInteractive(surfaceId: string): boolean {
 async function captureGuardedPaper(
   surfaceId: string,
   bridge: FeynestSurfaceBridge | null,
+  epoch: number,
 ): Promise<
   | { status: "captured"; url: string; capturedAt: number }
   | { status: "skipped" }
@@ -106,6 +109,9 @@ async function captureGuardedPaper(
       devicePixelRatio: typeof window !== "undefined" ? window.devicePixelRatio : 1.5,
       theme: handle.getTheme?.(),
     });
+    if (!useSurfaceLeaseStore.getState().livingPaperEnabled || epoch !== governorEpoch) {
+      return { status: "skipped" };
+    }
     if (!res) return { status: "skipped" };
     if (res.blocked) {
       const reason = res.reasons?.[0] ?? "guarded";
@@ -157,10 +163,15 @@ export async function captureAndFreezeSurface(
   const initialInteractedAt = initial.lastInteractedAt;
   const bridge = resolveBridge(opts.bridge);
   const now = opts.now ?? Date.now;
+  const epoch = governorEpoch;
+  const token = ++nextTransitionToken;
 
-  inFlightTransitions.add(surfaceId);
+  inFlightTransitions.set(surfaceId, token);
   try {
-    const cap = await captureGuardedPaper(surfaceId, bridge);
+    const cap = await captureGuardedPaper(surfaceId, bridge, epoch);
+    if (!useSurfaceLeaseStore.getState().livingPaperEnabled || epoch !== governorEpoch) {
+      return { ok: false, reason: "disabled" };
+    }
     if (cap.status === "redacted") return { ok: false, reason: "redacted" };
     if (cap.status === "guarded") return { ok: false, reason: "guarded" };
 
@@ -186,15 +197,35 @@ export async function captureAndFreezeSurface(
           webContentsId: wcId,
           state: "frozen",
         });
+        const latest = useSurfaceLeaseStore.getState();
+        if (!latest.livingPaperEnabled || epoch !== governorEpoch) {
+          getSurfaceRuntimeHandle(surfaceId)?.revealSync?.();
+          notifyMainSurfaceActive(surfaceId, bridge);
+          return { ok: false, reason: "disabled" };
+        }
         if (res && !res.ok && res.mode === "blocked") {
           // Only revert if the surface is STILL frozen (never resurrect a tile already demoted to paper!).
-          if (useSurfaceLeaseStore.getState().surfaces[surfaceId]?.state === "frozen") {
+          if (latest.surfaces[surfaceId]?.state === "frozen") {
             getSurfaceRuntimeHandle(surfaceId)?.revealSync?.();
-            useSurfaceLeaseStore.getState().revertBlockedFreeze(surfaceId, now());
+            latest.revertBlockedFreeze(surfaceId, now());
           }
           return { ok: false, reason: "main_blocked" };
         }
+        if (latest.surfaces[surfaceId]?.state !== "frozen") {
+          getSurfaceRuntimeHandle(surfaceId)?.revealSync?.();
+          notifyMainSurfaceActive(surfaceId, bridge);
+          return { ok: false, reason: "raced" };
+        }
       } catch {
+        const latest = useSurfaceLeaseStore.getState();
+        if (!latest.livingPaperEnabled || epoch !== governorEpoch || latest.surfaces[surfaceId]?.state !== "frozen") {
+          getSurfaceRuntimeHandle(surfaceId)?.revealSync?.();
+          notifyMainSurfaceActive(surfaceId, bridge);
+          return {
+            ok: false,
+            reason: !latest.livingPaperEnabled || epoch !== governorEpoch ? "disabled" : "raced",
+          };
+        }
         // Keep frozen state using CSS visibility:hidden + content-visibility:hidden fallback.
       }
     }
@@ -204,7 +235,9 @@ export async function captureAndFreezeSurface(
       paperUrl: useSurfaceLeaseStore.getState().surfaces[surfaceId]?.snapshot.snapshotPath ?? null,
     };
   } finally {
-    inFlightTransitions.delete(surfaceId);
+    if (inFlightTransitions.get(surfaceId) === token) {
+      inFlightTransitions.delete(surfaceId);
+    }
   }
 }
 
@@ -228,14 +261,23 @@ export async function captureAndDemoteToPaper(
   const initialState = initial.state;
   const initialInteractedAt = initial.lastInteractedAt;
   const bridge = resolveBridge(opts.bridge);
-  inFlightTransitions.add(surfaceId);
+  const epoch = governorEpoch;
+  const token = ++nextTransitionToken;
+  inFlightTransitions.set(surfaceId, token);
   try {
     const needsCapture =
       initial.state === "live" || !isProtocolPaperUrl(initial.snapshot.snapshotPath);
     if (needsCapture) {
-      const cap = await captureGuardedPaper(surfaceId, bridge);
+      const cap = await captureGuardedPaper(surfaceId, bridge, epoch);
+      if (!useSurfaceLeaseStore.getState().livingPaperEnabled || epoch !== governorEpoch) {
+        return { ok: false, reason: "disabled" };
+      }
       if (cap.status === "redacted") return { ok: false, reason: "redacted" };
       if (cap.status === "guarded") return { ok: false, reason: "guarded" };
+    }
+
+    if (!useSurfaceLeaseStore.getState().livingPaperEnabled || epoch !== governorEpoch) {
+      return { ok: false, reason: "disabled" };
     }
 
     const after = useSurfaceLeaseStore.getState().surfaces[surfaceId];
@@ -259,7 +301,9 @@ export async function captureAndDemoteToPaper(
       paperUrl: useSurfaceLeaseStore.getState().surfaces[surfaceId]?.snapshot.snapshotPath ?? null,
     };
   } finally {
-    inFlightTransitions.delete(surfaceId);
+    if (inFlightTransitions.get(surfaceId) === token) {
+      inFlightTransitions.delete(surfaceId);
+    }
   }
 }
 
@@ -351,34 +395,55 @@ function syncMainTransition(
     if (wcId === null) return;
     const rec = useSurfaceLeaseStore.getState().surfaces[surfaceId];
     const needsPaper = !rec || !isProtocolPaperUrl(rec.snapshot.snapshotPath);
-    inFlightTransitions.add(surfaceId);
+    const epoch = governorEpoch;
+    const token = ++nextTransitionToken;
+    inFlightTransitions.set(surfaceId, token);
     void (async () => {
       try {
         if (needsPaper) {
-          const cap = await captureGuardedPaper(surfaceId, bridge);
+          const cap = await captureGuardedPaper(surfaceId, bridge, epoch);
+          const mid = useSurfaceLeaseStore.getState();
+          if (!mid.livingPaperEnabled || epoch !== governorEpoch) return;
           if (cap.status === "redacted" || cap.status === "guarded") {
             // Guard active in main: restore live ONLY if still frozen (never resurrect paper!).
-            if (useSurfaceLeaseStore.getState().surfaces[surfaceId]?.state === "frozen") {
+            if (mid.surfaces[surfaceId]?.state === "frozen") {
               getSurfaceRuntimeHandle(surfaceId)?.revealSync?.();
-              useSurfaceLeaseStore.getState().revertBlockedFreeze(surfaceId);
+              mid.revertBlockedFreeze(surfaceId);
             }
             return;
           }
         }
-        if (useSurfaceLeaseStore.getState().surfaces[surfaceId]?.state !== "frozen") return;
+        const beforeFreeze = useSurfaceLeaseStore.getState();
+        if (
+          !beforeFreeze.livingPaperEnabled ||
+          epoch !== governorEpoch ||
+          beforeFreeze.surfaces[surfaceId]?.state !== "frozen"
+        ) {
+          return;
+        }
         const res = await bridge.setLifecycleState?.({
           tileId: surfaceId,
           webContentsId: wcId,
           state: "frozen",
         });
+        const afterFreeze = useSurfaceLeaseStore.getState();
+        if (
+          !afterFreeze.livingPaperEnabled ||
+          epoch !== governorEpoch ||
+          afterFreeze.surfaces[surfaceId]?.state !== "frozen"
+        ) {
+          getSurfaceRuntimeHandle(surfaceId)?.revealSync?.();
+          notifyMainSurfaceActive(surfaceId, bridge);
+          return;
+        }
         if (res && !res.ok && res.mode === "blocked") {
-          if (useSurfaceLeaseStore.getState().surfaces[surfaceId]?.state === "frozen") {
-            getSurfaceRuntimeHandle(surfaceId)?.revealSync?.();
-            useSurfaceLeaseStore.getState().revertBlockedFreeze(surfaceId);
-          }
+          getSurfaceRuntimeHandle(surfaceId)?.revealSync?.();
+          afterFreeze.revertBlockedFreeze(surfaceId);
         }
       } finally {
-        inFlightTransitions.delete(surfaceId);
+        if (inFlightTransitions.get(surfaceId) === token) {
+          inFlightTransitions.delete(surfaceId);
+        }
       }
     })().catch(() => {
       // Best-effort background sync.
@@ -443,6 +508,7 @@ export function ensureLivingPaperGovernor(): void {
 
   unsubStore = useSurfaceLeaseStore.subscribe((state, prev) => {
     if (!state.livingPaperEnabled) {
+      governorEpoch += 1;
       // On rollback (`true -> false`), unhide & unfreeze any surface previously
       // frozen under Living Paper before tearing down the governor.
       for (const [surfaceId, prevState] of prevStates) {
@@ -472,6 +538,7 @@ export function ensureLivingPaperGovernor(): void {
 
 /** Stops the background idle governor and cleans up all timers/subscriptions. */
 export function stopLivingPaperGovernor(): void {
+  governorEpoch += 1;
   governorStarted = false;
   sweepInFlight = false;
   if (sweepTimer !== null) {
