@@ -21,12 +21,15 @@ import {
   type AcpStreamState,
 } from "../../shared/chat-stream-acp";
 import type { ChatDriver, DriverOptions } from "./drivers";
+import { isDaemonPipeProcess } from "./daemon-pipe-process";
 import { returnUnsent } from "./unsent";
 import {
+  ACP_AUTO_MODES,
   ACP_FULL_ACCESS_ID,
   acpAllowKey,
   acpFullAccessAllows,
   evaluateAcpPermission,
+  pickSafeAcpMode,
   withFullAccessMode,
 } from "./acp-policy";
 
@@ -117,8 +120,8 @@ export interface AcpFlavorHooks {
   }) => { error: string; failure?: ChatFailure } | void;
   /** Lines of stderr that are noise, left out of what an unexpected exit says. */
   stderrNoise?: RegExp;
-  /** Called when the driver stops, exits, or errors so flavor resources can clean up. */
-  onDispose?: (reason: "stop" | "exit" | "error") => void;
+  /** Called when the driver stops, detaches, exits, or errors so flavor resources can clean up. */
+  onDispose?: (reason: "stop" | "detach" | "exit" | "error") => void;
   /** Optional background job controls (e.g. OpenCode's ACP terminals). */
   stopJob?: (jobId: string) => void;
   jobOutput?: (jobId: string) => string | null;
@@ -137,8 +140,13 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
     resolveExited = resolve;
   });
   let stopping = false;
-  let ready = false;
-  let running = false;
+  let detaching = false;
+  let ready = Boolean(options.reattached);
+  if (options.reattached && options.sessionId) {
+    state.sessionId = options.sessionId;
+  }
+  const windowIsOpen = () => options.isWindowOpen?.() ?? true;
+  let running = Boolean(options.reattached && options.initialInTurn);
   let replay: ChatEvent[] | null = null;
   let configOptions: unknown = null;
   let legacySession: AcpLegacySessionState | null = null;
@@ -146,6 +154,7 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
   let settings: ChatSettings = { model: null, effort: null, mode: null };
   let chosen: Partial<ChatSettings> = {};
   let fullAccess = false;
+  let appliedAgentMode: string | null = null;
   let beforePlan: string | null = null;
   let planSeq = 0;
   let implementTimer: ReturnType<typeof setTimeout> | null = null;
@@ -162,7 +171,7 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
   const child = options.spawn(options.command, [...acpArgs, ...options.bridgeArgs], { cwd: options.cwd, env: options.env });
 
   const writeMessage = (message: Record<string, unknown>) => {
-    if (!exited && child.stdin.writable) child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+    if (!exited && !detaching && child.stdin.writable) child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
   };
   const request = (method: string, params: unknown): Promise<AcpRpcReply> =>
     new Promise((resolve) => {
@@ -201,6 +210,7 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
         alwaysAllowed,
         workspaceRoots,
         cwd: options.cwd,
+        windowOpen: windowIsOpen(),
       });
       if (verdict.decision !== "allow") continue;
       const ask = state.permissions.get(requestId);
@@ -217,6 +227,7 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
   const announce = () => {
     const prevModel = settings.model;
     const caps = acpCapabilities(configOptions, knownEfforts, legacySession);
+    if (caps.settings.mode) appliedAgentMode = caps.settings.mode;
     const modes = flavor.offerFullAccess === false ? caps.modes : withFullAccessMode(caps.modes);
     options.emit({ kind: "capabilities", models: caps.models, modes });
     // If the agent itself switched into plan mode, respect it and remember Full access for exit.
@@ -240,6 +251,7 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
         }
         const next = asObject(set.result)?.configOptions;
         if (next) configOptions = next;
+        if (key === "mode" && typeof nextVal === "string") appliedAgentMode = nextVal;
       }
       return;
     }
@@ -250,6 +262,7 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
         fail(set.error.message ?? `${flavor.name} didn't change its mode.`);
       } else {
         legacySession = { ...legacySession, modes: { ...legacySession.modes, currentModeId: value } };
+        appliedAgentMode = value;
       }
     } else if (key === "model" && value && legacySession?.models) {
       const set = await request("session/set_model", { sessionId: state.sessionId, modelId: value });
@@ -261,15 +274,34 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
     }
   };
 
-  const applyChosen = async (change: Partial<ChatSettings>) => {
+  /** B1: Downgrades any permissive CLI-native ACP auto mode to a safe mode whenever `!windowIsOpen()`. */
+  const enforceSafeAgentModeWhenClosed = async () => {
+    if (windowIsOpen() || !state.sessionId) return;
+    const caps = acpCapabilities(configOptions, knownEfforts, legacySession);
+    const currentMode = appliedAgentMode ?? caps.settings.mode;
+    if (currentMode && !ACP_AUTO_MODES.has(currentMode)) return;
+    const safeMode = pickSafeAcpMode(caps.modes);
+    if (safeMode && safeMode !== currentMode) {
+      await setAgentSetting("mode", safeMode);
+    }
+  };
+
+  const applyChosen = async (change: Partial<ChatSettings>, opts?: { settlePending?: boolean }) => {
+    const settlePending = opts?.settlePending !== false;
     if (change.mode === "plan" && settings.mode !== "plan") beforePlan = settings.mode;
     for (const key of ["model", "effort", "mode"] as const) {
       if (change[key] === undefined) continue;
       if (key === "mode") {
+        const closed = !windowIsOpen();
+        const caps = acpCapabilities(configOptions, knownEfforts, legacySession);
         if (change.mode === ACP_FULL_ACCESS_ID) {
           fullAccess = true;
-          settlePendingForPolicy();
-          const caps = acpCapabilities(configOptions, knownEfforts, legacySession);
+          if (closed) {
+            // B1: NEVER push bypassPermissions/dontAsk/yolo/auto when window is closed!
+            await enforceSafeAgentModeWhenClosed();
+            continue;
+          }
+          if (settlePending) settlePendingForPolicy();
           const preferred = flavor.underlyingModeForFullAccess ?? ["auto", "build", "default"];
           const target = preferred.find((candidate) => caps.modes.some((m) => m.id === candidate));
           if (target && caps.settings.mode !== target) {
@@ -278,11 +310,19 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
           continue;
         }
         fullAccess = false;
+        if (closed && change.mode && ACP_AUTO_MODES.has(change.mode)) {
+          // B1: Never send any mode in ACP_AUTO_MODES to the agent while window is closed.
+          const safeMode = pickSafeAcpMode(caps.modes);
+          if (safeMode && safeMode !== (appliedAgentMode ?? caps.settings.mode)) {
+            await setAgentSetting("mode", safeMode);
+          }
+          continue;
+        }
       }
       await setAgentSetting(key, change[key] ?? null);
     }
     announce();
-    settlePendingForPolicy();
+    if (settlePending) settlePendingForPolicy();
   };
 
   const implementPlan = async () => {
@@ -300,6 +340,10 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
   const prompt = async (text: string, attachments: readonly ChatAttachment[]) => {
     running = true;
     state.lastReply = "";
+    // B1: Ensure the agent is NOT left in a permissive auto mode before starting a turn while window is closed.
+    if (!windowIsOpen()) {
+      await enforceSafeAgentModeWhenClosed();
+    }
     // Any remaining fallback async questions are superseded by the new prompt (never wipe state.askedCalls!).
     if (state.asyncQuestions.size > 0) {
       for (const [requestId, asked] of state.asyncQuestions) {
@@ -367,8 +411,32 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
     }
     if (typeof message.id === "number" && !("method" in message)) {
       const resolve = pending.get(message.id);
-      pending.delete(message.id);
-      resolve?.(message as AcpRpcReply);
+      if (resolve) {
+        pending.delete(message.id);
+        resolve(message as AcpRpcReply);
+        return;
+      }
+      // Reattached mid-turn: a `session/prompt` sent before Electron quit just resolved!
+      // Emit its usage & turn_ended so ChatEngine transitions cleanly back to idle.
+      if (options.reattached) {
+        const res = asObject(message.result);
+        const errObj = asObject(message.error);
+        if (res && typeof res.stopReason === "string") {
+          const usage = acpUsage(`${state.sessionId}:${randomUUID()}`, res.usage);
+          if (usage) options.emit({ kind: "usage", usage });
+          const stop = acpStopOutcome(res.stopReason);
+          emitAll(acpTurnEnded(state, stop.outcome, stop.error));
+          running = false;
+          const next = queued.shift();
+          if (next) void prompt(next.text, next.attachments);
+        } else if (state.inTurn && errObj) {
+          const msg = typeof errObj.message === "string" ? errObj.message : `${flavor.name} couldn't run the turn.`;
+          emitAll(acpTurnEnded(state, "error", msg).map((e) => (e.kind === "turn_ended" ? { ...e, failure: classifyFailure(msg) } : e)));
+          running = false;
+          const next = queued.shift();
+          if (next) void prompt(next.text, next.attachments);
+        }
+      }
       return;
     }
     const params = asObject(message.params) ?? {};
@@ -388,6 +456,14 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
         return;
       }
       const update = flavor.normalizePayload ? flavor.normalizePayload(rawUpdate) : rawUpdate;
+      if (
+        options.reattached &&
+        (update.sessionUpdate === "agent_message_chunk" ||
+          update.sessionUpdate === "agent_thought_chunk" ||
+          update.sessionUpdate === "tool_call")
+      ) {
+        running = true;
+      }
       emitAll(parseAcpUpdate(state, update));
       return;
     }
@@ -412,6 +488,7 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
           alwaysAllowed,
           workspaceRoots,
           cwd: options.cwd,
+          windowOpen: windowIsOpen(),
         });
         if (ask && verdict.decision === "allow") {
           state.permissions.delete(askEvent.requestId);
@@ -446,7 +523,7 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
   const stderrText = () => stderr.trim().split("\n").filter((line) => !flavor.stderrNoise?.test(line)).slice(-3).join("\n");
 
   child.on("error", (error) => {
-    if (exited) return;
+    if (exited || detaching) return;
     exited = true;
     resolveExited();
     flavor.cancelQuestions?.(state);
@@ -454,7 +531,7 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
     options.emit(stopping ? { kind: "exited", code: null, error: error.message } : brokenProcess(error.message));
   });
   child.on("exit", (code, signal) => {
-    if (exited) return;
+    if (exited || detaching) return;
     exited = true;
     resolveExited();
     flavor.cancelQuestions?.(state);
@@ -466,73 +543,77 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
     else options.emit(unexpectedExit(flavor.name, code, signal, stderrText()));
   });
 
-  void (async () => {
-    const init = await request("initialize", {
-      protocolVersion: 1,
-      clientCapabilities: flavor.clientCapabilities ?? { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
-    });
-    if (init.error) return fail(init.error.message ?? `${flavor.name} didn't start.`);
-    const initResult = asObject(init.result) ?? {};
-    const mcpServers = flavor.mcpServers ?? [];
-    let opened: AcpRpcReply;
-    if (options.sessionId) {
-      replay = [];
-      state.replaying = true;
-      const loadExtras = flavor.sessionLoadExtras?.(initResult, options);
-      opened = await request("session/load", { sessionId: options.sessionId, cwd: options.cwd, mcpServers, ...(loadExtras ?? {}) });
-      const history = replay;
-      replay = null;
-      if (opened.error) {
+  if (!options.reattached) {
+    void (async () => {
+      const init = await request("initialize", {
+        protocolVersion: 1,
+        clientCapabilities: flavor.clientCapabilities ?? { fs: { readTextFile: false, writeTextFile: false }, terminal: false },
+      });
+      if (init.error) return fail(init.error.message ?? `${flavor.name} didn't start.`);
+      const initResult = asObject(init.result) ?? {};
+      const mcpServers = flavor.mcpServers ?? [];
+      let opened: AcpRpcReply;
+      if (options.sessionId) {
+        replay = [];
+        state.replaying = true;
+        const loadExtras = flavor.sessionLoadExtras?.(initResult, options);
+        opened = await request("session/load", { sessionId: options.sessionId, cwd: options.cwd, mcpServers, ...(loadExtras ?? {}) });
+        const history = replay;
+        replay = null;
+        if (opened.error) {
+          state.replaying = false;
+          return fail(`${flavor.name} couldn't open session ${options.sessionId}: ${opened.error.message ?? "unknown error"}`);
+        }
+        if (state.inTurn || state.user) history.push(...acpTurnEnded(state, "success"));
         state.replaying = false;
-        return fail(`${flavor.name} couldn't open session ${options.sessionId}: ${opened.error.message ?? "unknown error"}`);
+        state.sessionId = options.sessionId;
+        const hydrated = flavor.onHydrateReplay ? flavor.onHydrateReplay(history, options.sessionId) : history;
+        options.emit({ kind: "history", events: hydrated });
+      } else {
+        const extras = flavor.sessionNewExtras?.(initResult, options);
+        opened = await request("session/new", { cwd: options.cwd, mcpServers, ...(extras ?? {}) });
+        const id = asObject(opened.result)?.sessionId;
+        if (opened.error || typeof id !== "string") {
+          const rawErr = opened.error?.message ?? `${flavor.name} didn't open a session.`;
+          const hasAuthMethods = Array.isArray(initResult.authMethods) && initResult.authMethods.length > 0;
+          const looksAuth = /auth|login|sign\s*in|token|api.?key|credential|unauthorized|401/i.test(rawErr);
+          const hint = hasAuthMethods && looksAuth
+            ? `${rawErr} Sign in to ${flavor.name} in a terminal or configure its API key in Settings → Agent.`
+            : rawErr;
+          return fail(hint);
+        }
+        state.sessionId = id;
       }
-      if (state.inTurn || state.user) history.push(...acpTurnEnded(state, "success"));
-      state.replaying = false;
-      state.sessionId = options.sessionId;
-      const hydrated = flavor.onHydrateReplay ? flavor.onHydrateReplay(history, options.sessionId) : history;
-      options.emit({ kind: "history", events: hydrated });
-    } else {
-      const extras = flavor.sessionNewExtras?.(initResult, options);
-      opened = await request("session/new", { cwd: options.cwd, mcpServers, ...(extras ?? {}) });
-      const id = asObject(opened.result)?.sessionId;
-      if (opened.error || typeof id !== "string") {
-        const rawErr = opened.error?.message ?? `${flavor.name} didn't open a session.`;
-        const hasAuthMethods = Array.isArray(initResult.authMethods) && initResult.authMethods.length > 0;
-        const looksAuth = /auth|login|sign\s*in|token|api.?key|credential|unauthorized|401/i.test(rawErr);
-        const hint = hasAuthMethods && looksAuth
-          ? `${rawErr} Sign in to ${flavor.name} in a terminal or configure its API key in Settings → Agent.`
-          : rawErr;
-        return fail(hint);
+      options.emit({ kind: "session", sessionId: state.sessionId! });
+      const openedResult = asObject(opened.result);
+      configOptions = openedResult?.configOptions ?? configOptions;
+      const legacyModes = asObject(openedResult?.modes);
+      const legacyModels = asObject(openedResult?.models);
+      if (legacyModes || legacyModels) {
+        legacySession = {
+          ...(legacyModes ? { modes: legacyModes } : {}),
+          ...(legacyModels ? { models: legacyModels } : {}),
+        };
       }
-      state.sessionId = id;
-    }
-    options.emit({ kind: "session", sessionId: state.sessionId! });
-    const openedResult = asObject(opened.result);
-    configOptions = openedResult?.configOptions ?? configOptions;
-    const legacyModes = asObject(openedResult?.modes);
-    const legacyModels = asObject(openedResult?.models);
-    if (legacyModes || legacyModels) {
-      legacySession = {
-        ...(legacyModes ? { modes: legacyModes } : {}),
-        ...(legacyModels ? { models: legacyModels } : {}),
-      };
-    }
-    announce();
-    // A model kept from an earlier pick (or a profile) that this agent no longer offers: set, it fails every turn.
-    const offered = acpCapabilities(configOptions, knownEfforts, legacySession).models;
-    if (chosen.model && isStaleModel(chosen.model, offered)) {
-      options.log?.(`${flavor.logPrefix}: model ${chosen.model} isn't offered (${offered.length} offered); using the default`);
-      options.emit(staleModelNotice(chosen.model, flavor.name));
-      const { model: _stale, ...rest } = chosen;
-      chosen = rest;
-    }
-    if (Object.keys(chosen).length > 0) await applyChosen(chosen);
-    await flavor.onSessionReady?.({ initResult, sessionId: state.sessionId!, settings });
-    if (exited || stopping) return;
-    ready = true;
-    const next = queued.shift();
-    if (next) void prompt(next.text, next.attachments);
-  })();
+      announce();
+      // A model kept from an earlier pick (or a profile) that this agent no longer offers: set, it fails every turn.
+      const offered = acpCapabilities(configOptions, knownEfforts, legacySession).models;
+      if (chosen.model && isStaleModel(chosen.model, offered)) {
+        options.log?.(`${flavor.logPrefix}: model ${chosen.model} isn't offered (${offered.length} offered); using the default`);
+        options.emit(staleModelNotice(chosen.model, flavor.name));
+        const { model: _stale, ...rest } = chosen;
+        chosen = rest;
+      }
+      if (Object.keys(chosen).length > 0) await applyChosen(chosen);
+      // B1: Ensure an agent that defaulted to an auto mode is downgraded before its first turn when closed.
+      if (!windowIsOpen()) await enforceSafeAgentModeWhenClosed();
+      await flavor.onSessionReady?.({ initResult, sessionId: state.sessionId!, settings });
+      if (exited || stopping || detaching) return;
+      ready = true;
+      const next = queued.shift();
+      if (next) void prompt(next.text, next.attachments);
+    })();
+  }
 
   const send = (text: string, attachments: readonly ChatAttachment[], id?: string) => {
     if (!ready || running) {
@@ -608,6 +689,36 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
       options.emit({ kind: "approval_settled", requestId, outcome: "answered" });
       return "sent";
     },
+    getPendingApprovalRpcMeta: (requestId) => {
+      const ask = state.permissions.get(requestId);
+      if (!ask) return null;
+      return {
+        protocol: "acp",
+        rpcId: ask.rpcId,
+        options: ask.options.map((o) => ({ optionId: o.optionId, kind: o.kind })),
+      };
+    },
+    restorePendingApproval: ({ requestId, toolName, rpcMeta }) => {
+      if (rpcMeta?.protocol !== "acp" || rpcMeta.rpcId === undefined || !Array.isArray(rpcMeta.options)) return;
+      if (!state.permissions.has(requestId)) {
+        state.permissions.set(requestId, {
+          rpcId: rpcMeta.rpcId,
+          options: rpcMeta.options.map((o) => ({ optionId: o.optionId, kind: o.kind })),
+        });
+        asking.set(requestId, { toolCall: null, toolName, input: null, what: toolName });
+      }
+    },
+    syncWindowOpen: (open) => {
+      if (!ready) return;
+      if (!open) {
+        void enforceSafeAgentModeWhenClosed();
+      } else {
+        const desiredMode = fullAccess ? ACP_FULL_ACCESS_ID : chosen.mode;
+        if (desiredMode && desiredMode !== appliedAgentMode) {
+          void applyChosen({ mode: desiredMode }, { settlePending: false });
+        }
+      }
+    },
     answerQuestion: (requestId, answers) => {
       const handled = flavor.answerQuestion?.(requestId, answers, state);
       if (handled !== null && handled !== undefined) return handled;
@@ -655,14 +766,27 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
       }
     },
     stop: () => {
-      if (exited) return;
+      if (exited || detaching) return;
       stopping = true;
+      if (implementTimer) clearTimeout(implementTimer);
+      implementTimer = null;
       flavor.onDispose?.("stop");
       child.stdin.end();
       child.kill("SIGTERM");
     },
+    detach: () => {
+      if (detaching) return;
+      detaching = true;
+      exited = true;
+      resolveExited();
+      if (implementTimer) clearTimeout(implementTimer);
+      implementTimer = null;
+      pending.clear();
+      flavor.onDispose?.("detach");
+      if (isDaemonPipeProcess(child)) child.detach();
+    },
     forceKill: () => {
-      if (exited) return;
+      if (exited || detaching) return;
       try {
         child.kill("SIGKILL");
       } catch {

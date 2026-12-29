@@ -10,6 +10,21 @@ import type { ApprovalDecision, AskOutcome, AskStamp, ChatAnswers, ChatAttachmen
 import { JOB_ID, readableAgentLog, cutOffAll, patchJob, settleRunning, type ChatJob } from "../../shared/chat-jobs";
 import { startClaudeDriver, startCodexDriver, startGenericAcpDriver, startOpenCodeDriver, type ChatDriver, type SpawnFn } from "./drivers";
 import type { AcpMcpServer } from "./acp-driver";
+import { approvalWhat } from "../../shared/chat-stream-codex";
+import {
+  computeActionHash,
+  DurableApprovalLedger,
+  ledgerOutcomeToAskOutcome,
+  makeAskId,
+  parseAskId,
+  type ApprovalSettlementSource,
+} from "./approval-ledger";
+import {
+  DaemonPipeProcess,
+  type DaemonPipeClient,
+  type PipeChatPointer,
+  type PipeChatPointerStore,
+} from "./daemon-pipe-process";
 import { findViewedImage } from "../../shared/viewed-image";
 import { classifyFailure, FALLBACK_DISABLED, fallbackNotice, failureHeadline, isStaleModel, pickAutoFallbackModel, RETRY_LIMIT, retryable, retryDelay, staleModelNotice, wantsFallback, type ChatFailureKind } from "../../shared/chat-failure";
 import { startAntigravityDriver, type AntigravityAnswerStore } from "./antigravity-driver";
@@ -172,6 +187,73 @@ export interface ChatEngineDeps {
    * held wakes, pending handoffs, or active isolated worktrees.
    */
   getCompactionRehydration?: (terminalId: string) => string | null;
+  /**
+   * Feature gate for daemon-hosted pipe chat sessions (Track T4, default `false`).
+   * When false, ChatEngine preserves 100% of direct `child_process.spawn` behavior.
+   */
+  pipeChats?: boolean | (() => boolean);
+  /** Protocol v3 WorkerDaemonClient used when `pipeChats` is enabled. */
+  workerDaemon?: DaemonPipeClient;
+  /** Minimal reattach pointer store (`terminalId`, `instanceId`, `lastSeq`, `agent`, `cwd`, `sessionId`). */
+  pipePointers?: PipeChatPointerStore;
+  /**
+   * Durable single-settlement CAS ledger for pending & settled asks (Audit 2 Section 2.2).
+   * Always enforced; defaults to an in-memory DurableApprovalLedger when omitted.
+   */
+  approvalLedger?: DurableApprovalLedger;
+  /**
+   * Live check for whether the desktop BrowserWindow is currently open (Audit 2 Section 2.2).
+   * Passed into all drivers so NO auto-approve ever fires while the window is closed.
+   */
+  isWindowOpen?: () => boolean;
+  /** Notified when a new pending approval/question enters PENDING_WAIT (e.g. for closed-window Mac/tray alerts). */
+  onPendingApproval?: (info: {
+    terminalId: string;
+    askId: string;
+    instanceId: string;
+    requestId: string;
+    actionHash: string;
+    kind: "approval" | "question";
+    agent: ChatAgent;
+    toolName: string;
+    input: unknown;
+    windowOpen: boolean;
+  }) => void;
+  /** Notified whenever a pending ask settles so badge/tray counts stay exact. */
+  onAskSettled?: (info: { terminalId: string; askId: string; remainingOpenCount: number }) => void;
+  /** Optional override for global in-memory event ceiling (defaults to MAX_CHAT_ENGINE_MEMORY_BYTES = 32 MiB). */
+  maxTotalMemoryBytes?: number;
+}
+
+export interface AnswerAskVerifyOptions {
+  askId?: string;
+  instanceId?: string;
+  actionHash?: string;
+  source?: ApprovalSettlementSource;
+}
+
+export type VerifiedSettleAskResult =
+  | { ok: true; outcome: "answered"; askId: string; actionHash: string }
+  | {
+      ok: false;
+      reason: "already_settled" | "action_hash_mismatch" | "instance_mismatch" | "forbidden_decision" | "gone";
+      outcome?: AskOutcome;
+    };
+
+export type EnrichedOpenAsk = OpenAsk & {
+  /** Globally unique `${instanceId}:${requestId}` ask identifier (Audit 2 Section 2.2). */
+  askId: string;
+  /** Daemon or process-local UUID binding this ask to one exact OS process. */
+  instanceId: string;
+  /** SHA-256 hex digest of the canonical tool/input payload. */
+  actionHash: string;
+};
+
+export interface ReattachPipeSessionsResult {
+  reattached: string[];
+  exited: string[];
+  truncated: string[];
+  missing: string[];
 }
 
 /** How much of a job's output the chat shows: its latest lines. */
@@ -236,6 +318,9 @@ interface AskLedgerEntry {
   outcome?: AskOutcome;
   kind: "question" | "approval";
   stamp: AskStamp;
+  askId: string;
+  instanceId: string;
+  actionHash: string;
   afterTurn?: boolean;
 }
 
@@ -244,8 +329,21 @@ interface ChatSession {
   profileId?: string;
   customAgentId?: string;
   accountId?: string;
+  fullAccess?: boolean;
   driver: ChatDriver | null;
+  /** Daemon pipe wrapper when this chat is hosted inside the detached v3 C daemon. */
+  pipeProcess?: DaemonPipeProcess;
+  /** Globally unique per-OS-process identifier (daemon instanceId or fresh UUID). */
+  instanceId: string;
+  /** Highest daemon pipe sequence number processed for this instance. */
+  lastSeq: number;
+  /** True if daemon reported ring-buffer truncation on attach (fail-closed degraded state). */
+  truncated?: boolean;
   events: ChatEvent[];
+  /** Cached reduced transcript invalidated whenever `events` mutates (Audit B2). */
+  cachedTranscript?: ChatTranscript | null;
+  /** Monotonic access timestamp for global 32 MiB LRU eviction across sessions. */
+  lastAccessAt: number;
   /** Bounded control state: never replay the full transcript on every send or turn end. */
   control: ChatTranscript;
   /** Monotonic process run counter so per-process ids (`codex-0`, `acp-1`) never collide across restarts. */
@@ -407,20 +505,47 @@ export interface SendOptions {
 /** Events kept per chat; the oldest go first. Deltas are merged, so this is a long conversation. */
 const MAX_EVENTS = 20_000;
 
+/** Runtime Leak Audit B2: strict global 32 MiB ceiling across all ChatEngine sessions. */
+export const MAX_CHAT_ENGINE_MEMORY_BYTES = 32 * 1024 * 1024;
 export const MAX_CHAT_EVENT_BYTES = 8 * 1024 * 1024;
 export const MAX_CHAT_SINGLE_EVENT_BYTES = 256 * 1024;
+const MIN_LIVE_TAIL_EVENTS = 16;
+const MAX_INLINE_PREVIEW_CHARS = 32 * 1024;
 const eventBytes = new WeakMap<ChatEvent[], number>();
 // Include the array separator; the surrounding array needs one more byte.
 const sizeOf = (event: ChatEvent) => Buffer.byteLength(JSON.stringify(event), "utf8") + 1;
 
+function bytesOfEvents(events: ChatEvent[]): number {
+  let bytes = eventBytes.get(events);
+  if (bytes === undefined) {
+    bytes = events.reduce((n, e) => n + sizeOf(e), 0);
+    eventBytes.set(events, bytes);
+  }
+  return bytes;
+}
+
 /** Bound displayed content while leaving protocol ids, approvals and settings intact. */
 export function boundChatEvent<T extends ChatEvent>(event: T): T {
-  if (!["tool_result", "text_delta", "thinking_delta", "tool_input_delta", "block_done"].includes(event.kind) || sizeOf(event) <= MAX_CHAT_SINGLE_EVENT_BYTES) return event;
+  // Audit B2: strip oversized inline base64 previews from user_message attachments before storing in RAM.
+  if (event.kind === "user_message" && event.attachments?.some((a) => a.preview && a.preview.length > MAX_INLINE_PREVIEW_CHARS)) {
+    const strippedAttachments = event.attachments.map((a) =>
+      a.preview && a.preview.length > MAX_INLINE_PREVIEW_CHARS
+        ? { id: a.id, name: a.name, path: a.path, kind: a.kind }
+        : a,
+    );
+    event = { ...event, attachments: strippedAttachments } as T;
+  }
+  if (
+    !["tool_result", "text_delta", "thinking_delta", "tool_input_delta", "block_done", "user_message", "approval_request"].includes(event.kind) ||
+    sizeOf(event) <= MAX_CHAT_SINGLE_EVENT_BYTES
+  ) {
+    return event;
+  }
   let limit = 8192;
   const shrink = (value: unknown): unknown => {
     if (typeof value === "string") return value.length > limit ? value.slice(0, limit) + "\n[truncated for memory budget]" : value;
     if (Array.isArray(value)) return value.slice(0, Math.min(32, limit)).map(shrink);
-    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).slice(0, Math.min(32, limit)).map(([k,v]) => [k, shrink(v)]));
+    if (value && typeof value === "object") return Object.fromEntries(Object.entries(value).slice(0, Math.min(32, limit)).map(([k, v]) => [k, shrink(v)]));
     return value;
   };
   const trim = (): T => {
@@ -428,6 +553,8 @@ export function boundChatEvent<T extends ChatEvent>(event: T): T {
     if (event.kind === "text_delta" || event.kind === "thinking_delta") return { ...event, text: shrink(event.text) } as T;
     if (event.kind === "tool_input_delta") return { ...event, json: shrink(event.json) } as T;
     if (event.kind === "block_done") return { ...event, ...(event.text !== undefined ? { text: shrink(event.text) } : {}), ...(event.input !== undefined ? { input: shrink(event.input) } : {}) } as T;
+    if (event.kind === "user_message") return { ...event, text: shrink(event.text) } as T;
+    if (event.kind === "approval_request") return { ...event, input: shrink(event.input) } as T;
     return event;
   };
   let bounded = trim();
@@ -440,10 +567,12 @@ export function boundChatEvent<T extends ChatEvent>(event: T): T {
 function replaceEvents(events: ChatEvent[], at: number, count: number, ...added: ChatEvent[]): void {
   const bounded = added.map(boundChatEvent);
   const removed = events.splice(at, count, ...bounded);
-  eventBytes.set(events, (eventBytes.get(events) ?? 0) - removed.reduce((n,e) => n + sizeOf(e), 0) + bounded.reduce((n,e) => n + sizeOf(e), 0));
+  const prev = eventBytes.get(events) ?? 0;
+  const next = prev - removed.reduce((n, e) => n + sizeOf(e), 0) + bounded.reduce((n, e) => n + sizeOf(e), 0);
+  eventBytes.set(events, Math.max(0, next));
 }
 export function appendEvent(events: ChatEvent[], event: ChatEvent): void {
-  if (!eventBytes.has(events)) eventBytes.set(events, events.reduce((n,e) => n + sizeOf(e), 0));
+  if (!eventBytes.has(events)) eventBytes.set(events, events.reduce((n, e) => n + sizeOf(e), 0));
   appendEventInner(events, boundChatEvent(event));
   while ((eventBytes.get(events) ?? 0) + 1 > MAX_CHAT_EVENT_BYTES && events.length) replaceEvents(events, 0, 1);
 }
@@ -453,7 +582,7 @@ function boundedHistory(history: ChatEvent[]): ChatEvent[] {
   return events;
 }
 
-/** Adds an event, merging it into the last one when both are deltas of the same block. */
+/** Adds an event, merging it into the last one when both are deltas of the same block (O(1) accurate JSON bytes). */
 function appendEventInner(events: ChatEvent[], event: ChatEvent): void {
   if (event.kind === "usage") {
     const at = events.findIndex((e) => e.kind === "usage" && e.usage.id === event.usage.id);
@@ -475,15 +604,40 @@ function appendEventInner(events: ChatEvent[], event: ChatEvent): void {
   }
   if (last && last.kind === event.kind && "key" in last && "key" in event && last.key === event.key) {
     if (event.kind === "text_delta" && last.kind === "text_delta") {
-      replaceEvents(events, events.length - 1, 1, { ...last, text: last.text + event.text });
+      const mergedText = last.text + event.text;
+      // B8: Accurate JSON-encoded delta bytes (handles escaped quotes/newlines/UTF-8 without drift).
+      const addedJsonBytes = Buffer.byteLength(JSON.stringify(event.text), "utf8") - 2;
+      const mergedByteBound = Buffer.byteLength(mergedText, "utf8") * 2;
+      if (mergedByteBound < MAX_CHAT_SINGLE_EVENT_BYTES) {
+        events[events.length - 1] = { ...last, text: mergedText };
+        eventBytes.set(events, (eventBytes.get(events) ?? 0) + addedJsonBytes);
+      } else {
+        replaceEvents(events, events.length - 1, 1, { ...last, text: mergedText });
+      }
       return;
     }
     if (event.kind === "thinking_delta" && last.kind === "thinking_delta") {
-      replaceEvents(events, events.length - 1, 1, { ...last, text: last.text + event.text });
+      const mergedText = last.text + event.text;
+      const addedJsonBytes = Buffer.byteLength(JSON.stringify(event.text), "utf8") - 2;
+      const mergedByteBound = Buffer.byteLength(mergedText, "utf8") * 2;
+      if (mergedByteBound < MAX_CHAT_SINGLE_EVENT_BYTES) {
+        events[events.length - 1] = { ...last, text: mergedText };
+        eventBytes.set(events, (eventBytes.get(events) ?? 0) + addedJsonBytes);
+      } else {
+        replaceEvents(events, events.length - 1, 1, { ...last, text: mergedText });
+      }
       return;
     }
     if (event.kind === "tool_input_delta" && last.kind === "tool_input_delta") {
-      replaceEvents(events, events.length - 1, 1, { ...last, json: last.json + event.json });
+      const mergedJson = last.json + event.json;
+      const addedJsonBytes = Buffer.byteLength(JSON.stringify(event.json), "utf8") - 2;
+      const mergedByteBound = Buffer.byteLength(mergedJson, "utf8") * 2;
+      if (mergedByteBound < MAX_CHAT_SINGLE_EVENT_BYTES) {
+        events[events.length - 1] = { ...last, json: mergedJson };
+        eventBytes.set(events, (eventBytes.get(events) ?? 0) + addedJsonBytes);
+      } else {
+        replaceEvents(events, events.length - 1, 1, { ...last, json: mergedJson });
+      }
       return;
     }
   }
@@ -512,6 +666,10 @@ function saidIn(events: readonly ChatEvent[]): string[] {
 export class ChatEngine {
   private readonly sessions = new Map<string, ChatSession>();
   private readonly starting = new Map<string, Promise<void>>();
+  private readonly approvalLedger: DurableApprovalLedger;
+  private readonly maxTotalMemoryBytes: number;
+  private accessTick = 0;
+  private evictedEventsCount = 0;
 
   private readonly outbox: ChatOutbox;
   /** The queue as last told, per chat. */
@@ -521,10 +679,172 @@ export class ChatEngine {
 
   constructor(private readonly deps: ChatEngineDeps) {
     this.outbox = new ChatOutbox(deps.outbox, (line) => deps.log?.(line));
+    this.approvalLedger = deps.approvalLedger ?? new DurableApprovalLedger({ now: deps.now, log: deps.log });
+    this.maxTotalMemoryBytes = Math.max(64 * 1024, deps.maxTotalMemoryBytes ?? MAX_CHAT_ENGINE_MEMORY_BYTES);
   }
 
   private nowIso(): string {
     return (this.deps.now?.() ?? new Date()).toISOString();
+  }
+
+  private isWindowOpen(): boolean {
+    return this.deps.isWindowOpen ? this.deps.isWindowOpen() : true;
+  }
+
+  private isPipeChatsEnabled(): boolean {
+    const flag = typeof this.deps.pipeChats === "function" ? this.deps.pipeChats() : this.deps.pipeChats === true;
+    return Boolean(flag && this.deps.workerDaemon);
+  }
+
+  getApprovalLedger(): DurableApprovalLedger {
+    return this.approvalLedger;
+  }
+
+  instanceIdOf(terminalId: string): string | null {
+    return this.sessions.get(terminalId)?.instanceId ?? null;
+  }
+
+  /**
+   * Audit 2 B1: Call whenever the desktop BrowserWindow closes or reopens.
+   * Immediately syncs CLI-native permission modes across every live driver (downgrading
+   * auto modes on close, restoring on open), and on close re-notifies `onPendingApproval`
+   * for any asks that opened while the window was open and remain unsettled.
+   */
+  onWindowOpenChanged(open: boolean): void {
+    for (const [terminalId, session] of this.sessions.entries()) {
+      session.driver?.syncWindowOpen?.(open);
+      if (!open) {
+        for (const approval of session.control.approvals) {
+          const entry = session.askLedger.get(this.ledgerKey(session, approval.requestId));
+          this.deps.onPendingApproval?.({
+            terminalId,
+            askId: entry?.askId ?? makeAskId(session.instanceId, approval.requestId),
+            instanceId: entry?.instanceId ?? session.instanceId,
+            requestId: approval.requestId,
+            actionHash: entry?.actionHash ?? computeActionHash({ kind: "approval", toolName: approval.toolName, input: approval.input }),
+            kind: "approval",
+            agent: session.agent,
+            toolName: approval.toolName,
+            input: approval.input,
+            windowOpen: false,
+          });
+        }
+        for (const question of session.control.questions) {
+          const entry = session.askLedger.get(this.ledgerKey(session, question.requestId));
+          this.deps.onPendingApproval?.({
+            terminalId,
+            askId: entry?.askId ?? makeAskId(session.instanceId, question.requestId),
+            instanceId: entry?.instanceId ?? session.instanceId,
+            requestId: question.requestId,
+            actionHash: entry?.actionHash ?? computeActionHash({ kind: "question", toolName: "question", input: question.questions }),
+            kind: "question",
+            agent: session.agent,
+            toolName: "question",
+            input: question.questions,
+            windowOpen: false,
+          });
+        }
+      }
+    }
+  }
+
+  /** Total estimated bytes retained in `session.events` across all ChatEngine sessions. */
+  totalMemoryBytes(): number {
+    let total = 0;
+    for (const session of this.sessions.values()) {
+      total += bytesOfEvents(session.events);
+    }
+    return total;
+  }
+
+  /** Diagnostic memory telemetry for the 32 MiB global ChatEngine event ceiling (Audit B2). */
+  memoryStats(): { totalBytes: number; maxBytes: number; sessionCount: number; evictedEvents: number } {
+    return {
+      totalBytes: this.totalMemoryBytes(),
+      maxBytes: this.maxTotalMemoryBytes,
+      sessionCount: this.sessions.size,
+      evictedEvents: this.evictedEventsCount,
+    };
+  }
+
+  private touchSession(session: ChatSession): void {
+    session.lastAccessAt = ++this.accessTick;
+  }
+
+  private isProtectedEvent(session: ChatSession, event: ChatEvent): boolean {
+    if (KEPT_ACROSS_HISTORY.has(event.kind)) return true;
+    if (event.kind === "approval_request") {
+      return session.control.approvals.some((a) => a.requestId === event.requestId);
+    }
+    if (event.kind === "question_request") {
+      return session.control.questions.some((q) => q.requestId === event.requestId);
+    }
+    return false;
+  }
+
+  /**
+   * Runtime Leak Audit B2: enforces the strict 32 MiB global in-memory event ceiling
+   * across all sessions by evicting oldest non-essential events from idle/non-running
+   * sessions first, preserving disk transcripts, unsettled asks, metadata, and live tails.
+   */
+  private enforceGlobalMemoryCap(protectTerminalId?: string): void {
+    let total = this.totalMemoryBytes();
+    if (total <= this.maxTotalMemoryBytes) return;
+
+    const candidates = [...this.sessions.entries()].map(([id, session]) => {
+      const hasOpenAsks = session.control.approvals.length > 0 || session.control.questions.length > 0;
+      const idle = !session.control.running && !hasOpenAsks;
+      const priority =
+        idle && id !== protectTerminalId
+          ? 0
+          : id !== protectTerminalId
+            ? 1
+            : 2;
+      return { id, session, priority, idle, hasOpenAsks };
+    });
+    candidates.sort((a, b) => a.priority - b.priority || a.session.lastAccessAt - b.session.lastAccessAt);
+
+    // Clear cached transcripts on idle sessions so stale reduced views do not pin heap.
+    for (const { id, session, idle } of candidates) {
+      if (idle && id !== protectTerminalId) session.cachedTranscript = null;
+    }
+
+    // Pass 1: preserve live tail on running/active sessions; allow full non-essential offload on idle sessions.
+    for (const preserveTail of [true, false]) {
+      if (total <= this.maxTotalMemoryBytes) break;
+      for (const { id, session, idle } of candidates) {
+        if (total <= this.maxTotalMemoryBytes) break;
+        const events = session.events;
+        if (events.length === 0) continue;
+        const keepTail = preserveTail ? (idle && id !== protectTerminalId ? 0 : MIN_LIVE_TAIL_EVENTS) : (id === protectTerminalId ? 4 : 0);
+        const evictableEnd = Math.max(0, events.length - keepTail);
+        if (evictableEnd === 0) continue;
+
+        const beforeBytes = bytesOfEvents(events);
+        const kept: ChatEvent[] = [];
+        let evictedHere = 0;
+        let currentSessionBytes = beforeBytes;
+
+        for (let i = 0; i < events.length; i++) {
+          const ev = events[i];
+          const canEvict = i < evictableEnd && total > this.maxTotalMemoryBytes && !this.isProtectedEvent(session, ev);
+          if (canEvict) {
+            const sz = sizeOf(ev);
+            currentSessionBytes = Math.max(0, currentSessionBytes - sz);
+            total = Math.max(0, total - sz);
+            evictedHere += 1;
+          } else {
+            kept.push(ev);
+          }
+        }
+        if (evictedHere > 0) {
+          session.events = kept;
+          eventBytes.set(kept, currentSessionBytes);
+          session.cachedTranscript = null;
+          this.evictedEventsCount += evictedHere;
+        }
+      }
+    }
   }
 
   isRunning(terminalId: string): boolean {
@@ -564,6 +884,7 @@ export class ChatEngine {
   /** The chat's events so far, for a window catching up. */
   snapshot(terminalId: string): ChatEvent[] {
     const session = this.sessions.get(terminalId);
+    if (session) this.touchSession(session);
     const queue = this.outbox.shown(terminalId);
     // History replacement and event trimming must not replace the folded jobs.
     return [
@@ -595,8 +916,13 @@ export class ChatEngine {
       profileId: request.profileId,
       customAgentId: request.customAgentId,
       accountId: request.accountId,
+      fullAccess: request.fullAccess,
       driver: null,
+      instanceId: randomUUID(),
+      lastSeq: 0,
       events: [],
+      cachedTranscript: null,
+      lastAccessAt: ++this.accessTick,
       control: EMPTY_TRANSCRIPT,
       run: 0,
       askLedger: new Map(),
@@ -608,12 +934,18 @@ export class ChatEngine {
       generation: null,
     };
     session.run += 1;
+    session.instanceId = randomUUID();
+    session.lastSeq = 0;
+    session.pipeProcess = undefined;
+    session.truncated = false;
     session.agent = request.agent;
     session.profileId = request.profileId;
     session.customAgentId = request.customAgentId;
     if (request.accountId) session.accountId = request.accountId;
+    if (request.fullAccess !== undefined) session.fullAccess = request.fullAccess;
     session.cwd = request.cwd;
     session.sessionId = cloudLocation ? cloudLocation.cloudSessionId ?? null : request.sessionId ?? session.sessionId;
+    this.touchSession(session);
     this.sessions.set(request.terminalId, session);
     const generation = Symbol(request.terminalId);
     session.generation = generation;
@@ -627,7 +959,9 @@ export class ChatEngine {
         if (!ownsSession()) return;
         if (history) {
           session.events = boundedHistory(history.map(asSaid));
+          session.cachedTranscript = null;
           session.control = session.events.reduce(reduceControl, EMPTY_TRANSCRIPT);
+          this.enforceGlobalMemoryCap(request.terminalId);
           this.settleWithHistory(request.terminalId, session);
         }
       } catch (error) {
@@ -641,7 +975,29 @@ export class ChatEngine {
     const restoredAfterTurn = session.control.questions.filter((q) => q.afterTurn);
     const stampedAfterTurn = restoredAfterTurn.map((q) => {
       const stamp: AskStamp = q.ask ?? { key: `${request.terminalId}:${session.run}:${q.requestId}`, at: (this.deps.now?.() ?? new Date()).toISOString() };
-      session.askLedger.set(`${session.run}:${q.requestId}`, { state: "open", kind: "question", stamp, afterTurn: true });
+      const actionHash = computeActionHash({ kind: "question", toolName: "question", input: q.questions });
+      const askId = makeAskId(session.instanceId, q.requestId);
+      this.approvalLedger.recordPending({
+        terminalId: request.terminalId,
+        instanceId: session.instanceId,
+        requestId: q.requestId,
+        kind: "question",
+        toolName: "question",
+        input: q.questions,
+        actionHash,
+        windowStateAtRequest: this.isWindowOpen() ? "window_open" : "window_closed",
+        openedAt: stamp.at,
+        afterTurn: true,
+      });
+      session.askLedger.set(`${session.run}:${q.requestId}`, {
+        state: "open",
+        kind: "question",
+        stamp,
+        askId,
+        instanceId: session.instanceId,
+        actionHash,
+        afterTurn: true,
+      });
       return { ...q, ask: stamp };
     });
     session.control = { ...session.control, contextStale: true, running: false, approvals: [], questions: stampedAfterTurn, compaction: null };
@@ -655,6 +1011,67 @@ export class ChatEngine {
       return;
     }
     if (!ownsSession()) return;
+    const useDaemonPipe = !cloudLocation && this.isPipeChatsEnabled();
+    const spawnForDriver: SpawnFn = useDaemonPipe
+      ? (command, args, spawnOpts) => {
+          const daemon = this.deps.workerDaemon!;
+          const envRecord: Record<string, string> = {};
+          for (const [k, v] of Object.entries(spawnOpts.env ?? {})) {
+            if (typeof v === "string") envRecord[k] = v;
+          }
+          const cwdStr =
+            typeof spawnOpts.cwd === "string"
+              ? spawnOpts.cwd
+              : spawnOpts.cwd instanceof URL
+                ? spawnOpts.cwd.pathname
+                : request.cwd;
+          const pipeProc = DaemonPipeProcess.spawn(daemon, {
+            terminalId: request.terminalId,
+            file: command,
+            args,
+            cwd: cwdStr,
+            env: envRecord,
+            meta: {
+              provider: request.agent,
+              chatId: request.terminalId,
+              ...(session.sessionId ? { agentSessionId: session.sessionId } : {}),
+            },
+            onReady: ({ instanceId, truncated }) => {
+              if (!ownsSession()) return;
+              const prevInstanceId = session.instanceId;
+              session.instanceId = instanceId;
+              // B3: Re-key any open pre-ready asks (e.g. restored afterTurn questions) to the daemon's real instanceId.
+              if (prevInstanceId !== instanceId) {
+                this.approvalLedger.rekeyInstance(prevInstanceId, instanceId);
+                for (const entry of session.askLedger.values()) {
+                  if (entry.instanceId === prevInstanceId && entry.state === "open") {
+                    const parsed = parseAskId(entry.askId);
+                    if (parsed) {
+                      entry.instanceId = instanceId;
+                      entry.askId = makeAskId(instanceId, parsed.requestId);
+                    }
+                  }
+                }
+              }
+              if (truncated) session.truncated = true;
+              this.persistPipePointer(request.terminalId, session);
+            },
+            onSeqAdvance: (instanceId, lastSeq) => {
+              if (!ownsSession()) return;
+              session.lastSeq = Math.max(session.lastSeq, lastSeq);
+              this.deps.pipePointers?.updateSeq(request.terminalId, instanceId, session.lastSeq);
+            },
+            onTruncated: () => {
+              if (!ownsSession()) return;
+              this.markSessionTruncated(request.terminalId, session);
+            },
+            log: this.deps.log,
+          });
+          session.pipeProcess = pipeProc;
+          return pipeProc.asChildProcess();
+        }
+      : this.deps.spawn;
+
     const driverOptions = {
       command: launch.command,
       bridgeArgs: launch.bridgeArgs,
@@ -663,7 +1080,8 @@ export class ChatEngine {
       ...(launch.memoryBrief !== undefined ? { memoryBrief: launch.memoryBrief } : {}),
       env: launch.env,
       sessionId: session.sessionId,
-      spawn: this.deps.spawn,
+      spawn: spawnForDriver,
+      isWindowOpen: () => this.isWindowOpen(),
       emit: (event: ChatEvent) => {
         if (ownsSession()) this.record(request.terminalId, event);
       },
@@ -739,27 +1157,338 @@ export class ChatEngine {
     this.releaseSoon(request.terminalId);
   }
 
+  private persistPipePointer(terminalId: string, session: ChatSession): void {
+    if (!this.deps.pipePointers || !session.pipeProcess || !session.instanceId) return;
+    const pointer: PipeChatPointer = {
+      terminalId,
+      instanceId: session.instanceId,
+      lastSeq: session.lastSeq,
+      agent: session.agent,
+      cwd: session.cwd,
+      sessionId: session.sessionId,
+      ...(session.profileId ? { profileId: session.profileId } : {}),
+      ...(session.customAgentId ? { customAgentId: session.customAgentId } : {}),
+      ...(session.accountId ? { accountId: session.accountId } : {}),
+      ...(session.fullAccess !== undefined ? { fullAccess: session.fullAccess } : {}),
+      inTurn: session.control.running,
+      updatedAt: this.nowIso(),
+    };
+    this.deps.pipePointers.set(pointer);
+  }
+
+  private markSessionTruncated(terminalId: string, session: ChatSession): void {
+    if (session.truncated) return;
+    session.truncated = true;
+    this.record(terminalId, {
+      kind: "notice",
+      id: `daemon-truncated-${session.instanceId}`,
+      text: "Daemon output buffer overflowed while Feynest was detached. Review recent output before approving any action.",
+      tone: "warn",
+    });
+  }
+
+  /**
+   * Detaches all pipe-hosted daemon chats cleanly on app shutdown WITHOUT killing
+   * their running agent processes, persisting minimal reattach pointers and flushing
+   * the durable approval ledger atomically. Invalidates in-flight launches (B4).
+   * Non-pipe sessions stop normally.
+   */
+  detachForShutdown(): { detached: number; stopped: number } {
+    let detached = 0;
+    let stopped = 0;
+    for (const [terminalId, session] of [...this.sessions.entries()]) {
+      if (session.pipeProcess && session.driver) {
+        this.persistPipePointer(terminalId, session);
+        const driver = session.driver;
+        const pipeProc = session.pipeProcess;
+        this.cancelRetry(terminalId, session, "chat stopped");
+        session.generation = null;
+        session.driver = null;
+        session.pipeProcess = undefined;
+        session.live = false;
+        this.starting.delete(terminalId);
+        if (driver.detach) driver.detach();
+        else pipeProc.detach();
+        detached += 1;
+      } else if (session.driver) {
+        this.stop(terminalId, "restart");
+        stopped += 1;
+      } else {
+        // B4: Invalidate any in-flight `start()` / `prepare()` launch where driver === null.
+        const pipeProc = session.pipeProcess;
+        session.generation = null;
+        session.pipeProcess = undefined;
+        this.starting.delete(terminalId);
+        pipeProc?.detach();
+      }
+    }
+    this.starting.clear();
+    this.deps.pipePointers?.flushSync();
+    this.approvalLedger.flushSync();
+    return { detached, stopped };
+  }
+
+  /**
+   * Reattaches live pipe-hosted chats from persisted pointers using atomic `afterSeq`
+   * cursor replay (zero duplicates, zero lost lines, zero `\x1bc`), rehydrating any
+   * pre-quit pending approvals so they remain answerable after reopen (B4).
+   * Gated behind `pipeChats` flag (default `false`).
+   */
+  async reattachPipeSessions(): Promise<ReattachPipeSessionsResult> {
+    const result: ReattachPipeSessionsResult = {
+      reattached: [],
+      exited: [],
+      truncated: [],
+      missing: [],
+    };
+    if (!this.isPipeChatsEnabled() || !this.deps.workerDaemon || !this.deps.pipePointers) {
+      return result;
+    }
+    const daemon = this.deps.workerDaemon;
+    const pointers = this.deps.pipePointers.list();
+
+    for (const pointer of pointers) {
+      // B4: Guard per-terminalId attach with `this.starting` so concurrent reattach/start never double-attach.
+      if (this.isRunning(pointer.terminalId) || this.starting.has(pointer.terminalId)) continue;
+      const attachTask = this.reattachSinglePointer(daemon, pointer, result).finally(() => {
+        if (this.starting.get(pointer.terminalId) === attachTask) {
+          this.starting.delete(pointer.terminalId);
+        }
+      });
+      this.starting.set(pointer.terminalId, attachTask);
+      await attachTask;
+    }
+
+    return result;
+  }
+
+  private async reattachSinglePointer(
+    daemon: DaemonPipeClient,
+    pointer: PipeChatPointer,
+    result: ReattachPipeSessionsResult,
+  ): Promise<void> {
+    let attached: Awaited<ReturnType<typeof DaemonPipeProcess.attach>>;
+    try {
+      attached = await DaemonPipeProcess.attach(daemon, {
+        terminalId: pointer.terminalId,
+        instanceId: pointer.instanceId,
+        afterSeq: pointer.lastSeq,
+        takeControl: true,
+        onSeqAdvance: (instanceId, lastSeq) => {
+          const cur = this.sessions.get(pointer.terminalId);
+          if (!cur || cur.instanceId !== instanceId) return;
+          cur.lastSeq = Math.max(cur.lastSeq, lastSeq);
+          this.deps.pipePointers?.updateSeq(pointer.terminalId, instanceId, cur.lastSeq);
+        },
+        onTruncated: () => {
+          const cur = this.sessions.get(pointer.terminalId);
+          if (cur) this.markSessionTruncated(pointer.terminalId, cur);
+        },
+        log: this.deps.log,
+      });
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      this.deps.log?.(`[chat] pipe reattach failed for ${pointer.terminalId} (${pointer.instanceId}): ${msg}`);
+      // Quick Hardening: Only delete pointer & cancel asks on definitive missing/mismatched instance,
+      // NOT transient daemon socket or timeout errors.
+      const isDefinitiveMissing = /session_not_found|instance_mismatch/i.test(msg);
+      if (isDefinitiveMissing) {
+        this.approvalLedger.cancelAllForInstance(pointer.instanceId, "cancelled", "system");
+        this.deps.pipePointers?.delete(pointer.terminalId);
+      }
+      result.missing.push(pointer.terminalId);
+      return;
+    }
+
+    const existing = this.sessions.get(pointer.terminalId);
+    const session: ChatSession = existing ?? {
+      agent: pointer.agent,
+      profileId: pointer.profileId,
+      customAgentId: pointer.customAgentId,
+      accountId: pointer.accountId,
+      fullAccess: pointer.fullAccess,
+      driver: null,
+      instanceId: attached.info.instanceId,
+      lastSeq: pointer.lastSeq,
+      events: [],
+      cachedTranscript: null,
+      lastAccessAt: ++this.accessTick,
+      control: EMPTY_TRANSCRIPT,
+      run: 0,
+      askLedger: new Map(),
+      urgent: new Set(),
+      fromPerson: new Set(),
+      sessionId: pointer.sessionId,
+      cwd: pointer.cwd,
+      jobs: this.restoredJobs(pointer.terminalId),
+      generation: null,
+    };
+    session.run += 1;
+    session.agent = pointer.agent;
+    session.cwd = pointer.cwd;
+    session.sessionId = pointer.sessionId;
+    session.instanceId = attached.info.instanceId;
+    session.lastSeq = Math.max(pointer.lastSeq, attached.process.lastSeq);
+    session.pipeProcess = attached.process;
+    session.truncated = false;
+    if (pointer.inTurn) {
+      session.control = { ...session.control, running: true };
+    }
+    this.touchSession(session);
+    this.sessions.set(pointer.terminalId, session);
+
+    const generation = Symbol(`reattach:${pointer.terminalId}`);
+    session.generation = generation;
+    const ownsSession = () => this.sessions.get(pointer.terminalId) === session && session.generation === generation;
+
+    const driverOptions = {
+      command: chatAgentCommand(pointer.agent),
+      bridgeArgs: [] as string[],
+      cwd: pointer.cwd,
+      env: {},
+      sessionId: pointer.sessionId,
+      spawn: () => attached.process.asChildProcess(),
+      isWindowOpen: () => this.isWindowOpen(),
+      reattached: true,
+      initialInTurn: pointer.inTurn === true,
+      emit: (event: ChatEvent) => {
+        if (ownsSession()) this.record(pointer.terminalId, event);
+      },
+      log: this.deps.log,
+    };
+
+    const driver =
+      pointer.agent === "codex"
+        ? startCodexDriver(driverOptions)
+        : pointer.agent === "opencode"
+          ? startOpenCodeDriver(driverOptions)
+          : pointer.agent === "antigravity"
+            ? startAntigravityDriver(driverOptions, {
+                fetchQuota: this.deps.fetchAntigravityQuota,
+                answers: this.deps.antigravityAnswers,
+              })
+            : pointer.agent === "custom"
+              ? startGenericAcpDriver(driverOptions, {
+                  name: pointer.customAgentId ?? "Custom ACP",
+                  logPrefix: pointer.customAgentId ?? "acp",
+                })
+              : startClaudeDriver(driverOptions);
+
+    session.driver = driver;
+    if (attached.process.truncated) {
+      // Fail closed on pre-detach pending asks when daemon ring overflowed while detached.
+      this.approvalLedger.cancelAllForInstance(attached.info.instanceId, "cancelled", "system");
+      this.markSessionTruncated(pointer.terminalId, session);
+      result.truncated.push(pointer.terminalId);
+    } else if (attached.alive) {
+      // B4: Rehydrate pre-quit pending approvals from durable ledger into driver + session.control + askLedger!
+      const preDetachPending = this.approvalLedger
+        .listPending(pointer.terminalId)
+        .filter((rec) => rec.instanceId === attached.info.instanceId && rec.kind === "approval");
+      for (const rec of preDetachPending) {
+        const lkey = this.ledgerKey(session, rec.requestId);
+        if (session.askLedger.has(lkey)) continue;
+        driver.restorePendingApproval?.({
+          requestId: rec.requestId,
+          toolName: rec.toolName,
+          rpcMeta: rec.rpcMeta,
+        });
+        const stamp: AskStamp = {
+          key: `${pointer.terminalId}:${session.run}:${rec.requestId}`,
+          at: rec.openedAt,
+        };
+        session.askLedger.set(lkey, {
+          state: "open",
+          kind: "approval",
+          stamp,
+          askId: rec.askId,
+          instanceId: rec.instanceId,
+          actionHash: rec.actionHash,
+        });
+        const hydratedInput = rec.displaySummary ? { summary: rec.displaySummary } : {};
+        const askEvent: ChatEvent = {
+          kind: "approval_request",
+          requestId: rec.requestId,
+          toolName: rec.toolName,
+          input: hydratedInput,
+          ...(rec.rpcMeta?.toolCallId ? { toolCallId: rec.rpcMeta.toolCallId } : {}),
+          ask: stamp,
+        };
+        session.control = reduceControl(session.control, askEvent);
+        appendEvent(session.events, askEvent);
+        session.cachedTranscript = null;
+        this.deps.onEvent(pointer.terminalId, askEvent);
+        this.deps.onPendingApproval?.({
+          terminalId: pointer.terminalId,
+          askId: rec.askId,
+          instanceId: rec.instanceId,
+          requestId: rec.requestId,
+          actionHash: rec.actionHash,
+          kind: "approval",
+          agent: session.agent,
+          toolName: rec.toolName,
+          input: hydratedInput,
+          windowOpen: this.isWindowOpen(),
+        });
+      }
+    }
+
+    if (attached.alive) {
+      session.live = true;
+      session.turnTold = null;
+      this.deps.onRuntime?.(pointer.terminalId, true);
+      this.persistPipePointer(pointer.terminalId, session);
+      result.reattached.push(pointer.terminalId);
+    } else {
+      this.deps.pipePointers?.delete(pointer.terminalId);
+      void daemon.clearExited?.(pointer.terminalId, attached.info.instanceId).catch(() => {});
+      result.exited.push(pointer.terminalId);
+    }
+  }
+
   private ledgerKey(session: ChatSession, requestId: string): string {
     return `${session.run}:${requestId}`;
   }
 
-  private settleOpenLedger(session: ChatSession, predicate: (entry: AskLedgerEntry) => boolean, outcome: AskOutcome): void {
+  private settleOpenLedger(session: ChatSession, predicate: (entry: AskLedgerEntry) => boolean, outcome: AskOutcome): AskLedgerEntry[] {
+    const settled: AskLedgerEntry[] = [];
     const prefix = `${session.run}:`;
     for (const [key, entry] of session.askLedger) {
       if (!key.startsWith(prefix) || entry.state !== "open") continue;
       if (!predicate(entry)) continue;
       entry.state = "settled";
       entry.outcome = outcome;
+      this.approvalLedger.cancel(
+        entry.askId,
+        outcome === "expired" ? "expired" : outcome === "answered" ? "answered" : outcome === "skipped" ? "skipped" : "cancelled",
+        "system",
+      );
+      settled.push(entry);
     }
+    return settled;
   }
 
   private record(terminalId: string, event: ChatEvent, disconnectReason: "agent" | "restart" = "agent"): void {
     const session = this.sessions.get(terminalId);
     if (!session) return;
+    this.touchSession(session);
     if (event.kind === "message_returned") {
       this.takeBack(terminalId, session, event.id);
       return;
     }
+    // Compute canonical actionHash BEFORE boundChatEvent may truncate oversized display input.
+    const rawActionHash =
+      event.kind === "approval_request"
+        ? computeActionHash({ kind: "approval", toolName: event.toolName, input: event.input })
+        : event.kind === "question_request"
+          ? computeActionHash({ kind: "question", toolName: "question", input: event.questions })
+          : undefined;
+    const rawApprovalInput =
+      event.kind === "approval_request"
+        ? event.input
+        : event.kind === "question_request"
+          ? event.questions
+          : undefined;
     if (event.kind === "history") event = { ...event, events: boundedHistory(event.events.map(asSaid)) };
     else event = boundChatEvent(event);
     const cloud = this.deps.cloudRegistry?.get(terminalId);
@@ -769,13 +1498,58 @@ export class ChatEngine {
         observation: { attachment: "detached", certainty: "last_known", ...(event.error ? { remoteState: "unknown", reason: event.error } : {}) },
       });
     }
-    // Ask ledger gate: runs BEFORE reducing, recording, or broadcasting so a
-    // settled request can never reopen or leak to any surface.
+    // Ask ledger gate (in-memory + durable disk CAS ledger): runs BEFORE reducing,
+    // recording, or broadcasting so a settled request can never reopen or leak to any surface.
+    let pendingNotifyPayload:
+      | {
+          askId: string;
+          requestId: string;
+          actionHash: string;
+          kind: "approval" | "question";
+          toolName: string;
+          input: unknown;
+        }
+      | null = null;
+    let bulkSettledAsks: AskLedgerEntry[] = [];
     if (event.kind === "question_request" || event.kind === "approval_request") {
       const lkey = this.ledgerKey(session, event.requestId);
       const existing = session.askLedger.get(lkey);
       if (existing?.state === "settled") {
         this.deps.log?.(`[chat] dropped reopened ${event.kind} ${event.requestId} on ${terminalId} (already ${existing.outcome ?? "settled"})`);
+        return;
+      }
+      const askKind = event.kind === "question_request" ? "question" : "approval";
+      const toolName = event.kind === "approval_request" ? event.toolName : "question";
+      const actionHash =
+        rawActionHash ?? computeActionHash({ kind: askKind, toolName, input: rawApprovalInput });
+      const rpcMeta =
+        event.kind === "approval_request"
+          ? (() => {
+              const meta = session.driver?.getPendingApprovalRpcMeta?.(event.requestId) ?? undefined;
+              if (!meta) return undefined;
+              return event.toolCallId ? { ...meta, toolCallId: event.toolCallId } : meta;
+            })()
+          : undefined;
+      const displaySummary =
+        event.kind === "approval_request" ? approvalWhat(event.toolName, rawApprovalInput) : undefined;
+      const durableRes = this.approvalLedger.recordPending({
+        terminalId,
+        instanceId: session.instanceId,
+        requestId: event.requestId,
+        kind: askKind,
+        toolName,
+        input: rawApprovalInput,
+        ...(displaySummary ? { displaySummary } : {}),
+        ...(rpcMeta ? { rpcMeta } : {}),
+        actionHash,
+        windowStateAtRequest: this.isWindowOpen() ? "window_open" : "window_closed",
+        openedAt: event.ask?.at ?? this.nowIso(),
+        ...(event.kind === "question_request" && event.afterTurn ? { afterTurn: true } : {}),
+      });
+      if (durableRes.status === "already_settled") {
+        this.deps.log?.(
+          `[chat] dropped replayed settled ${event.kind} ${durableRes.record.askId} on ${terminalId} (durable ledger: ${durableRes.record.outcome ?? "settled"})`,
+        );
         return;
       }
       if (existing?.state === "open") {
@@ -793,11 +1567,22 @@ export class ChatEngine {
         };
         session.askLedger.set(lkey, {
           state: "open",
-          kind: event.kind === "question_request" ? "question" : "approval",
+          kind: askKind,
           stamp,
+          askId: durableRes.record.askId,
+          instanceId: session.instanceId,
+          actionHash: durableRes.record.actionHash,
           ...(event.kind === "question_request" && event.afterTurn ? { afterTurn: true } : {}),
         });
         event = { ...event, ask: stamp };
+        pendingNotifyPayload = {
+          askId: durableRes.record.askId,
+          requestId: event.requestId,
+          actionHash: durableRes.record.actionHash,
+          kind: askKind,
+          toolName,
+          input: rawApprovalInput,
+        };
       }
     } else if (event.kind === "question_settled" || event.kind === "approval_settled") {
       const lkey = this.ledgerKey(session, event.requestId);
@@ -807,6 +1592,11 @@ export class ChatEngine {
         if (existing.state === "settled") return;
         existing.state = "settled";
         existing.outcome = outcome;
+        this.approvalLedger.cancel(
+          existing.askId,
+          outcome === "expired" ? "expired" : outcome === "skipped" ? "skipped" : outcome === "answered" ? "answered" : "cancelled",
+          "agent",
+        );
         // Codex settles all server requests (including questions) via approval_settled:
         // normalize to question_settled when the open ask was a question.
         if (existing.kind === "question" && event.kind === "approval_settled") {
@@ -816,7 +1606,7 @@ export class ChatEngine {
         }
       }
     } else if (event.kind === "user_message" && !event.answersAsk) {
-      this.settleOpenLedger(session, (e) => e.kind === "question" && !!e.afterTurn, "answered");
+      bulkSettledAsks = this.settleOpenLedger(session, (e) => e.kind === "question" && !!e.afterTurn, "answered");
     }
     const previousJobs = session.jobs;
     if (event.kind === "turn_ended" && session.requestedCompaction) {
@@ -840,9 +1630,19 @@ export class ChatEngine {
       const status = event.kind === "exited" || event.outcome === "interrupted" ? "interrupted" : "failed";
       if (view.compaction?.status === "running") this.holdingTurn(session, () => this.record(terminalId, { kind: "compaction", compaction: { status, error: "The agent ended without confirming compaction." } }));
     }
-    if (event.kind === "session") session.sessionId = event.sessionId;
+    if (event.kind === "session") {
+      session.sessionId = event.sessionId;
+      this.persistPipePointer(terminalId, session);
+    }
     if (event.kind === "exited") {
-      this.settleOpenLedger(session, () => true, "cancelled");
+      bulkSettledAsks = [...bulkSettledAsks, ...this.settleOpenLedger(session, () => true, "cancelled")];
+      this.approvalLedger.cancelAllForInstance(session.instanceId, "cancelled", "system");
+      if (session.pipeProcess) {
+        const exitedInstanceId = session.instanceId;
+        session.pipeProcess = undefined;
+        this.deps.pipePointers?.delete(terminalId);
+        void this.deps.workerDaemon?.clearExited?.(terminalId, exitedInstanceId).catch(() => {});
+      }
       if (session.retry?.timer) clearTimeout(session.retry.timer);
       session.retry = undefined;
       session.driver = null;
@@ -891,6 +1691,7 @@ export class ChatEngine {
       // Replaces the conversation held; what the agent said about itself stays.
       const incoming = new Set(event.events.map((e) => e.kind));
       session.events = boundedHistory([...event.events, ...session.events.filter((e) => KEPT_ACROSS_HISTORY.has(e.kind) && !(incoming.has(e.kind) && (e.kind === "context" || e.kind === "context_controls")))]);
+      session.cachedTranscript = null;
       // What was said before is over, however the record of it ends: the same
       // as the chat shows it (reduceChat's "history").
       session.control = { ...session.events.reduce(reduceControl, EMPTY_TRANSCRIPT), running: false, approvals: [] };
@@ -900,12 +1701,35 @@ export class ChatEngine {
           ...session.control,
           questions: session.control.questions.map((q) => {
             const stamp: AskStamp = q.ask ?? { key: `${terminalId}:${session.run}:${q.requestId}`, at: nowIso };
-            session.askLedger.set(this.ledgerKey(session, q.requestId), { state: "open", kind: "question", stamp, afterTurn: q.afterTurn });
+            const actionHash = computeActionHash({ kind: "question", toolName: "question", input: q.questions });
+            const askId = makeAskId(session.instanceId, q.requestId);
+            this.approvalLedger.recordPending({
+              terminalId,
+              instanceId: session.instanceId,
+              requestId: q.requestId,
+              kind: "question",
+              toolName: "question",
+              input: q.questions,
+              actionHash,
+              windowStateAtRequest: this.isWindowOpen() ? "window_open" : "window_closed",
+              openedAt: stamp.at,
+              ...(q.afterTurn ? { afterTurn: true } : {}),
+            });
+            session.askLedger.set(this.ledgerKey(session, q.requestId), {
+              state: "open",
+              kind: "question",
+              stamp,
+              askId,
+              instanceId: session.instanceId,
+              actionHash,
+              afterTurn: q.afterTurn,
+            });
             session.driver?.restoreAsyncQuestion?.(q);
             return { ...q, ask: stamp };
           }),
         };
       }
+      this.enforceGlobalMemoryCap(terminalId);
       this.deps.onEvent(terminalId, { ...event, events: [...session.events] });
       if (pendingBeforeHistory.length > 0) {
         const replayedIds = new Set(
@@ -916,10 +1740,14 @@ export class ChatEngine {
           if (replayedIds.has(msg.id)) continue;
           session.control = reduceControl(session.control, msg);
           appendEvent(session.events, msg);
+          session.cachedTranscript = null;
           this.deps.onEvent(terminalId, msg);
           reapplied = true;
         }
-        if (reapplied) this.tellTurn(terminalId, session);
+        if (reapplied) {
+          this.enforceGlobalMemoryCap(terminalId);
+          this.tellTurn(terminalId, session);
+        }
       }
       this.settleWithHistory(terminalId, session);
       this.showQueue(terminalId);
@@ -935,11 +1763,14 @@ export class ChatEngine {
     if (event.kind === "turn_ended" && !event.housekeeping) {
       const succeeded = event.outcome === "success";
       const dropOutcome: AskOutcome = succeeded ? "expired" : "cancelled";
-      this.settleOpenLedger(
-        session,
-        (e) => e.kind === "approval" || !e.afterTurn || !succeeded,
-        dropOutcome,
-      );
+      bulkSettledAsks = [
+        ...bulkSettledAsks,
+        ...this.settleOpenLedger(
+          session,
+          (e) => e.kind === "approval" || !e.afterTurn || !succeeded,
+          dropOutcome,
+        ),
+      ];
       session.ended = endedAs(event);
     }
     else if (event.kind === "exited" && session.turnTold && session.turnTold.state !== "ended") {
@@ -947,7 +1778,39 @@ export class ChatEngine {
     }
     session.control = reduceControl(session.control, event);
     appendEvent(session.events, event);
+    session.cachedTranscript = null;
+    this.enforceGlobalMemoryCap(terminalId);
     this.deps.onEvent(terminalId, boundChatEvent(event));
+    if (pendingNotifyPayload) {
+      this.deps.onPendingApproval?.({
+        terminalId,
+        askId: pendingNotifyPayload.askId,
+        instanceId: session.instanceId,
+        requestId: pendingNotifyPayload.requestId,
+        actionHash: pendingNotifyPayload.actionHash,
+        kind: pendingNotifyPayload.kind,
+        agent: session.agent,
+        toolName: pendingNotifyPayload.toolName,
+        input: pendingNotifyPayload.input,
+        windowOpen: this.isWindowOpen(),
+      });
+    } else if (event.kind === "approval_settled" || event.kind === "question_settled") {
+      this.deps.onAskSettled?.({
+        terminalId,
+        askId: makeAskId(session.instanceId, event.requestId),
+        remainingOpenCount: session.control.approvals.length + session.control.questions.length,
+      });
+    } else if (bulkSettledAsks.length > 0) {
+      // B6: Notify badge/tray listeners whenever turn_ended or exited clears open asks.
+      const remainingOpenCount = session.control.approvals.length + session.control.questions.length;
+      for (const settled of bulkSettledAsks) {
+        this.deps.onAskSettled?.({
+          terminalId,
+          askId: settled.askId,
+          remainingOpenCount,
+        });
+      }
+    }
     if (event.kind === "capabilities") {
       this.dropStaleModel(terminalId, session, event.models);
       if (cloud?.location.kind !== "vendor_cloud") {
@@ -1064,7 +1927,11 @@ export class ChatEngine {
   /** An event about messages rather than from the agent: kept and told, and it changes no turn. */
   private tell(terminalId: string, event: Extract<ChatEvent, { kind: "queue" | "message_returned" | "reaction" }>): void {
     const session = this.sessions.get(terminalId);
-    if (session && event.kind !== "queue") appendEvent(session.events, event);
+    if (session && event.kind !== "queue") {
+      appendEvent(session.events, event);
+      session.cachedTranscript = null;
+      this.enforceGlobalMemoryCap(terminalId);
+    }
     this.deps.onEvent(terminalId, event);
   }
 
@@ -1568,18 +2435,62 @@ export class ChatEngine {
     this.showQueue(terminalId);
   }
 
-  answer(terminalId: string, requestId: string, decision: ApprovalDecision, note?: string): SettleAskResult {
-    const session = this.sessions.get(terminalId);
+  /**
+   * Replay-proof, actionHash-verified single-settlement CAS approval handler
+   * (Audit 2 Section 2.2 Bugs 3 & 4).
+   */
+  answerVerified(opts: {
+    terminalId: string;
+    askId: string;
+    decision: ApprovalDecision;
+    actionHash: string;
+    note?: string;
+    source?: ApprovalSettlementSource;
+  }): VerifiedSettleAskResult {
+    const session = this.sessions.get(opts.terminalId);
     if (!session) return { ok: false, reason: "gone" };
-    const lkey = this.ledgerKey(session, requestId);
+    const parsed = parseAskId(opts.askId);
+    if (!parsed) return { ok: false, reason: "instance_mismatch" };
+    if (parsed.instanceId !== session.instanceId) {
+      const prior = this.approvalLedger.get(opts.askId);
+      if (prior?.state === "settled") {
+        return { ok: false, reason: "already_settled", outcome: ledgerOutcomeToAskOutcome(prior.outcome) };
+      }
+      return { ok: false, reason: "instance_mismatch" };
+    }
+    const rawRequestId = parsed.requestId;
+    const lkey = this.ledgerKey(session, rawRequestId);
     const entry = session.askLedger.get(lkey);
-    if (entry?.state === "settled") return { ok: false, reason: "already_settled", outcome: entry.outcome ?? "answered" };
+    if (entry?.state === "settled") {
+      return { ok: false, reason: "already_settled", outcome: entry.outcome ?? "answered" };
+    }
     if (!session.driver) return { ok: false, reason: "gone" };
-    const syntheticPlan = requestId.startsWith("codex-plan-") || requestId.startsWith("acp-plan-");
-    if (!entry && !syntheticPlan) return { ok: false, reason: "gone" };
-    const status = session.driver.answer(requestId, decision, note);
+
+    const cas = this.approvalLedger.settle(opts.askId, opts.decision, opts.actionHash, {
+      source: opts.source ?? "desktop",
+      note: opts.note,
+      expectedInstanceId: session.instanceId,
+      expectedTerminalId: opts.terminalId,
+    });
+    if (!cas.ok) {
+      if (cas.reason === "already_settled") {
+        return { ok: false, reason: "already_settled", outcome: ledgerOutcomeToAskOutcome(cas.outcome) };
+      }
+      if (cas.reason === "action_hash_mismatch") {
+        return { ok: false, reason: "action_hash_mismatch" };
+      }
+      if (cas.reason === "instance_mismatch") {
+        return { ok: false, reason: "instance_mismatch" };
+      }
+      if (cas.reason === "forbidden_decision") {
+        return { ok: false, reason: "forbidden_decision" };
+      }
+      return { ok: false, reason: "gone" };
+    }
+
+    const status = session.driver.answer(rawRequestId, opts.decision, opts.note);
     if (status === "gone") {
-      if (entry) this.record(terminalId, { kind: "approval_settled", requestId, outcome: "expired" });
+      if (entry) this.record(opts.terminalId, { kind: "approval_settled", requestId: rawRequestId, outcome: "expired" });
       return { ok: false, reason: "gone" };
     }
     if (!entry) {
@@ -1587,41 +2498,212 @@ export class ChatEngine {
         state: "settled",
         outcome: "answered",
         kind: "approval",
-        stamp: { key: `${terminalId}:${session.run}:${requestId}`, at: (this.deps.now?.() ?? new Date()).toISOString() },
+        stamp: { key: `${opts.terminalId}:${session.run}:${rawRequestId}`, at: this.nowIso() },
+        askId: cas.record.askId,
+        instanceId: session.instanceId,
+        actionHash: cas.record.actionHash,
       });
     } else if (entry.state === "open") {
-      this.record(terminalId, { kind: "approval_settled", requestId, outcome: "answered" });
+      this.record(opts.terminalId, { kind: "approval_settled", requestId: rawRequestId, outcome: "answered" });
+    }
+    return { ok: true, outcome: "answered", askId: cas.record.askId, actionHash: cas.record.actionHash };
+  }
+
+  private resolveAskIdentity(
+    session: ChatSession,
+    requestId: string,
+    verify?: AnswerAskVerifyOptions,
+  ): { ok: true; rawRequestId: string } | { ok: false; result: SettleAskResult } {
+    let rawRequestId = requestId;
+    let parsedFromAskId: { instanceId: string; requestId: string } | null = null;
+    const explicitAskId = verify?.askId ?? (this.approvalLedger.get(requestId) ? requestId : undefined);
+    if (explicitAskId) {
+      parsedFromAskId = parseAskId(explicitAskId);
+      if (!parsedFromAskId) {
+        return { ok: false, result: { ok: false, reason: "invalid", problem: "malformed" } };
+      }
+      // B7: Reject conflicting verify.instanceId vs parsed askId instanceId!
+      if (verify?.instanceId !== undefined && parsedFromAskId.instanceId !== verify.instanceId) {
+        return { ok: false, result: { ok: false, reason: "gone" } };
+      }
+      rawRequestId = parsedFromAskId.requestId;
+    } else if (!session.askLedger.has(this.ledgerKey(session, requestId))) {
+      const maybeParsed = parseAskId(requestId);
+      if (maybeParsed) {
+        if (verify?.instanceId !== undefined && maybeParsed.instanceId !== verify.instanceId) {
+          return { ok: false, result: { ok: false, reason: "gone" } };
+        }
+        if (maybeParsed.instanceId !== session.instanceId) {
+          const prior = this.approvalLedger.get(requestId);
+          if (prior?.state === "settled") {
+            return {
+              ok: false,
+              result: { ok: false, reason: "already_settled", outcome: ledgerOutcomeToAskOutcome(prior.outcome) },
+            };
+          }
+          return { ok: false, result: { ok: false, reason: "gone" } };
+        }
+        rawRequestId = maybeParsed.requestId;
+        parsedFromAskId = maybeParsed;
+      }
+    }
+
+    const expectedInstanceId = verify?.instanceId ?? parsedFromAskId?.instanceId;
+    if (expectedInstanceId !== undefined && expectedInstanceId !== session.instanceId) {
+      const prior = !expectedInstanceId.includes(":")
+        ? this.approvalLedger.get(makeAskId(expectedInstanceId, rawRequestId))
+        : null;
+      if (prior?.state === "settled") {
+        return {
+          ok: false,
+          result: { ok: false, reason: "already_settled", outcome: ledgerOutcomeToAskOutcome(prior.outcome) },
+        };
+      }
+      return { ok: false, result: { ok: false, reason: "gone" } };
+    }
+    return { ok: true, rawRequestId };
+  }
+
+  answer(
+    terminalId: string,
+    requestId: string,
+    decision: ApprovalDecision,
+    note?: string,
+    verify?: AnswerAskVerifyOptions,
+  ): SettleAskResult {
+    const session = this.sessions.get(terminalId);
+    if (!session) return { ok: false, reason: "gone" };
+    this.touchSession(session);
+
+    const resolved = this.resolveAskIdentity(session, requestId, verify);
+    if (!resolved.ok) return resolved.result;
+    const rawRequestId = resolved.rawRequestId;
+
+    const lkey = this.ledgerKey(session, rawRequestId);
+    let entry = session.askLedger.get(lkey);
+    if (entry?.state === "settled") return { ok: false, reason: "already_settled", outcome: entry.outcome ?? "answered" };
+    if (!session.driver) return { ok: false, reason: "gone" };
+
+    // B7: No unrecorded CAS bypass! Only permit legacy unverified open-window Codex keep-planning `"deny"`
+    // compatibility path (still routed strictly through durable CAS — NEVER allow_once / allow_always!).
+    if (!entry) {
+      const legacyCodexPlanDeny =
+        !verify &&
+        this.isWindowOpen() &&
+        decision === "deny" &&
+        rawRequestId.startsWith("codex-plan-");
+      if (!legacyCodexPlanDeny) return { ok: false, reason: "gone" };
+      const actionHash = computeActionHash({ kind: "approval", toolName: "ExitPlanMode", input: null });
+      const durable = this.approvalLedger.recordPending({
+        terminalId,
+        instanceId: session.instanceId,
+        requestId: rawRequestId,
+        kind: "approval",
+        toolName: "ExitPlanMode",
+        actionHash,
+        windowStateAtRequest: "window_open",
+        openedAt: this.nowIso(),
+      });
+      if (durable.status === "already_settled") {
+        return { ok: false, reason: "already_settled", outcome: ledgerOutcomeToAskOutcome(durable.record.outcome) };
+      }
+      entry = {
+        state: "open",
+        kind: "approval",
+        stamp: { key: `${terminalId}:${session.run}:${rawRequestId}`, at: durable.record.openedAt },
+        askId: durable.record.askId,
+        instanceId: session.instanceId,
+        actionHash: durable.record.actionHash,
+      };
+      session.askLedger.set(lkey, entry);
+    }
+
+    // Enforce durable CAS + actionHash + phone policy before writing a single byte to stdin!
+    const expectedHash = verify?.actionHash ?? entry.actionHash;
+    const cas = this.approvalLedger.settle(entry.askId, decision, expectedHash, {
+      source: verify?.source ?? "desktop",
+      note,
+      expectedInstanceId: session.instanceId,
+      expectedTerminalId: terminalId,
+    });
+    if (!cas.ok) {
+      if (cas.reason === "already_settled") {
+        return { ok: false, reason: "already_settled", outcome: ledgerOutcomeToAskOutcome(cas.outcome) };
+      }
+      if (cas.reason === "action_hash_mismatch" || cas.reason === "forbidden_decision") {
+        return { ok: false, reason: "invalid", problem: "malformed" };
+      }
+      return { ok: false, reason: "gone" };
+    }
+
+    const status = session.driver.answer(rawRequestId, decision, note);
+    if (status === "gone") {
+      this.record(terminalId, { kind: "approval_settled", requestId: rawRequestId, outcome: "expired" });
+      return { ok: false, reason: "gone" };
+    }
+    if (entry.state === "open") {
+      this.record(terminalId, { kind: "approval_settled", requestId: rawRequestId, outcome: "answered" });
     }
     return { ok: true, outcome: "answered" };
   }
 
-  answerQuestion(terminalId: string, requestId: string, answers: ChatAnswers | null): SettleAskResult {
+  answerQuestion(
+    terminalId: string,
+    requestId: string,
+    answers: ChatAnswers | null,
+    verify?: AnswerAskVerifyOptions,
+  ): SettleAskResult {
     const session = this.sessions.get(terminalId);
     if (!session) return { ok: false, reason: "gone" };
-    const entry = session.askLedger.get(this.ledgerKey(session, requestId));
+    this.touchSession(session);
+
+    // B7: Apply identical composite askId / verify.askId / verify.instanceId checks as answer().
+    const resolved = this.resolveAskIdentity(session, requestId, verify);
+    if (!resolved.ok) return resolved.result;
+    const rawRequestId = resolved.rawRequestId;
+
+    const entry = session.askLedger.get(this.ledgerKey(session, rawRequestId));
     if (entry?.state === "settled") return { ok: false, reason: "already_settled", outcome: entry.outcome ?? "answered" };
     if (!entry || !session.driver) return { ok: false, reason: "gone" };
-    const status = session.driver.answerQuestion(requestId, answers);
     const outcome = answers === null ? "skipped" : "answered";
+    const cas = this.approvalLedger.settleQuestion(entry.askId, outcome, verify?.actionHash, {
+      source: verify?.source ?? "desktop",
+      expectedInstanceId: session.instanceId,
+      expectedTerminalId: terminalId,
+    });
+    if (!cas.ok) {
+      if (cas.reason === "already_settled") {
+        return { ok: false, reason: "already_settled", outcome: ledgerOutcomeToAskOutcome(cas.outcome) };
+      }
+      if (cas.reason === "action_hash_mismatch") {
+        return { ok: false, reason: "invalid", problem: "malformed" };
+      }
+      return { ok: false, reason: "gone" };
+    }
+    const status = session.driver.answerQuestion(rawRequestId, answers);
     if (status === "gone") {
-      this.record(terminalId, { kind: "question_settled", requestId, outcome: "expired" });
+      this.record(terminalId, { kind: "question_settled", requestId: rawRequestId, outcome: "expired" });
       return { ok: false, reason: "gone" };
     }
     if (entry.state === "open") {
-      this.record(terminalId, { kind: "question_settled", requestId, outcome });
+      this.record(terminalId, { kind: "question_settled", requestId: rawRequestId, outcome });
     }
     return { ok: true, outcome };
   }
 
-  /** Every chat's currently open approvals and questions, for initial dock hydration (T-114). */
-  openAsks(): OpenAsk[] {
+  /** Every chat's currently open approvals and questions, enriched with replay-proof `askId` & `actionHash` (T-114 + Audit 2). */
+  openAsks(): EnrichedOpenAsk[] {
     const fallbackAt = (this.deps.now ?? (() => new Date()))().toISOString();
-    const list: OpenAsk[] = [];
+    const list: EnrichedOpenAsk[] = [];
     for (const [terminalId, session] of this.sessions.entries()) {
       const t = session.control;
       for (const approval of t.approvals) {
+        const entry = session.askLedger.get(this.ledgerKey(session, approval.requestId));
         list.push({
           key: approval.ask?.key ?? `${terminalId}:0:${approval.requestId}`,
+          askId: entry?.askId ?? makeAskId(session.instanceId, approval.requestId),
+          instanceId: entry?.instanceId ?? session.instanceId,
+          actionHash: entry?.actionHash ?? computeActionHash({ kind: "approval", toolName: approval.toolName, input: approval.input }),
           terminalId,
           requestId: approval.requestId,
           at: approval.ask?.at ?? fallbackAt,
@@ -1631,8 +2713,12 @@ export class ChatEngine {
         });
       }
       for (const question of t.questions) {
+        const entry = session.askLedger.get(this.ledgerKey(session, question.requestId));
         list.push({
           key: question.ask?.key ?? `${terminalId}:0:${question.requestId}`,
+          askId: entry?.askId ?? makeAskId(session.instanceId, question.requestId),
+          instanceId: entry?.instanceId ?? session.instanceId,
+          actionHash: entry?.actionHash ?? computeActionHash({ kind: "question", toolName: "question", input: question.questions }),
           terminalId,
           requestId: question.requestId,
           at: question.ask?.at ?? fallbackAt,
@@ -1895,6 +2981,7 @@ export class ChatEngine {
   /** Forgets a manager entirely (its terminal was closed). */
   forget(terminalId: string): void {
     this.deps.modes?.setChat?.(terminalId, null);
+    this.deps.pipePointers?.delete(terminalId);
     this.stop(terminalId);
     this.sessions.delete(terminalId);
     this.deps.jobState?.delete(terminalId);
@@ -1983,11 +3070,14 @@ export class ChatEngine {
     return out;
   }
 
-  /** Reduced transcript view for one chat (used by Notch Mini-Chat). */
+  /** Reduced transcript view for one chat (cached until `session.events` mutates — Audit B2). */
   transcriptOf(terminalId: string): ChatTranscript | null {
     const session = this.sessions.get(terminalId);
     if (!session) return null;
-    return { ...session.events.reduce(reduceChat, EMPTY_TRANSCRIPT), queue: this.outbox.shown(terminalId) };
+    if (!session.cachedTranscript) {
+      session.cachedTranscript = session.events.reduce(reduceChat, EMPTY_TRANSCRIPT);
+    }
+    return { ...session.cachedTranscript, queue: this.outbox.shown(terminalId) };
   }
 
   /**

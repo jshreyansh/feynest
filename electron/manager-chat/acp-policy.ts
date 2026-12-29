@@ -15,6 +15,35 @@ export type AcpRuntimeMode = "plan" | "default" | "auto-accept-edits" | "full-ac
 
 export const ACP_FULL_ACCESS_ID = "full-access";
 
+/**
+ * Audit 2 B1: Permissive CLI-native ACP modes that auto-approve tools inside the agent
+ * process and MUST NEVER be pushed or left active when `!isWindowOpen()`.
+ */
+export const ACP_AUTO_MODES: ReadonlySet<string> = new Set([
+  "bypassPermissions",
+  "dontAsk",
+  "yolo",
+  "auto",
+  "accept-edits",
+  "auto-accept-edits",
+  "acceptEdits",
+]);
+
+const PREFERRED_SAFE_ACP_MODES = ["ask", "default", "build", "code"] as const;
+
+/** Picks the safest non-auto underlying mode offered by an ACP agent while the window is closed. */
+export function pickSafeAcpMode(modes: readonly ChatModeOption[]): string | null {
+  for (const preferred of PREFERRED_SAFE_ACP_MODES) {
+    if (modes.some((m) => m.id === preferred)) return preferred;
+  }
+  const nonPlanSafe = modes.find(
+    (m) => !ACP_AUTO_MODES.has(m.id) && m.id !== ACP_FULL_ACCESS_ID && m.id !== "plan",
+  );
+  if (nonPlanSafe) return nonPlanSafe.id;
+  if (modes.some((m) => m.id === "plan")) return "plan";
+  return null;
+}
+
 export const ACP_FULL_ACCESS_MODE: ChatModeOption = {
   id: ACP_FULL_ACCESS_ID,
   label: "Full access",
@@ -247,7 +276,7 @@ export function isWorkspaceEditTool(toolName: string, toolCall: unknown): boolea
 
 export interface AcpPermissionPolicyDecision {
   decision: "allow" | "ask";
-  reason: "always-ask-tool" | "full-access" | "session-always-allow" | "workspace-edit" | "outside-workspace" | "prompt";
+  reason: "window-closed" | "always-ask-tool" | "full-access" | "session-always-allow" | "workspace-edit" | "outside-workspace" | "prompt";
   /** Whether the chat should emit an `auto_allowed` note when allowing. */
   notify: boolean;
 }
@@ -260,10 +289,19 @@ export interface AcpPermissionPolicyContext {
   alwaysAllowed: ReadonlySet<string>;
   workspaceRoots: readonly string[];
   cwd: string;
+  /**
+   * Audit 2 Section 2.2 Bug 2: when `false`, NO permission may be auto-approved
+   * (overrides `full-access`, `session-always-allow`, and `workspace-edit`).
+   */
+  windowOpen?: boolean;
 }
 
 /** Evaluates a single ACP permission ask against Feynest's unified policy. */
 export function evaluateAcpPermission(ctx: AcpPermissionPolicyContext): AcpPermissionPolicyDecision {
+  // Fail-closed closed-window invariant: NEVER auto-approve when no desktop window is open.
+  if (ctx.windowOpen === false) {
+    return { decision: "ask", reason: "window-closed", notify: false };
+  }
   if (!acpFullAccessAllows(ctx.toolCall, ctx.toolName)) {
     return { decision: "ask", reason: "always-ask-tool", notify: false };
   }
