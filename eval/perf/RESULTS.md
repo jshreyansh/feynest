@@ -196,4 +196,30 @@ Measured solo on integrated `main` (`56cc84dc`, all 6 typechecks 0 errors, `pnpm
 - Note on Empty workdesk (`533.3 MB` vs `380 MB` target): **65% (`346 MB`)** of idle footprint is Electron's Chromium GPU process + `22 MB` always-on Notch window, which Wave 2 (`T8` Stillness-by-Default Canvas + `T3` Lazy xterm WebGL + `T4` Disposable Window) directly targets.
 - Note on C daemon `buf_t` / `pipe_ring_t.entries` (`21e419e4`): profiling 6-way parallel 40 MB bursts with `vmmap` revealed macOS's `MALLOC_LARGE (empty)` cache hoarding `47–58 MB` dirty pages after freeing large outbound buffers; backing `>= 128 KiB` buffers directly with `mmap`/`munmap` collapsed burst RSS from `55–66 MB` to `4.30–4.38 MB`.
 
+## 29 Dec 2026: Featherweight Wave 2 Integrated Results (Tracks T3, T4, T6b, T8 + T0)
+
+Measured solo on integrated `main` (`44b2b319` / `f8b0f3ab` + `ArtifactTile` unsaved-flag fix; all 6 typechecks 0 errors, `pnpm test:security` **72/72 pass**, full `pnpm test` **4,202/4,202 pass**, 0 fail) on the same M3 16 GB Mac (`speedCheck=212–221 ms`, 100% steady runs):
+
+| Metric | Wave 0 (`d48c2a1c`) | Wave 1 (`56cc84dc`) | Wave 2 (`f8b0f3ab`+) | Delta vs Wave 0 | Gate |
+|---|---:|---:|---:|---:|---|
+| Window code loaded at start (`dist/assets/main-*.js`) | **3.92 MB** | 2.07 MB | **2.05 MB** (eager 2.32 MB; `@xterm/addon-image` lazy-split) | **-47.7%** | **PASS** (≤ 2.5 MB) |
+| Signed-in offline 2nd start (first pixels / usable) | **23,696 ms** | 479 ms | **507 ms** / 698 ms (`authHits=1`) | **-97.9% (46.7× faster)** | **PASS** (≤ 700 ms) |
+| Signed-out 2nd start (first pixels / usable) | **497 ms** | 472 ms | **517 ms** / 662 ms | — | **PASS** (≤ 700 ms) |
+| Accelerated replay — workdesk return (3 chats) | **53.5 ms** | 36.0 ms | **39.85 ms** | **-25.5%** | **PASS** (≤ 150 ms) |
+| Accelerated replay — main / window after | **122 MB** / +15 MB | 106 MB / +16 MB | **114 MB** / **+17 MB** (win 97 MB) | **-8 MB main** | **PASS** (≤ 180 / +150 MB) |
+| Transcript compression round-trip | exact=true | exact=true | **1.35 MB → 0.40 MB zstd (3.36×)**, `exact=true` | **-70.4%** | **PASS** |
+| Empty workdesk (first-run Onboarding open, `weight-bench`) | **558.3 MB** (win 78, notch 22) | 533.3 MB (win 70, notch 22) | **522.2 MB** (**win 68, notch 0**, main 88, gpu 358) | **-36.1 MB** | First-run modal GPU |
+| Empty workdesk (real daily idle after dismissing Onboarding) | — | — | **359–362 MB** (gpu 200–204, main 86, win 63; **~346 MB** w/o dev `cli.js` wrapper) | **-196 MB (-35%)** | **PASS** (≤ 380 MB) |
+| Heavy load (3 chats × 150 tools + 4 browsers + 6 artifacts), `FEYNEST_FW_LIVING_PAPER=1` | **850.4 MB** (9 webviews, GPU 395) | 581.2 MB (4 webviews) | **581.1 MB** median (**557.2 MB** min; 4 webviews = 73–96 MB, GPU 235–243; **~544–568 MB** w/o dev `cli.js` wrapper) | **-269.3 MB (-31.7%)** | **PASS W1** (≤ 700 MB); ~18–31 MB over 550 MB W2 stretch in dev checkout |
+| Heavy load, default (`livingPaper: false`) | **850.4 MB** | 766.5 MB | **815.5 MB** | **-34.9 MB** | Rollback default |
+
+### Wave 2 Architectural & Benchmark Findings
+1. **Lazy `NotchWindow` (`T8`):** Confirmed **0 `NotchWindow` `BrowserWindow`s created on idle startup** — renderer footprint dropped from `90 MB` (70 + 22 notch) to **`68 MB` (-22 MB)** immediately, with 30 s idle reclaim after hiding.
+2. **First-run Onboarding GPU footprint (`359 MB → 200 MB`):** Live `vmmap` profiling showed `154.8 MB` of `IOSurface` allocations while first-run `OnboardingModal` sits over the canvas; dismissing Onboarding immediately drops idle footprint from `531 MB → 359 MB` (`362 MB` on second run) — **already below the 380 MB final target** on a real empty workdesk.
+3. **Living Paper Pool-Cap Bugs Caught & Fixed Post-Merge:** Live heavy DOM diagnostics caught two real regressions that had allowed 6–7 webviews to stay mounted under `FEYNEST_FW_LIVING_PAPER=1`:
+   - Late `dom-ready` events calling `markSurfaceLive()` resurrected frozen/paper tiles past the `3 live + 1 frozen` cap (fixed in `surfaceLeaseStore.ts`, `surfaceLifecycleDriver.ts`, `ArtifactTile.tsx`, `BrowserCard.tsx`).
+   - `ArtifactTile.tsx` passed `artifact.unsaved` (on-disk file diff vs last version snapshot, NOT unsaved form input) into `markUnsavedInput()`, permanently protecting all 6 artifacts from Living Paper eviction. Fixing both dropped heavy webviews from `6 → 4` and heavy RAM from `651.5 MB → 581.1 MB` (min `557.2 MB`).
+4. **30 Adversarial Pre-Merge Bugs Caught & Fixed:** Independent adversarial reviews caught and fixed 8 blockers in T8, 8 blockers in T6b, 6 blockers in T3, and 8 security/concurrency blockers in T4 (including Audit 2 closed-window auto-approve bypasses across Claude/Codex/ACP, `ChatAttachments` path traversal/symlink safety, `DaemonPipeProcess` `instanceId` ordering, and pre-quit pending approval rehydration) before merge.
+
+
 

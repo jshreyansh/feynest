@@ -91,18 +91,20 @@ export function ArtifactTileNode({ tileId, path }: { tileId: string; path: strin
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [surfaceId, workdeskId, artifact?.key]);
 
-  // Keep unsaved-artifact protection and thumbnail metadata synced into the broker.
+  // Keep artifact thumbnail metadata synced into the Living Paper broker.
+  // Note: `artifact.unsaved` indicates on-disk files differ from the last
+  // version snapshot (files are already safely on disk), NOT unsaved in-page
+  // form input — so it must NOT mark the tile protected from Living Paper.
   useEffect(() => {
     if (!artifact) return;
     const store = useSurfaceLeaseStore.getState();
-    store.markUnsavedInput(surfaceId, Boolean(artifact.unsaved));
     if (artifact.thumbnail && !store.surfaces[surfaceId]?.snapshot.snapshotPath) {
       store.updateSnapshot(surfaceId, {
         snapshotPath: artifact.thumbnail,
         capturedAt: artifact.modified || null,
       });
     }
-  }, [surfaceId, artifact?.unsaved, artifact?.thumbnail, artifact?.modified]);
+  }, [surfaceId, artifact?.thumbnail, artifact?.modified]);
 
   // Failsafe timer so waking never stalls behind the paper overlay (> 1,000 ms).
   const surfaceState = livingPaper
