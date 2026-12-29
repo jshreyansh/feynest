@@ -312,6 +312,8 @@ export class PaperSnapshotStore {
   private readonly entries = new Map<string, StoredPaperEntry>();
   /** Monotonic per-tile version counter so re-captures never collide with browser img cache. */
   private readonly versions = new Map<string, number>();
+  /** Optional listeners notified whenever a snapshot is written via `put()`. */
+  private readonly updateListeners = new Set<(meta: PaperSnapshotMeta) => void>();
 
   constructor(opts: PaperStoreOptions = {}) {
     const requested = opts.maxEntries ?? PAPER_MAX_ENTRIES;
@@ -426,7 +428,23 @@ export class PaperSnapshotStore {
       if (evicted) this.releaseEntry(evicted);
     }
 
-    return toMeta(entry);
+    const meta = toMeta(entry);
+    for (const listener of [...this.updateListeners]) {
+      try {
+        listener(meta);
+      } catch {
+        // Never allow listener errors to break snapshot persistence.
+      }
+    }
+    return meta;
+  }
+
+  /** Subscribes to snapshot updates written into this store. */
+  subscribe(listener: (meta: PaperSnapshotMeta) => void): () => void {
+    this.updateListeners.add(listener);
+    return () => {
+      this.updateListeners.delete(listener);
+    };
   }
 
   /** Gets snapshot metadata, touching LRU order. When `version` is passed, requires exact match. */
@@ -468,6 +486,22 @@ export class PaperSnapshotStore {
     this.entries.delete(storageKey);
     this.releaseEntry(entry);
     return true;
+  }
+
+  /**
+   * Evicts and unlinks every snapshot matching `tileId` across all workdesks.
+   * Used by `notifySecretLock(tileId)` so no prior snapshot survives a blind sign-in.
+   */
+  deleteByTile(tileId: string): number {
+    if (typeof tileId !== "string" || tileId.length === 0) return 0;
+    let removed = 0;
+    for (const [key, entry] of [...this.entries.entries()]) {
+      if (entry.tileId !== tileId) continue;
+      this.entries.delete(key);
+      this.releaseEntry(entry);
+      removed++;
+    }
+    return removed;
   }
 
   /** Evicts all snapshots belonging to `workdeskId` and removes its disk folder if present. */

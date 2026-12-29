@@ -62,12 +62,18 @@ import { findTerminal } from "../actions/terminalLookup";
 import { TERMINAL_TYPE_CONFIG } from "../terminal/terminalTypeConfig";
 import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
 import { createHoverWakeController } from "../surfaces/hoverWake";
-import { PinLiveButton, SurfacePaperOverlay } from "../surfaces/SurfacePaperOverlay";
-import { isInlineDataUrl } from "../surfaces/paperBridge";
+import {
+  PinLiveButton,
+  SurfacePaperOverlay,
+  useSurfaceRevealFade,
+} from "../surfaces/SurfacePaperOverlay";
+import { getSurfacePaperBridge, isInlineDataUrl } from "../surfaces/paperBridge";
 import {
   hydrateLivingPaperFlag,
+  registerSurfaceRuntimeHandle,
   useSurfaceLeaseStore,
 } from "../surfaces/surfaceLeaseStore";
+import { ensureLivingPaperGovernor } from "../surfaces/surfaceLifecycleDriver";
 
 declare global {
   namespace JSX {
@@ -147,9 +153,22 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
   const pinnedLive = useSurfaceLeaseStore((s) => Boolean(s.pinnedIds[cardId]));
   const redactedReason = useSurfaceLeaseStore((s) => s.redactedReasons[cardId] ?? null);
 
+  const mountedRef = useRef(true);
+  const handoffInFlightRef = useRef<Promise<void> | null>(null);
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   useEffect(() => {
     void hydrateLivingPaperFlag();
   }, []);
+
+  useEffect(() => {
+    if (livingPaper) ensureLivingPaperGovernor();
+  }, [livingPaper]);
 
   // Register managed browser tiles in the unified Living Paper lease broker.
   useEffect(() => {
@@ -180,7 +199,16 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
   useEffect(() => {
     if (!livingPaper || connectedBinding) return;
     const store = useSurfaceLeaseStore.getState();
-    store.setGuardReason(cardId, "agent_active", isDrivenByAgent);
+    if (isDrivenByAgent) {
+      // Only attach `"agent_active"` guard on already-mounted surfaces; NEVER
+      // promote a `"paper"` tile to `"live"` (preserves offscreen agent browsing!).
+      const curState = store.surfaces[cardId]?.state;
+      if (curState && curState !== "paper") {
+        store.setGuardReason(cardId, "agent_active", true);
+      }
+      return;
+    }
+    store.setGuardReason(cardId, "agent_active", false);
   }, [livingPaper, connectedBinding, cardId, isDrivenByAgent]);
 
   useEffect(() => {
@@ -199,6 +227,22 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
       if (projected) useSurfaceLeaseStore.getState().setProjected(cardId, false);
     };
   }, [livingPaper, connectedBinding, cardId, Boolean(projectedLayout)]);
+
+  // Track active selection as a focus lease so untouched background tiles can
+  // transition `live -> frozen -> paper` via the idle governor.
+  const prevSelectedRef = useRef(isSelected);
+  useEffect(() => {
+    const wasSelected = prevSelectedRef.current;
+    prevSelectedRef.current = isSelected;
+    if (!livingPaper || connectedBinding) return;
+    const store = useSurfaceLeaseStore.getState();
+    const curState = store.surfaces[cardId]?.state;
+    if (isSelected && !wasSelected && curState && curState !== "paper") {
+      store.wakeSurface(cardId, "focus", { immediateLive: curState === "frozen" });
+    } else if (!isSelected && wasSelected) {
+      store.releaseSurfaceLease(cardId, "focus");
+    }
+  }, [livingPaper, connectedBinding, cardId, isSelected]);
 
   const effectiveSurfaceState = connectedBinding
     ? "live"
@@ -222,6 +266,37 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
         effectiveSurfaceState === "waking" ||
         effectiveSurfaceState === "frozen"
       : !discarded);
+  const { showOverlay: showPaperOverlay, fading: paperFading } = useSurfaceRevealFade(
+    livingPaper && !connectedBinding,
+    effectiveSurfaceState,
+  );
+
+  // Register live `<webview>` runtime handle so frozen->live wakes unhide DOM
+  // synchronously (<= 300 ms) and idle freeze/demotion captures guarded paper first.
+  useEffect(() => {
+    if (!livingPaper || connectedBinding || !shouldMountWebview) return;
+    return registerSurfaceRuntimeHandle({
+      surfaceId: cardId,
+      kind: "browser",
+      workdeskId,
+      getWebContentsId: () => {
+        try {
+          return webviewRef.current?.getWebContentsId?.() ?? null;
+        } catch {
+          return null;
+        }
+      },
+      getTheme: () => tab.canvasScheme,
+      getCssSize: () => ({ width: card.w, height: card.h }),
+      revealSync: () => {
+        const el = webviewRef.current as HTMLElement | null;
+        if (!el) return;
+        el.style.visibility = "";
+        el.style.contentVisibility = "";
+        el.style.pointerEvents = "";
+      },
+    });
+  }, [livingPaper, connectedBinding, shouldMountWebview, cardId, workdeskId, tab.canvasScheme, card.w, card.h]);
 
   // Failsafe timer so `waking -> live` never stalls behind the paper overlay (> 1,000 ms).
   useEffect(() => {
@@ -232,26 +307,76 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
     return () => window.clearTimeout(timer);
   }, [livingPaper, effectiveSurfaceState, cardId]);
 
+  const isProjected = Boolean(projectedLayout);
   const wakeBrowserSurface = useCallback(
     (reason: "hover" | "focus", immediateLive = false) => {
-      useBrowserDiscardStore.getState().wake(card.id, undefined, { force: false });
-      useSurfaceLeaseStore.getState().wakeSurface(cardId, reason, { immediateLive });
+      const completeWake = () => {
+        if (!mountedRef.current || !(card.id in useBrowserCardStore.getState().cards)) return;
+        useBrowserDiscardStore.getState().wake(card.id, undefined, { force: false });
+        useSurfaceLeaseStore.getState().wakeSurface(cardId, reason, { immediateLive });
+      };
+      // For any unmounted paper tile when the offscreen pool bridge exists, run
+      // an O(1) deduplicated handoff check BEFORE mounting `<webview>` so any
+      // background offscreen window transfers URL/scroll/cookies and is destroyed
+      // before two pages can coexist.
+      const bridge = getSurfacePaperBridge();
+      if (livingPaper && !shouldMountWebview && bridge?.offscreenHandoff) {
+        if (!handoffInFlightRef.current) {
+          handoffInFlightRef.current = bridge
+            .offscreenHandoff({ tileId: cardId })
+            .then((handoff) => {
+              if (!handoff || !mountedRef.current || !(card.id in useBrowserCardStore.getState().cards)) {
+                return;
+              }
+              if (handoff.url && handoff.url !== "about:blank") {
+                updateBrowserCardInScene(card.id, {
+                  url: handoff.url,
+                  ...(handoff.title ? { title: handoff.title } : {}),
+                });
+              }
+              const sx =
+                typeof handoff.scrollOffset?.x === "number" && Number.isFinite(handoff.scrollOffset.x)
+                  ? Math.max(0, Math.round(handoff.scrollOffset.x))
+                  : 0;
+              const sy =
+                typeof handoff.scrollOffset?.y === "number" && Number.isFinite(handoff.scrollOffset.y)
+                  ? Math.max(0, Math.round(handoff.scrollOffset.y))
+                  : 0;
+              useSurfaceLeaseStore.getState().updateSnapshot(cardId, {
+                scrollX: sx,
+                scrollY: sy,
+                ...(handoff.paper?.url
+                  ? { snapshotPath: handoff.paper.url, capturedAt: handoff.paper.capturedAt }
+                  : {}),
+              });
+            })
+            .catch(() => {
+              // Fall through to standard live wake.
+            })
+            .finally(() => {
+              handoffInFlightRef.current = null;
+            });
+        }
+        void handoffInFlightRef.current.then(completeWake, completeWake);
+        return;
+      }
+      completeWake();
     },
-    [card.id, cardId],
+    [card.id, cardId, livingPaper, shouldMountWebview],
   );
 
   const hoverWake = useMemo(
     () =>
       createHoverWakeController({
         canWake: () =>
-          !projectedLayout &&
+          !isProjected &&
           zoomedOutScale >= MOVE_ANYWHERE_BELOW &&
           !useCanvasStore.getState().isAnimating,
         onWake: () => {
           wakeBrowserSurface("hover");
         },
       }),
-    [projectedLayout, zoomedOutScale, wakeBrowserSurface],
+    [isProjected, zoomedOutScale, wakeBrowserSurface],
   );
   useEffect(() => () => hoverWake.cancel(), [hoverWake]);
 
@@ -380,10 +505,42 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
         }
       }, 250);
     };
+    let revealRaf = 0;
     const onDomReady = () => {
-      if (useSurfaceLeaseStore.getState().livingPaperEnabled) {
-        useSurfaceLeaseStore.getState().markSurfaceLive(cardId);
+      const store = useSurfaceLeaseStore.getState();
+      if (!store.livingPaperEnabled) return;
+      const snap = store.surfaces[cardId]?.snapshot;
+      if (
+        snap &&
+        Number.isFinite(snap.scrollX) &&
+        Number.isFinite(snap.scrollY) &&
+        (snap.scrollX > 0 || snap.scrollY > 0)
+      ) {
+        const sx = Math.max(0, Math.round(snap.scrollX));
+        const sy = Math.max(0, Math.round(snap.scrollY));
+        const code = `window.scrollTo(${sx}, ${sy})`;
+        const isolated = (
+          wv as unknown as {
+            executeJavaScriptInIsolatedWorld?: (
+              worldId: number,
+              scripts: Array<{ code: string }>,
+              userGesture?: boolean,
+            ) => Promise<unknown>;
+          }
+        ).executeJavaScriptInIsolatedWorld;
+        if (typeof isolated === "function") {
+          void isolated.call(wv, 1, [{ code }], false).catch(() => {});
+        } else {
+          void wv.executeJavaScript(code, false).catch(() => {});
+        }
       }
+      // Cancel any prior pending reveal frame if dom-ready fires twice.
+      if (revealRaf) window.cancelAnimationFrame(revealRaf);
+      // Settle one paint frame before fading paper overlay out so wake has zero flash.
+      revealRaf = window.requestAnimationFrame(() => {
+        revealRaf = 0;
+        useSurfaceLeaseStore.getState().markSurfaceLive(cardId);
+      });
     };
     wv.addEventListener("dom-ready", onDomReady);
     wv.addEventListener("page-favicon-updated", onFavicon);
@@ -392,6 +549,7 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
     wv.addEventListener("media-started-playing", onMedia);
     wv.addEventListener("media-paused", onMedia);
     return () => {
+      if (revealRaf) window.cancelAnimationFrame(revealRaf);
       wv.removeEventListener("dom-ready", onDomReady);
       wv.removeEventListener("page-favicon-updated", onFavicon);
       wv.removeEventListener("did-start-loading", onStartLoading);
@@ -938,14 +1096,12 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
                   backgroundColor: browserCanvasColor(tab.canvasScheme),
                   colorScheme: "normal",
                   ...(effectiveSurfaceState === "frozen"
-                    ? { visibility: "hidden", pointerEvents: "none" }
+                    ? { visibility: "hidden", contentVisibility: "hidden", pointerEvents: "none" }
                     : {}),
                 }}
               />
             )}
-            {(effectiveSurfaceState === "paper" ||
-              effectiveSurfaceState === "waking" ||
-              effectiveSurfaceState === "frozen") && (
+            {showPaperOverlay && (
               <SurfacePaperOverlay
                 state={effectiveSurfaceState}
                 title={card.title || card.url}
@@ -958,6 +1114,7 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
                 capturedAt={surface?.snapshot.capturedAt ?? discarded?.discardedAt ?? null}
                 redactedReason={redactedReason}
                 kind="browser"
+                fading={paperFading}
                 onWakeClick={() => wakeBrowserSurface("focus")}
                 onPointerEnter={(e) => hoverWake.onPointerEnter(e.clientX, e.clientY)}
                 onPointerMove={(e) => hoverWake.onPointerMove(e.clientX, e.clientY)}

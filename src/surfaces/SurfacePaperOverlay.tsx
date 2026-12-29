@@ -1,8 +1,49 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Clock, Lock, Pin, PinOff } from "lucide-react";
 import type { SurfaceLifecycleState } from "../../shared/surface-lease";
+import { resolveRevealFadeFrame, SURFACE_REVEAL_FADE_MS } from "./revealFade";
 import { formatSurfaceAge } from "./surfaceLeaseStore";
 import "./surfaces.css";
+
+export { resolveRevealFadeFrame, SURFACE_REVEAL_FADE_MS };
+
+/**
+ * Keeps `SurfacePaperOverlay` mounted continuously with `fading = true`
+ * (`opacity: 0; pointer-events: none`) on the exact render frame when a surface
+ * transitions from `paper`, `waking`, or `frozen` into `live`/`pinned`,
+ * eliminating unmount/remount flash while letting clicks reach the `<webview>`
+ * immediately.
+ */
+export function useSurfaceRevealFade(
+  livingPaper: boolean,
+  state: SurfaceLifecycleState,
+): { showOverlay: boolean; fading: boolean } {
+  const prevStateRef = useRef<SurfaceLifecycleState>(state);
+  const [fadingState, setFadingState] = useState(false);
+
+  const frame = resolveRevealFadeFrame(livingPaper, prevStateRef.current, state, fadingState);
+
+  useEffect(() => {
+    const prev = prevStateRef.current;
+    prevStateRef.current = state;
+
+    const { revealed } = resolveRevealFadeFrame(livingPaper, prev, state, fadingState);
+    if (!revealed) {
+      setFadingState(false);
+      return;
+    }
+
+    setFadingState(true);
+    const timer = window.setTimeout(() => setFadingState(false), SURFACE_REVEAL_FADE_MS);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [livingPaper, state]);
+
+  return {
+    showOverlay: frame.showOverlay,
+    fading: frame.fading,
+  };
+}
 
 /**
  * Shared Quiet Surface paper sheet & stale badge for both `BrowserCard` and
@@ -22,6 +63,8 @@ export interface SurfacePaperOverlayProps {
   capturedAt: number | null;
   redactedReason?: string | null;
   kind: "browser" | "artifact";
+  /** True during the 80ms cross-fade out after a surface becomes live (zero flash). */
+  fading?: boolean;
   onWakeClick: () => void;
   onPointerEnter?: (e: React.PointerEvent<HTMLButtonElement>) => void;
   onPointerMove?: (e: React.PointerEvent<HTMLButtonElement>) => void;
@@ -35,6 +78,7 @@ export function SurfacePaperOverlay({
   capturedAt,
   redactedReason,
   kind,
+  fading = false,
   onWakeClick,
   onPointerEnter,
   onPointerMove,
@@ -65,9 +109,12 @@ export function SurfacePaperOverlay({
       className="lp-paper-overlay"
       data-paper-overlay={kind}
       data-paper-state={state}
+      data-fading={fading ? "true" : undefined}
       data-redacted={redactedReason ? "true" : undefined}
       aria-label={isWaking ? `Waking ${title}` : `Wake ${title}`}
+      tabIndex={fading ? -1 : undefined}
       onClick={(e) => {
+        if (fading) return;
         e.stopPropagation();
         onWakeClick();
       }}
