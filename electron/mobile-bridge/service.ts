@@ -362,7 +362,12 @@ export class MobileService {
       onDeviceRemoved: (deviceId) => {
         this.bridge.removeDevice(deviceId);
       },
-      onState: () => this.emit(),
+      onState: (state) => {
+        this.emit();
+        if (state === "live" && this.persistence.enabled() && this.devices.list().length > 0) {
+          void this.bridge.broadcastWorkdesks().catch(() => {});
+        }
+      },
       log: deps.log,
       ...(deps.connect ? { connect: deps.connect } : {}),
     });
@@ -541,10 +546,16 @@ export class MobileService {
       return;
     }
     if (!this.persistence.enabled()) return;
-    await this.relay.start();
+    // Hydrate snapshot-backed manager/workdesk state immediately without waiting
+    // for mainWindow to mount, so early chat/approval events and phone commands
+    // work seamlessly on windowless startup and restart.
+    await Promise.all([
+      this.relay.start(),
+      this.bridge.refreshManagers().catch(() => {}),
+    ]);
     this.remote.start();
-    void this.bridge.refreshManagers().catch(() => {});
     this.refresh ??= setInterval(() => void this.bridge.refreshManagers().catch(() => {}), 30_000);
+    this.refresh.unref?.();
   }
 
   async setEnabled(on: boolean): Promise<MobileStatus> {
@@ -634,6 +645,70 @@ export class MobileService {
       this.workdeskSyncTimer = null;
       void this.bridge.broadcastWorkdesks().catch(() => {});
     }, 220);
+  }
+
+  /**
+   * Notifies the mobile bridge when the desktop BrowserWindow opens or is
+   * disposed/closed. Immediately triggers a snapshot-backed sync so paired
+   * phones stay up to date instead of seeing a drop or empty state.
+   */
+  async notifyWindowStateChanged(_open: boolean): Promise<void> {
+    if (!this.persistence.enabled()) return;
+    if (this.workdeskSyncTimer) {
+      clearTimeout(this.workdeskSyncTimer);
+      this.workdeskSyncTimer = null;
+    }
+    try {
+      if (this.devices.list().length > 0) {
+        await this.bridge.broadcastWorkdesks();
+      } else {
+        await this.bridge.refreshManagers();
+      }
+    } catch (error) {
+      this.deps.log?.(`[mobile] window state sync failed: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  }
+
+  /**
+   * Gracefully flushes pending chat/workdesk/activity state before closing the
+   * relay socket cleanly during app quit. Always bounded (<= 500 ms) so quit
+   * never hangs even if a callback or socket stalls.
+   */
+  async prepareForShutdown(
+    mode: "keep_agents" | "stop_all",
+    opts?: { timeoutMs?: number },
+  ): Promise<void> {
+    const timeoutMs = Math.max(0, Math.min(500, opts?.timeoutMs ?? 400));
+    if (this.activityRefresh) {
+      clearTimeout(this.activityRefresh);
+      this.activityRefresh = null;
+    }
+    if (this.workdeskSyncTimer) {
+      clearTimeout(this.workdeskSyncTimer);
+      this.workdeskSyncTimer = null;
+    }
+    if (this.persistence.enabled()) {
+      try {
+        this.bridge.flush();
+      } catch {
+        // Never block quit on flush errors.
+      }
+      if (mode === "keep_agents" && this.relay.current === "live" && this.devices.list().length > 0) {
+        let timer: ReturnType<typeof setTimeout> | null = null;
+        try {
+          await Promise.race([
+            this.bridge.broadcastWorkdesks().catch(() => {}),
+            new Promise<void>((resolve) => {
+              timer = setTimeout(resolve, timeoutMs);
+              timer.unref?.();
+            }),
+          ]);
+        } finally {
+          if (timer) clearTimeout(timer);
+        }
+      }
+    }
+    await this.shutdown();
   }
 
   async shutdown(): Promise<void> {
