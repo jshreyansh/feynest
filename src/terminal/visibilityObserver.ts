@@ -31,6 +31,7 @@ export interface RecoveryEvent {
 }
 
 export type RecoveryListener = (event: RecoveryEvent) => void;
+export type HiddenListener = (reason: string) => void;
 
 export interface VisibilityObserverDiagnosticEvent {
   kind: string;
@@ -57,6 +58,7 @@ const DEFAULT_DEDUP_WINDOW_MS = 200;
 
 export class VisibilityObserver {
   private readonly listeners = new Set<RecoveryListener>();
+  private readonly hiddenListeners = new Set<HiddenListener>();
   private readonly now: () => number;
   private readonly recordDiagnostic?: (
     event: VisibilityObserverDiagnosticEvent,
@@ -90,6 +92,8 @@ export class VisibilityObserver {
       const onVisibility = () => {
         if (document.visibilityState === "visible") {
           this.dispatch("visibility_change_to_visible", "heavy");
+        } else if (document.visibilityState === "hidden") {
+          this.dispatchHidden("visibility_change_to_hidden");
         }
       };
       document.addEventListener("visibilitychange", onVisibility);
@@ -105,9 +109,9 @@ export class VisibilityObserver {
       this.cleanups.push(() => document.removeEventListener("resume", onResume));
 
       const onFreeze = () => {
-        // We don't dispatch on freeze (renderer is going dormant), but log it
-        // so diagnostics show the full lifecycle.
+        // Release GPU resources while frozen and log the full lifecycle.
         this.recordDiagnostic?.({ kind: "page_lifecycle_freeze" });
+        this.dispatchHidden("page_lifecycle_freeze");
       };
       document.addEventListener("freeze", onFreeze);
       this.cleanups.push(() => document.removeEventListener("freeze", onFreeze));
@@ -147,9 +151,50 @@ export class VisibilityObserver {
     };
   }
 
+  onHidden(listener: HiddenListener): () => void {
+    this.hiddenListeners.add(listener);
+    return () => {
+      this.hiddenListeners.delete(listener);
+    };
+  }
+
+  /** Notifies listeners that the renderer became hidden/frozen so GPU contexts can be released. */
+  dispatchHidden(reason: string): void {
+    // Clear recovery dedup timestamps so a rapid hide -> show transition within
+    // `dedupWindowMs` is never swallowed by a pre-hide recovery stamp.
+    this.lastBySeverity.heavy = 0;
+    this.lastBySeverity.light = 0;
+    this.recordDiagnostic?.({
+      kind: "visibility_observer_hidden",
+      data: { reason },
+    });
+    for (const listener of this.hiddenListeners) {
+      try {
+        listener(reason);
+      } catch {
+        // a misbehaving subscriber must not break others
+      }
+    }
+  }
+
   /** Public for callers that synthesize their own triggers (e.g. paint
    *  heartbeat in a future PR). Goes through the same dedup logic. */
   dispatch(reason: string, severity: RecoverySeverity): void {
+    // While the document is still hidden, an early `tc:lifecycle:visible` IPC
+    // (which can arrive 5-30ms before Chromium flips `document.visibilityState`)
+    // must NOT stamp `lastBySeverity.heavy` and block the real
+    // `visibility_change_to_visible` event once WebGL can actually be acquired.
+    if (
+      typeof document !== "undefined" &&
+      document.visibilityState === "hidden"
+    ) {
+      this.recordDiagnostic?.({
+        kind: "visibility_observer_skipped",
+        data: { reason, severity, document_hidden: true },
+      });
+      return;
+    }
+
     const now = this.now();
     const sinceSame = now - this.lastBySeverity[severity];
     if (sinceSame < this.dedupWindowMs) {

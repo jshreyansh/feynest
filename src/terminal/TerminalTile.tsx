@@ -41,6 +41,7 @@ import {
   focusTerminalRuntime,
   getTerminalPtyId,
   getTerminalRuntime,
+  setTerminalRuntimeVisibility,
   touchTerminalRuntime,
   wakeTerminalRuntime,
   useTerminalRuntimeStore,
@@ -443,7 +444,7 @@ export function TerminalTile({
   // re-attaches, no xterm is ever recreated, and the tile stays blank for
   // the rest of the session even though the PTY and scrollback are fine.
   useEffect(() => {
-    if (lodMode !== "live" || !containerEl || useAgentRenderer) {
+    if (lodMode !== "live" || !containerEl || useAgentRenderer || terminal.minimized) {
       return;
     }
 
@@ -454,12 +455,43 @@ export function TerminalTile({
         detail: {
           container_present: !!containerEl,
           lod_mode: lodMode,
+          minimized: !!terminal.minimized,
           use_agent_renderer: useAgentRenderer,
         },
-        reason: "terminal_tile_live_effect_cleanup",
+        reason: terminal.minimized
+          ? "terminal_tile_minimized"
+          : "terminal_tile_live_effect_cleanup",
       });
     };
-  }, [lodMode, terminal.id, useAgentRenderer, containerEl, runtimeEpoch]);
+  }, [lodMode, terminal.id, terminal.minimized, useAgentRenderer, containerEl, runtimeEpoch]);
+
+  // Release WebGL context when a mounted tile scrolls off-viewport or sits
+  // inside a hidden layer (e.g. Canvas hidden behind Grid), and reacquire when
+  // it becomes visible again.
+  useEffect(() => {
+    if (
+      lodMode !== "live" ||
+      !containerEl ||
+      useAgentRenderer ||
+      terminal.minimized ||
+      typeof IntersectionObserver !== "function"
+    ) {
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[entries.length - 1];
+        if (!entry) return;
+        setTerminalRuntimeVisibility(terminal.id, entry.isIntersecting);
+      },
+      { threshold: 0 },
+    );
+    observer.observe(containerEl);
+    return () => {
+      observer.disconnect();
+    };
+  }, [lodMode, terminal.id, terminal.minimized, useAgentRenderer, containerEl, runtimeEpoch]);
 
   useEffect(() => {
     if (!useAgentRenderer) return;

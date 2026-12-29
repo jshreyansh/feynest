@@ -22,6 +22,8 @@ export interface PtyLaunchOptions {
   envOverrides?: Record<string, string | undefined>;
   terminalId?: string;
   terminalType?: string;
+  /** Who opened this terminal ("user" | "agent"), when known. */
+  origin?: string;
   theme?: "dark" | "light";
 }
 
