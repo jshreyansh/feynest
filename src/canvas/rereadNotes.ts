@@ -64,7 +64,18 @@ export function installRereadNotes(): () => void {
 
   const timers = new Map<string, ReturnType<typeof setTimeout>>();
   const check = () => {
-    for (const connection of Object.values(useConnectionStore.getState().connections)) {
+    const liveConnections = useConnectionStore.getState().connections;
+    for (const id of lastSent.keys()) {
+      if (!(id in liveConnections)) {
+        lastSent.delete(id);
+        const timer = timers.get(id);
+        if (timer !== undefined) {
+          clearTimeout(timer);
+          timers.delete(id);
+        }
+      }
+    }
+    for (const connection of Object.values(liveConnections)) {
       if (!isRereadWire(connection)) continue;
       const text = noteText(connection.from.id);
       if (text === null || lastSent.get(connection.id) === text) continue;
@@ -90,9 +101,15 @@ export function installRereadNotes(): () => void {
   const offTasks = useTaskStore.subscribe((now, was) => {
     if (now.tasks !== was.tasks) check();
   });
+  const offConnections = useConnectionStore.subscribe((now, was) => {
+    if (now.connections !== was.connections) check();
+  });
   return () => {
     offNotes();
     offTasks();
+    offConnections();
     for (const timer of timers.values()) clearTimeout(timer);
+    timers.clear();
+    lastSent.clear();
   };
 }

@@ -272,11 +272,10 @@ export function SpatialWaypointsLayer() {
               transform: "translateX(-50%)",
               whiteSpace: "nowrap",
               padding: "3px 7px",
-              borderRadius: 4,
-              background:
-                "color-mix(in srgb, var(--surface) 85%, transparent)",
-              backdropFilter: "blur(4px)",
-              WebkitBackdropFilter: "blur(4px)",
+              borderRadius: 6,
+              background: "var(--surface-card)",
+              border: "1px solid var(--divider-strong)",
+              boxShadow: "var(--shadow-elev-1)",
               color: "var(--text-secondary)",
               animation:
                 "tc-fade-in var(--duration-natural) var(--ease-out-soft) both",

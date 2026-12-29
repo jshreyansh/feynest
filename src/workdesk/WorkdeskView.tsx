@@ -44,6 +44,13 @@ import { readTerminalTail } from "../terminal/terminalRegistry";
 import type { ChatTranscript } from "../../shared/chat-transcript";
 import { cleanTailLines } from "./terminalTail";
 import { useBrowserSnapshots } from "./browserSnapshots";
+import {
+  MAX_OVERVIEW_PREVIEWS,
+  MAX_PARKED_TABS,
+  OverviewPreviewCache,
+  reconcileParkedTabs,
+  recordParkedTab,
+} from "./workdeskRetention";
 import { WorkdeskTab as NodeTab } from "./WorkdeskTab";
 import { TabIcon } from "./TabIcon";
 import { GridArea, OVERVIEW, useSteadyOrder, type GridBox } from "./panels/GridArea";
@@ -127,6 +134,25 @@ const WorkdeskTab = memo(function WorkdeskTab({ card, onClose }: { card: TabCard
   const close = useCallback(() => onClose(card), [card, onClose]);
   return <NodeTab card={card} onClose={close} />;
 });
+
+/**
+ * Unmount-on-hide host for `useBrowserSnapshots`: when the user leaves Overview
+ * or switches workdesk, unmounting this child immediately releases retained PNG
+ * snapshot strings and stops capture timers without altering `browserSnapshots.ts`.
+ */
+function OverviewSnapshotsHost({
+  browserIds,
+  onSnapshots,
+}: {
+  browserIds: readonly string[];
+  onSnapshots: (next: Record<string, string>) => void;
+}) {
+  const raw = useBrowserSnapshots(browserIds, true, 3000);
+  useEffect(() => {
+    onSnapshots(raw);
+  }, [raw, onSnapshots]);
+  return null;
+}
 
 /** The key a card is pulled out by; a task opens inside the board, so it has none. */
 function dragKeyOf(card: OverviewCard): string | undefined {
@@ -381,8 +407,62 @@ export function WorkdeskView() {
     if (openCard) seenOpen.current = tabKey(openCard);
     else if (openNode && seenOpen.current === tabKey(openNode) && !cardOf.has(tabKey(openNode))) useWorkdeskViewStore.getState().forgetTab(openNode);
   }, [openNode, openCard, cardOf]);
-  const browserIds = useMemo(() => sections.browserGroups.flatMap((g) => g.cards.map((c) => c.id)), [sections]);
-  const snapshots = useBrowserSnapshots(browserIds, mode === "grid" && !openCard, 3000);
+  const rawBrowserIds = sections.browserGroups.flatMap((g) => g.cards.map((c) => c.id));
+  const browserIdsKey = rawBrowserIds.join("|");
+  const browserIds = useMemo(
+    () => (browserIdsKey ? browserIdsKey.split("|") : []),
+    [browserIdsKey],
+  );
+  const browserIdSet = useMemo(() => new Set(browserIds), [browserIds]);
+  const workdeskKey = activeCanvasId ?? "default";
+  const previewCacheRef = useRef<OverviewPreviewCache | null>(null);
+  if (!previewCacheRef.current) {
+    previewCacheRef.current = new OverviewPreviewCache({ maxEntries: MAX_OVERVIEW_PREVIEWS });
+  }
+  const [snapshots, setSnapshots] = useState<Record<string, string>>({});
+  const handleSnapshots = useCallback(
+    (incoming: Record<string, string>) => {
+      const next = previewCacheRef.current!.sync(incoming, browserIdSet, workdeskKey);
+      setSnapshots((prev) => {
+        const prevKeys = Object.keys(prev);
+        const nextKeys = Object.keys(next);
+        if (prevKeys.length === nextKeys.length && nextKeys.every((k) => prev[k] === next[k])) {
+          return prev;
+        }
+        return next;
+      });
+    },
+    [browserIdSet, workdeskKey],
+  );
+
+  // Release retained Overview preview PNGs whenever Overview hides or the workdesk changes.
+  useEffect(() => {
+    if (!overviewShown || browserIds.length === 0) {
+      previewCacheRef.current?.clearAll();
+      setSnapshots((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+    }
+  }, [overviewShown, workdeskKey, browserIds.length]);
+
+  // Clear parked tabs & terminal tail caches when leaving Grid or switching workdesks.
+  useEffect(() => {
+    if (mode !== "grid") {
+      setParked((prev) => (prev.length === 0 ? prev : []));
+      setTails((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+      previewCacheRef.current?.clearAll();
+      setSnapshots((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+    }
+  }, [mode]);
+
+  useEffect(() => {
+    setParked((prev) => (prev.length === 0 ? prev : []));
+    setTails((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+    previewCacheRef.current?.clearAll();
+    setSnapshots((prev) => (Object.keys(prev).length === 0 ? prev : {}));
+  }, [workdeskKey]);
+
+  useEffect(() => () => {
+    previewCacheRef.current?.clearAll();
+  }, []);
 
   // A background job's tile has no terminal of its own: its card shows the job's latest output.
   const jobTiles = useMemo(
@@ -452,7 +532,7 @@ export function WorkdeskView() {
   // The strip: every terminal and browser, and a note while it's open or was
   // put back from a panel. In the tabs' own order, which doesn't follow
   // state: a tab stays put. What's out in a panel has no tab (T-111).
-  const out = panelsOf(tree);
+  const out = useMemo(() => panelsOf(tree), [tree]);
   const tabCards: TabCard[] = [
     ...sections.tabs.filter((c) => c === openCard || !hiddenTabs.includes(tabKey(c))),
     ...sections.notes.filter((c) => c === openCard || noteTabs.includes(c.id)),
@@ -545,13 +625,23 @@ export function WorkdeskView() {
     const card = cardOf.get(key);
     return card ? nextAfter(card) : null;
   };
-  // Chats, files and past sessions hold what you've typed or where you'd got to.
+  // Chats, files and past sessions hold what you've typed or where you'd got to,
+  // bounded to an LRU of MAX_PARKED_TABS so old DOM/canvas trees are reclaimed.
   const onParked = (key: string) => {
     const card = cardOf.get(key);
     const keeps = card?.kind === "file" || card?.kind === "session" || (card?.kind === "terminal" && card.chatMode);
-    if (keeps) setParked((was) => (was.includes(key) ? was : [...was, key]));
+    if (keeps) setParked((was) => recordParkedTab(was, key, MAX_PARKED_TABS));
   };
   const openKey = openCard ? tabKey(openCard) : OVERVIEW;
+  useEffect(() => {
+    if (parked.length === 0) return;
+    const valid = new Set(cardOf.keys());
+    const active = new Set([openKey, ...out]);
+    const next = reconcileParkedTabs(parked, valid, active, MAX_PARKED_TABS);
+    if (next.length !== parked.length || next.some((k, i) => parked[i] !== k)) {
+      setParked(next);
+    }
+  }, [parked, cardOf, openKey, out]);
   const shownKeys = useSteadyOrder(mode !== "grid" ? [] : [...new Set([openKey, ...out, ...Object.keys(phases), ...parked])].filter((key) => key === OVERVIEW || cardOf.has(key)));
   if (mode !== "grid") return null;
 
@@ -667,6 +757,13 @@ export function WorkdeskView() {
         setOpenNode(null);
       }}
     >
+      {overviewShown && browserIds.length > 0 && (
+        <OverviewSnapshotsHost
+          key={workdeskKey}
+          browserIds={browserIds}
+          onSnapshots={handleSnapshots}
+        />
+      )}
       <ConfirmDialog
         open={closing !== null}
         title={closing ? t.workdesk_close_title(closing.title) : ""}

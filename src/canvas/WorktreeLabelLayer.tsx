@@ -289,11 +289,10 @@ const LABEL_BASE_STYLE = {
   lineHeight: 1.2,
   color: "var(--text-primary)",
   padding: "2px 6px",
-  backgroundColor: "color-mix(in srgb, var(--surface) 70%, transparent)",
-  borderRadius: 4,
-  backdropFilter: "blur(4px)",
-  WebkitBackdropFilter: "blur(4px)",
-  boxShadow: "0 1px 2px rgba(0,0,0,0.25)",
+  backgroundColor: "var(--surface-card)",
+  border: "1px solid var(--divider-strong)",
+  borderRadius: 6,
+  boxShadow: "var(--shadow-elev-1)",
   transition: "background-color 120ms ease-out",
 } as const;
 
