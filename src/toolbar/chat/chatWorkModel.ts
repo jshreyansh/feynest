@@ -250,8 +250,16 @@ const waits = (r: DelegationResult) => r.state === "held" || r.state === "expire
 const TOLD_STATE: Partial<Record<WakeKind, WorkState>> = { closed: "closed", errored: "failed", guardrail: "stopped", interrupted: "stopped", didnt_start: "didnt_start" };
 
 /** What one agent is doing: its turn first, and what's on record only where the turn has nothing to say. */
-function stateOf(activity: PublishedActivity | undefined, here: boolean, openAsk: boolean, record: DelegationRecord | null, result: DelegationResult | null, now: number): WorkState {
-  if (!here && record?.closedBy) return "closed";
+function stateOf(
+  activity: PublishedActivity | undefined,
+  here: boolean,
+  openAsk: boolean,
+  record: DelegationRecord | null,
+  result: DelegationResult | null,
+  now: number,
+  closedBy = false,
+): WorkState {
+  if (!here && (closedBy || record?.closedBy)) return "closed";
   const facts = record ? delegationRowFacts(record) : { outcome: null, prompt: null, handOff: null };
   const state = deriveAgentRowState({ activity: here ? (activity ?? null) : null, openAsk: here && openAsk, ...facts, now });
   const { outcome } = facts;
@@ -264,7 +272,7 @@ function stateOf(activity: PublishedActivity | undefined, here: boolean, openAsk
   }
   if (!vague) return state;
   if (record?.state === "queued") return "queued";
-  // Told by a watch, with no delegation on record.
+  // Told by a watch, with no delegation on record (or after a newer turn superseded the old one).
   if (result && (started === null || started <= result.finishedAt)) {
     // Still open, and only waiting or running: its news says what it's doing.
     if (here && isNoticeKind(result.kind)) return state;
@@ -273,11 +281,17 @@ function stateOf(activity: PublishedActivity | undefined, here: boolean, openAsk
   return here ? state : "closed";
 }
 
-function sinceOf(state: WorkState, activity: PublishedActivity | undefined, record: DelegationRecord | null, result: DelegationResult | null): number | null {
+function sinceOf(
+  state: WorkState,
+  activity: PublishedActivity | undefined,
+  record: DelegationRecord | null,
+  result: DelegationResult | null,
+  latestFinishedAt: number | null = null,
+): number | null {
   if (state === "working" || state === "needs_you") return activity?.turn.startedAt ?? null;
   if (state === "starting" || state === "queued" || state === "didnt_start") return record?.promptedAt ?? record?.createdAt ?? null;
   if (state === "cancelled") return record?.completedAt ?? record?.updatedAt ?? null;
-  return activity?.turn.endedAt ?? record?.completedAt ?? result?.finishedAt ?? null;
+  return activity?.turn.endedAt ?? record?.completedAt ?? result?.finishedAt ?? latestFinishedAt ?? null;
 }
 
 export function buildChatWork(input: ChatWorkInput): ChatWork {
@@ -317,14 +331,31 @@ export function buildChatWork(input: ChatWorkInput): ChatWork {
     const record = open ?? ((id && recordOf.get(id)) || null);
     const activity = id && terminal ? input.activity(id) : undefined;
     const result = own[0] ?? null;
-    const state = stateOf(activity, !!terminal, !!id && input.openAsk(id), record, result, now);
-    const since = sinceOf(state, activity, record, result);
+    const recordOutcome = record ? delegationRowFacts(record).outcome : null;
+    const recordEndedAt = record?.completedAt ?? record?.updatedAt ?? 0;
+    // A newer non-notice outcome (e.g. a recovery turn that finished ok after an earlier failed turn)
+    // or a newer live turn supersedes the older terminal record so a closed/recovered worker never
+    // reverts to a stale Failed card.
+    const latestOutcome = id && !open && recordOutcome
+      ? [
+          ...own.map((r) => ({ kind: r.kind, finishedAt: r.finishedAt })),
+          ...wakes.recent.filter((r) => r.targetId === id).map((r) => ({ kind: r.kind ?? null, finishedAt: r.finishedAt })),
+        ]
+          .filter((r) => !isNoticeKind(r.kind) && r.finishedAt > recordEndedAt)
+          .sort((a, b) => b.finishedAt - a.finishedAt)[0] ?? null
+      : null;
+    const latestWakeState = latestOutcome ? ((latestOutcome.kind && TOLD_STATE[latestOutcome.kind]) || "finished") : null;
+    const turnNewer = !open && recordOutcome !== null && !!activity && (activity.turn.startedAt ?? 0) > recordEndedAt;
+    const superseded = turnNewer || (latestWakeState !== null && latestWakeState !== recordOutcome);
+    const effectiveRecord = superseded ? null : record;
+    const state = stateOf(activity, !!terminal, !!id && input.openAsk(id), effectiveRecord, result, now, !!record?.closedBy);
+    const since = sinceOf(state, activity, effectiveRecord, result, latestOutcome?.finishedAt ?? null);
     // News of this turn or later that isn't listed any more: the chat has it, or it was put away.
     const gone = id ? wakes.recent.filter((r) => r.targetId === id && !said.has(r.key) && r.finishedAt >= (activity?.turn.startedAt ?? 0)) : [];
     const putAway = !result && gone.some((r) => !wasSaid(r) || !!hidden[wakeActionId(r.subscriberId, r.key)]);
-    const heard = result ? result.state === "received" : gone.length > 0 || record?.state === "acknowledged";
+    const heard = result ? result.state === "received" : gone.length > 0 || effectiveRecord?.state === "acknowledged";
     const recent = since === null || now - since < RECENT_MS;
-    const failure = isFailure(state) ? `${key}:${activity?.turn.seq ?? 0}:${record?.attemptId ?? ""}:${state}` : null;
+    const failure = isFailure(state) ? `${key}:${activity?.turn.seq ?? 0}:${effectiveRecord?.attemptId ?? ""}:${state}` : null;
     const failing = failure !== null && !putAway && !dismissed.has(failure) && (since === null || now - since < FAILED_MS);
     const section: WorkSection = own.some(waits) || failing ? "attention" : open || RUNNING_ON.has(state) || (recent && !failure && !putAway && state !== "closed") ? "agents" : "finished";
     return {
@@ -339,7 +370,7 @@ export function buildChatWork(input: ChatWorkInput): ChatWork {
       more: own.slice(1).filter((r) => r.state !== "received"),
       taskId: result?.taskId ?? boardTask(id),
       closedOnPurpose: state === "closed" && !!record?.closedBy,
-      detail: record && !record.closedBy ? oneLine(record.error ?? record.outcomeSummary ?? "") || null : null,
+      detail: effectiveRecord && !effectiveRecord.closedBy ? oneLine(effectiveRecord.error ?? effectiveRecord.outcomeSummary ?? "") || null : null,
       open,
       record,
       under: id ? [...chatTree(id, terminals)].filter((x) => x !== chat && isWorking(x)).length : 0,

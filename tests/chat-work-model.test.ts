@@ -130,6 +130,57 @@ test("a failure asks for attention until it's put away or a day old", () => {
   assert.equal(build({ ...failed, now: NOW + FAILED_MS }).counts.failed, 0);
 });
 
+test("a worker that recovered and finished later clears its older failed card, even after it is closed", () => {
+  const oldFail = rec("a", { state: "acknowledged", error: "server_error", completedAt: NOW - 55 * MIN, updatedAt: NOW - 55 * MIN });
+  const recoveredWake = told("watch:1:settled:6", "a", { kind: "settled", finishedAt: NOW - 2 * MIN, deliveredAt: NOW - 2 * MIN, summary: "Browser Permission Fixer finished." });
+  // Closed worker with a newer finished result: must show finished (2m ago), never the 55m-old failure.
+  const closed = build({ terminals: [], records: [oldFail], wakes: wakesOf([], [recoveredWake]) });
+  assert.equal(closed.counts.failed, 0);
+  assert.equal(closed.attention.length, 0);
+  assert.equal(row(closed).state, "finished");
+  assert.equal(row(closed).since, NOW - 2 * MIN);
+  assert.equal(row(closed).detail, null);
+  assert.equal(row(closed).failure, null);
+
+  // Even after the finished wake ages past RECENT_MS, the older failure never comes back.
+  const aged = build({
+    terminals: [],
+    records: [rec("a", { state: "acknowledged", error: "server_error", completedAt: NOW - 8 * MIN, updatedAt: NOW - 8 * MIN })],
+    wakes: wakesOf([], [told("watch:1:settled:6", "a", { kind: "settled", finishedAt: NOW - 4 * MIN, deliveredAt: NOW - 12 * MIN })]),
+  });
+  assert.equal(aged.counts.failed, 0);
+  assert.equal(aged.attention.length, 0);
+  assert.equal(row(aged).state, "closed");
+
+  // Same-turn error wake (slightly later timestamp) still keeps the failure and its error detail.
+  const sameFailure = build({
+    terminals: [],
+    records: [rec("a", { state: "failed", error: "529", completedAt: NOW - MIN, updatedAt: NOW - MIN })],
+    wakes: wakesOf([], [told("watch:1:errored:1", "a", { kind: "errored", finishedAt: NOW - MIN + 50, deliveredAt: NOW - MIN + 50 })]),
+  });
+  assert.equal(sameFailure.counts.failed, 1);
+  assert.equal(row(sameFailure).state, "failed");
+  assert.equal(row(sameFailure).detail, "529");
+
+  // Open worker on a newer live turn drops the stale failure & error detail too (idle without a wake, finished with one).
+  const unwatched = build({
+    records: [oldFail],
+    acts: [act("a", { state: "ended", outcome: "ok", seq: 6, startedAt: NOW - 4 * MIN, endedAt: NOW - 2 * MIN })],
+  });
+  assert.equal(unwatched.counts.failed, 0);
+  assert.equal(row(unwatched).state, "idle");
+  assert.equal(row(unwatched).detail, null);
+
+  const watched = build({
+    records: [oldFail],
+    acts: [act("a", { state: "ended", outcome: "ok", seq: 6, startedAt: NOW - 4 * MIN, endedAt: NOW - 2 * MIN })],
+    wakes: wakesOf([], [recoveredWake]),
+  });
+  assert.equal(watched.counts.failed, 0);
+  assert.equal(row(watched).state, "finished");
+  assert.equal(row(watched).detail, null);
+});
+
 test("what waits is said by the reason the person can act on, and how long the longest has waited", () => {
   const wakes = wakesOf([held("x", "a", { heldReason: "busy", heldSince: NOW - 4 * MIN }), held("y", "b", { heldReason: "stopped", heldSince: NOW - 2 * MIN })]);
   const work = build({ terminals: [agent("a"), agent("b")], wakes });
