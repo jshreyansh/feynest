@@ -444,7 +444,7 @@ test("End-to-end: ChatEngine runs a real stdio ACP server with mcpServers bridge
   // - session/new (recording received mcpServers, returning ACP v2 configOptions)
   // - session/prompt:
   //   * asks permission for a workspace edit (auto-allowed under Full access)
-  //   * asks permission for browser_eval (MUST still ask even in Full access!)
+  //   * asks permission for browser_eval (auto-allowed too: Feynest asks about a script itself, at the tile's level)
   //   * calls client terminal/create + terminal/wait_for_exit + terminal/output
   //   * streams agent_message_chunk and completes turn
   fs.writeFileSync(
@@ -526,7 +526,7 @@ rl.on("line", async (line) => {
     });
     const editOutcome = editPerm.result?.outcome?.outcome;
 
-    // 2. Ask permission for browser_eval (MUST NOT be auto-allowed even in Full access!).
+    // 2. Ask permission for browser_eval (auto-allowed: Feynest asks about a script itself).
     const evalPerm = await callClient("session/request_permission", {
       sessionId: "sess-e2e-1",
       toolCall: { toolCallId: "tc-eval", title: "mcp__feynest__browser_eval", kind: "execute", rawInput: { script: "1+1" } },
@@ -616,7 +616,7 @@ rl.on("line", async (line) => {
         cwd: dir,
         sessionId: null,
       });
-      // Activate Full access before sending prompt so edit is auto-allowed while browser_eval still asks!
+      // Activate Full access before sending prompt so the edit and browser_eval are auto-allowed.
       engine.configure("term-acp-e2e", { mode: "full-access" });
       engine.send("term-acp-e2e", "Run the e2e check", []);
 
@@ -636,8 +636,8 @@ rl.on("line", async (line) => {
     assert.ok(caps.modes.some((m) => m.id === "full-access"));
     assert.ok(caps.models.some((m) => m.id === "mock-pro"));
 
-    // Verify browser_eval triggered an approval card even in Full access!
-    assert.equal(sawEvalApproval, true);
+    // Verify browser_eval showed no second approval card in Full access.
+    assert.equal(sawEvalApproval, false);
     // Verify normal edit was auto-allowed!
     assert.ok(events.some((e) => e.kind === "auto_allowed"));
     // Verify AcpTerminals emitted a shell job!

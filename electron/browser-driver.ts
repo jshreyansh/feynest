@@ -13,7 +13,7 @@
  *   into view, must be shown, still, and not covered.
  */
 import { PAGE_SCRIPT } from "../shared/browser-page-script";
-import type { ClickInfo, FocusInfo } from "../shared/browser-permission";
+import type { ClickInfo, FocusInfo, ScriptProbe, ScriptTargets } from "../shared/browser-permission";
 import { chordEvents, typeEvents, type KeyEventParams } from "../shared/browser-keys";
 import { capLines, diffLines, findLines, parseRef, snapshotLines, type FrameSnapshot, type SnapshotEntry } from "../shared/browser-snapshot";
 
@@ -742,6 +742,13 @@ export class PageDriver {
       }
     }
     return this.rootFrameId ? ((await this.evalIn(this.rootFrameId, `__feynest.clickAt(${x}, ${y})`)) ?? null) : null;
+  }
+
+  /** What a page script may act on, for asking first: it runs in the page itself, so that's where to look. */
+  async scriptTargets(probe: ScriptProbe): Promise<ScriptTargets> {
+    await this.init();
+    if (!this.rootFrameId) throw new DriverError("The page isn't ready yet. Try again.", "stale");
+    return this.evalIn(this.rootFrameId, `__feynest.scriptTargets(${JSON.stringify(probe)})`);
   }
 
   /** What has the keyboard, in whichever frame has it, for a key press that could send. */

@@ -120,19 +120,24 @@ test("acp-policy: symlink-safe workspace containment allows edits inside roots a
     });
     assert.equal(askShell.decision, "ask");
 
-    // Safety-gated tools always prompt even in full-access.
-    const askEval = evaluateAcpPermission({
-      mode: "full-access",
+    // A page script follows the chat's mode and Always allow like any tool: Feynest asks about
+    // the script itself, at the tile's level (electron/browser-service.ts guardFor).
+    const evalAsk = {
       toolCall: { name: "mcp__feynest__browser_eval", kind: "execute" },
       toolName: "mcp__feynest__browser_eval",
-      input: { code: "document.cookie" },
-      alwaysAllowed: new Set(["mcp__feynest__browser_eval"]),
+      input: { script: "document.title" },
       workspaceRoots: roots,
       cwd: workspace,
-    });
-    assert.equal(askEval.decision, "ask");
-    assert.equal(askEval.reason, "always-ask-tool");
-    assert.equal(acpFullAccessAllows({ name: "feynest/browser_eval" }), false);
+    };
+    assert.equal(evaluateAcpPermission({ ...evalAsk, mode: "full-access", alwaysAllowed: new Set() }).reason, "full-access");
+    assert.equal(evaluateAcpPermission({ ...evalAsk, mode: "default", alwaysAllowed: new Set(["mcp__feynest__browser_eval"]) }).reason, "session-always-allow");
+    assert.equal(evaluateAcpPermission({ ...evalAsk, mode: "default", alwaysAllowed: new Set() }).decision, "ask");
+    // With no window open nothing is approved for the person, page scripts included.
+    assert.equal(evaluateAcpPermission({ ...evalAsk, mode: "full-access", alwaysAllowed: new Set(["mcp__feynest__browser_eval"]), windowOpen: false }).reason, "window-closed");
+    // Questions to the person always prompt, even in full-access.
+    const askUser = evaluateAcpPermission({ ...evalAsk, toolCall: { name: "mcp__feynest__ask_user" }, toolName: "mcp__feynest__ask_user", mode: "full-access", alwaysAllowed: new Set(["mcp__feynest__ask_user"]) });
+    assert.equal(askUser.reason, "always-ask-tool");
+    assert.equal(acpFullAccessAllows({ name: "feynest/browser_eval" }), true);
     assert.equal(acpAllowKey("Bash", { command: "npm test" }), "Bash:npm test");
     assert.deepEqual(
       withFullAccessMode([{ id: "build", label: "Build" }, { id: "plan", label: "Plan" }]).map((m) => m.id),
@@ -290,7 +295,7 @@ test("antigravity-driver: passes native _meta.antigravity.systemPrompt.append an
   d.stop();
 });
 
-test("opencode-driver: gains Full access, session Always allow, and keeps browser_eval gated via shared ACP engine", async () => {
+test("opencode-driver: gains Full access, session Always allow, and page scripts without a second gate via shared ACP engine", async () => {
   const events: ChatEvent[] = [];
   const config = [
     { id: "mode", category: "mode", currentValue: "build", options: [{ value: "build", name: "Build" }, { value: "plan", name: "Plan" }] },
@@ -345,7 +350,7 @@ test("opencode-driver: gains Full access, session Always allow, and keeps browse
   assert.deepEqual(child.written.find((m) => m.id === 502 && !m.method)?.result, { outcome: { outcome: "selected", optionId: "once" } });
   assert.equal(events.filter((e) => e.kind === "approval_request").length, 1);
 
-  // Full access auto-allows new shell commands while keeping browser_eval gated.
+  // Full access auto-allows new shell commands, and page scripts (Feynest asks about those itself).
   d.configure({ mode: "full-access" });
   await settle();
   child.print({
@@ -372,7 +377,7 @@ test("opencode-driver: gains Full access, session Always allow, and keeps browse
     },
   });
   await settle();
-  assert.equal(child.written.find((m) => m.id === 504 && !m.method), undefined);
-  assert.equal(events.filter((e) => e.kind === "approval_request").length, 2);
+  assert.deepEqual(child.written.find((m) => m.id === 504 && !m.method)?.result, { outcome: { outcome: "selected", optionId: "once" } });
+  assert.equal(events.filter((e) => e.kind === "approval_request").length, 1);
   d.stop();
 });

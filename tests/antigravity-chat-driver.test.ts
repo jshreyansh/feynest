@@ -201,7 +201,7 @@ test("agy's input keys get the names the cards read beside them, and nothing els
   assert.equal(withCardInput(none), none);
 });
 
-test("T-95: Full access puts agy in auto, auto-approves Shell/Edit asks, settles pending cards, and keeps browser_eval gated", async () => {
+test("T-95: Full access puts agy in auto, auto-approves Shell/Edit asks, settles pending cards, and doesn't gate browser_eval a second time", async () => {
   const { child, events, d } = driver();
   await settle();
 
@@ -249,7 +249,7 @@ test("T-95: Full access puts agy in auto, auto-approves Shell/Edit asks, settles
   assert.equal(events.filter((e) => e.kind === "approval_request").length, 1, "no new approval card for Shell in Full access");
   assert.ok(events.some((e) => e.kind === "auto_allowed" && e.what === "git status"));
 
-  // Safety-gated tool (browser_eval) STILL asks even in Full access.
+  // A page script goes through too: Feynest asks about it itself, at the tile's level.
   child.print({
     jsonrpc: "2.0",
     id: 103,
@@ -261,9 +261,9 @@ test("T-95: Full access puts agy in auto, auto-approves Shell/Edit asks, settles
     },
   });
   await settle();
-  assert.equal(child.written.find((m) => m.id === 103 && !m.method), undefined, "browser_eval must not be auto-approved");
-  assert.equal(events.filter((e) => e.kind === "approval_request").length, 2);
-  assert.equal(antigravityFullAccessAllows({ name: "mcp__feynest__browser_eval" }), false);
+  assert.deepEqual(child.written.find((m) => m.id === 103 && !m.method)?.result, { outcome: { outcome: "selected", optionId: "allow" } });
+  assert.equal(events.filter((e) => e.kind === "approval_request").length, 1);
+  assert.equal(antigravityFullAccessAllows({ name: "mcp__feynest__browser_eval" }), true);
   assert.equal(antigravityFullAccessAllows({ name: "ask_question" }), false);
   assert.equal(antigravityFullAccessAllows({ name: "run_command" }), true);
   d.stop();
@@ -371,7 +371,7 @@ test("T-95: startup quota emits 5h + 7d rate_limit for the active model group, u
   d.stop();
 });
 
-test("Antigravity audit fixes: MCP tool unwrapping, single-underscore names, browser_eval gate, ask_question, resume brief, and transcript decoding", async () => {
+test("Antigravity audit fixes: MCP tool unwrapping, single-underscore names, always-ask names in every shape, ask_question, resume brief, and transcript decoding", async () => {
   // 1. call_mcp_tool unwraps Arguments (both object and JSON-stringified) and normalizes name.
   assert.equal(
     acpToolName("call_mcp_tool", "execute", { ServerName: "feynest", ToolName: "browser_eval", Arguments: { id: "b1", expression: "1+1" } }),
@@ -392,27 +392,28 @@ test("Antigravity audit fixes: MCP tool unwrapping, single-underscore names, bro
   assert.equal(acpToolName("mcp_feynest_browser_eval", "execute", {}), "mcp__feynest__browser_eval");
   assert.equal(acpToolName("mcp_feynest_connect_nodes", "execute", {}), "mcp__feynest__connect_nodes");
 
-  // 2. browser_eval stays gated in Full access across every shape agy can emit.
-  assert.equal(antigravityFullAccessAllows({ name: "mcp_feynest_browser_eval" }), false);
+  // 2. a question to the person (ask_user) stays gated in Full access across every shape agy can emit.
+  assert.equal(antigravityFullAccessAllows({ name: "mcp_feynest_ask_user" }), false);
   assert.equal(
-    antigravityFullAccessAllows({ name: "call_mcp_tool", rawInput: { ServerName: "feynest", ToolName: "browser_eval" } }),
+    antigravityFullAccessAllows({ name: "call_mcp_tool", rawInput: { ServerName: "feynest", ToolName: "ask_user" } }),
     false,
   );
   assert.equal(
-    antigravityFullAccessAllows({ name: "call_mcp_tool", rawInput: { ServerName: '"feynest"', ToolName: '"browser_eval"' } }),
+    antigravityFullAccessAllows({ name: "call_mcp_tool", rawInput: { ServerName: '"feynest"', ToolName: '"ask_user"' } }),
     false,
   );
   assert.equal(
-    antigravityFullAccessAllows({ title: "MCP Tool browser_eval" }),
+    antigravityFullAccessAllows({ title: "MCP Tool ask_user" }),
     false,
   );
   assert.equal(
     antigravityFullAccessAllows({
       kind: "execute",
-      _meta: { antigravity: { autoReview: { trigger: { detail: "mcp(feynest/browser_eval)" } } } },
+      _meta: { antigravity: { autoReview: { trigger: { detail: "mcp(feynest/ask_user)" } } } },
     }),
     false,
   );
+  assert.equal(antigravityFullAccessAllows({ name: "mcp_feynest_browser_eval" }), true, "a page script is asked about at the tile's level, not here");
 
   // 3. Live-captured call_mcp_tool + ask_question flow over ACP driver.
   const child = new FakeAgy();
@@ -446,9 +447,8 @@ test("Antigravity audit fixes: MCP tool unwrapping, single-underscore names, bro
   const loadMsg = child.written.find((m) => m.method === "session/load")!;
   assert.deepEqual(loadMsg.params._meta, { antigravity: { systemPrompt: { append: "Workdesk memory brief" } } });
 
-  // Switch to Full access, then receive live-shaped call_mcp_tool browser_eval permission request -> must STILL ask, with unwrapped input!
-  d.configure({ mode: "full-access" });
-  await settle();
+  // A live-shaped call_mcp_tool browser_eval permission request in Default mode asks, with unwrapped input;
+  // switching to Full access then answers it.
   child.print({
     jsonrpc: "2.0",
     id: 301,
@@ -468,11 +468,14 @@ test("Antigravity audit fixes: MCP tool unwrapping, single-underscore names, bro
     },
   });
   await settle();
-  assert.equal(child.written.find((m) => m.id === 301 && !m.method), undefined, "live call_mcp_tool browser_eval must stay gated");
+  assert.equal(child.written.find((m) => m.id === 301 && !m.method), undefined, "it asks in Default mode");
   const evalAsk = events.filter((e): e is Extract<ChatEvent, { kind: "approval_request" }> => e.kind === "approval_request").at(-1)!;
   assert.equal(evalAsk.toolName, "mcp__feynest__browser_eval");
   assert.equal((evalAsk.input as Record<string, unknown>).expression, "1+1");
   assert.equal((evalAsk.input as Record<string, unknown>).id, "test");
+  d.configure({ mode: "full-access" });
+  await settle();
+  assert.deepEqual(child.written.find((m) => m.id === 301 && !m.method)?.result, { outcome: { outcome: "selected", optionId: "allow" } });
 
   // ask_question fallback emits afterTurn question_request when the turn ends cleanly,
   // and answerQuestion sends the follow-up prompt without reopening on Turn 2's late updates.

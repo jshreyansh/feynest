@@ -127,6 +127,7 @@ function fakeDriver(over: Partial<Driver> = {}): Driver & { inputs: string[] } {
     setFiles: async () => {},
     clickInfoOf: async () => null,
     clickInfoAt: async () => null,
+    scriptTargets: async () => ({ controls: [], broad: true }),
     focusInfo: async () => null,
     ...over,
   } as Driver & { inputs: string[] };
@@ -735,6 +736,51 @@ test("a page script's ask shows the script", async () => {
   assert.deepEqual(ask.preview?.fields, [{ label: "Script", value: "document.forms[0].submit()", kind: "code" }]);
   s.answer(ask.id, "deny");
   await assert.rejects(run);
+});
+
+/** Runs a script on a tile whose page has these controls; resolves to the kind it asked about (answered no), or null. */
+async function scriptAsk(levels: BrowserActRules, script: string, controls: ClickInfo[] = [], broad = false) {
+  const p = page();
+  const { s } = service({ pages: { 7: p }, driver: fakeDriver({ scriptTargets: async () => ({ controls, broad }) }), levels, askWaitMs: 2000 });
+  let done = false;
+  const run = s.drive("browser-1", "eval", { script }, "terminal:t1").then(() => { done = true; }, () => { done = true; });
+  while (!done && s.pendingAsks().length === 0) await new Promise((r) => setTimeout(r, 2));
+  const [ask] = s.pendingAsks();
+  if (ask) s.answer(ask.id, "deny");
+  await run;
+  assert.equal(p.ran.includes(script), !ask, "it runs only when nothing was asked");
+  return ask ? { kind: ask.kind, answers: ask.answers } : null;
+}
+
+test("page scripts at Full access don't ask, however often, whether the tile, the workdesk or the site says so", async () => {
+  for (const levels of [{ tile: "full" }, { workdesk: "full" }, { siteRules: { "example.com": { level: "full" } } }] as BrowserActRules[]) {
+    for (const script of ["document.title", "document.querySelector('#more').click()", "fetch('/api/items')"]) assert.equal(await scriptAsk(levels, script, [PLAIN]), null, script);
+  }
+});
+
+test("page scripts at Ask for big steps ask once per site when the person says so; Look only and Ask for every step always ask", async () => {
+  assert.equal((await scriptAsk({}, "document.title"))?.kind, "script");
+  const approvals: BrowserApproval[] = [{ id: "a1", scope: "site", actor: "terminal:t1", host: "example.com", kind: "script", what: "Run a script on the page", at: 1 }];
+  assert.equal(await scriptAsk({ approvals }, "document.title"), null);
+  assert.ok(await scriptAsk({ workdesk: "every", approvals }, "document.title"));
+  assert.ok(await scriptAsk({ workdesk: "look", approvals }, "document.title"));
+  assert.ok(await scriptAsk({ tile: "full", agent: "every" }, "document.title"), "the more guarded wins");
+});
+
+test("a script that would pay or change a password asks at every level, once only, whatever was approved before", async () => {
+  const approvals: BrowserApproval[] = [{ id: "a1", scope: "site", actor: "terminal:t1", host: "example.com", kind: "script", what: "Run a script on the page", at: 1 }];
+  for (const workdesk of ["look", "every", "big", "full"] as const) {
+    const levels = { workdesk, approvals };
+    assert.deepEqual(await scriptAsk(levels, "document.querySelector('#go').click()", [BUY]), { kind: "pay", answers: ["once", "deny"] }, workdesk);
+    assert.deepEqual(await scriptAsk(levels, "fetch('/account/change-password', { method: 'POST' })"), { kind: "security", answers: ["once", "deny"] }, workdesk);
+  }
+});
+
+test("if the page can't be looked at, a script that acts doesn't run", async () => {
+  const p = page();
+  const { s } = service({ pages: { 7: p }, driver: fakeDriver({ scriptTargets: async () => { throw new Error("gone"); } }), levels: { tile: "full" } });
+  await assert.rejects(s.drive("browser-1", "eval", { script: "document.querySelector('#go').click()" }, "terminal:t1"), /gone/);
+  assert.deepEqual(p.ran, []);
 });
 
 test("Allow for this task: the same agent's next Send on this site goes ahead without asking, and that's recorded", async () => {

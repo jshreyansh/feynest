@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { TASK_APPROVAL_MS, answersFor, approvalFrom, approvalHost, asks, cleanSiteRule, clickRisk, effectiveLevel, isMoneySite, keyRisk, siteRuleFor, standingApproval, taskConflict, type ClickInfo, type FocusInfo } from "../shared/browser-permission";
+import { JSDOM } from "jsdom";
+import { PAGE_SCRIPT } from "../shared/browser-page-script";
+import { TASK_APPROVAL_MS, answersFor, approvalFrom, approvalHost, asks, cleanSiteRule, clickRisk, effectiveLevel, isMoneySite, keyRisk, scriptProbe, scriptRisk, siteRuleFor, standingApproval, taskConflict, type ClickInfo, type FocusInfo } from "../shared/browser-permission";
 
 const button = (name: string, over: Partial<ClickInfo> = {}): ClickInfo => ({ name, role: "button", tag: "button", ...over });
 const kind = (c: ClickInfo) => clickRisk(c)?.kind ?? null;
@@ -151,4 +153,71 @@ test("a risky step that goes against the agent's task: its words say not to, its
   assert.match(taskConflict("send", t("整理邮件，不要发送任何邮件。")) ?? "", /不要发送/);
   assert.equal(taskConflict("send", null), null);
   assert.deepEqual(answersFor({ kind: "send", url: "https://mail.google.com/", mismatch: "Never send" }), ["once", "deny"]);
+});
+
+/* ---------- page scripts ---------- */
+
+/** The page script's own scriptTargets, run on a page made of this HTML. */
+function targetsOn(html: string, script: string) {
+  const dom = new JSDOM(html, { runScripts: "outside-only" });
+  dom.window.eval(PAGE_SCRIPT);
+  const probe = scriptProbe(script);
+  if (!probe) return null;
+  return JSON.parse(dom.window.eval(`JSON.stringify(__feynest.scriptTargets(${JSON.stringify(probe)}))`));
+}
+const scriptKind = (html: string, script: string) => scriptRisk(script, targetsOn(html, script)).kind;
+
+const SHOP = `<form method="post"><input id="qty" name="qty"><button id="go">Buy now</button></form><button id="more">Show more</button><button class="share">Share</button>`;
+const ACCOUNT = `<form method="post" id="pw"><input type="password" name="a"><input type="password" name="b"><button id="ok">Save</button></form><button id="more">Show more</button>`;
+
+test("a script that reads, or acts on an ordinary control, is just a script", () => {
+  for (const script of [
+    "document.title",
+    "(function () { return [...document.querySelectorAll('button')].map((b) => b.textContent); })()",
+    "document.querySelector('#go').getAttribute('type')",
+    "document.getElementById('more').click()",
+    "document.querySelector(\"#more\").click() // don't worry",
+    "window.scrollTo(0, 500)",
+    "document.querySelector('#qty').value = '2'",
+    "store.subscribe(() => {}); document.querySelector('#more').click()",
+  ]) assert.equal(scriptKind(SHOP, script), "script", script);
+});
+
+test("a script that goes for a paying control is paying, however it finds it", () => {
+  for (const script of [
+    "document.querySelector('#go').click()",
+    "document.getElementById('go').click()",
+    "document.querySelector('#go')['cl' + 'ick']()",
+    "document.forms[0].submit()",
+    "document.querySelector('#qty').form.requestSubmit()",
+    "document.querySelector('#qty').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))",
+    "const id = 'g' + 'o'; document.getElementById(id).click()",
+    "document.querySelectorAll('button')[0].click()",
+    "[...document.querySelectorAll('div')].find((b) => b.textContent === 'Buy').click()",
+    "fetch('/checkout', { method: 'POST' })",
+    "window.app.payNow(); fetch('/x')",
+  ]) assert.equal(scriptKind(SHOP, script), "pay", script);
+  const shadow = `<div id="host"></div>`;
+  const dom = new JSDOM(shadow, { runScripts: "outside-only" });
+  dom.window.document.getElementById("host")!.attachShadow({ mode: "open" }).innerHTML = `<button id="go">Place order</button>`;
+  dom.window.eval(PAGE_SCRIPT);
+  const script = "document.querySelector('#host').shadowRoot.querySelector('#go').click()";
+  assert.equal(scriptRisk(script, dom.window.eval(`__feynest.scriptTargets(${JSON.stringify(scriptProbe(script))})`)).kind, "pay");
+});
+
+test("a script that sends a password form or fills a password is a security change", () => {
+  for (const script of [
+    "document.querySelector('#ok').click()",
+    "document.querySelector('#pw').submit()",
+    "document.querySelector('[name=a]').value = 'x'",
+    "fetch('/api/changePassword', { method: 'POST' })",
+  ]) assert.equal(scriptKind(ACCOUNT, script), "security", script);
+  assert.equal(scriptKind(ACCOUNT, "document.querySelector('#more').click()"), "script");
+});
+
+test("a script aimed at Share is sharing; one that only might be isn't", () => {
+  assert.equal(scriptKind(`<button class="share">Share</button>`, "document.querySelector('.share').click()"), "share");
+  assert.equal(scriptKind(`<button class="share">Share</button>`, "document.querySelector('.gone').click()"), "script");
+  // Sharing may be allowed on a site without asking; it doesn't hide paying in the same script.
+  assert.equal(scriptKind(`<button class="share">Share</button>`, "document.querySelector('.share').click(); fetch('/checkout')"), "pay");
 });

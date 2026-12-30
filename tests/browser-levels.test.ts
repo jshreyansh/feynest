@@ -287,3 +287,31 @@ test("a saved workdesk keeps its site rules; a broken host or rule is dropped", 
   });
   assert.deepEqual(restored!.workspace.canvases[0].browserSiteRules, { "docs.google.com": { level: "full", allow: ["share"] } });
 });
+
+test("a tile's level is still there after its page is put to sleep and woken, and its workdesk saved and restored", async () => {
+  const s = await fresh(["here"]);
+  const { useBrowserDiscardStore } = await import("../src/stores/browserDiscardStore.ts");
+  const { useSurfaceLeaseStore, browserSurfaceId } = await import("../src/surfaces/surfaceLeaseStore.ts");
+  const { captureLiveCanvasScene, applyCanvasSceneToLive } = await import("../src/canvas/canvasSceneIO.ts");
+  const id = s.useBrowserCardStore.getState().addCard("https://example.com", "identity-default");
+  s.setTileBrowserLevel(id, "full");
+  const level = () => effectiveLevel(s.browserAgentLevels(id, "terminal:t1"));
+  assert.equal(level(), "full");
+  const lease = useSurfaceLeaseStore.getState();
+  lease.setLivingPaperEnabled(true);
+  const unregister = lease.registerSurface({ surfaceId: browserSurfaceId(id), kind: "browser", workdeskId: "here", initialState: "live" });
+  assert.equal(lease.freezeSurface(browserSurfaceId(id)), true);
+  assert.equal(level(), "full", "frozen");
+  assert.equal(lease.demoteToPaper(browserSurfaceId(id)), true);
+  assert.equal(level(), "full", "on paper");
+  useBrowserDiscardStore.getState().discard(id, null);
+  assert.equal(level(), "full", "its page unloaded");
+  useBrowserDiscardStore.getState().wake(id, Date.now(), { force: true });
+  assert.equal(level(), "full", "awake again");
+  unregister();
+  const saved = JSON.parse(JSON.stringify(captureLiveCanvasScene()));
+  s.useBrowserCardStore.setState({ cards: {} });
+  assert.equal(level(), "big", "a tile that isn't there is never read as freer");
+  applyCanvasSceneToLive(saved);
+  assert.equal(level(), "full");
+});

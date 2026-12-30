@@ -54,10 +54,11 @@ export const FEYNEST_READ_TOOLS: readonly string[] = ["list_nodes", "get_node_st
 export const FEYNEST_CANVAS_TOOLS: readonly string[] = ["draw", "change_drawing", "delete_drawing", "focus_node", "present_tour", "arrange_nodes", "group_in_section", "spawn_note", "update_note"];
 /**
  * Using a browser the person wired to it: the wire is their yes, as it is for
- * Codex, whose tools run without asking. Running a script (browser_eval) still
- * asks, in every agent.
+ * Codex, whose tools run without asking. What a step would do is asked about by
+ * Feynest itself, at the tile's level (electron/browser-service.ts guardFor),
+ * page scripts (browser_eval) included.
  */
-export const FEYNEST_BROWSER_TOOLS: readonly string[] = ["list_browser_profiles", "browser_list", "browser_snapshot", "browser_find", "browser_screenshot", "browser_act", "browser_wait", "browser_dialog", "browser_navigate", "browser_read", "browser_click"];
+export const FEYNEST_BROWSER_TOOLS: readonly string[] = ["list_browser_profiles", "browser_list", "browser_snapshot", "browser_find", "browser_screenshot", "browser_act", "browser_wait", "browser_dialog", "browser_navigate", "browser_read", "browser_click", "browser_eval"];
 
 /** One MCP server as every agent format needs it: what to run, with what. */
 export interface BridgeDescriptor {
@@ -351,13 +352,21 @@ const TOML_BARE_KEY = /^[A-Za-z0-9_-]+$/;
  * before every MCP tool call by default, which makes a workspace manager —
  * calling tools constantly — unusable. The canvas tools only touch Feynest's
  * own canvas, and browser profiles already pass Feynest's own permission check,
- * so they run without asking. browser_eval runs arbitrary JavaScript in a
- * page you may be signed in to; that one keeps a human yes.
+ * so they run without asking.
+ *
+ * None now. browser_eval was here until browser levels existed; Feynest asks
+ * about a page script itself, at the level the person chose for that tile,
+ * agent or site. An agent's own prompt knows only the tool's name, so with it
+ * here every script asked, even at Full access. Don't put a browser tool back:
+ * guard it in electron/browser-service.ts.
  *
  * Applies to Feynest's server only: the user's own MCP servers keep whatever
- * approval they have. Emptying this list approves all of Feynest's tools.
+ * approval they have.
  */
-export const CODEX_TOOLS_REQUIRING_APPROVAL: readonly string[] = ["browser_eval"];
+export const CODEX_TOOLS_REQUIRING_APPROVAL: readonly string[] = [];
+
+/** Asks Feynest wrote into Antigravity's settings, which stay there between launches, and no longer wants. */
+const RETIRED_ANTIGRAVITY_ASKS: readonly string[] = [`mcp(${FEYNEST_MCP_SERVER_NAME}/browser_eval)`];
 
 const codex: AgentAdapter = {
   id: "codex",
@@ -688,7 +697,7 @@ const antigravity: AgentAdapter = {
         ...permissions,
         allow: withEntries(permissions.allow, [`mcp(${FEYNEST_MCP_SERVER_NAME}/*)`]),
         ask: withEntries(
-          permissions.ask,
+          Array.isArray(permissions.ask) ? permissions.ask.filter((rule) => !RETIRED_ANTIGRAVITY_ASKS.includes(rule)) : permissions.ask,
           CODEX_TOOLS_REQUIRING_APPROVAL.map((tool) => `mcp(${FEYNEST_MCP_SERVER_NAME}/${tool})`),
         ),
       },

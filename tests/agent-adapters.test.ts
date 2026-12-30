@@ -1,6 +1,6 @@
 import test from "node:test";
 
-const CLAUDE_ALLOW = "--allowedTools=mcp__feynest__recall,mcp__feynest__remember,mcp__feynest__forget,mcp__feynest__update_handover,mcp__feynest__query_memory,mcp__feynest__get_procedure,mcp__feynest__report_procedure_applied,mcp__feynest__curation_job,mcp__feynest__submit_curation,mcp__feynest__log_activity,mcp__feynest__list_tasks,mcp__feynest__get_task,mcp__feynest__create_task,mcp__feynest__take_part,mcp__feynest__report_part,mcp__feynest__finish_task,mcp__feynest__ask_user,mcp__feynest__ask_approval,mcp__feynest__request_agent,mcp__feynest__withdraw_question,mcp__feynest__suggest_task_text,mcp__feynest__list_nodes,mcp__feynest__get_node_state,mcp__feynest__read_canvas,mcp__feynest__wait_for_nodes,mcp__feynest__watch_node,mcp__feynest__unwatch_node,mcp__feynest__report_background,mcp__feynest__react_to_message,mcp__feynest__draw,mcp__feynest__change_drawing,mcp__feynest__delete_drawing,mcp__feynest__focus_node,mcp__feynest__present_tour,mcp__feynest__arrange_nodes,mcp__feynest__group_in_section,mcp__feynest__spawn_note,mcp__feynest__update_note,mcp__feynest__list_browser_profiles,mcp__feynest__browser_list,mcp__feynest__browser_snapshot,mcp__feynest__browser_find,mcp__feynest__browser_screenshot,mcp__feynest__browser_act,mcp__feynest__browser_wait,mcp__feynest__browser_dialog,mcp__feynest__browser_navigate,mcp__feynest__browser_read,mcp__feynest__browser_click";
+const CLAUDE_ALLOW = "--allowedTools=mcp__feynest__recall,mcp__feynest__remember,mcp__feynest__forget,mcp__feynest__update_handover,mcp__feynest__query_memory,mcp__feynest__get_procedure,mcp__feynest__report_procedure_applied,mcp__feynest__curation_job,mcp__feynest__submit_curation,mcp__feynest__log_activity,mcp__feynest__list_tasks,mcp__feynest__get_task,mcp__feynest__create_task,mcp__feynest__take_part,mcp__feynest__report_part,mcp__feynest__finish_task,mcp__feynest__ask_user,mcp__feynest__ask_approval,mcp__feynest__request_agent,mcp__feynest__withdraw_question,mcp__feynest__suggest_task_text,mcp__feynest__list_nodes,mcp__feynest__get_node_state,mcp__feynest__read_canvas,mcp__feynest__wait_for_nodes,mcp__feynest__watch_node,mcp__feynest__unwatch_node,mcp__feynest__report_background,mcp__feynest__react_to_message,mcp__feynest__draw,mcp__feynest__change_drawing,mcp__feynest__delete_drawing,mcp__feynest__focus_node,mcp__feynest__present_tour,mcp__feynest__arrange_nodes,mcp__feynest__group_in_section,mcp__feynest__spawn_note,mcp__feynest__update_note,mcp__feynest__list_browser_profiles,mcp__feynest__browser_list,mcp__feynest__browser_snapshot,mcp__feynest__browser_find,mcp__feynest__browser_screenshot,mcp__feynest__browser_act,mcp__feynest__browser_wait,mcp__feynest__browser_dialog,mcp__feynest__browser_navigate,mcp__feynest__browser_read,mcp__feynest__browser_click,mcp__feynest__browser_eval";
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import fs from "node:fs";
@@ -224,7 +224,6 @@ test("codex passes the bridge as -c overrides, ahead of any subcommand", () => {
     "-c", 'mcp_servers.feynest.env.FEYNEST_PORT_FILE="/Users/me/.feynest/port"',
     "-c", 'mcp_servers.feynest.env.ELECTRON_RUN_AS_NODE="1"',
     "-c", 'mcp_servers.feynest.default_tools_approval_mode="approve"',
-    "-c", 'mcp_servers.feynest.tools.browser_eval.approval_mode="prompt"',
   ]);
   assert.deepEqual(
     applyLaunchPlan(["resume", "abc"], result).args.slice(-2),
@@ -289,13 +288,12 @@ test(
   },
 );
 
-test("codex auto-approves Feynest's tools except the ones that must ask", () => {
-  assert.deepEqual([...CODEX_TOOLS_REQUIRING_APPROVAL], ["browser_eval"]);
+test("codex runs Feynest's tools without a prompt of its own, page scripts too: Feynest asks at the tile's level", () => {
+  assert.deepEqual([...CODEX_TOOLS_REQUIRING_APPROVAL], []);
   const args = planBridgeLaunch(findAgentAdapter("codex")!, bridge, context).args;
   const approvals = args.filter((arg) => arg.includes("approval_mode"));
   assert.deepEqual(approvals, [
     'mcp_servers.feynest.default_tools_approval_mode="approve"',
-    'mcp_servers.feynest.tools.browser_eval.approval_mode="prompt"',
   ]);
   // Only Feynest's server: nothing touches another server's approval.
   assert.ok(approvals.every((arg) => arg.startsWith("mcp_servers.feynest.")));
@@ -757,14 +755,18 @@ test("antigravity keeps the person's own servers and settings", () => {
   assert.deepEqual(settings.permissions.deny, ["mcp(feynest/browser_click)"]);
 });
 
-test("antigravity auto-approves Feynest's tools except the ones that must ask", () => {
+test("antigravity runs Feynest's tools without a prompt of its own", () => {
   const settings = planFile(antigravityPlan(), AGY_SETTINGS);
   assert.equal(settings.keep, true);
   assert.deepEqual(settings.json.permissions.allow, ["mcp(feynest/*)"]);
-  assert.deepEqual(
-    settings.json.permissions.ask,
-    CODEX_TOOLS_REQUIRING_APPROVAL.map((tool) => `mcp(feynest/${tool})`),
-  );
+  assert.deepEqual(settings.json.permissions.ask, []);
+});
+
+test("antigravity: the browser_eval ask an earlier Feynest left in the settings is taken out, the person's own stay", () => {
+  const settings = planFile(antigravityPlan({
+    [AGY_SETTINGS]: JSON.stringify({ permissions: { allow: ["mcp(feynest/*)"], ask: ["command(rm)", "mcp(feynest/browser_eval)", "mcp(mine/*)"] } }),
+  }), AGY_SETTINGS);
+  assert.deepEqual(settings.json.permissions.ask, ["command(rm)", "mcp(mine/*)"]);
 });
 
 test("antigravity adds its rules once, however many terminals launch", () => {

@@ -131,8 +131,8 @@ separately and merged, is the "Agents in browsers" page shared on 2026-11-26.
   after the act returned is told in the agent's next act or snapshot, once.
   `{"do":"wait","download":true}` waits up to 2 minutes for one, and says where
   it was saved. The path goes to the agent, never into the record.
-- `browser_eval` stays, and is the one browser tool Claude Code still asks
-  about.
+- `browser_eval` stays. No agent's own prompt asks about it: Feynest does, at
+  the tile's level (below).
 
 ### Several agents, several browsers (Stage 4 core)
 
@@ -183,6 +183,19 @@ wire never asks.
   can. At Full access, only the always-ask set: paying, password or security
   changes, deleting forever, creating accounts, sharing. Paying and passwords
   ask at every level, always (decided 2026-11-29).
+- **One gate**: only main's guard (`guardFor`) asks about browser steps. The
+  agents' own tool prompts (Claude's allowed tools, Codex's approval mode,
+  Antigravity's settings, the ACP policy) know a tool's name but not the
+  tile's level, so a browser tool listed there asks even at Full access, as
+  `browser_eval` did until 2026-12-30. With no window open, an ACP chat's
+  prompts still always ask.
+- **What a script would do**: before a script that acts (clicks, submits,
+  sends, fills) runs, main looks up the controls its quoted names find, or
+  every control when it finds them another way, and reads its words
+  (`scriptProbe`, `scriptRisk`). Paying or a password change through a script
+  is asked about as that, not as a script: at every level, once only. It reads
+  the script and doesn't contain it, so one written to hide what it does can
+  get past.
 - **Seeing what a step would do**: before a click, the page script tells what
   it lands on (the button, link or menu item around it, its name, whether it
   submits a form and that form's method and password fields); a screenshot-aimed

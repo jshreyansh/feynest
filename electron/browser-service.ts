@@ -47,6 +47,8 @@ import {
   keyRisk,
   siteRuleFor,
   standingApproval,
+  scriptProbe,
+  scriptRisk,
   taskConflict,
   type AskField,
   type AskPreview,
@@ -95,7 +97,7 @@ export type Driver = Pick<
   PageDriver,
   | "snapshot" | "find" | "screenshot" | "readText" | "waitFor" | "handleDialog" | "pointOf" | "pointFromShot" | "mouse" | "hover" | "drag" | "wheel"
   | "press" | "typeKeys" | "insertText" | "viewportCenter" | "drawable" | "refIsPassword" | "refIsEditable" | "describe" | "clearField" | "selectOptions" | "isChecked" | "setFiles"
-  | "focusIsPassword" | "isOwnInput" | "checkpoint" | "dialog" | "clickInfoOf" | "clickInfoAt" | "focusInfo"
+  | "focusIsPassword" | "isOwnInput" | "checkpoint" | "dialog" | "clickInfoOf" | "clickInfoAt" | "scriptTargets" | "focusInfo"
 > & Partial<Pick<
   PageDriver,
   "refIsCard" | "focusIsCard" | "generation" | "findLoginForm" | "getFrameUrl" | "focusLoginField" | "verifyLoginFieldFocus" | "insertVerifiedLoginText" | "clearAllLoginPasswords" | "submitLoginForm" | "hasVisiblePasswordField"
@@ -282,10 +284,18 @@ export function managedAdapter(deps: ManagedDeps): BrowserBackendAdapter {
           if (!clicked) throw new Error(`No element matched selector: ${selector}`);
           return { ok: true };
         }
-        case "eval":
-          // A script can do anything a click can, so it asks wherever risky clicks ask.
-          await guard?.change("Run a script on the page", { kind: "script", label: "Run a script on the page" }, undefined, [{ label: "Script", value: String(p.script).slice(0, MAX_FIELD_CHARS), kind: "code" }]);
-          return { result: await page.executeJavaScript(p.script as string) };
+        case "eval": {
+          const script = p.script as string;
+          if (guard) {
+            // A script can do anything a click can, so it asks wherever risky clicks ask. This is
+            // the only place it asks (the agents' own prompts don't know the tile's level), so one
+            // that would pay or change a password must be seen as that here.
+            const probe = scriptProbe(script);
+            const risk = scriptRisk(script, probe && (await driver().scriptTargets(probe)));
+            await guard.change(risk.label, risk, undefined, [{ label: "Script", value: script.slice(0, MAX_FIELD_CHARS), kind: "code" }]);
+          }
+          return { result: await page.executeJavaScript(script) };
+        }
         case "snapshot": {
           const s = await driver().snapshot({ maxChars: num(p.maxChars), since: p.since === true });
           // A download or a window that came after the agent's last act, told now.

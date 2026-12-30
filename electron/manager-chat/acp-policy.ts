@@ -51,7 +51,11 @@ export const ACP_FULL_ACCESS_MODE: ChatModeOption = {
   description: "Runs edits and commands without asking",
 };
 
-/** Safety-gated tools that always prompt even under Full access or Always allow. */
+/**
+ * Tools that always prompt even under Full access or Always allow: they are
+ * questions to the person. Browser tools aren't here: Feynest asks about those
+ * itself, at the tile's level (electron/browser-service.ts guardFor).
+ */
 export const ACP_ALWAYS_ASK_TOOLS: ReadonlySet<string> = new Set([
   ...CODEX_TOOLS_REQUIRING_APPROVAL,
   "ask_question",
@@ -136,8 +140,7 @@ function unquoteJsonString(value: unknown): string {
 
 /**
  * Whether Full access / Always allow may answer a permission ask without
- * prompting the person. Explicit safety-gated tools (`browser_eval`, user
- * questions, plan exits) always stay gated.
+ * prompting the person. User questions and plan exits always stay gated.
  */
 export function acpFullAccessAllows(toolCall: unknown, toolName?: string): boolean {
   const candidates: string[] = [];

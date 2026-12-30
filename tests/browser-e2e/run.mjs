@@ -341,6 +341,12 @@ async function main() {
   asked = await answerAsk("deny").catch((e) => String(e));
   res = await pending;
   check("paying asks even at Full access", /Buy now/.test(asked) && (await count("bought")) === "0", `${asked} ${res.text}`);
+  res = await A.call("browser_eval", { browser: tile, script: "document.title" });
+  check("a page script doesn't ask at Full access", !res.isError && (await noAsk()), res.text);
+  pending = A.call("browser_eval", { browser: tile, script: "[...document.querySelectorAll('button')].find((b) => b.textContent.trim() === 'Buy now').click()" });
+  asked = await answerAsk("deny").catch((e) => String(e));
+  res = await pending;
+  check("a page script that would pay asks even at Full access", /Buy now/.test(asked) && res.isError && (await count("bought")) === "0", `${asked} ${res.text}`);
   check("and can only be allowed once", payOffers && !payOffers.task && !payOffers.site, JSON.stringify(payOffers));
   await setLevel("agent", "look", idA);
   pending = A.call("browser_act", { browser: tile, steps: [{ do: "click", ref: k(/button "Save draft"/) }] });

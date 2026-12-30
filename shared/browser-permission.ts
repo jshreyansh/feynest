@@ -155,6 +155,84 @@ export function clickRisk(c: ClickInfo): Risk | null {
   return null;
 }
 
+/* ---------- what a page script would do ---------- */
+
+/** Runs something on the page: a click, a form, a key, or a call whose name is worked out as it runs. */
+const SCRIPT_FIRES = /\b(?:click|submit|requestSubmit|dispatchEvent|eval|Function|atob|fromCharCode)\b|\]\s*\(|\\x[0-9a-fA-F]{2}|\\u\{?[0-9a-fA-F]{2}/;
+/** Talks to a server itself, or fills a field: the page's controls don't say what for, only its words do. */
+const SCRIPT_SENDS = /\b(?:fetch|XMLHttpRequest|sendBeacon|WebSocket|axios|ajax)\b|\.value\s*=(?!=)|\bsetAttribute\b|\bsetRangeText\b|\bexecCommand\b/;
+/** Finds what it acts on without a plain quoted name for it, so which control that is can't be told from its text. */
+const SCRIPT_REACHES = /\b(?:forms|activeElement|elements?FromPoint)\b|(?:querySelector(?:All)?|getElement\w*)\s*\(\s*(?!(['"`])(?:(?!\1|\$\{)[^])*\1\s*\))/;
+const SCRIPT_WORDS: Array<[RiskKind, RegExp]> = [
+  ["pay", W("payments?|charge")],
+  ["security", W("passwords?|passwd|passcode")],
+];
+/** More quoted text than this and the script isn't matched name by name: every control on the page counts. */
+const MAX_SCRIPT_NAMES = 200;
+
+/** What to look up on the page before a script that acts on it runs (ScriptTargets). */
+export interface ScriptProbe {
+  /** The script's quoted text: selectors, ids and names among it. */
+  names: string[];
+  /** Every control counts, not only those named. */
+  all: boolean;
+  /** It may send the form a named field is in. */
+  forms: boolean;
+}
+
+/** The page's controls a script may act on (shared/browser-page-script.ts scriptTargets). */
+export interface ScriptTargets {
+  controls: ClickInfo[];
+  /** Not found by name: every control on the page, so one of them being risky says less. */
+  broad: boolean;
+}
+
+/** What to look up for a script, or null when it fires nothing on the page. */
+export function scriptProbe(script: string): ScriptProbe | null {
+  if (!SCRIPT_FIRES.test(script) && !SCRIPT_SENDS.test(script)) return null;
+  // Every stretch between two quotes of a kind, inside or outside a string: an odd apostrophe
+  // can't shift the rest out of step, and code read as a selector simply matches nothing.
+  const names = new Set<string>();
+  for (const quote of [/(?<!\\)'/, /(?<!\\)"/, /(?<!\\)`/]) {
+    for (const part of script.split(quote).slice(1)) {
+      const name = part.replace(/\\(['"`\\])/g, "$1").trim();
+      if (name && name.length <= 300) names.add(name);
+    }
+  }
+  const many = names.size > MAX_SCRIPT_NAMES;
+  return { names: many ? [] : [...names], all: many || SCRIPT_REACHES.test(script), forms: /submit|\bEnter\b|Keyboard|key(?:down|press|up)/i.test(script) };
+}
+
+/**
+ * What a page script would do, so that paying and password or security changes
+ * ask at every level through a script as they do through a click. A script that
+ * only reads is an ordinary one ("script"). One that acts is judged by its own
+ * words ("payNow", "/checkout") and by the controls it goes for.
+ *
+ * It reads the script; it doesn't contain it. A script written to hide what it
+ * does can get past, as it could past a person reading it.
+ */
+export function scriptRisk(script: string, targets: ScriptTargets | null): Risk {
+  const plain: Risk = { kind: "script", label: "Run a script on the page" };
+  if (!scriptProbe(script)) return plain;
+  if (targets?.controls.some((c) => c.type === "password")) return { kind: "security", label: "Run a script that uses a password field" };
+  const pressed = SCRIPT_FIRES.test(script) ? (targets?.controls ?? []).map(clickRisk).filter((r): r is Risk => r !== null) : [];
+  const press = (kinds: ReadonlySet<RiskKind>): Risk | null => {
+    const risk = pressed.find((r) => kinds.has(r.kind));
+    return risk ? { kind: risk.kind, label: `Run a script that may press "${risk.label}"` } : null;
+  };
+  const never = press(NEVER_OFF);
+  if (never) return never;
+  // Names in code read as words: "payNow", "change-password", "add_payment". An observable's .subscribe() isn't a purchase.
+  const words = script.replace(/\.subscribe\s*\(/g, "(").replace(/([\p{Ll}\p{N}])(\p{Lu})/gu, "$1 $2").replace(/[_-]+/g, " ");
+  for (const [kind, re] of [...RULES.filter(([k]) => NEVER_OFF.has(k)), ...SCRIPT_WORDS]) {
+    const said = re.exec(words);
+    if (said) return { kind, label: kind === "pay" ? `Run a script that may pay ("${said[2]}")` : `Run a script that may change a password or security setting ("${said[2]}")` };
+  }
+  // Last: a site may allow sharing without asking, which mustn't hide paying above.
+  return (targets && !targets.broad && press(SWITCHABLE)) || plain;
+}
+
 /** A key chord's parts, as browser_act takes them ("Meta+Enter"). */
 function parts(chord: string): { mods: Set<string>; key: string } {
   const bits = chord.split("+").map((b) => b.trim().toLowerCase()).filter(Boolean);

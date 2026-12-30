@@ -406,6 +406,46 @@ export const PAGE_SCRIPT = String.raw`
     const fields = fieldsNear(a);
     return Object.assign({ name: n, role: r, tag: a.tagName.toLowerCase(), submits: s }, ty ? { type: ty } : {}, s ? formFacts(formOf(a)) : {}, fields.length ? { fields } : {});
   }
+  // What a script may act on, for asking first (shared/browser-permission.ts scriptRisk): the
+  // controls its quoted names find, in this page and the same-site frames it can reach.
+  function scriptTargets(probe) {
+    const docs = [document];
+    for (let i = 0; i < docs.length; i++) for (const f of queryAllDeep(docs[i], "iframe,frame")) if (f.contentDocument) docs.push(f.contentDocument);
+    const CONTROL = ACTIVE + ",input,form";
+    // Each page, and every open shadow root in it.
+    const roots = docs.flatMap((d) => [d, ...queryAllDeep(d, "*").map((e) => e.shadowRoot).filter(Boolean)]);
+    const found = new Set();
+    for (const doc of docs) for (const n of probe.names) {
+      const id = doc.getElementById(n);
+      if (id) found.add(id);
+      for (const e of doc.getElementsByName(n)) found.add(e);
+      for (const e of doc.getElementsByClassName(n)) found.add(e);
+    }
+    for (const n of probe.names) {
+      try { document.querySelector(n); } catch { continue; } // Text that isn't a selector.
+      for (const root of roots) for (const e of root.querySelectorAll(n)) found.add(e);
+    }
+    const broad = probe.all || found.size === 0;
+    const controls = new Set();
+    for (const e of found) {
+      controls.add(e.closest(ACTIVE) || e);
+      for (const c of e.querySelectorAll(CONTROL)) controls.add(c);
+      if (probe.forms && formOf(e)) controls.add(formOf(e));
+    }
+    if (broad) for (const root of roots) for (const c of root.querySelectorAll(ACTIVE + ",form")) controls.add(c);
+    const out = new Map();
+    for (const c of controls) {
+      const form = c.tagName === "FORM";
+      const r = form ? "form" : role(c) || "";
+      const s = form || submits(c);
+      const button = form ? Array.from(c.elements).find((x) => submits(x)) : c;
+      const n = button ? name(button, role(button) || "") || clean(button.getAttribute("aria-label") || button.getAttribute("title") || textOf(button), 80) : "";
+      const ty = isPassword(c) ? "password" : (c.getAttribute("type") || "").toLowerCase();
+      const info = Object.assign({ name: n, role: r, tag: c.tagName.toLowerCase(), submits: s }, ty ? { type: ty } : {}, s ? formFacts(form ? c : formOf(c)) : {});
+      out.set(JSON.stringify(info), info);
+    }
+    return { controls: [...out.values()], broad };
+  }
   function clickAt(x, y) {
     if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return null;
     let top = document.elementFromPoint(x, y);
@@ -595,7 +635,7 @@ export const PAGE_SCRIPT = String.raw`
     }
     return "none";
   }
-  globalThis.__feynest = { startAt, focusedIsPassword: () => document.hasFocus() && !!focused() && isPassword(focused()), focusedIsCard: () => document.hasFocus() && !!focused() && isCard(focused()), snapshot, el, actionable, hit, describe: (ref) => { const e = el(ref); return e ? describe(e) : null; }, textIncludes, refVisible, refFor, isPassword: (ref) => { const e = control(el(ref)); return !!e && isPassword(e); }, isCard: (ref) => { const e = control(el(ref)); return !!e && isCard(e); }, isEditable: (ref) => isEditable(control(el(ref))), control: (ref) => control(el(ref)), clickInfo: (ref) => clickInfo(el(ref)), clickAt, focusInfo, loginFormInfo, loginFieldPoint, focusLoginField, verifyLoginFieldFocus, clearLoginPassword, submitLoginForm, hasVisiblePassword: () => findVisiblePasswords().length > 0 };
+  globalThis.__feynest = { startAt, focusedIsPassword: () => document.hasFocus() && !!focused() && isPassword(focused()), focusedIsCard: () => document.hasFocus() && !!focused() && isCard(focused()), snapshot, el, actionable, hit, describe: (ref) => { const e = el(ref); return e ? describe(e) : null; }, textIncludes, refVisible, refFor, isPassword: (ref) => { const e = control(el(ref)); return !!e && isPassword(e); }, isCard: (ref) => { const e = control(el(ref)); return !!e && isCard(e); }, isEditable: (ref) => isEditable(control(el(ref))), control: (ref) => control(el(ref)), clickInfo: (ref) => clickInfo(el(ref)), clickAt, scriptTargets, focusInfo, loginFormInfo, loginFieldPoint, focusLoginField, verifyLoginFieldFocus, clearLoginPassword, submitLoginForm, hasVisiblePassword: () => findVisiblePasswords().length > 0 };
   return true;
 })()
 `;
