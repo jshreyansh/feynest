@@ -5,15 +5,29 @@ import { answerChatQuestion, answerManagerApproval, configureChat, queueFollowUp
 import { CanvasAskCard } from "../../board/CanvasAskCard";
 import { wantsTo } from "../../board/canvasRequests";
 import { BrowserAskCard } from "../../browser/BrowserAsk";
+import { Button, StatusChip } from "../../components/ui/parts";
 import { useT } from "../../i18n/useT";
 import { settleChatAsk, useAskStore } from "../../stores/askStore";
 import { useManagerChatStore } from "../../stores/managerChatStore";
 import { TaskAsks } from "../../tasks/TaskAsks";
 import { goToTerminal, openTask } from "../../tasks/taskActions";
+import { agentIcon } from "../agentIcons";
 import { ApprovalCards, approvalSubject, approvalTitle } from "./ChatThread";
 import { canSwitchToAuto } from "./composerSettingsModel";
-import { askGroups, needsYouView, type DockAsk, type DockSource } from "./dockModel";
+import {
+  ASK_CLICK_GUARD_MS,
+  askGroups,
+  isAskClickGuarded,
+  needsYouView,
+  nextClickGuard,
+  type AskClickGuardState,
+  type DockAsk,
+  type DockSource,
+} from "./dockModel";
 import { QuestionForm } from "./QuestionForm";
+
+/** Dispatched when the user clicks "Review draft" on an agent-drafted bug report ask. */
+export const OPEN_BUG_REPORT_EVENT = "feynest:open-bug-report";
 
 type Dict = ReturnType<typeof useT>;
 
@@ -33,6 +47,9 @@ function askHeadline(ask: DockAsk, t: Dict): string {
   }
   if (ask.kind === "browser") {
     return ask.ask.what || t.dock.needsYou;
+  }
+  if (ask.kind === "report") {
+    return ask.report.title || "Bug report draft";
   }
   const first = ask.requests[0];
   return first?.text || t.dock.needsYou;
@@ -82,6 +99,7 @@ export function NeedsYou({
   floating = false,
   glass = "",
   onOpenActivityFold,
+  onDismissReport,
 }: {
   terminalId: string;
   agent: string;
@@ -96,6 +114,8 @@ export function NeedsYou({
   glass?: string;
   /** Called when NeedsYou unfolds, so Activity can stay quiet/closed. */
   onOpenActivityFold?: () => void;
+  /** Called when the user clicks "Not now" on an agent-drafted bug report ask. */
+  onDismissReport?: (reportId: string) => void;
 }) {
   const t = useT();
   const chosenView = useAskStore((s) => s.views[terminalId]);
@@ -110,6 +130,29 @@ export function NeedsYou({
   const [focusCard, setFocusCard] = useState(false);
   const [jumpIdx, setJumpIdx] = useState(0);
   const jumpRef = useRef<HTMLDivElement>(null);
+
+  // 400ms action-enable guard whenever the front ask's key changes so a
+  // double-click on Ask 1 can never accidentally approve newly-promoted Ask 2.
+  const frontKey = front?.key ?? null;
+  const guardRef = useRef<AskClickGuardState>({ key: null, shownAt: 0 });
+  const [guardTick, setGuardTick] = useState(0);
+  const renderNow = Date.now();
+  if (guardRef.current.key !== frontKey) {
+    guardRef.current = nextClickGuard(guardRef.current, frontKey, renderNow);
+  }
+  const clickGuarded = isAskClickGuarded(guardRef.current, frontKey, renderNow, ASK_CLICK_GUARD_MS);
+
+  useEffect(() => {
+    if (!frontKey) return;
+    const remaining = Math.max(0, ASK_CLICK_GUARD_MS - Math.max(0, Date.now() - guardRef.current.shownAt));
+    if (remaining === 0) return;
+    const timer = window.setTimeout(() => setGuardTick((n) => n + 1), remaining + 10);
+    return () => window.clearTimeout(timer);
+  }, [frontKey, guardTick]);
+
+  // Keep latest open ask keys in a ref for external-resolution identity checks.
+  const openAskKeysRef = useRef<Set<string>>(new Set());
+  openAskKeysRef.current = new Set(asks.map((a) => a.key));
 
   const count = asks.length;
   const view = floating ? "open" : needsYouView(chosenView, { typing, scrolledUp });
@@ -185,7 +228,9 @@ export function NeedsYou({
             onOpenActivityFold?.();
           }}
         >
-          {(front.kind === "chat" && front.ask.kind === "approval") || front.kind === "browser" ? t.dock.review : t.dock.answer}
+          {(front.kind === "chat" && front.ask.kind === "approval") || front.kind === "browser" || front.kind === "report"
+            ? t.dock.review
+            : t.dock.answer}
         </button>
       </div>
     );
@@ -215,8 +260,19 @@ export function NeedsYou({
   };
 
   const targetAgent = front.terminal ? (types.get(front.terminal) ?? agent) : agent;
+  const providerIcon = front.kind === "report" ? null : agentIcon(targetAgent);
   const showSourceLink = front.source.kind !== "chat";
-  const showHeader = !floating || count > 1 || showSourceLink;
+  const showHeader = !floating || count > 1 || showSourceLink || front.kind === "report";
+  const actionsLocked = sending || clickGuarded;
+
+  /** Identity + click-guard gate: actions only fire if `boundKey` is still the live, unguarded front ask. */
+  const canActOn = (boundKey: string) =>
+    !sending &&
+    !isAskClickGuarded(guardRef.current, boundKey, Date.now(), ASK_CLICK_GUARD_MS) &&
+    guardRef.current.key === boundKey &&
+    openAskKeysRef.current.has(boundKey);
+
+  const boundKey = front.key;
 
   const body = (() => {
     if (front.kind === "chat") {
@@ -229,11 +285,17 @@ export function NeedsYou({
             draftKey={front.key}
             pending={chatAsk.question}
             agentName={who}
-            busy={sending}
+            busy={actionsLocked}
             problem={problem}
             focus={focusCard}
-            onSubmit={(answers) => void settleChatAsk(chatAsk, () => answerChatQuestion(chatAsk.terminalId, chatAsk.requestId, answers))}
-            onSkip={() => void settleChatAsk(chatAsk, () => answerChatQuestion(chatAsk.terminalId, chatAsk.requestId, null))}
+            onSubmit={(answers) => {
+              if (!canActOn(boundKey)) return;
+              void settleChatAsk(chatAsk, () => answerChatQuestion(chatAsk.terminalId, chatAsk.requestId, answers));
+            }}
+            onSkip={() => {
+              if (!canActOn(boundKey)) return;
+              void settleChatAsk(chatAsk, () => answerChatQuestion(chatAsk.terminalId, chatAsk.requestId, null));
+            }}
           />
         );
       }
@@ -242,12 +304,28 @@ export function NeedsYou({
           inline
           approvals={[chatAsk.approval]}
           agent={targetAgent}
-          busy={sending}
+          busy={actionsLocked}
           problem={problem}
-          onAnswer={(requestId, decision, note) => settleChatAsk(chatAsk, () => answerManagerApproval(chatAsk.terminalId, requestId, decision, note))}
-          onPlanMode={(mode) => void configureChat(chatAsk.terminalId, { mode })}
-          onSwitchToAuto={offersAuto ? () => void configureChat(chatAsk.terminalId, { mode: "auto" }) : undefined}
-          onFollowUp={(text) => void queueFollowUp(chatAsk.terminalId, text)}
+          onAnswer={async (requestId, decision, note) => {
+            if (!canActOn(boundKey)) return false;
+            return settleChatAsk(chatAsk, () => answerManagerApproval(chatAsk.terminalId, requestId, decision, note));
+          }}
+          onPlanMode={(mode) => {
+            if (!canActOn(boundKey)) return;
+            void configureChat(chatAsk.terminalId, { mode });
+          }}
+          onSwitchToAuto={
+            offersAuto
+              ? () => {
+                  if (!canActOn(boundKey)) return;
+                  void configureChat(chatAsk.terminalId, { mode: "auto" });
+                }
+              : undefined
+          }
+          onFollowUp={(text) => {
+            if (!canActOn(boundKey)) return;
+            void queueFollowUp(chatAsk.terminalId, text);
+          }}
         />
       );
     }
@@ -256,6 +334,48 @@ export function NeedsYou({
     }
     if (front.kind === "browser") {
       return <BrowserAskCard key={front.key} ask={front.ask} inline />;
+    }
+    if (front.kind === "report") {
+      const report = front.report;
+      const metaBits = [
+        "Drafted from diagnostics",
+        report.asset ? "1 covered screenshot attached" : null,
+        "Review exact bytes before posting.",
+      ].filter(Boolean);
+      return (
+        <div key={front.key} className="tc-dock-report" data-report-id={report.id}>
+          <div className="tc-dock-report-head">
+            <strong className="tc-dock-report-title">{report.title || "Untitled bug report"}</strong>
+            <StatusChip tone="warn">Public on jshreyansh/feynest</StatusChip>
+          </div>
+          <p className="tc-dock-report-meta">{metaBits.join(" · ")}</p>
+          {report.body.trim() && <p className="tc-dock-report-body">{report.body.trim()}</p>}
+          <div className="tc-dock-report-actions">
+            <Button
+              size="sm"
+              tone="primary"
+              disabled={actionsLocked}
+              onClick={() => {
+                if (!canActOn(boundKey)) return;
+                window.dispatchEvent(new CustomEvent(OPEN_BUG_REPORT_EVENT, { detail: { id: report.id } }));
+              }}
+            >
+              Review draft
+            </Button>
+            <Button
+              size="sm"
+              tone="quiet"
+              disabled={actionsLocked}
+              onClick={() => {
+                if (!canActOn(boundKey)) return;
+                onDismissReport?.(report.id);
+              }}
+            >
+              Not now
+            </Button>
+          </div>
+        </div>
+      );
     }
     return (
       <div className="tc-dock-task-body">
@@ -274,7 +394,10 @@ export function NeedsYou({
         <div className="tc-dock-head">
           <div className="tc-dock-source">
             <span className="tc-dock-dot" data-blocking={front.blocking || undefined} aria-hidden="true" />
-            {front.source.kind === "task" ? (
+            {providerIcon && <img src={providerIcon} alt="" className="tc-dock-prov-ic" />}
+            {front.kind === "report" ? (
+              <span className="tc-dock-source-label">Bug Report Draft</span>
+            ) : front.source.kind === "task" ? (
               <button
                 type="button"
                 className="tc-dock-source-btn"
@@ -387,7 +510,18 @@ export function NeedsYou({
         </div>
       )}
 
-      <div className="tc-dock-body">{body}</div>
+      <div
+        className="tc-dock-body"
+        data-guarded={clickGuarded || undefined}
+        onClickCapture={(e) => {
+          if (clickGuarded) {
+            e.preventDefault();
+            e.stopPropagation();
+          }
+        }}
+      >
+        {body}
+      </div>
     </div>
   );
 }

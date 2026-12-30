@@ -4,8 +4,11 @@ import type { GitBranchInfo, GitLogEntry, GitStatusEntry } from "../types";
 import type { FileDiff } from "../utils/diffParser";
 
 export interface DiffCacheEntry {
+  error: string | null;
   fileDiffs: FileDiff[];
+  hasLoaded: boolean;
   loaded: boolean;
+  loadedAt: number | null;
   loading: boolean;
   refreshing: boolean;
 }
@@ -13,8 +16,11 @@ export interface DiffCacheEntry {
 export interface GitLogCacheEntry {
   branches: GitBranchInfo[];
   count: number;
+  error: string | null;
+  hasLoaded: boolean;
   isGitRepo: boolean;
   loaded: boolean;
+  loadedAt: number | null;
   loading: boolean;
   loadingMore: boolean;
   logEntries: GitLogEntry[];
@@ -23,13 +29,32 @@ export interface GitLogCacheEntry {
 
 export interface GitStatusCacheEntry {
   changedFiles: GitStatusEntry[];
+  error: string | null;
+  hasLoaded: boolean;
   loaded: boolean;
+  loadedAt: number | null;
   loading: boolean;
   refreshing: boolean;
   stagedFiles: GitStatusEntry[];
 }
 
 export const MAX_CACHED_REPO_PATHS = 4;
+
+function normalizeLoadError(error: unknown, fallback: string): string {
+  if (typeof error === "string") {
+    const trimmed = error.trim();
+    return trimmed.length > 0 ? trimmed : fallback;
+  }
+  if (error instanceof Error) {
+    const trimmed = error.message.trim();
+    return trimmed.length > 0 ? trimmed : fallback;
+  }
+  if (error != null) {
+    const text = String(error).trim();
+    if (text.length > 0 && text !== "[object Object]") return text;
+  }
+  return fallback;
+}
 
 interface LeftPanelRepoStoreState {
   diffByPath: Record<string, DiffCacheEntry>;
@@ -42,10 +67,10 @@ interface LeftPanelRepoStoreState {
     count: number,
   ) => void;
   beginGitStatusLoad: (path: string) => void;
-  failDiffLoad: (path: string) => void;
-  failGitLogLoad: (path: string) => void;
-  failGitStatusLoad: (path: string) => void;
-  resolveDiffLoad: (path: string, fileDiffs: FileDiff[]) => void;
+  failDiffLoad: (path: string, error?: unknown) => void;
+  failGitLogLoad: (path: string, error?: unknown) => void;
+  failGitStatusLoad: (path: string, error?: unknown) => void;
+  resolveDiffLoad: (path: string, fileDiffs: FileDiff[], loadedAt?: number) => void;
   resolveGitLogLoad: (
     path: string,
     payload: {
@@ -54,6 +79,7 @@ interface LeftPanelRepoStoreState {
       isGitRepo: boolean;
       logEntries: GitLogEntry[];
     },
+    loadedAt?: number,
   ) => void;
   resolveGitStatusLoad: (
     path: string,
@@ -61,14 +87,18 @@ interface LeftPanelRepoStoreState {
       changedFiles: GitStatusEntry[];
       stagedFiles: GitStatusEntry[];
     },
+    loadedAt?: number,
   ) => void;
   evictPath: (path: string) => void;
   prunePaths: (activePaths: ReadonlySet<string> | readonly string[]) => void;
 }
 
 export const EMPTY_DIFF_CACHE: DiffCacheEntry = Object.freeze({
+  error: null,
   fileDiffs: [],
+  hasLoaded: false,
   loaded: false,
+  loadedAt: null,
   loading: false,
   refreshing: false,
 });
@@ -76,8 +106,11 @@ export const EMPTY_DIFF_CACHE: DiffCacheEntry = Object.freeze({
 export const EMPTY_GIT_LOG_CACHE: GitLogCacheEntry = Object.freeze({
   branches: [],
   count: 200,
+  error: null,
+  hasLoaded: false,
   isGitRepo: false,
   loaded: false,
+  loadedAt: null,
   loading: false,
   loadingMore: false,
   logEntries: [],
@@ -86,7 +119,10 @@ export const EMPTY_GIT_LOG_CACHE: GitLogCacheEntry = Object.freeze({
 
 export const EMPTY_GIT_STATUS_CACHE: GitStatusCacheEntry = Object.freeze({
   changedFiles: [],
+  error: null,
+  hasLoaded: false,
   loaded: false,
+  loadedAt: null,
   loading: false,
   refreshing: false,
   stagedFiles: [],
@@ -144,30 +180,37 @@ export const useLeftPanelRepoStore = create<LeftPanelRepoStoreState>(
           const entry = current ?? EMPTY_DIFF_CACHE;
           return {
             ...entry,
-            loading: !entry.loaded,
-            refreshing: entry.loaded,
+            loading: !entry.hasLoaded,
+            refreshing: entry.hasLoaded,
           };
         }),
       })),
 
-    resolveDiffLoad: (path, fileDiffs) =>
+    resolveDiffLoad: (path, fileDiffs, loadedAt = Date.now()) =>
       set((state) => ({
         diffByPath: updateRecordEntry(state.diffByPath, path, (current) => ({
           ...(current ?? EMPTY_DIFF_CACHE),
+          error: null,
           fileDiffs,
+          hasLoaded: true,
           loaded: true,
+          loadedAt,
           loading: false,
           refreshing: false,
         })),
       })),
 
-    failDiffLoad: (path) =>
+    failDiffLoad: (path, error) =>
       set((state) => ({
-        diffByPath: updateRecordEntry(state.diffByPath, path, (current) => ({
-          ...(current ?? EMPTY_DIFF_CACHE),
-          loading: false,
-          refreshing: false,
-        })),
+        diffByPath: updateRecordEntry(state.diffByPath, path, (current) => {
+          const entry = current ?? EMPTY_DIFF_CACHE;
+          return {
+            ...entry,
+            error: normalizeLoadError(error, "Couldn't load changes."),
+            loading: false,
+            refreshing: false,
+          };
+        }),
       })),
 
     beginGitLogLoad: (path, mode, count) =>
@@ -185,33 +228,40 @@ export const useLeftPanelRepoStore = create<LeftPanelRepoStoreState>(
           return {
             ...entry,
             count,
-            loading: !entry.loaded,
-            refreshing: entry.loaded,
+            loading: !entry.hasLoaded,
+            refreshing: entry.hasLoaded,
             loadingMore: false,
           };
         }),
       })),
 
-    resolveGitLogLoad: (path, payload) =>
+    resolveGitLogLoad: (path, payload, loadedAt = Date.now()) =>
       set((state) => ({
         gitLogByPath: updateRecordEntry(state.gitLogByPath, path, (current) => ({
           ...(current ?? EMPTY_GIT_LOG_CACHE),
           ...payload,
+          error: null,
+          hasLoaded: true,
           loaded: true,
+          loadedAt,
           loading: false,
           loadingMore: false,
           refreshing: false,
         })),
       })),
 
-    failGitLogLoad: (path) =>
+    failGitLogLoad: (path, error) =>
       set((state) => ({
-        gitLogByPath: updateRecordEntry(state.gitLogByPath, path, (current) => ({
-          ...(current ?? EMPTY_GIT_LOG_CACHE),
-          loading: false,
-          loadingMore: false,
-          refreshing: false,
-        })),
+        gitLogByPath: updateRecordEntry(state.gitLogByPath, path, (current) => {
+          const entry = current ?? EMPTY_GIT_LOG_CACHE;
+          return {
+            ...entry,
+            error: normalizeLoadError(error, "Couldn't load git history."),
+            loading: false,
+            loadingMore: false,
+            refreshing: false,
+          };
+        }),
       })),
 
     beginGitStatusLoad: (path) =>
@@ -223,14 +273,14 @@ export const useLeftPanelRepoStore = create<LeftPanelRepoStoreState>(
             const entry = current ?? EMPTY_GIT_STATUS_CACHE;
             return {
               ...entry,
-              loading: !entry.loaded,
-              refreshing: entry.loaded,
+              loading: !entry.hasLoaded,
+              refreshing: entry.hasLoaded,
             };
           },
         ),
       })),
 
-    resolveGitStatusLoad: (path, payload) =>
+    resolveGitStatusLoad: (path, payload, loadedAt = Date.now()) =>
       set((state) => ({
         gitStatusByPath: updateRecordEntry(
           state.gitStatusByPath,
@@ -238,23 +288,30 @@ export const useLeftPanelRepoStore = create<LeftPanelRepoStoreState>(
           (current) => ({
             ...(current ?? EMPTY_GIT_STATUS_CACHE),
             ...payload,
+            error: null,
+            hasLoaded: true,
             loaded: true,
+            loadedAt,
             loading: false,
             refreshing: false,
           }),
         ),
       })),
 
-    failGitStatusLoad: (path) =>
+    failGitStatusLoad: (path, error) =>
       set((state) => ({
         gitStatusByPath: updateRecordEntry(
           state.gitStatusByPath,
           path,
-          (current) => ({
-            ...(current ?? EMPTY_GIT_STATUS_CACHE),
-            loading: false,
-            refreshing: false,
-          }),
+          (current) => {
+            const entry = current ?? EMPTY_GIT_STATUS_CACHE;
+            return {
+              ...entry,
+              error: normalizeLoadError(error, "Couldn't load git status."),
+              loading: false,
+              refreshing: false,
+            };
+          },
         ),
       })),
 

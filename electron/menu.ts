@@ -1,9 +1,15 @@
-import { app, Menu, BrowserWindow, dialog, webContents } from "electron";
+import { app, Menu, BrowserWindow, dialog, ipcMain, shell, webContents } from "electron";
+import os from "node:os";
+import { openBugReportWithFallback } from "./bug-reports/ipc";
 import { routeSelectAll } from "./select-all-shortcut";
+
+export { buildDeadWindowGitHubUrl, openBugReportWithFallback } from "./bug-reports/ipc";
 
 export interface MenuActions {
   /** Loads the window's page again; agents keep running (main.ts reloadWindow). */
   reloadWindow: () => void;
+  /** Optional custom handler for Help → Report a problem… */
+  reportProblem?: () => void;
 }
 
 export function createMenu(mainWindow: BrowserWindow, actions: MenuActions) {
@@ -101,6 +107,32 @@ export function createMenu(mainWindow: BrowserWindow, actions: MenuActions) {
         ...(isMac
           ? [{ type: "separator" as const }, { role: "front" as const }]
           : []),
+      ],
+    },
+    {
+      label: "Help",
+      role: "help" as const,
+      submenu: [
+        {
+          label: "Report a problem…",
+          click: () => {
+            if (actions.reportProblem) {
+              actions.reportProblem();
+              return;
+            }
+            const osVersion =
+              typeof process.getSystemVersion === "function"
+                ? process.getSystemVersion()
+                : os.release();
+            void openBugReportWithFallback({
+              mainWindow,
+              ipcMain,
+              openExternal: (url) => shell.openExternal(url),
+              appVersion: app.getVersion(),
+              osVersion,
+            });
+          },
+        },
       ],
     },
   ];

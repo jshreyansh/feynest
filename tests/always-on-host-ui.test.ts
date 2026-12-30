@@ -598,8 +598,11 @@ test("view: host agents section shows live agents with Start/Stop controls and 2
   assert.match(html, /feynest:\/\/pair\?code=654321/);
 });
 
-test("settings: Always-on Host comes right after Phone and every other tab stays", () => {
+test("settings: Always-on Host lives in Phone & always on and legacy 'host' tab resolves there", () => {
   const modal = fs.readFileSync(new URL("../src/components/SettingsModal.tsx", import.meta.url), "utf8");
-  const order = /useMemo<Tab\[\]>\(\(\) => \{\s*return \[([^\]]+)\]/.exec(modal)?.[1].match(/"(\w+)"/g)?.map((id) => id.slice(1, -1));
-  assert.deepEqual(order, ["general", "account", "appearance", "features", "phone", "host", "browser", "agent", "shortcuts"]); assert.match(modal, /tab === "host" &&/);
+  const phonePage = fs.readFileSync(new URL("../src/components/settings/PhoneAlwaysOnPage.tsx", import.meta.url), "utf8");
+  const modalStore = fs.readFileSync(new URL("../src/stores/settingsModalStore.ts", import.meta.url), "utf8");
+  assert.match(modal, /PhoneAlwaysOnPage/);
+  assert.match(phonePage, /AlwaysOnHostSettings/);
+  assert.match(modalStore, /case "host":[\s\S]*page:\s*"phone"/);
 });

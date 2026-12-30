@@ -207,7 +207,9 @@ test.before(async () => {
 });
 
 test("the bridge lists its tools in-process, as an agent receives them", () => {
-  assert.equal(bridgeTools.length, 75);
+  assert.equal(bridgeTools.length, 77);
+  assert.ok(bridgeTools.some((tool) => tool.name === "bug_diagnose"));
+  assert.ok(bridgeTools.some((tool) => tool.name === "bug_report"));
   assert.ok(bridgeTools.some((tool) => tool.name === "get_procedure"));
   assert.ok(bridgeTools.some((tool) => tool.name === "focus_node"));
   assert.ok(bridgeTools.some((tool) => tool.name === "present_tour"));

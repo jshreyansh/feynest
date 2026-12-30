@@ -52,6 +52,7 @@ import { useDockStore } from "../stores/dockStore";
 import { useSnapshotHistoryStore } from "../stores/snapshotHistoryStore";
 import { useWorkspaceStore } from "../stores/workspaceStore";
 import { useSettingsModalStore } from "../stores/settingsModalStore";
+import { visitNextNeedsMe } from "../actions/nextNeedsMeAction";
 import {
   getSpatialTerminalOrder,
   getTerminalFocusOrder,
@@ -298,14 +299,24 @@ export function useKeyboardShortcuts() {
         return;
       }
 
-      // Global search — must be before shouldIgnoreShortcutTarget so it works from terminal focus
+      // Global search — must be before shouldIgnoreShortcutTarget so it works from terminal focus.
+      // When Global Search is turned off, Cmd/Ctrl+K opens the Command Palette instead.
       if (matchesShortcut(e, shortcuts.globalSearch)) {
+        consumeShortcut();
         if (usePreferencesStore.getState().globalSearchEnabled) {
-          consumeShortcut();
           const searchStore = useSearchStore.getState();
           if (searchStore.open) searchStore.closeSearch();
           else searchStore.openSearch();
+        } else {
+          useDockStore.getState().toggleTray();
         }
+        return;
+      }
+
+      // Opt-in "Next needs me" — cycles oldest waiting asks and returns when done.
+      if (shortcuts.nextNeedsMe && matchesShortcut(e, shortcuts.nextNeedsMe)) {
+        consumeShortcut();
+        visitNextNeedsMe();
         return;
       }
 

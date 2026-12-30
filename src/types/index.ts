@@ -1041,6 +1041,28 @@ export interface FeynestAPI {
     rescanWorktrees: (
       dirPath: string,
     ) => Promise<{ path: string; branch: string; isPrimary: boolean }[]>;
+    verifyWorktreeMerge?: (input: {
+      repoPath: string;
+      worktreePath: string;
+      targetBranch?: string;
+      verifyCommand?: string;
+      timeoutMs?: number;
+    }) => Promise<{
+      ok: boolean;
+      branch: string;
+      targetBranch: string;
+      cleanMerge: boolean;
+      conflicts: string[];
+      verifyRan: boolean;
+      verifyPassed: boolean | null;
+      verifyExitCode: number | null;
+      timedOut?: boolean;
+      dirtyWorktree?: boolean;
+      uncommittedFiles?: string[];
+      outputTail: string;
+      durationMs: number;
+      error?: string;
+    }>;
     createWorktree: (
       repoPath: string,
       branch: string,
@@ -1867,6 +1889,7 @@ export interface FeynestAPI {
   menu: {
     onOpenFolder: (callback: (dirPath: string) => void) => () => void;
     onSelectAll: (callback: () => void) => () => void;
+    onReportProblem: (callback: () => void) => () => void;
   };
   /** Tasks (docs/architecture/task-board.md). Refusals come back as results, in words to show. */
   tasks: {
@@ -2498,6 +2521,8 @@ export interface FeynestAPI {
   };
   /** The optional Feynest account and plan. Tokens and web addresses stay in the main process. */
   pro: import("../../shared/pro-account").ProApi;
+  /** In-app GitHub bug reporter (Phase 1). Originals and report keys stay in the main process. */
+  bugReports: import("../../shared/bug-report").BugReportsApi;
   alwaysOnHost: {
     getConfig: () => Promise<import("../../shared/host-contract").HostEndpointConfigV1>;
     getStatus: () => Promise<import("../../shared/host-contract").HostStatusV1>;

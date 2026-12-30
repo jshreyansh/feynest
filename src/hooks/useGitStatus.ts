@@ -74,9 +74,9 @@ export function useGitStatus(worktreePath: string | null): UseGitStatusResult {
         changedFiles: entries.filter((entry) => !entry.staged),
         stagedFiles: entries.filter((entry) => entry.staged),
       });
-    } catch {
+    } catch (error) {
       if (!mountedRef.current) return;
-      useLeftPanelRepoStore.getState().failGitStatusLoad(worktreePath);
+      useLeftPanelRepoStore.getState().failGitStatusLoad(worktreePath, error);
     }
     // Also refresh merge state and stashes alongside status
     await Promise.all([refreshMergeState(), refreshStashes()]);

@@ -170,6 +170,9 @@ import { notAFolderHere, pickFolder } from "../shared/workdesk-folders";
 import { startChromeAutoSync } from "./stores/chromeSyncStore";
 import { setWindowFullScreen } from "./toolbar/titleStripHeight";
 import { confirmAsync } from "./components/ui/confirmAsync";
+import { BugReportSheet } from "./bug-report/BugReportSheet";
+import { getWindowBugReportsApi, useBugReportStore } from "./bug-report/bugReportStore";
+import type { BugArea } from "../shared/bug-report";
 
 // The canvas opacity/blur preference (Settings > Appearance) needs the real
 // window to show through, which means every opaque layer stacked above it
@@ -891,6 +894,70 @@ export function App() {
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [t]);
+
+  useEffect(() => {
+    const openFromPayload = (detail?: {
+      id?: string;
+      reportId?: string;
+      area?: BugArea;
+      failure?: string;
+    }) => {
+      const targetId = detail?.id ?? detail?.reportId;
+      if (targetId) {
+        void useBugReportStore.getState().openExisting(targetId);
+      } else {
+        void useBugReportStore.getState().openNew({
+          ...(detail?.area ? { area: detail.area } : {}),
+          ...(detail?.failure ? { failure: detail.failure } : {}),
+        });
+      }
+    };
+
+    const onCustomOpen = (e: Event) => {
+      const detail = (
+        e as CustomEvent<{ id?: string; reportId?: string; area?: BugArea; failure?: string }>
+      ).detail;
+      openFromPayload(detail);
+    };
+    window.addEventListener("feynest:open-bug-report", onCustomOpen);
+
+    const bugReportsApi = getWindowBugReportsApi();
+    const unsubs: Array<() => void> = [];
+    if (bugReportsApi?.onChanged) {
+      unsubs.push(
+        bugReportsApi.onChanged((reports) => {
+          useBugReportStore.getState().syncReports(reports);
+        }),
+      );
+    }
+    const menuOpenHook = bugReportsApi?.onOpenRequested ?? bugReportsApi?.onOpen;
+    if (menuOpenHook) {
+      unsubs.push(
+        menuOpenHook((payload) => {
+          bugReportsApi?.ackOpen?.();
+          openFromPayload(payload);
+        }),
+      );
+    }
+    const menuReportProblem = (
+      window.feynest?.menu as
+        | { onReportProblem?: (cb: (payload?: { id?: string; area?: BugArea; failure?: string }) => void) => () => void }
+        | undefined
+    )?.onReportProblem;
+    if (menuReportProblem) {
+      unsubs.push(
+        menuReportProblem((payload) => {
+          bugReportsApi?.ackOpen?.();
+          openFromPayload(payload);
+        }),
+      );
+    }
+
+    return () => {
+      window.removeEventListener("feynest:open-bug-report", onCustomOpen);
+      for (const off of unsubs) off();
+    };
+  }, []);
 
   useEffect(() => {
     loadAllDownloadedFonts();
@@ -2465,6 +2532,7 @@ export function App() {
       <LazyNewCanvasDialogHost />
       <AppLazyViewSlot id="identityManager" />
       <LazyAgentProfilePromptHost />
+      <BugReportSheet />
     </div>
   );
 }

@@ -26,7 +26,15 @@ import { registerHistoryIpc } from './history-ipc';
 import { registerProIpc } from "./pro-client/ipc";
 import { ProService } from "./pro-client/service";
 import { proConfig } from "./pro-client/config";
+import { ProSessionStore } from "./pro-client/session-store";
 import { deviceSigner } from "./pro-client/device-signer";
+import { BugReportStore } from "./bug-reports/store";
+import { BugReportCaptureManager } from "./bug-reports/capture";
+import { BugReportClient } from "./bug-reports/client";
+import { BugReportService } from "./bug-reports/service";
+import { registerBugReportIpc } from "./bug-reports/ipc";
+import { deriveReleaseChannel, extractAllowlistedCountsFromSnapshot } from "./bug-reports/diagnose";
+import { extractScrubNamesFromSnapshot } from "./bug-reports/scrub";
 import { NotchAggregator, type SavedTerminalMeta } from "./notch-island/notch-aggregator";
 import { NotchIslandController, getNotchProdHtmlPath } from "./notch-island/notch-window";
 import type { NotchJumpTarget, NotchUsageRow } from "../shared/notch-island";
@@ -389,6 +397,7 @@ import type {
   ComposerSupportedTerminalType,
 } from "../src/types";
 import { getProjectDiff } from "./git-diff";
+import { verifyWorktreeMerge } from "./merge-verifier";
 import { searchFileContents, searchSessionContents } from "./search-handlers";
 import {
   invalidateSessionIndexForFile,
@@ -1395,6 +1404,8 @@ const activityPublisher: ActivityPublisher = new ActivityPublisher({
 let mobileService: MobileService | null = null;
 /** The optional Feynest account (electron/pro-client): made once the app is ready. */
 let proService: ProService | null = null;
+/** In-app GitHub bug reporter (electron/bug-reports): made once the app is ready. */
+let bugReportService: BugReportService | null = null;
 
 function readCachedRelayQuotas(): UsageRelayQuotaProviderV1[] {
   const out: UsageRelayQuotaProviderV1[] = [];
@@ -3096,6 +3107,7 @@ const apiServer: ApiServer = new ApiServer({
   },
   resolveToolPack: (tid) => (tid ? terminalToolPacks.get(tid) ?? "full" : "full"),
   wireStatePath: path.join(FEYNEST_DIR, "wire-state.json"),
+  bugReports: () => bugReportService,
   getWindow: () => mainWindow,
   savedTaskTerminal: (id) => taskTerminalFromSnapshot(statePersistence.load(), id, ptyManager.findByTerminal(id) ?? null),
   pageById: (id) => (webContents.fromId(id) as unknown as GuestPage | undefined) ?? null,
@@ -5374,14 +5386,34 @@ function setupIpc() {
         diffLength: result.diff.length,
       });
       return result;
-    } catch {
+    } catch (error) {
       perfLog("project:diff:error", {
         worktreePath,
         ms: Date.now() - startedAt,
       });
-      return { diff: "", files: [] };
+      throw error instanceof Error ? error : new Error(String(error));
     }
   });
+
+  ipcMain.handle(
+    "project:verify-worktree-merge",
+    async (
+      event,
+      input: { repoPath?: unknown; worktreePath?: unknown; targetBranch?: unknown; verifyCommand?: unknown; timeoutMs?: unknown } | null,
+    ) => {
+      if (!isMainWindowSender(event)) throw new Error("Forbidden");
+      if (!input || typeof input.repoPath !== "string" || typeof input.worktreePath !== "string") {
+        throw new Error("Invalid merge rehearsal input");
+      }
+      return await verifyWorktreeMerge({
+        repoPath: input.repoPath,
+        worktreePath: input.worktreePath,
+        ...(typeof input.targetBranch === "string" && input.targetBranch.trim() ? { targetBranch: input.targetBranch.trim() } : {}),
+        ...(typeof input.verifyCommand === "string" && input.verifyCommand.trim() ? { verifyCommand: input.verifyCommand.trim() } : {}),
+        ...(typeof input.timeoutMs === "number" && Number.isFinite(input.timeoutMs) ? { timeoutMs: Math.min(300_000, Math.max(5_000, input.timeoutMs)) } : {}),
+      });
+    },
+  );
 
   ipcMain.handle(
     "project:rescan-worktrees",
@@ -7205,6 +7237,7 @@ function setupIpc() {
     notifyChanged: () => { sendToWindow(mainWindow, "history:changed", null); sendToWindow(mainWindow, "curator:changed", null); } });
 
   registerProIpc({ ipcMain, service: () => proService, isAppSender: wakeSender });
+  registerBugReportIpc({ ipcMain, service: () => bugReportService, isAppSender: wakeSender });
 
   registerArtifactsIpc({
     ipcMain,
@@ -10563,6 +10596,102 @@ app.whenReady().then(async () => {
     console.error("[pro] couldn't start:", err instanceof Error ? err.message : err);
     proService = null;
   }
+  try {
+    const proCfg = proConfig();
+    const bugStore = new BugReportStore(
+      path.join(FEYNEST_DIR, "bug-reports"),
+      (reports) => sendToWindow(mainWindow, "bug-reports:changed", reports),
+    );
+    const bugCapture = new BugReportCaptureManager({
+      getWindowContentSize: () => {
+        if (!mainWindow || mainWindow.isDestroyed()) return null;
+        const [w, h] = mainWindow.getContentSize();
+        return [w, h];
+      },
+      capturePage: async (rect) => {
+        if (!mainWindow || mainWindow.isDestroyed()) {
+          throw new Error("Main window is not available");
+        }
+        const image = await mainWindow.webContents.capturePage(rect);
+        const { width, height } = image.getSize();
+        return {
+          bitmap: image.toBitmap(),
+          width,
+          height,
+          format: "bgra",
+        };
+      },
+      hasAnySecretLock: () => apiServer?.browser?.hasAnySecretLock() ?? false,
+      getGlobalSecretLockEpoch: () => apiServer?.browser?.getGlobalSecretLockEpoch() ?? 0,
+      encodeBgraToPng: (bgra, width, height) =>
+        nativeImage.createFromBitmap(bgra, { width, height }).toPNG(),
+    });
+    const bugClient = new BugReportClient({
+      apiBaseUrl: proCfg.apiUrl ?? undefined,
+    });
+    bugReportService = new BugReportService({
+      store: bugStore,
+      capture: bugCapture,
+      client: bugClient,
+      getDiagnosticsInput: (area, failure) => {
+        const snapshot = statePersistence.load();
+        const { view, tileCounts } = extractAllowlistedCountsFromSnapshot(snapshot);
+        const version = app.getVersion();
+        const osVersion =
+          typeof process.getSystemVersion === "function"
+            ? process.getSystemVersion()
+            : os.release();
+        return {
+          appVersion: version,
+          channel: deriveReleaseChannel(version, !!process.env.VITE_DEV_SERVER_URL),
+          platform: process.platform,
+          osVersion,
+          arch: process.arch,
+          area,
+          view,
+          errorCode: failure && /^[A-Za-z0-9_.:-]{1,64}$/.test(failure) ? failure : undefined,
+          tileCounts,
+        };
+      },
+      getScrubContext: () => {
+        const snapshot = statePersistence.load();
+        const extracted = extractScrubNamesFromSnapshot(snapshot, statePersistence.workdeskFolders());
+        const canvases = readSnapshotCanvases();
+        const workdeskNames = [
+          ...new Set([
+            ...(extracted.workdeskNames ?? []),
+            ...canvases.map((c) => c.name).filter(Boolean),
+          ]),
+        ];
+        return {
+          homeDir: os.homedir(),
+          hostname: os.hostname(),
+          workdeskNames,
+          repoNames: extracted.repoNames,
+          branchNames: extracted.branchNames,
+        };
+      },
+      getAuthToken: () => {
+        if (!proCfg.apiUrl || !safeStorage.isEncryptionAvailable()) return null;
+        try {
+          const sessionStore = new ProSessionStore(FEYNEST_DIR, proCfg.apiUrl, {
+            available: () => safeStorage.isEncryptionAvailable(),
+            encrypt: (text) => safeStorage.encryptString(text),
+            decrypt: (data) => safeStorage.decryptString(data),
+          });
+          return sessionStore.session?.token ?? null;
+        } catch {
+          return null;
+        }
+      },
+      openExternal: (url) => shell.openExternal(url),
+      writeClipboard: (text) => clipboard.writeText(text),
+    });
+    bugReportService.start();
+  } catch (err) {
+    console.error("[bug-reports] couldn't start:", err instanceof Error ? err.message : err);
+    bugReportService = null;
+  }
   notchIsland.start();
   disposableTray.start();
   syncDisposableTrayStatus();
@@ -10717,6 +10846,7 @@ app.on("will-quit", (event) => {
   memoryNightlyTidy.stop();
   const quitMode = disposableTray.getQuitMode() === "stop_all" ? "stop_all" : "keep_agents";
   proService?.stop();
+  bugReportService?.stop();
   pullOnWakeService.close();
   // Chat-mode managers: detach daemon-hosted pipe chats cleanly unless stopping all.
   if (quitMode === "stop_all") {

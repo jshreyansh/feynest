@@ -106,6 +106,8 @@ import {
   type ToolPackId,
 } from "../shared/mcp-tool-packs";
 import { delegationRowFacts, type IsolationMode } from "../shared/delegation";
+import { BUG_AREAS, type BugArea } from "../shared/bug-report";
+import type { BugReportService } from "./bug-reports/service";
 
 interface IsolatedWorktree {
   repoPath: string;
@@ -327,6 +329,8 @@ interface ApiServerDeps {
   onSignedIn?: (identityId: string, site: string) => void;
   /** Optional Sync-from-Chrome refresh before falling back to saved logins. */
   trySyncBeforeSignIn?: (identityId: string, site: string) => Promise<void>;
+  /** In-app bug reporter (read-only diagnose + draft-only agent routes; NEVER publish). */
+  bugReports?: () => BugReportService | null;
 }
 
 /** A connection quiet for this long is dropped; wait_for_nodes gets longer. */
@@ -789,6 +793,68 @@ export class ApiServer {
     }
     if (method === "DELETE" && pathname === "/worktree") {
       return this.worktreeRemove(url);
+    }
+
+    // Bug reporter agent routes: strictly read-only diagnose + draft-only upsert.
+    // There is intentionally NO publish, approve, upload, or picture-removal route.
+    if (method === "GET" && pathname === "/bug-reports/diagnose") {
+      const svc = this.deps.bugReports?.();
+      if (!svc) {
+        throw Object.assign(new Error("Bug reporting is not ready yet."), { status: 503, code: "bug_reports_unavailable" });
+      }
+      const rawArea = url.searchParams.get("area") ?? undefined;
+      const area =
+        rawArea && (BUG_AREAS as readonly string[]).includes(rawArea)
+          ? (rawArea as BugArea)
+          : undefined;
+      return svc.diagnoseForAgent(area);
+    }
+    if (method === "GET" && pathname === "/bug-reports/draft") {
+      if (!caller) {
+        throw Object.assign(new Error("Valid terminal credentials are required."), { status: 403, code: "invalid_terminal_credentials" });
+      }
+      const svc = this.deps.bugReports?.();
+      if (!svc) {
+        throw Object.assign(new Error("Bug reporting is not ready yet."), { status: 503, code: "bug_reports_unavailable" });
+      }
+      return { draft: svc.getAgentDraft(caller) };
+    }
+    if (method === "POST" && pathname === "/bug-reports/draft") {
+      if (!caller) {
+        throw Object.assign(new Error("Valid terminal credentials are required to draft a bug report."), { status: 403, code: "invalid_terminal_credentials" });
+      }
+      const pack = this.deps.resolveToolPack?.(caller) ?? "full";
+      if (pack !== "full") {
+        throw Object.assign(new Error("bug_report is only available in the full tool pack."), { status: 403, code: "tool_pack_denied" });
+      }
+      const svc = this.deps.bugReports?.();
+      if (!svc) {
+        throw Object.assign(new Error("Bug reporting is not ready yet."), { status: 503, code: "bug_reports_unavailable" });
+      }
+      if (!body || typeof body !== "object" || Array.isArray(body)) {
+        throw Object.assign(new Error("Request body must be a JSON object."), { status: 400, code: "invalid_request" });
+      }
+      const title = typeof body.title === "string" ? body.title.trim() : "";
+      const description = typeof body.body === "string" ? body.body.trim() : "";
+      if (!title || title.length > 200) {
+        throw Object.assign(new Error("title is required (1-200 characters)."), { status: 400, code: "invalid_request" });
+      }
+      if (!description || description.length > 8000) {
+        throw Object.assign(new Error("body is required (1-8000 characters)."), { status: 400, code: "invalid_request" });
+      }
+      const area =
+        typeof body.area === "string" && (BUG_AREAS as readonly string[]).includes(body.area)
+          ? (body.area as BugArea)
+          : undefined;
+      const includeDiagnostics =
+        typeof body.includeDiagnostics === "boolean" ? body.includeDiagnostics : undefined;
+      return svc.upsertAgentDraft({
+        terminalId: caller,
+        title,
+        body: description,
+        area,
+        includeDiagnostics,
+      });
     }
 
     if (method === "GET" && pathname === "/delegations") {

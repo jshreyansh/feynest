@@ -1,7 +1,17 @@
 import { openFolderPlace } from "../../actions/folderTools";
-import { isUsageOpen, toggleUsage } from "../../actions/openSession";
+import { isUsageOpen, openListedLiveChat, toggleUsage } from "../../actions/openSession";
 import { toggleWorkdeskMode } from "../../workdesk/workdeskModeSwitch";
 import { useChatDockStore } from "../../stores/chatDockStore";
+import { agentsWaitingIds, waitingItems } from "../../attention/waitingCount";
+import { useTaskStore } from "../../tasks/taskStore";
+import { openTask } from "../../tasks/taskActions";
+import { openCanvasRequest, useCanvasRequestStore } from "../../board/canvasRequests";
+import { useTerminalRuntimeStore } from "../../terminal/terminalRuntimeStore";
+import { chatAsks, useManagerChatStore } from "../../stores/managerChatStore";
+import { allBrowserAsks, useBrowserDrivingStore } from "../../browser/browserDriving";
+import { showBrowserTile } from "../../browser/BrowserAsk";
+import { useBrowserCardStore } from "../../stores/browserCardStore";
+import { useNotificationStore } from "../../stores/notificationStore";
 /**
  * Command palette action registry.
  *
@@ -110,6 +120,55 @@ function findFocusedTerminal():
   return null;
 }
 
+function jumpToNextNeedsMe(t: ReturnType<typeof useT>): void {
+  const registry = useCanvasRegistryStore.getState();
+  const active = registry.activeCanvasId;
+  const projects = useProjectStore.getState().projects;
+  const terminals = projects.flatMap((p) => p.worktrees.flatMap((w) => w.terminals));
+  const runtimeTerminals = useTerminalRuntimeStore.getState().terminals;
+  const telemetry = new Map(
+    Object.entries(runtimeTerminals).map(([id, entry]) => [id, entry.telemetry]),
+  );
+  const chatsWaiting = new Set(Object.keys(chatAsks(useManagerChatStore.getState().transcripts)));
+  const agents = agentsWaitingIds(terminals, telemetry, chatsWaiting);
+  const cards = useBrowserCardStore.getState().cards;
+  const browserAsks = allBrowserAsks(useBrowserDrivingStore.getState().byCard).filter(
+    (ask) => Boolean(cards[ask.cardId]),
+  );
+  const byWorkdesk = waitingItems({
+    workdesks: registry.canvases.map((c) => c.id),
+    active,
+    tasks: Object.values(useTaskStore.getState().tasks),
+    requests: useCanvasRequestStore.getState().requests,
+    agents,
+    browserAsks,
+  });
+
+  const activeList = byWorkdesk.get(active) ?? [];
+  const next =
+    activeList[0] ??
+    [...byWorkdesk.values()].flat().sort((a, b) => a.since - b.since)[0] ??
+    null;
+
+  if (!next) {
+    useNotificationStore.getState().notify("info", t["palette.cmd.next_needs_me_none"]);
+    return;
+  }
+
+  if (next.workdesk !== active) {
+    registry.switchCanvas(next.workdesk);
+  }
+  if (next.kind === "task") {
+    openTask(next.task.id);
+  } else if (next.kind === "request") {
+    openCanvasRequest(next.request.id);
+  } else if (next.kind === "agent") {
+    openListedLiveChat(next.terminalId);
+  } else if (next.kind === "browser") {
+    showBrowserTile(next.ask.cardId);
+  }
+}
+
 function actionCommands(ctx: CommandContext): PaletteCommand[] {
   const { t, isMac } = ctx;
   const settings = useSettingsModalStore.getState();
@@ -149,6 +208,15 @@ function actionCommands(ctx: CommandContext): PaletteCommand[] {
       perform: () => toggleWorkdeskMode(),
     },
     {
+      id: "next-needs-me",
+      section: "action",
+      title: t["palette.cmd.next_needs_me"],
+      subtitle: t["palette.cmd.next_needs_me_subtitle"],
+      keywords: ["needs me", "waiting", "attention", "ask", "approval", "inbox", "jump"],
+      hint: shortcutHint("nextNeedsMe", isMac),
+      perform: () => jumpToNextNeedsMe(t),
+    },
+    {
       id: "open-settings",
       section: "action",
       title: t.search_action_open_settings,
@@ -161,6 +229,16 @@ function actionCommands(ctx: CommandContext): PaletteCommand[] {
       title: t.search_action_open_shortcuts,
       keywords: ["keybindings", "hotkeys", "bindings"],
       perform: () => settings.openSettings("shortcuts"),
+    },
+    {
+      id: "report-problem",
+      section: "action",
+      title: t["palette.cmd.report_problem"],
+      subtitle: t["palette.cmd.report_problem_subtitle"],
+      keywords: ["bug", "report", "problem", "issue", "feedback", "crash", "diagnostics"],
+      perform: () => {
+        window.dispatchEvent(new CustomEvent("feynest:open-bug-report"));
+      },
     },
     {
       id: "add-project",
@@ -349,20 +427,6 @@ function actionCommands(ctx: CommandContext): PaletteCommand[] {
           .getState()
           .setComposerEnabled(
             !usePreferencesStore.getState().composerEnabled,
-          ),
-    },
-    {
-      id: "toggle-drawing",
-      section: "action",
-      title: prefs.drawingEnabled
-        ? t["palette.cmd.disable_drawing"]
-        : t["palette.cmd.enable_drawing"],
-      keywords: ["annotate", "sketch", "pen"],
-      perform: () =>
-        usePreferencesStore
-          .getState()
-          .setDrawingEnabled(
-            !usePreferencesStore.getState().drawingEnabled,
           ),
     },
     {

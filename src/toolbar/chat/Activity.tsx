@@ -1,5 +1,5 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronUp, X } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
+import { ChevronDown, ChevronRight, ChevronUp, Info, X } from "lucide-react";
 import { Button, Dropdown, IconButton, ListRow, SectionHeader, StatusChip, type ChipTone } from "../../components/ui/parts";
 import { useT } from "../../i18n/useT";
 import { useAskStore } from "../../stores/askStore";
@@ -8,14 +8,16 @@ import { loadWakes, useWakeVisibilityStore, wakeActionId } from "../../stores/wa
 import { agentShortName } from "../../tasks/agentNames";
 import { openTask } from "../../tasks/taskActions";
 import { showTerminalOnCanvas } from "../../utils/panToTerminal";
+import { agentIcon } from "../agentIcons";
 import { firstRows, hasWork, shortAge, type AgentWork, type ChatWork, type DelegationResult, type WorkState } from "./chatWorkModel";
 import { COMPOSER_DOWN_EVENT } from "./Composer";
 import { activitySummary, type DockAsk } from "./dockModel";
 import { JobGroups } from "./JobBar";
 import { useQueue } from "./LongRunning";
-import { QueuedRow } from "./QueuedStrip";
+import { QueuedRow, QueuedUndoBar, useQueuedUndoStore } from "./QueuedStrip";
 import { TaskRows } from "./TaskTray";
 import type { TrayView } from "./taskTrayModel";
+import { computeTraySignals, type WhyThisDot } from "./traySignals";
 import { useChatWork } from "./useChatWork";
 import { useJobBarUi } from "./useJobBar";
 import { AgentGlyph, ResultError, resultText, resultWord } from "./WorkerResultsInline";
@@ -295,6 +297,46 @@ interface Count {
   age?: string | null;
 }
 
+/** Read-only collapsible "Why this dot" truth row inside expanded Activity. */
+function WhyThisDotRow({ why }: { why: WhyThisDot }) {
+  const [expanded, setExpanded] = useState(false);
+  const Chev = expanded ? ChevronDown : ChevronRight;
+  return (
+    <div className="tc-dock-why" data-open={expanded || undefined}>
+      <button
+        type="button"
+        className="tc-dock-why-toggle"
+        aria-expanded={expanded}
+        onClick={() => setExpanded((v) => !v)}
+      >
+        <Info size={12} strokeWidth={1.75} className="tc-dock-why-ic" aria-hidden="true" />
+        <span className="tc-dock-why-label">Why</span>
+        <span className="tc-dock-why-dot" data-tone={why.tone} aria-hidden="true" />
+        <span className="tc-dock-why-preview">{why.winner.label}{why.winner.age ? ` (${why.winner.age})` : ""}</span>
+        <Chev size={12} className="tc-dock-why-chev" aria-hidden="true" />
+      </button>
+      {expanded && (
+        <div className="tc-dock-why-body">
+          <p className="tc-dock-why-sentence">
+            <strong>Why this dot:</strong> {why.sentence}
+          </p>
+          {why.overruled.length > 0 && (
+            <ul className="tc-dock-why-list">
+              {why.overruled.map((sig) => (
+                <li key={sig.kind} className="tc-dock-why-item">
+                  <span className="tc-dock-why-dot" data-tone={sig.tone} aria-hidden="true" />
+                  <span>{sig.label}</span>
+                  {sig.age && <span className="tc-dock-why-age tabular-nums">{sig.age}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function Activity({
   terminalId,
   agent,
@@ -302,6 +344,8 @@ export function Activity({
   asks,
   holder,
   askOpen,
+  typing = false,
+  scrolledUp = false,
   interruptsOnSendNow,
   onSendNow,
   onJumpToAsk,
@@ -313,6 +357,8 @@ export function Activity({
   holder?: string;
   /** Whether a NeedsYou card is currently open (folds queued messages into Activity). */
   askOpen: boolean;
+  typing?: boolean;
+  scrolledUp?: boolean;
   interruptsOnSendNow: boolean;
   onSendNow: (id: string) => void;
   onJumpToAsk: (askKey: string) => void;
@@ -321,10 +367,13 @@ export function Activity({
   const root = useRef<HTMLDivElement>(null);
   const drawerId = useId();
   const chosen = useJobBarUi((s) => !!s.open[terminalId]);
+  const chosenAskView = useAskStore((s) => s.views[terminalId]);
   const [allAgents, setAllAgents] = useState(false);
   const [showFinished, setShowFinished] = useState(false);
   const { work, jobs, linked, managesWorkdesk, now } = useChatWork(terminalId, tray);
   const queue = useQueue(terminalId);
+  const undoEntry = useQueuedUndoStore((s) => s.entries[terminalId]);
+  const hasVisibleUndo = !!undoEntry && !queue.some((q) => q.id === undoEntry.item.id);
   const loadError = useWakeVisibilityStore((s) => s.loadError);
   const loading = useWakeVisibilityStore((s) => s.loading);
   const allError = useWakeVisibilityStore((s) => s.errors[wakeActionId(terminalId)]);
@@ -333,8 +382,35 @@ export function Activity({
   const showQueuedInLine = queue.length > 0 && (askOpen || chosen);
   const hasTasks = tray.rows.length > 0;
   const hasLinked = linked.items.length > 0;
-  const hasAnything = hasTasks || hasWork(work) || !jobs.hidden || hasLinked || showQueuedInLine;
+  const hasAnything = hasTasks || hasWork(work) || !jobs.hidden || hasLinked || showQueuedInLine || (chosen && hasVisibleUndo);
   const open = chosen && hasAnything;
+
+  const signals = useMemo(
+    () =>
+      computeTraySignals({
+        asks,
+        work,
+        jobs,
+        tray,
+        queuedCount: queue.length,
+        linkedCount: linked.items.length,
+        linkedAsleep: linked.asleep,
+        typing,
+        scrolledUp,
+        chosenAskView,
+        now,
+      }),
+    [asks, work, jobs, tray, queue.length, linked.items.length, linked.asleep, typing, scrolledUp, chosenAskView, now],
+  );
+
+  const providerIcons = useMemo(
+    () =>
+      signals.activeWorkerTypes
+        .map((ty) => ({ type: ty, src: agentIcon(ty) }))
+        .filter((x): x is { type: string; src: string } => Boolean(x.src))
+        .slice(0, 3),
+    [signals.activeWorkerTypes],
+  );
 
   // Job durations tick each second, only while they can be seen.
   const [second, setSecond] = useState(now);
@@ -438,7 +514,15 @@ export function Activity({
   const Chev = open ? ChevronDown : ChevronUp;
 
   return (
-    <div ref={root} className="tc-behind tc-dock-activity" data-open={open || undefined} role="region" aria-label={t.dock.activity}>
+    <div
+      ref={root}
+      className="tc-behind tc-dock-activity"
+      data-open={open || undefined}
+      data-case={signals.supervisionCase}
+      data-dot-tone={signals.dotTone}
+      role="region"
+      aria-label={t.dock.activity}
+    >
       <span className="sr-only" aria-live="polite">
         {spoken}
       </span>
@@ -498,6 +582,26 @@ export function Activity({
               </div>
             </Section>
           )}
+          {(queue.length > 0 || hasVisibleUndo) && (
+            <section className="tc-jobs-group tc-dock-act-queue" aria-label={t.dock.queuedTitle}>
+              <div className="tc-jobs-group-head">
+                <span>{t.dock.queuedTitle}</span>
+                {queue.length > 0 && <span className="tc-jobs-n">{queue.length}</span>}
+                {asks.length > 0 && <span className="tc-dock-act-qnote">{t.dock.queuedWaiting}</span>}
+              </div>
+              {queue.map((q, i) => (
+                <QueuedRow
+                  key={q.id}
+                  terminalId={terminalId}
+                  item={q}
+                  label={i === 0 ? t.chat_queued_next : t.chat_queued(i + 1)}
+                  interruptsOnSendNow={interruptsOnSendNow}
+                  onSendNow={onSendNow}
+                />
+              ))}
+              <QueuedUndoBar terminalId={terminalId} />
+            </section>
+          )}
           {work.finished.length > 0 && (
             <Section
               label={t.orch.sections.finished}
@@ -511,25 +615,7 @@ export function Activity({
               {showFinished && rows(work.finished)}
             </Section>
           )}
-          {queue.length > 0 && (
-            <section className="tc-jobs-group tc-dock-act-queue" aria-label={t.dock.queuedTitle}>
-              <div className="tc-jobs-group-head">
-                <span>{t.dock.queuedTitle}</span>
-                <span className="tc-jobs-n">{queue.length}</span>
-                {asks.length > 0 && <span className="tc-dock-act-qnote">{t.dock.queuedWaiting}</span>}
-              </div>
-              {queue.map((q, i) => (
-                <QueuedRow
-                  key={q.id}
-                  terminalId={terminalId}
-                  item={q}
-                  label={i === 0 ? t.chat_queued_next : t.chat_queued(i + 1)}
-                  interruptsOnSendNow={interruptsOnSendNow}
-                  onSendNow={onSendNow}
-                />
-              ))}
-            </section>
-          )}
+          {signals.why && <WhyThisDotRow why={signals.why} />}
         </div>
       )}
 
@@ -552,6 +638,13 @@ export function Activity({
           title={open ? t.dock.hideActivity : t.dock.showActivity}
           onClick={() => toggle.current()}
         >
+          {providerIcons.length > 0 && (
+            <span className="tc-dock-prov-stack" aria-hidden="true">
+              {providerIcons.map((p) => (
+                <img key={p.type} src={p.src} alt="" width={14} height={14} />
+              ))}
+            </span>
+          )}
           <span className="tc-dock-act-summary">
             {line.map((c, i) => (
               <span key={c.key} className="tc-act-count" data-count={c.key} data-tone={c.tone}>

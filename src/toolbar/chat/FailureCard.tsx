@@ -186,6 +186,22 @@ export function FailureWaysOut({ terminalId, agent, transcript, failure, compact
             {t.chat_failure_continue_in}
           </button>
         )}
+        <button
+          type="button"
+          disabled={busy !== null}
+          className={`tc-rail-btn ${compact ? "h-6 px-2 text-[11.5px]" : "h-7 px-2.5 text-[12px]"} text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-60`}
+          onClick={() => {
+            const headline = failureHeadlineText(t, failure, agentName);
+            const rawSnippet = failure.raw ? `\n\n${failure.raw.slice(0, 600)}` : "";
+            window.dispatchEvent(
+              new CustomEvent("feynest:open-bug-report", {
+                detail: { area: "chat", failure: `${headline}${rawSnippet}` },
+              }),
+            );
+          }}
+        >
+          Report a problem
+        </button>
         {children}
       </div>
       {picking && models.length > 0 && (

@@ -1,0 +1,710 @@
+/* Feynest Track A1 — Composer Bar, Model+Thinking Popover, Context Health
+   Popover, Fixed Stop + Split Send, and Expandable Compaction Divider.
+   Strictly Tier 2 semantic tokens from src/index.css (zero hardcoded #hex). */
+
+/* ── Shared Composer Chip & Popover Geometry ──────────────────────── */
+.tc-cbar-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--control-sm);
+  min-width: var(--control-sm);
+  padding: 0 7px;
+  border: 0;
+  border-radius: var(--radius-ctrl);
+  corner-shape: squircle;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-quick) var(--ease-standard),
+    color var(--duration-quick) var(--ease-standard);
+}
+
+.tc-cbar-chip:hover,
+.tc-cbar-chip:focus-visible {
+  background: var(--fill-hover);
+  color: var(--text-primary);
+}
+
+.tc-cbar-chip:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.tc-cbar-chip[aria-expanded="true"] {
+  background: var(--fill-selected);
+  color: var(--text-primary);
+}
+
+.tc-cbar-chip--model {
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 220px;
+  color: var(--text-primary);
+}
+
+.tc-cbar-chip--warn .tc-cbar-chip-icon {
+  color: var(--status-err-ink);
+}
+
+.tc-cbar-chip--warn {
+  color: var(--status-err-ink);
+}
+
+.tc-cbar-chip--warn:hover,
+.tc-cbar-chip--warn[aria-expanded="true"] {
+  color: var(--status-err-ink);
+  background: var(--status-err-soft);
+}
+
+.tc-cbar-effort-sep,
+.tc-cbar-effort-word {
+  color: var(--text-secondary);
+  font-weight: var(--weight-regular);
+  flex-shrink: 0;
+}
+
+.tc-cbar-prov-icon {
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  object-fit: contain;
+  flex-shrink: 0;
+  display: block;
+}
+
+/* ── Composer Popover Sections ────────────────────────────────────── */
+.tc-cbar-pop {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  z-index: var(--z-menu);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: min(400px, 65vh);
+  padding: 6px;
+  border-radius: var(--radius-tile);
+  corner-shape: squircle;
+  font-family: var(--font-sans);
+}
+
+.tc-cbar-pop-sep {
+  height: 1px;
+  background: var(--divider);
+  margin: 4px 6px;
+  flex-shrink: 0;
+}
+
+.tc-cbar-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px 4px 6px;
+}
+
+.tc-cbar-back {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 24px;
+  padding: 0 7px 0 4px;
+  border: 0;
+  border-radius: var(--radius-ctrl);
+  corner-shape: squircle;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-sm);
+  font-weight: var(--weight-medium);
+  cursor: pointer;
+  transition:
+    background-color var(--duration-quick) var(--ease-standard),
+    color var(--duration-quick) var(--ease-standard);
+}
+
+.tc-cbar-back:hover {
+  background: var(--fill-hover);
+  color: var(--text-primary);
+}
+
+.tc-cbar-back:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.tc-cbar-drill {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 5px 8px 5px 10px;
+  border: 0;
+  border-radius: 7px;
+  corner-shape: squircle;
+  background: transparent;
+  color: var(--text-secondary);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-quick) var(--ease-standard),
+    color var(--duration-quick) var(--ease-standard);
+}
+
+.tc-cbar-drill:hover {
+  background: var(--fill-hover);
+  color: var(--text-primary);
+}
+
+.tc-cbar-drill:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+
+.tc-cbar-drill-val {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 55%;
+  color: var(--text-primary);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+}
+
+/* ── Stepped Thinking / Effort Track (3–7 Levels) ─────────────────── */
+.tc-thinking-box {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 4px 8px 6px;
+}
+
+.tc-thinking-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--text-xs);
+}
+
+.tc-thinking-title {
+  color: var(--text-secondary);
+  font-weight: var(--weight-medium);
+}
+
+.tc-thinking-current {
+  color: var(--text-primary);
+  font-weight: var(--weight-medium);
+}
+
+.tc-thinking-pills {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 2px;
+  padding: 2px;
+  border-radius: var(--radius-ctrl);
+  corner-shape: squircle;
+  background: var(--surface-inset);
+}
+
+.tc-thinking-pill {
+  height: 24px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 7px;
+  corner-shape: squircle;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-quick) var(--ease-standard),
+    color var(--duration-quick) var(--ease-standard);
+}
+
+.tc-thinking-pill:hover {
+  color: var(--text-primary);
+}
+
+.tc-thinking-pill[aria-checked="true"] {
+  background: var(--surface-card);
+  color: var(--text-primary);
+  box-shadow: var(--shadow-elev-1);
+}
+
+.tc-thinking-pill:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -1px;
+}
+
+/* 5–7 effort stops: clean horizontal dot track with endpoints */
+.tc-thinking-steps {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 24px;
+  padding: 0 4px;
+}
+
+.tc-thinking-steps::before {
+  content: "";
+  position: absolute;
+  left: 10px;
+  right: 10px;
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--divider-strong);
+}
+
+.tc-thinking-steps-fill {
+  position: absolute;
+  left: 10px;
+  height: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--text-primary);
+  pointer-events: none;
+  transition: width var(--duration-quick) var(--ease-standard);
+}
+
+.tc-thinking-dot {
+  position: relative;
+  z-index: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  cursor: pointer;
+}
+
+.tc-thinking-dot::after {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-pill);
+  border: 1.5px solid var(--control-border);
+  background: var(--surface-card);
+  transition:
+    transform var(--duration-quick) var(--ease-standard),
+    background-color var(--duration-quick) var(--ease-standard),
+    border-color var(--duration-quick) var(--ease-standard);
+}
+
+.tc-thinking-dot[data-passed="true"]::after {
+  border-color: var(--text-primary);
+  background: var(--text-primary);
+}
+
+.tc-thinking-dot[aria-checked="true"]::after {
+  width: 12px;
+  height: 12px;
+  border-color: var(--accent);
+  background: var(--accent);
+  box-shadow: var(--shadow-elev-1);
+}
+
+.tc-thinking-dot:hover::after {
+  transform: scale(1.15);
+}
+
+.tc-thinking-dot:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 0;
+}
+
+.tc-thinking-ends {
+  display: flex;
+  justify-content: space-between;
+  font-size: var(--text-tiny);
+  color: var(--text-muted);
+  padding: 0 2px;
+}
+
+/* ── Apple Battery Health Context Popover ─────────────────────────── */
+.tc-ctx-trigger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: var(--control-sm);
+  min-width: var(--control-sm);
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-ctrl);
+  corner-shape: squircle;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: var(--text-xs);
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition:
+    background-color var(--duration-quick) var(--ease-standard),
+    color var(--duration-quick) var(--ease-standard);
+}
+
+.tc-ctx-trigger:hover,
+.tc-ctx-trigger[aria-expanded="true"] {
+  background: var(--fill-hover);
+  color: var(--text-primary);
+}
+
+.tc-ctx-trigger[aria-expanded="true"] {
+  background: var(--fill-selected);
+}
+
+.tc-ctx-trigger:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.tc-ctx-pop {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  z-index: var(--z-menu);
+  width: 276px;
+  max-width: min(276px, calc(100vw - 20px));
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  border-radius: var(--radius-tile);
+  corner-shape: squircle;
+  text-align: left;
+  font-family: var(--font-sans);
+}
+
+.tc-ctx-bar-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+  height: 14px;
+}
+
+.tc-ctx-bar-track {
+  width: 100%;
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-inset);
+  overflow: hidden;
+}
+
+.tc-ctx-bar-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--text-secondary);
+  transition: width var(--duration-natural) var(--ease-standard);
+}
+
+.tc-ctx-bar-fill[data-tone="warn"] {
+  background: var(--status-warn);
+}
+
+.tc-ctx-bar-fill[data-tone="err"] {
+  background: var(--status-err);
+}
+
+.tc-ctx-tick {
+  position: absolute;
+  top: 1px;
+  bottom: 1px;
+  width: 2px;
+  border-radius: var(--radius-pill);
+  background: var(--accent);
+  transform: translateX(-1px);
+  pointer-events: none;
+}
+
+.tc-ctx-meter-track {
+  width: 100%;
+  height: 5px;
+  border-radius: var(--radius-pill);
+  background: var(--surface-inset);
+  overflow: hidden;
+}
+
+.tc-ctx-meter-fill {
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--text-secondary);
+  transition: width var(--duration-natural) var(--ease-standard);
+}
+
+.tc-ctx-meter-fill[data-tone="warn"] {
+  background: var(--status-warn);
+}
+
+.tc-ctx-meter-fill[data-tone="err"] {
+  background: var(--status-err);
+}
+
+.tc-ctx-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-top: 1px solid var(--divider);
+  padding-top: 9px;
+}
+
+.tc-ctx-breakdown-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: var(--text-sm);
+}
+
+/* ── Fixed Stop Slot + Send Split Button ──────────────────────────── */
+.tc-composer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: 4px;
+  flex-shrink: 0;
+}
+
+.tc-composer-stop {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-md);
+  height: var(--control-md);
+  border: 0;
+  border-radius: var(--radius-ctrl);
+  corner-shape: squircle;
+  background: var(--fill-selected);
+  color: var(--text-primary);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    background-color var(--duration-quick) var(--ease-standard),
+    opacity var(--duration-quick) var(--ease-standard);
+}
+
+.tc-composer-stop:hover {
+  background: var(--fill-pressed);
+}
+
+.tc-composer-stop:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.tc-composer-send {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--control-md);
+  height: var(--control-md);
+  border: 0;
+  border-radius: var(--radius-ctrl);
+  corner-shape: squircle;
+  background: var(--accent);
+  color: var(--accent-foreground);
+  cursor: pointer;
+  flex-shrink: 0;
+  transition:
+    opacity var(--duration-quick) var(--ease-standard),
+    filter var(--duration-quick) var(--ease-standard);
+}
+
+.tc-composer-send:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.tc-composer-send:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: default;
+}
+
+.tc-composer-send:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.tc-send-split {
+  position: relative;
+  display: inline-flex;
+  align-items: stretch;
+  height: var(--control-md);
+  border-radius: var(--radius-ctrl);
+  corner-shape: squircle;
+  background: var(--accent);
+  color: var(--accent-foreground);
+  flex-shrink: 0;
+}
+
+.tc-send-split-main,
+.tc-send-split-chev {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  transition: background-color var(--duration-quick) var(--ease-standard);
+}
+
+.tc-send-split-main {
+  width: 30px;
+  border-radius: var(--radius-ctrl) 0 0 var(--radius-ctrl);
+}
+
+.tc-send-split-chev {
+  position: relative;
+  width: 22px;
+  border-radius: 0 var(--radius-ctrl) var(--radius-ctrl) 0;
+}
+
+.tc-send-split-chev::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 1px;
+  background: color-mix(in srgb, var(--accent-foreground) 24%, transparent);
+}
+
+.tc-send-split-main:hover,
+.tc-send-split-chev:hover,
+.tc-send-split-chev[aria-expanded="true"] {
+  background: color-mix(in srgb, var(--accent-foreground) 12%, transparent);
+}
+
+.tc-send-split-main:focus-visible,
+.tc-send-split-chev:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 1px;
+}
+
+.tc-send-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  z-index: var(--z-menu);
+  width: 256px;
+  max-width: min(256px, calc(100vw - 20px));
+  padding: 5px;
+  border-radius: var(--radius-tile);
+  corner-shape: squircle;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+/* ── Expandable Compaction Divider ────────────────────────────────── */
+.tc-compact-divider {
+  margin: 12px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.tc-compact-divider-btn {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 3px 0;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  transition: color var(--duration-quick) var(--ease-standard);
+}
+
+.tc-compact-divider-btn:hover {
+  color: var(--text-secondary);
+}
+
+.tc-compact-divider-btn:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: 2px;
+  border-radius: var(--radius-ctrl);
+}
+
+.tc-compact-divider-line {
+  height: 1px;
+  flex: 1;
+  background: var(--divider);
+}
+
+.tc-compact-divider-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.tc-compact-divider-body {
+  padding: 9px 11px;
+  border-radius: var(--radius-ctrl);
+  corner-shape: squircle;
+  background: var(--surface-inset);
+  border: 1px solid var(--divider);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: var(--text-xs);
+  line-height: 1.45;
+  color: var(--text-secondary);
+}
+
+.tc-compact-divider-heading {
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
+}
+
+.tc-compact-divider-list {
+  margin: 0;
+  padding-left: 15px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tc-cbar-chip,
+  .tc-cbar-back,
+  .tc-cbar-drill,
+  .tc-thinking-pill,
+  .tc-thinking-steps-fill,
+  .tc-thinking-dot::after,
+  .tc-ctx-trigger,
+  .tc-ctx-bar-fill,
+  .tc-ctx-meter-fill,
+  .tc-composer-stop,
+  .tc-composer-send,
+  .tc-send-split-main,
+  .tc-send-split-chev,
+  .tc-compact-divider-btn {
+    transition: none;
+  }
+}

@@ -1,3 +1,4 @@
+import { FALLBACK_DISABLED } from "../../../shared/chat-failure";
 import type { ChatModeOption, ChatModelOption } from "../../../shared/chat-events";
 import type { ChatTranscript } from "../../../shared/chat-transcript";
 import { formatContextLength, type DiscoveredModel } from "../../../shared/model-discovery";
@@ -39,7 +40,7 @@ export function canSwitchToAuto(t: Pick<ChatTranscript, "capabilities" | "settin
   return !!t.capabilities?.modes.some((m) => m.id === "auto") && t.settings.mode !== "auto";
 }
 
-type EffortDict = {
+export type EffortDict = {
   chat_effort_low: string;
   chat_effort_medium: string;
   chat_effort_high: string;
@@ -62,8 +63,81 @@ export function effortLabel(effort: string, t: EffortDict): string {
   return known[effort] ?? effort;
 }
 
+/** Compact stop label for the stepped Thinking track and merged Model · Effort chip. */
+export function effortShortLabel(effort: string, t: EffortDict): string {
+  if (t.chat_effort_medium === "Medium") {
+    const compact: Record<string, string> = {
+      none: "Off",
+      minimal: "Min",
+      low: "Low",
+      medium: "Med",
+      high: "High",
+      xhigh: "XHigh",
+      max: "Max",
+    };
+    if (compact[effort]) return compact[effort];
+  }
+  return effortLabel(effort, t);
+}
+
+/** Whether the active model exposes any thinking/effort levels (false for e.g. Claude Haiku). */
+export function hasThinkingLevels(efforts: readonly string[]): boolean {
+  return efforts.length > 0;
+}
+
+/**
+ * Selects the cleanest stepped-track presentation for `view.efforts`:
+ * - `hidden`: 0 levels (e.g. Claude Haiku)
+ * - `pills`: 1–4 levels (segmented pill stops: Low | Med | High | Max)
+ * - `steps`: 5–7+ levels (stepped dot track so labels never squeeze/wrap)
+ */
+export function thinkingTrackLayout(efforts: readonly string[]): "hidden" | "pills" | "steps" {
+  if (efforts.length === 0) return "hidden";
+  return efforts.length <= 4 ? "pills" : "steps";
+}
+
+export interface MergedModelChipView {
+  modelLabel: string;
+  /** Compact effort word for `Model · Effort` at 420px+, or null when the model has no efforts. */
+  effortShort: string | null;
+  /** Full effort label for screen readers and tooltips, or null when none. */
+  effortFull: string | null;
+  ariaLabel: string;
+}
+
+/** Formats the merged Model + Thinking chip copy cleanly across narrow (<420px) and wide (420px+) layouts. */
+export function formatMergedModelChip(
+  view: Pick<SettingsView, "model" | "efforts" | "effort">,
+  fallbackTitle: string,
+  t: EffortDict,
+): MergedModelChipView {
+  const modelLabel = view.model ? (view.model.short ?? view.model.label) : fallbackTitle;
+  const activeEffort = view.efforts.length > 0 && view.effort && view.efforts.includes(view.effort) ? view.effort : null;
+  const effortShort = activeEffort ? effortShortLabel(activeEffort, t) : null;
+  const effortFull = activeEffort ? effortLabel(activeEffort, t) : null;
+  const ariaLabel = effortFull ? `${fallbackTitle}: ${modelLabel}, ${effortFull}` : `${fallbackTitle}: ${modelLabel}`;
+  return { modelLabel, effortShort, effortFull, ariaLabel };
+}
+
+/** Short summary shown on the `"If unavailable ›"` drill-in row inside the Model popover. */
+export function fallbackSummary(
+  fallbackModel: string | null,
+  models: readonly ChatModelOption[],
+  labels: { auto: string; never: string },
+): string {
+  if (fallbackModel === null) return labels.auto;
+  if (fallbackModel === FALLBACK_DISABLED) return labels.never;
+  const matched = models.find((m) => m.id === fallbackModel);
+  return matched ? (matched.short ?? matched.label) : fallbackModel;
+}
+
+/** Modes that allow the agent to act without asking: keep the open-lock icon subtly tinted `--status-err-ink`. */
+export function modeIsFullAccess(mode: string | null): boolean {
+  return mode === "full-access" || mode === "bypassPermissions";
+}
+
 /** The settings menus' width, when there is room for it. */
-export const MENU_WIDTH = 250;
+export const MENU_WIDTH = 264;
 /** Wider width for searchable live-discovered model catalogs. */
 export const DISCOVERY_MENU_WIDTH = 304;
 

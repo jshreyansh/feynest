@@ -31,6 +31,7 @@ const CORE_READ_TOOLS = [
   "ask",
   "send_to_connected",
   "react_to_message",
+  "bug_diagnose",
 ] as const;
 
 const RESEARCHER_TOOLS = new Set<string>([
@@ -87,6 +88,7 @@ const BROWSER_TOOLS = new Set<string>([
   "ask_approval",
   "report_part",
   "finish_task",
+  "bug_diagnose",
 ]);
 
 const CURATOR_TOOLS = new Set<string>([
@@ -102,6 +104,7 @@ const CURATOR_TOOLS = new Set<string>([
   "get_task",
   "list_nodes",
   "get_workspace_summary",
+  "bug_diagnose",
 ]);
 
 const PACK_SETS: Record<Exclude<ToolPackId, "full">, ReadonlySet<string>> = {

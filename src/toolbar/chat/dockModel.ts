@@ -1,4 +1,5 @@
 import type { BrowserAsk } from "../../../shared/browser-permission";
+import type { BugReport } from "../../../shared/bug-report";
 import type { CanvasRequest } from "../../../shared/canvas-ops";
 import type { ChatTranscript, OpenAsk } from "../../../shared/chat-transcript";
 import { currentTries, isLive, tryOf, type Task, type TaskRequest } from "../../../shared/task";
@@ -84,6 +85,7 @@ export type DockAsk = {
   | { kind: "task"; task: Task; requests: TaskRequest[] }
   | { kind: "canvas"; request: CanvasRequest }
   | { kind: "browser"; ask: BrowserAsk }
+  | { kind: "report"; report: BugReport }
 );
 
 export interface DockInput {
@@ -96,6 +98,8 @@ export interface DockInput {
   canvas: readonly CanvasRequest[];
   /** Pending browser permission asks (from BrowserService). */
   browser?: readonly BrowserAsk[];
+  /** Agent-drafted bug reports waiting for human review (never auto-posted). */
+  reports?: readonly BugReport[];
   /** The workdesk this chat manages, if it's a manager: it also shows the browser asks of that workdesk's other agents. */
   managesWorkdesk?: string | null;
 }
@@ -103,12 +107,74 @@ export interface DockInput {
 /** Still needs you: not answered, or the answer didn't arrive. A finish to check isn't an ask. */
 const isOpen = (r: TaskRequest) => r.kind !== "check" && (!r.answer || !!r.answer.failed);
 
+const compareDockAsks = (a: DockAsk, b: DockAsk) =>
+  Number(b.blocking) - Number(a.blocking) || a.at.localeCompare(b.at) || a.key.localeCompare(b.key);
+
+/** Converts agent-drafted open bug reports in scope into non-blocking `report:{id}` dock asks. */
+export function reportDockAsks(
+  reports: readonly BugReport[],
+  scope: {
+    chat: string;
+    tree: ReadonlySet<string>;
+    tasks: readonly Task[];
+    managesWorkdesk?: string | null;
+  },
+): DockAsk[] {
+  const { chat, tree, tasks, managesWorkdesk = null } = scope;
+  const sourceOf = (terminal: string): DockSource => {
+    if (terminal === chat) return { kind: "chat" };
+    const task = tasks.find((t) => currentTries(t).some((tr) => tr.terminal === terminal && isLive(tr.state)));
+    return task ? { kind: "task", task } : { kind: "agent", terminal };
+  };
+
+  const out: DockAsk[] = [];
+  const seen = new Set<string>();
+  for (const report of reports) {
+    if (seen.has(report.id)) continue;
+    if (report.origin.by !== "agent") continue;
+    if (report.state !== "draft" && report.state !== "reviewed") continue;
+    const terminal = report.origin.terminalId;
+    if (terminal !== chat && !tree.has(terminal) && !managesWorkdesk) continue;
+    seen.add(report.id);
+    out.push({
+      key: `report:${report.id}`,
+      at: new Date(report.updatedAt || report.createdAt).toISOString(),
+      blocking: false,
+      source: sourceOf(terminal),
+      terminal,
+      byName: report.origin.agentName ?? "",
+      kind: "report",
+      report,
+    });
+  }
+  return out;
+}
+
+/** Merges agent-drafted bug reports into an existing dock ask list while preserving canonical ordering. */
+export function mergeReportAsks(
+  asks: readonly DockAsk[],
+  reports: readonly BugReport[],
+  scope: {
+    chat: string;
+    tree: ReadonlySet<string>;
+    tasks: readonly Task[];
+    managesWorkdesk?: string | null;
+  },
+): DockAsk[] {
+  const reportAsks = reportDockAsks(reports, scope);
+  if (reportAsks.length === 0) return [...asks];
+  const existingKeys = new Set(asks.map((a) => a.key));
+  const added = reportAsks.filter((a) => !existingKeys.has(a.key));
+  if (added.length === 0) return [...asks];
+  return [...asks, ...added].sort(compareDockAsks);
+}
+
 /**
  * Every ask once, the ones holding an agent up first, then the oldest. An
  * agent waiting in its chat also puts an `allow` on its task: that's the
  * same ask, so only the chat's is listed, under the task.
  */
-export function dockAsks({ chat, tree, tasks, asksOf, canvas, browser = [], managesWorkdesk = null }: DockInput): DockAsk[] {
+export function dockAsks({ chat, tree, tasks, asksOf, canvas, browser = [], reports = [], managesWorkdesk = null }: DockInput): DockAsk[] {
   const out: DockAsk[] = [];
   const open = tasks.map((task) => ({ task, requests: task.requests.filter(isOpen) }));
   const allowed = new Map<string, Task>();
@@ -176,7 +242,11 @@ export function dockAsks({ chat, tree, tasks, asksOf, canvas, browser = [], mana
     });
   }
 
-  return out.sort((a, b) => Number(b.blocking) - Number(a.blocking) || a.at.localeCompare(b.at) || a.key.localeCompare(b.key));
+  for (const reportAsk of reportDockAsks(reports, { chat, tree, tasks, managesWorkdesk })) {
+    out.push(reportAsk);
+  }
+
+  return out.sort(compareDockAsks);
 }
 
 /** A task this chat's own agent is stuck on, for the card that says why. */
@@ -246,6 +316,42 @@ export interface ActivitySummary {
   toCheck: number;
   /** The jobs, with the agents at work on the tasks counted as workers, each once. */
   counts: BarCounts;
+}
+
+/** Minimum delay after a front ask transitions before its action buttons accept clicks. */
+export const ASK_CLICK_GUARD_MS = 400;
+
+export interface AskClickGuardState {
+  key: string | null;
+  shownAt: number;
+}
+
+/** Updates the click-guard clock whenever the front ask's key changes. */
+export function nextClickGuard(prev: AskClickGuardState, frontKey: string | null, now: number): AskClickGuardState {
+  if (prev.key === frontKey) return prev;
+  return { key: frontKey, shownAt: now };
+}
+
+/** Remaining milliseconds until actions on `frontKey` may accept clicks (0 when ready). */
+export function clickGuardRemainingMs(
+  guard: AskClickGuardState,
+  frontKey: string | null,
+  now: number,
+  guardMs = ASK_CLICK_GUARD_MS,
+): number {
+  if (!frontKey) return 0;
+  if (guard.key !== frontKey) return guardMs;
+  return Math.max(0, guardMs - Math.max(0, now - guard.shownAt));
+}
+
+/** True while clicks on a newly promoted front ask must be blocked to prevent double-click accidents. */
+export function isAskClickGuarded(
+  guard: AskClickGuardState,
+  frontKey: string | null,
+  now: number,
+  guardMs = ASK_CLICK_GUARD_MS,
+): boolean {
+  return clickGuardRemainingMs(guard, frontKey, now, guardMs) > 0;
 }
 
 /** What's going on, for one quiet line. */

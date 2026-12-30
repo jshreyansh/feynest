@@ -1,33 +1,28 @@
-import { totalChatUsage } from "../../../shared/chat-usage";
-import { suggestCompaction } from "../../../shared/chat-context";
-import { useEffect, useRef, useState } from "react";
-import { Dropdown } from "../../components/ui/parts";
-import { useDismissLayer } from "../../components/ui/dismissStack";
+import { useMemo, useState } from "react";
+import { ChevronDown } from "lucide-react";
 import { useT } from "../../i18n/useT";
 import type { ChatTranscript } from "../../../shared/chat-transcript";
 import type { PlanStep } from "../../../shared/chat-events";
 import { useManagerChatStore } from "../../stores/managerChatStore";
-import { useNotificationStore } from "../../stores/notificationStore";
 import { waitForChatLimit } from "../../actions/managerChatMode";
 import { EMPTY_QUEUE, type ChatQueuedMessage } from "../../../shared/chat-outbox";
-import { contextPercent, formatSpend, formatTokens, limitTone, limitWindowMinutes, normalizeUsageWindows, primaryUsageWindow, resetLabel } from "./longRunningModel";
-import { agentIcon } from "../agentIcons";
-import { findAgentAdapter } from "../../../shared/agent-adapters";
-import { ContextSizeChip } from "../../components/ContextSizeChip";
-import { startFreshFrom } from "../../terminal/TerminalContextChip";
+import { formatTokens, resetLabel } from "./longRunningModel";
 import { findTerminal } from "../../actions/terminalLookup";
-import { currentManagerId } from "../../actions/managerSeat";
 import { openChatHandoff } from "../../actions/chatHandoff";
 import { pickBestAccountForHarness } from "../../../shared/accounts";
 import { useAccountsStore } from "../../stores/accountsStore";
 import { FailureRaw, FailureWaysOut, HandOverStuck } from "./FailureCard";
 import { failureSurface, shownFailure } from "./failureSurface";
 import type { StuckAsk } from "./dockModel";
+import { ContextUsage } from "./ContextUsage";
+import { extractCompactionCarriedForward, formatCompactionTime } from "./contextUsageModel";
+import { useChatId } from "./ViewedImageCard";
+import "./composerBar.css";
 
 /**
  * A chat that runs long (Phase L): messages written while the agent works
  * wait in a queue and go one at a time as each turn ends (any can go now,
- * to steer the running turn); the header says how full the context is;
+ * to steer the running turn); the composer strip shows context health;
  * the agent's plan sits above the message box; and when the account runs
  * out of usage, a card says when it comes back and what else you can do.
  */
@@ -40,240 +35,23 @@ export function useQueue(terminalId: string | null): ChatQueuedMessage[] {
 }
 
 /**
- * How full the context is: a small bar and the percent. Hovering or
- * focusing it opens a card with the tokens and the usage limit.
+ * Single Apple Battery Health context meter + popover in the composer strip.
+ * Replaces the previous split compact-button / ContextSizeChip / AccountContextMeter cluster.
  */
-const TONE_COLOR = { muted: "var(--text-muted)", amber: "var(--amber)", red: "var(--red)" } as const;
-
-/** A small ring filled to a percentage. */
-function Ring({ percent, color }: { percent: number; color: string }) {
-  const r = 6;
-  const length = 2 * Math.PI * r;
-  return (
-    <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true" className="shrink-0 -rotate-90">
-      <circle cx="8" cy="8" r={r} fill="none" stroke="var(--border-hover)" strokeWidth="2.2" />
-      <circle
-        cx="8"
-        cy="8"
-        r={r}
-        fill="none"
-        stroke={color}
-        strokeWidth="2.2"
-        strokeLinecap="round"
-        strokeDasharray={`${(Math.max(percent, 3) / 100) * length} ${length}`}
-      />
-    </svg>
-  );
-}
-
-/**
- * How much of the usage limit is used, as a ring beside the composer's
- * chips; hovering tells whose limit it is, when it resets, and how full
- * the context is. Before the agent has reported its usage, the ring shows
- * the context.
- */
-export function UsageMeter({ transcript, agent, terminalId }: { transcript: ChatTranscript; agent: string | null; terminalId?: string }) {
-  const t = useT();
-  const [requesting, setRequesting] = useState(false);
-  const [controlsOpen, setControlsOpen] = useState(false);
-  const controlsContainerRef = useRef<HTMLDivElement>(null);
-  const controlsTriggerRef = useRef<HTMLButtonElement>(null);
-  useDismissLayer({
-    open: controlsOpen,
-    onDismiss: () => setControlsOpen(false),
-    containerRef: controlsContainerRef,
-    triggerRef: controlsTriggerRef,
-    dismissOnOutsideClick: true,
-    dismissOnEscape: true,
-  });
-  const compacting = transcript.compaction?.status === "running";
-  const suggested = !transcript.contextStale && suggestCompaction(transcript.context);
-  const blocked = transcript.running || transcript.approvals.length > 0 || transcript.questions.length > 0 || transcript.jobs.some((j) => j.state === "running");
-  const compact = async () => {
-    if (!terminalId) return;
-    setRequesting(true);
-    try {
-      const result = await window.feynest.chat.compact(terminalId);
-      if (!result.ok) useNotificationStore.getState().notify("warn", result.reason ?? t.chat_compact_failed);
-    } catch (error) { useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error)); }
-    finally { setRequesting(false); }
-  };
-  return <span className="flex items-center gap-1">
-    {terminalId && transcript.contextControls?.compact && <span className="relative flex">
-      <button ref={controlsTriggerRef} type="button" className="tc-rail-btn flex h-7 w-6 items-center justify-center" aria-label={t.chat_context_policy} aria-expanded={controlsOpen} title={suggested ? t.chat_compact_suggest : t.chat_context_policy} onClick={() => setControlsOpen((v) => !v)}>
-        <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke={suggested ? "var(--amber)" : "currentColor"} strokeWidth="1.4" aria-hidden="true"><path d="M1 5h4V1m10 10h-4v4M5 5 1 1m10 10 4 4M11 1v4h4M5 15v-4H1" /></svg>
-      </button>
-      {controlsOpen && <div ref={controlsContainerRef} role="dialog" aria-label={t.chat_context_policy} className="tc-float absolute bottom-full right-0 z-40 mb-2 flex w-[230px] flex-col gap-2 p-3 text-left">
-        <span className="tc-eyebrow">{t.chat_context_policy}</span>
-        <button type="button" className="tc-rail-btn h-7 px-1.5 text-[12px] text-[var(--text-primary)]" disabled={requesting || blocked || compacting}
-          title={compacting ? t.chat_compacting : blocked ? t.chat_compact_wait : t.chat_compact_hint} aria-label={t.chat_compact} onClick={() => void compact()}>{compacting ? t.chat_compacting : t.chat_compact}</button>
-        <Dropdown
-          label={t.chat_context_policy}
-          value={transcript.contextPolicy.mode === "suggest" ? "suggest" : String(transcript.contextPolicy.threshold)}
-          options={[
-            { value: "suggest", label: t.chat_context_suggest_only },
-            ...[...new Set([150000, 200000, 300000, 500000, transcript.contextPolicy.threshold])]
-              .sort((a, b) => a - b)
-              .map((n) => ({ value: String(n), label: `${t.chat_context_auto} · ${n / 1000}k` })),
-          ]}
-          onChange={async (value) => {
-            try {
-              const result = await window.feynest.chat.configureContext(terminalId, { mode: value === "suggest" ? "suggest" : "auto", threshold: value === "suggest" ? transcript.contextPolicy.threshold : Number(value) });
-              if (!result.ok) useNotificationStore.getState().notify("warn", result.reason ?? t.chat_compact_failed);
-            } catch (error) { useNotificationStore.getState().notify("warn", String(error)); }
-          }}
-        />
-        <span className="text-[11px] leading-snug text-[var(--text-muted)]">{t.chat_context_policy_hint}</span>
-        {transcript.compaction?.status === "failed" && <span className="text-[11px] text-[var(--amber)]" role="status">{transcript.compaction.error ?? t.chat_compact_failed}</span>}
-      </div>}
-    </span>}
-    {terminalId && <ContextSizeChip
-      used={transcript.contextStale ? null : transcript.context?.used}
-      placement="above"
-      responsive="composer"
-      compactBlocked={!transcript.contextControls?.compact ? t.context_compact_unsupported : blocked || compacting ? t.chat_compact_wait : null}
-      onCompact={async () => {
-        const result = await window.feynest.chat.compact(terminalId);
-        return result.ok ? null : result.reason ?? t.chat_compact_failed;
-      }}
-      freshHint={currentManagerId() === terminalId ? t.context_start_fresh_manager : t.context_start_fresh_worker}
-      onStartFresh={() => {
-        const found = findTerminal(terminalId);
-        if (found) startFreshFrom(found.terminal, { projectId: found.project.id, worktreeId: found.worktree.id });
-      }}
-      onContinueElsewhere={() => openChatHandoff(terminalId, "context")}
-    />}
-    <AccountContextMeter transcript={transcript} agent={agent} />
-    {(transcript.compaction?.status === "failed" || transcript.compaction?.status === "interrupted") && <span className="text-[11px] text-[var(--amber)]" role="status" title={transcript.compaction.error ?? t.chat_compact_failed} aria-label={t.chat_compact_failed}>⚠</span>}
-  </span>;
-
-}
-
-function AccountContextMeter({ transcript, agent }: { transcript: ChatTranscript; agent: string | null }) {
-  const t = useT();
-  const [open, setOpen] = useState(false);
-  const popoverRef = useRef<HTMLDivElement>(null);
-  const triggerRef = useRef<HTMLButtonElement>(null);
-  useDismissLayer({
-    open,
-    onDismiss: () => setOpen(false),
-    containerRef: popoverRef,
-    triggerRef,
-    dismissOnOutsideClick: true,
-    dismissOnEscape: true,
-  });
-  const context = transcript.contextStale ? null : transcript.context;
-  const consumption = totalChatUsage(transcript.usage);
-  const percent = contextPercent(context);
-  const limit = transcript.limit;
-  const windows = normalizeUsageWindows(limit).filter((w) => w.usedPercent !== undefined || w.spend !== undefined);
-  const primary = primaryUsageWindow(limit);
-  const used = primary?.usedPercent ?? limit?.usedPercent;
-  // Before the agent's first reply nothing is known yet: an empty ring
-  // that says so, rather than no meter at all.
-  if ((percent === null || !context) && used === undefined && windows.length === 0 && !consumption) {
-    return (
-      <span className="flex h-7 shrink-0 items-center gap-1 px-1.5 text-[11px] text-[var(--text-muted)]" title={t.chat_context_pending} aria-label={t.chat_context_pending}>
-        <Ring percent={0} color="var(--text-muted)" />
-        <span className="@max-[340px]:hidden">-</span>
-      </span>
-    );
-  }
-  const tone = percent === null ? "var(--text-muted)" : percent >= 85 ? "var(--red)" : percent >= 65 ? "var(--amber)" : "var(--text-muted)";
-  const usedTone = used !== undefined ? (limitTone(used) === "muted" ? "var(--accent)" : TONE_COLOR[limitTone(used)]) : tone;
-  const windowTitle = (w: (typeof windows)[number]): string => {
-    if (w.label) return w.label;
-    if (w.kind === "monthly") return "Monthly limit";
-    const mins = limitWindowMinutes(w.window);
-    return mins ? t.chat_limit_window_title(t.chat_limit_window(mins)) : t.chat_usage_limit;
-  };
-  const icon = agentIcon(agent) ?? null;
-  const agentName = agent ? (findAgentAdapter(agent)?.displayName ?? agent) : null;
-  const summary = context ? (percent !== null ? t.chat_context_detail(percent, formatTokens(context.used), formatTokens(context.window ?? 0)) : `${formatTokens(context.used)} ${t.chat_context}`) : null;
-  const label = [
-    ...windows.map((w) => {
-      const title = windowTitle(w);
-      if (w.usedPercent !== undefined) return `${title}: ${w.usedPercent}%`;
-      if (w.spend) return `${title}: ${formatSpend(w.spend)}`;
-      return null;
-    }),
-    summary,
-    consumption ? t.chat_tokens_reported : null,
-  ].filter(Boolean).join(" · ");
-  return (
-    <span className="relative flex shrink-0">
-      <button
-        ref={triggerRef}
-        type="button"
-        className="tc-rail-btn flex h-7 shrink-0 items-center justify-center gap-1 px-1.5"
-        aria-label={label}
-        aria-haspopup="dialog"
-        aria-expanded={open}
-        title={label}
-        onClick={() => setOpen((v) => !v)}
-      >
-        <Ring percent={used ?? percent ?? 0} color={used !== undefined ? usedTone : tone} />
-        {/* The number says it's a meter, not a spinner. */}
-        <span className="text-[11px] tabular-nums text-[var(--text-secondary)] @max-[340px]:hidden">{used !== undefined || percent !== null ? `${Math.round(used ?? percent ?? 0)}%` : "-"}</span>
-      </button>
-      {open && (
-        <div
-          ref={popoverRef}
-          role="dialog"
-          aria-label={label}
-          className="tc-float absolute bottom-full right-0 z-30 mb-2 flex w-[250px] flex-col gap-2 p-3 text-left"
-          style={{ borderRadius: 12 }}
-        >
-          {agentName && (
-            <div className="flex items-center gap-1.5 text-[12px] text-[var(--text-primary)]">
-              {icon && <img src={icon} alt="" className="h-3.5 w-3.5 object-contain" draggable={false} />}
-              <span className="min-w-0 truncate">{limit?.group ? `${agentName} · ${limit.group}` : agentName}</span>
-            </div>
-          )}
-          {windows.map((w, idx) => {
-            const title = windowTitle(w);
-            const resets = resetLabel(w.resetsAt);
-            const pct = w.usedPercent;
-            const winTone = pct !== undefined && limitTone(pct) !== "muted" ? TONE_COLOR[limitTone(pct)] : undefined;
-            return (
-              <div key={`${w.kind}-${w.window ?? idx}`} className="flex flex-col gap-0.5">
-                <span className={idx === 0 ? "text-[13px] text-[var(--text-primary)]" : "text-[12px] text-[var(--text-secondary)]"}>
-                  {title}:{" "}
-                  {pct !== undefined && <span className="tabular-nums" style={{ color: winTone }}>{pct}%</span>}
-                  {w.spend && (
-                    <span className="ml-1 text-[11px] tabular-nums text-[var(--text-muted)]">
-                      ({formatSpend(w.spend)})
-                    </span>
-                  )}
-                </span>
-                {resets && <span className={idx === 0 ? "text-[12px] text-[var(--text-muted)]" : "text-[11px] text-[var(--text-muted)]"}>{t.chat_limit_resets(resets)}</span>}
-              </div>
-            );
-          })}
-          {consumption && <div className="flex flex-col gap-0.5 border-t border-[var(--border)] pt-2 text-[11px] text-[var(--text-secondary)]">
-            <span className="tc-eyebrow">{t.chat_tokens_reported}</span>
-            <span>{t.usage_input}: {formatTokens(consumption.input)} · {t.usage_output}: {formatTokens(consumption.output)}</span>
-            <span>{t.chat_tokens_cached}: {consumption.cacheKnown ? formatTokens(consumption.cacheRead) : "-"}</span>
-            <span className="leading-snug text-[var(--text-muted)]">{t.chat_tokens_scope}</span>
-          </div>}
-          {summary && (
-            <div className={`flex flex-col gap-1 ${used !== undefined ? "border-t border-[var(--border)] pt-2" : ""}`}>
-              <span className="tc-eyebrow">{t.chat_context}</span>
-              <span aria-hidden="true" className="block h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-hover)]">
-                <span className="block h-1.5 rounded-full" style={{ width: `${percent ?? 0}%`, background: tone }} />
-              </span>
-              <span className="text-[12px] text-[var(--text-secondary)]">{summary}</span>
-              <span className="text-[11px] leading-snug text-[var(--text-muted)]">{t.chat_context_hint}</span>
-            </div>
-          )}
-        </div>
-      )}
-    </span>
-  );
+export function UsageMeter({
+  transcript,
+  agent,
+  terminalId,
+}: {
+  transcript: ChatTranscript;
+  agent: string | null;
+  terminalId?: string;
+}) {
+  return <ContextUsage transcript={transcript} agent={agent} terminalId={terminalId} />;
 }
 
 const STEP_MARK: Record<PlanStep["status"], { mark: string; color: string }> = {
-  done: { mark: "✓", color: "var(--green)" },
+  done: { mark: "✓", color: "var(--status-ok-ink)" },
   active: { mark: "▸", color: "var(--accent)" },
   pending: { mark: "○", color: "var(--text-muted)" },
 };
@@ -288,7 +66,13 @@ export function PlanSteps({ steps }: { steps: readonly PlanStep[] }) {
             {STEP_MARK[step.status].mark}
           </span>
           <span
-            className={step.status === "done" ? "text-[var(--text-muted)] line-through" : step.status === "active" ? "text-[var(--text-primary)]" : "text-[var(--text-secondary)]"}
+            className={
+              step.status === "done"
+                ? "text-[var(--text-muted)] line-through"
+                : step.status === "active"
+                  ? "text-[var(--text-primary)]"
+                  : "text-[var(--text-secondary)]"
+            }
           >
             {step.text}
           </span>
@@ -308,12 +92,21 @@ export function PlanCard({ transcript }: { transcript: ChatTranscript }) {
   const current = steps.find((s) => s.status === "active") ?? steps.find((s) => s.status === "pending");
   return (
     <div className="mx-3 mb-2 tc-sq-card border border-[var(--border)] px-3 py-2">
-      <button type="button" className="flex w-full items-center gap-2 text-left text-[length:var(--text-sm)] text-[var(--text-muted)]" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+      <button
+        type="button"
+        className="flex w-full items-center gap-2 text-left text-[length:var(--text-sm)] text-[var(--text-muted)]"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+      >
         <span className="uppercase tracking-[0.06em]">{t.chat_plan}</span>
         <span className="tabular-nums">
           {done}/{steps.length}
         </span>
-        {!open && current && <span className="min-w-0 flex-1 truncate text-[length:var(--text-sm)] text-[var(--text-secondary)]">{current.text}</span>}
+        {!open && current && (
+          <span className="min-w-0 flex-1 truncate text-[length:var(--text-sm)] text-[var(--text-secondary)]">
+            {current.text}
+          </span>
+        )}
       </button>
       {open && (
         <div className="mt-1.5">
@@ -362,7 +155,11 @@ export function LimitCard({
     return (
       <div className="mx-3 mb-2 flex items-center gap-2 tc-sq-card border border-[var(--border)] px-3 py-2 text-[length:var(--text-sm)] text-[var(--text-muted)]">
         <span className="min-w-0 flex-1">{t.chat_limit_waiting(resetLabel(waitUntil) ?? "", queued)}</span>
-        <button type="button" className="tc-rail-btn min-h-7 px-2 py-1 text-[length:var(--text-sm)] text-[var(--text-secondary)]" onClick={() => void waitForChatLimit(terminalId, null)}>
+        <button
+          type="button"
+          className="tc-rail-btn min-h-7 px-2 py-1 text-[length:var(--text-sm)] text-[var(--text-secondary)]"
+          onClick={() => void waitForChatLimit(terminalId, null)}
+        >
           {t.cancel}
         </button>
       </div>
@@ -374,12 +171,26 @@ export function LimitCard({
   const lastUser = [...transcript.messages].reverse().find((m) => m.role === "user");
   const wait = () => {
     if (!transcript.limit?.resetsAt) return;
-    void waitForChatLimit(terminalId, transcript.limit.resetsAt, queued === 0 && lastUser?.role === "user" ? lastUser.text : undefined);
+    void waitForChatLimit(
+      terminalId,
+      transcript.limit.resetsAt,
+      queued === 0 && lastUser?.role === "user" ? lastUser.text : undefined,
+    );
   };
   return (
-    <div className="mx-3 mb-2 flex flex-col gap-2 tc-sq-card border px-3 py-2.5" style={{ borderColor: "color-mix(in srgb, var(--amber) 40%, transparent)", background: "color-mix(in srgb, var(--amber) 6%, transparent)" }}>
-      <div className="text-[length:var(--text-base)] font-medium text-[var(--text-primary)]">{t.chat_limit_title(agentName)}</div>
-      <div className="text-[length:var(--text-sm)] leading-relaxed text-[var(--text-secondary)]">{resets ? t.chat_limit_body(resets) : t.chat_limit_body_unknown}</div>
+    <div
+      className="mx-3 mb-2 flex flex-col gap-2 tc-sq-card border px-3 py-2.5"
+      style={{
+        borderColor: "color-mix(in srgb, var(--status-warn) 40%, transparent)",
+        background: "var(--status-warn-soft)",
+      }}
+    >
+      <div className="text-[length:var(--text-base)] font-medium text-[var(--text-primary)]">
+        {t.chat_limit_title(agentName)}
+      </div>
+      <div className="text-[length:var(--text-sm)] leading-relaxed text-[var(--text-secondary)]">
+        {resets ? t.chat_limit_body(resets) : t.chat_limit_body_unknown}
+      </div>
       {failure && <FailureRaw failure={failure} />}
       <div className="flex flex-wrap gap-1.5">
         <button
@@ -392,29 +203,121 @@ export function LimitCard({
             : "Continue in another harness…"}
         </button>
         {handOver && (
-          <button type="button" className="tc-rail-btn min-h-8 border border-[var(--border)] px-3 py-1 text-[length:var(--text-sm)] text-[var(--text-secondary)]" onClick={handOver.run}>
+          <button
+            type="button"
+            className="tc-rail-btn min-h-8 border border-[var(--border)] px-3 py-1 text-[length:var(--text-sm)] text-[var(--text-secondary)]"
+            onClick={handOver.run}
+          >
             {handOver.label}
           </button>
         )}
         {resets && (
-          <button type="button" className="tc-rail-btn min-h-8 border border-[var(--border)] px-3 py-1 text-[length:var(--text-sm)] text-[var(--text-secondary)]" onClick={wait}>
+          <button
+            type="button"
+            className="tc-rail-btn min-h-8 border border-[var(--border)] px-3 py-1 text-[length:var(--text-sm)] text-[var(--text-secondary)]"
+            onClick={wait}
+          >
             {t.chat_limit_wait(resets)}
           </button>
         )}
         <HandOverStuck stuck={stuck} />
       </div>
-      {failure && <FailureWaysOut terminalId={terminalId} agent={agent} transcript={transcript} failure={failure} lead={false} />}
+      {failure && (
+        <FailureWaysOut
+          terminalId={terminalId}
+          agent={agent}
+          transcript={transcript}
+          failure={failure}
+          lead={false}
+        />
+      )}
     </div>
   );
 }
 
-/** The line where earlier turns were summarized to make room. */
-export function CompactedDivider({ preTokens, t }: { preTokens?: number; t: Dict }) {
+/**
+ * Expandable compaction divider: clicking reveals when compaction occurred and
+ * what Feynest re-attached afterward, honestly labelled "Feynest added these
+ * back" (never claiming the agent remembers prior turns).
+ */
+export function CompactedDivider({
+  preTokens,
+  t,
+  at,
+  carriedForward,
+  noteId,
+}: {
+  preTokens?: number;
+  t: Dict;
+  at?: string | Date;
+  carriedForward?: readonly string[];
+  noteId?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  const chatId = useChatId();
+  const transcriptMessages = useManagerChatStore((s) =>
+    chatId ? s.transcripts[chatId]?.messages : undefined,
+  );
+
+  const extracted = useMemo(
+    () =>
+      carriedForward !== undefined
+        ? { at: null, items: [...carriedForward] }
+        : transcriptMessages
+          ? extractCompactionCarriedForward(transcriptMessages, preTokens, noteId)
+          : { at: null, items: [] },
+    [carriedForward, transcriptMessages, preTokens, noteId],
+  );
+
+  const when = formatCompactionTime(at ?? extracted.at);
+  const headline = preTokens
+    ? t.chat_compacted_from(formatTokens(preTokens))
+    : t.chat_compacted;
+
   return (
-    <div className="my-3 flex items-center gap-2 text-[length:var(--text-xs)] text-[var(--text-muted)]" role="separator">
-      <span className="h-px flex-1 bg-[var(--border)]" />
-      {preTokens ? t.chat_compacted_from(formatTokens(preTokens)) : t.chat_compacted}
-      <span className="h-px flex-1 bg-[var(--border)]" />
+    <div className="tc-compact-divider" role="separator">
+      <button
+        type="button"
+        className="tc-compact-divider-btn"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="tc-compact-divider-line" aria-hidden="true" />
+        <span className="tc-compact-divider-label">
+          <span>{headline}</span>
+          {when && <span className="tc-mono text-[var(--text-muted)]">· {when}</span>}
+          <ChevronDown
+            size={12}
+            strokeWidth={1.75}
+            aria-hidden="true"
+            className={`transition-transform duration-quick ${open ? "rotate-180" : ""}`}
+          />
+        </span>
+        <span className="tc-compact-divider-line" aria-hidden="true" />
+      </button>
+
+      {open && (
+        <div className="tc-compact-divider-body">
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="tc-compact-divider-heading">Feynest added these back</span>
+            {when && <span className="tc-mono text-[var(--text-muted)]">{when}</span>}
+          </div>
+          {extracted.items.length > 0 ? (
+            <ul className="tc-compact-divider-list">
+              {extracted.items.map((item, idx) => (
+                <li key={idx}>{item}</li>
+              ))}
+            </ul>
+          ) : (
+            <span>
+              No separate active delegations or tasks were re-attached after this summary.
+              {preTokens
+                ? ` Earlier turns were summarised by the agent from ${formatTokens(preTokens)} tokens.`
+                : " Earlier turns were summarised by the agent to stay within the context window."}
+            </span>
+          )}
+        </div>
+      )}
     </div>
   );
 }

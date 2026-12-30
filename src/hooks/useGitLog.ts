@@ -89,11 +89,11 @@ export function useGitLog(worktreePath: string | null): UseGitLogResult {
           isGitRepo: true,
           logEntries: nextLog,
         });
-      } catch {
+      } catch (error) {
         if (requestSeq !== requestSeqRef.current) {
           return;
         }
-        useLeftPanelRepoStore.getState().failGitLogLoad(worktreePath);
+        useLeftPanelRepoStore.getState().failGitLogLoad(worktreePath, error);
       }
     },
     [worktreePath],

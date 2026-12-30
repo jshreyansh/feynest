@@ -2,45 +2,116 @@ import { create } from "zustand";
 import type { ITheme } from "@xterm/xterm";
 
 export type Theme = "dark" | "light";
+export type ThemePreference = Theme | "system";
 
 interface ThemeStore {
+  /** Resolved active theme applied to the DOM and terminals. */
   theme: Theme;
+  /** User's chosen preference (`"light"`, `"dark"`, or `"system"`). */
+  preference: ThemePreference;
   toggleTheme: () => void;
-  /** Set it directly. The title-bar button could only flip between two
-   *  states; as a row in Settings > Appearance the control names the theme
-   *  it selects, so it needs to be able to ask for one. */
-  setTheme: (theme: Theme) => void;
+  /** Set the theme preference directly (including `"system"`). */
+  setTheme: (theme: ThemePreference) => void;
+  /** Re-resolve when the OS color scheme changes (only affects `"system"`). */
+  syncSystemTheme: (prefersDark?: boolean) => void;
 }
 
-function loadTheme(): Theme {
+const STORAGE_KEY = "feynest-theme";
+
+export function getSystemPrefersDark(): boolean {
   try {
-    const saved = localStorage.getItem("feynest-theme");
-    if (saved === "dark" || saved === "light") return saved;
+    if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+      return window.matchMedia("(prefers-color-scheme: dark)").matches;
+    }
+  } catch {}
+  return true;
+}
+
+export function resolveThemePreference(
+  preference: ThemePreference,
+  systemPrefersDark: boolean = getSystemPrefersDark(),
+): Theme {
+  if (preference === "system") {
+    return systemPrefersDark ? "dark" : "light";
+  }
+  return preference;
+}
+
+function loadThemePreference(): ThemePreference {
+  try {
+    const saved = localStorage.getItem(STORAGE_KEY);
+    if (saved === "dark" || saved === "light" || saved === "system") return saved;
   } catch {}
   return "dark";
 }
 
-const initialTheme = loadTheme();
-if (initialTheme === "light") {
-  document.documentElement.setAttribute("data-theme", "light");
+function applyDocumentTheme(resolved: Theme): Theme {
+  try {
+    if (typeof document !== "undefined" && document.documentElement) {
+      document.documentElement.setAttribute("data-theme", resolved);
+    }
+  } catch {}
+  return resolved;
 }
 
-function applyTheme(next: Theme): Theme {
-  document.documentElement.setAttribute("data-theme", next);
+function saveThemePreference(preference: ThemePreference): void {
   try {
-    localStorage.setItem("feynest-theme", next);
+    localStorage.setItem(STORAGE_KEY, preference);
   } catch {}
-  return next;
+}
+
+const initialPreference = loadThemePreference();
+const initialTheme = resolveThemePreference(initialPreference);
+if (initialTheme === "light") {
+  applyDocumentTheme("light");
+} else {
+  applyDocumentTheme("dark");
 }
 
 export const useThemeStore = create<ThemeStore>((set) => ({
   theme: initialTheme,
+  preference: initialPreference,
   toggleTheme: () =>
-    set((state) => ({
-      theme: applyTheme(state.theme === "dark" ? "light" : "dark"),
-    })),
-  setTheme: (theme) => set({ theme: applyTheme(theme) }),
+    set((state) => {
+      const next: Theme = state.theme === "dark" ? "light" : "dark";
+      saveThemePreference(next);
+      return {
+        preference: next,
+        theme: applyDocumentTheme(next),
+      };
+    }),
+  setTheme: (preference) =>
+    set(() => {
+      saveThemePreference(preference);
+      const resolved = resolveThemePreference(preference);
+      return {
+        preference,
+        theme: applyDocumentTheme(resolved),
+      };
+    }),
+  syncSystemTheme: (prefersDark) =>
+    set((state) => {
+      if (state.preference !== "system") return state;
+      const resolved = resolveThemePreference("system", prefersDark);
+      if (resolved === state.theme) return state;
+      return { theme: applyDocumentTheme(resolved) };
+    }),
 }));
+
+// Track OS color scheme changes live while preference is `"system"`.
+try {
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    const mq = window.matchMedia("(prefers-color-scheme: dark)");
+    const onChange = (event: MediaQueryListEvent) => {
+      useThemeStore.getState().syncSystemTheme(event.matches);
+    };
+    if (typeof mq.addEventListener === "function") {
+      mq.addEventListener("change", onChange);
+    } else if (typeof mq.addListener === "function") {
+      mq.addListener(onChange);
+    }
+  }
+} catch {}
 
 export const XTERM_THEMES: Record<Theme, ITheme> = {
   dark: {

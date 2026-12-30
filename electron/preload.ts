@@ -637,6 +637,13 @@ contextBridge.exposeInMainWorld("feynest", {
       >,
     rescanWorktrees: (dirPath: string) =>
       ipcRenderer.invoke("project:rescan-worktrees", dirPath),
+    verifyWorktreeMerge: (input: {
+      repoPath: string;
+      worktreePath: string;
+      targetBranch?: string;
+      verifyCommand?: string;
+      timeoutMs?: number;
+    }) => ipcRenderer.invoke("project:verify-worktree-merge", input),
     createWorktree: (
       repoPath: string,
       branch: string,
@@ -2034,6 +2041,14 @@ contextBridge.exposeInMainWorld("feynest", {
       ipcRenderer.on("menu:select-all", listener);
       return () => ipcRenderer.removeListener("menu:select-all", listener);
     },
+    onReportProblem: (callback: () => void) => {
+      const listener = (_e: Electron.IpcRendererEvent, payload?: { nonce?: string }) => {
+        ipcRenderer.send("bug-report:open-ack", payload?.nonce ?? "");
+        callback();
+      };
+      ipcRenderer.on("bug-report:open", listener);
+      return () => ipcRenderer.removeListener("bug-report:open", listener);
+    },
   },
   canvasRequests: {
     list: () => ipcRenderer.invoke("canvas-requests:list"),
@@ -2422,6 +2437,43 @@ contextBridge.exposeInMainWorld("feynest", {
       return () => ipcRenderer.removeListener("pro:changed", listener);
     },
   } satisfies FeynestAPI["pro"],
+  bugReports: {
+    open: (input?: Parameters<FeynestAPI["bugReports"]["open"]>[0]) =>
+      ipcRenderer.invoke("bug-reports:open", input),
+    list: () => ipcRenderer.invoke("bug-reports:list"),
+    edit: (
+      id: string,
+      rev: number,
+      patch: Parameters<FeynestAPI["bugReports"]["edit"]>[2],
+    ) => ipcRenderer.invoke("bug-reports:edit", id, rev, patch),
+    capture: (
+      id: string,
+      area: Parameters<FeynestAPI["bugReports"]["capture"]>[1],
+      covers: Parameters<FeynestAPI["bugReports"]["capture"]>[2],
+    ) => ipcRenderer.invoke("bug-reports:capture", id, area, covers),
+    applyMarks: (
+      id: string,
+      rev: number,
+      marks: Parameters<FeynestAPI["bugReports"]["applyMarks"]>[2],
+    ) => ipcRenderer.invoke("bug-reports:apply-marks", id, rev, marks),
+    removeCapture: (id: string) => ipcRenderer.invoke("bug-reports:remove-capture", id),
+    related: (id: string) => ipcRenderer.invoke("bug-reports:related", id),
+    review: (id: string, rev: number) => ipcRenderer.invoke("bug-reports:review", id, rev),
+    publish: (id: string, approvalHash: string) =>
+      ipcRenderer.invoke("bug-reports:publish", id, approvalHash),
+    openInGitHub: (id: string, approvalHash: string) =>
+      ipcRenderer.invoke("bug-reports:open-in-github", id, approvalHash),
+    removePicture: (id: string) => ipcRenderer.invoke("bug-reports:remove-picture", id),
+    discard: (id: string) => ipcRenderer.invoke("bug-reports:discard", id),
+    onChanged: (callback: Parameters<FeynestAPI["bugReports"]["onChanged"]>[0]) => {
+      const listener = (
+        _event: Electron.IpcRendererEvent,
+        reports: Parameters<typeof callback>[0],
+      ) => callback(reports);
+      ipcRenderer.on("bug-reports:changed", listener);
+      return () => ipcRenderer.removeListener("bug-reports:changed", listener);
+    },
+  } satisfies FeynestAPI["bugReports"],
   cloud: {
     getProfiles: () => ipcRenderer.invoke("cloud:getProfiles"),
     getCapabilities: () => ipcRenderer.invoke("cloud:getCapabilities"),

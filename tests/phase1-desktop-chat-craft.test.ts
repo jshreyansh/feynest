@@ -224,7 +224,7 @@ test("waiting for a limit sets the wait before the message goes in line", async 
   assert.equal(chatCalls[1][2], "try again later");
 });
 
-test("typing while it works: Send, Send after this and Stop are three separate buttons", async () => {
+test("typing while it works: Stop stays in a fixed slot and Send split menu offers Send after this", async () => {
   const did: string[] = [];
   const box = {
     value: "", onChange: () => {}, placeholder: "p", canSend: false, running: true,
@@ -232,15 +232,16 @@ test("typing while it works: Send, Send after this and Stop are three separate b
     onSubmit: () => void did.push("send"), onStop: () => void did.push("stop"), onSendAfter: () => void did.push("after"),
   };
   const { host, render } = await draw(createElement(ComposerBox, box));
-  assert.ok(buttonOf(host, en.project_chat_stop), "with nothing typed the last button stops");
-  assert.equal(buttonOf(host, en.chat_send_after), null);
+  assert.ok(buttonOf(host, en.project_chat_stop), "with nothing typed Stop stays in its fixed slot");
+  assert.equal(host.querySelector('[data-testid="chat-send-split-toggle"]'), null);
   await render(createElement(ComposerBox, { ...box, value: "hi", canSend: true }));
   await press(buttonOf(host, en.project_chat_send));
-  await press(buttonOf(host, en.chat_send_after));
+  await press(host.querySelector<HTMLButtonElement>('[data-testid="chat-send-split-toggle"]'));
+  await press(host.querySelector<HTMLButtonElement>('[data-testid="chat-send-after"]'));
   await press(buttonOf(host, en.project_chat_stop));
   assert.deepEqual(did, ["send", "after", "stop"]);
   await render(createElement(ComposerBox, { ...box, value: "hi", canSend: true, running: false }));
-  assert.equal(buttonOf(host, en.chat_send_after), null);
+  assert.equal(host.querySelector('[data-testid="chat-send-split-toggle"]'), null);
   assert.equal(buttonOf(host, en.project_chat_stop), null);
 });
 

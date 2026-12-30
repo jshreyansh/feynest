@@ -188,6 +188,21 @@ async function settles(promise: Promise<void>, ms: number): Promise<boolean> {
 /** How long a redraw keeps the terminal one row shorter; see {@link PtyManager.redraw}. */
 const REDRAW_NUDGE_MS = 150;
 
+export const EPHEMERAL_FALLBACK_SURVIVAL_NOTICE =
+  "This terminal ends if Feynest quits";
+
+export interface PtySessionMetadata {
+  id: number;
+  terminalId?: string;
+  pid?: number;
+  daemonized: boolean;
+  /** True ONLY when daemon hosting was requested/enabled and fell back to a local PTY. */
+  ephemeralFallback: boolean;
+  ephemeralFallbackReason?: string;
+  /** Quiet UI copy shown ONLY when `ephemeralFallback` is true; null otherwise. */
+  survivalNotice: string | null;
+}
+
 export class PtyManager {
   private instances = new Map<number, pty.IPty>();
   /**
@@ -208,6 +223,9 @@ export class PtyManager {
   private activity = new Map<number, number>();
   private startedAt = new Map<number, number>();
   private outputBuffers = new Map<number, OutputBufferState>();
+  /** PTYs that asked for daemon persistence but fell back to a local PTY. */
+  private ephemeralFallbacks = new Set<number>();
+  private ephemeralFallbackReasons = new Map<number, string>();
   private readonly MAX_OUTPUT_LINES = 1000;
   private readonly maxOutputBufferBytes = MAX_OUTPUT_BUFFER_BYTES;
   private daemonUserTerminalsEnabled: boolean;
@@ -286,12 +304,19 @@ export class PtyManager {
   }
 
   private async createProcess(options: PtyCreateOptions): Promise<number> {
-    const ptyProcess = await this.spawnProcess(options);
+    const { proc: ptyProcess, ephemeralFallback, ephemeralFallbackReason } =
+      await this.spawnProcess(options);
     const id = this.nextId++;
     this.sizes.set(id, validPtySize(options.cols, options.rows) ?? DEFAULT_PTY_SIZE);
     const replay = new PtyReplay();
     this.replays.set(id, replay);
     if (options.terminalId) this.owners.set(id, options.terminalId);
+    if (ephemeralFallback) {
+      this.ephemeralFallbacks.add(id);
+      if (ephemeralFallbackReason) {
+        this.ephemeralFallbackReasons.set(id, ephemeralFallbackReason);
+      }
+    }
     this.adopt(id, ptyProcess, options.onProcessExit);
     if (isDaemonPtyHandle(ptyProcess) && ptyProcess.existing) {
       const { replay: printed, ...meta } = ptyProcess.existing;
@@ -330,7 +355,11 @@ export class PtyManager {
     });
   }
 
-  private async spawnProcess(options: PtyCreateOptions): Promise<pty.IPty> {
+  private async spawnProcess(options: PtyCreateOptions): Promise<{
+    proc: pty.IPty;
+    ephemeralFallback: boolean;
+    ephemeralFallbackReason?: string;
+  }> {
     if (!fs.existsSync(options.cwd)) {
       throw new Error(`Directory does not exist: ${options.cwd}`);
     }
@@ -343,6 +372,9 @@ export class PtyManager {
       (options.daemonize === true ||
         (options.daemonize !== false && this.daemonUserTerminalsEnabled));
 
+    let ephemeralFallback = false;
+    let ephemeralFallbackReason: string | undefined;
+
     if (shouldDaemonize && options.terminalId && this.deps.daemon) {
       const daemonMeta: DaemonSessionMeta | undefined =
         options.daemonMeta ??
@@ -350,7 +382,7 @@ export class PtyManager {
           ? { provider: options.terminalType ?? "shell" }
           : undefined);
       try {
-        return await this.deps.daemon.spawnSession({
+        const daemonProc = await this.deps.daemon.spawnSession({
           terminalId: options.terminalId,
           file: launch.file,
           args: launch.args,
@@ -360,9 +392,13 @@ export class PtyManager {
           rows: size.rows,
           ...(daemonMeta ? { meta: daemonMeta } : {}),
         });
+        return { proc: daemonProc, ephemeralFallback: false };
       } catch (error) {
+        ephemeralFallback = true;
+        ephemeralFallbackReason =
+          error instanceof Error ? error.message : String(error);
         console.warn(
-          `[PtyManager] worker daemon unavailable for ${options.terminalId}, falling back to local PTY: ${error instanceof Error ? error.message : String(error)}`,
+          `[PtyManager] worker daemon unavailable for ${options.terminalId}, falling back to local PTY: ${ephemeralFallbackReason}`,
         );
       }
     }
@@ -402,7 +438,11 @@ export class PtyManager {
         `Failed to spawn "${launch.file}" in "${launch.cwd}": ${String(lastError)}`,
       );
     }
-    return ptyProcess;
+    return {
+      proc: ptyProcess,
+      ephemeralFallback,
+      ...(ephemeralFallbackReason ? { ephemeralFallbackReason } : {}),
+    };
   }
 
   /** A terminal that exists: running, or asleep. */
@@ -519,13 +559,23 @@ export class PtyManager {
   private async startAgain(id: number, sleeper: Sleeper): Promise<void> {
     const options = await sleeper.launch();
     const size = this.sizes.get(id) ?? DEFAULT_PTY_SIZE;
-    const proc = await this.spawnProcess({ ...options, cols: size.cols, rows: size.rows });
+    const { proc, ephemeralFallback, ephemeralFallbackReason } =
+      await this.spawnProcess({ ...options, cols: size.cols, rows: size.rows });
     if (this.sleepers.get(id) !== sleeper) {
       // Closed while it was starting.
       this.quietExits.add(proc);
       await this.stopProcess(proc, new Promise((resolve) => proc.onExit(() => resolve())));
       options.onProcessExit?.();
       return;
+    }
+    if (ephemeralFallback) {
+      this.ephemeralFallbacks.add(id);
+      if (ephemeralFallbackReason) {
+        this.ephemeralFallbackReasons.set(id, ephemeralFallbackReason);
+      }
+    } else {
+      this.ephemeralFallbacks.delete(id);
+      this.ephemeralFallbackReasons.delete(id);
     }
     const ready = readyForInput(proc);
     this.adopt(id, proc, options.onProcessExit);
@@ -792,6 +842,41 @@ export class PtyManager {
   }
 
   /**
+   * True ONLY when this PTY requested daemon persistence and fell back to a
+   * local PTY because the daemon was unavailable.
+   */
+  isEphemeralFallback(id: number): boolean {
+    return this.isAlive(id) && this.ephemeralFallbacks.has(id);
+  }
+
+  /**
+   * Structured session metadata for UI survival marks.
+   * Exposes `survivalNotice: "This terminal ends if Feynest quits"` ONLY for
+   * fallback terminals.
+   */
+  getSessionMetadata(id: number): PtySessionMetadata | null {
+    if (!this.isAlive(id)) return null;
+    const ephemeralFallback = this.ephemeralFallbacks.has(id);
+    const reason = this.ephemeralFallbackReasons.get(id);
+    const terminalId = this.owners.get(id);
+    const pid = this.getPid(id);
+    return {
+      id,
+      ...(terminalId ? { terminalId } : {}),
+      ...(pid !== undefined ? { pid } : {}),
+      daemonized: this.isDaemonized(id),
+      ephemeralFallback,
+      ...(ephemeralFallback && reason ? { ephemeralFallbackReason: reason } : {}),
+      survivalNotice: ephemeralFallback ? EPHEMERAL_FALLBACK_SURVIVAL_NOTICE : null,
+    };
+  }
+
+  getSessionMetadataByTerminal(terminalId: string): PtySessionMetadata | null {
+    const id = this.findByTerminal(terminalId);
+    return id !== undefined ? this.getSessionMetadata(id) : null;
+  }
+
+  /**
    * Reattaches live worker sessions that survived a previous app quit/restart
    * inside the detached local Worker Daemon, and reports any sessions that
    * exited while Feynest was closed. The daemon keeps those exits until
@@ -937,6 +1022,8 @@ export class PtyManager {
     this.activity.delete(id);
     this.startedAt.delete(id);
     this.outputBuffers.delete(id);
+    this.ephemeralFallbacks.delete(id);
+    this.ephemeralFallbackReasons.delete(id);
     this.owners.delete(id);
     this.replays.delete(id);
     this.claims.delete(id);

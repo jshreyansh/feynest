@@ -10,6 +10,7 @@ export interface ShortcutMap {
   renameTerminalTitle: string;
   nextTerminal: string;
   prevTerminal: string;
+  nextNeedsMe: string;
   clearFocus: string;
   closeFocused: string;
   toggleRightPanel: string;
@@ -38,6 +39,7 @@ const LEGACY_DEFAULT_SHORTCUTS: ShortcutMap = {
   renameTerminalTitle: "mod+;",
   nextTerminal: "mod+]",
   prevTerminal: "mod+[",
+  nextNeedsMe: "",
   clearFocus: "mod+e",
   closeFocused: "mod+d",
   toggleRightPanel: "mod+/",
@@ -66,6 +68,7 @@ const ALT_DEFAULT_SHORTCUTS: ShortcutMap = {
   renameTerminalTitle: "alt+;",
   nextTerminal: "alt+]",
   prevTerminal: "alt+[",
+  nextNeedsMe: "",
   clearFocus: "alt+e",
   closeFocused: "alt+d",
   toggleRightPanel: "alt+/",
@@ -140,6 +143,8 @@ const REMOVED_SHORTCUT_KEYS = [
   "tileSizeWide",
   "tileSizeTall",
   "tileSizeLarge",
+  "toggleBrowser",
+  "toggleDrawing",
 ];
 
 function migrateLegacyShortcutKeys(
@@ -244,6 +249,7 @@ const PUNCT_KEY_TO_CODE: Record<string, string> = {
 };
 
 export function matchesShortcut(e: KeyboardEvent, shortcut: string): boolean {
+  if (!shortcut || !shortcut.trim()) return false;
   const platform = getShortcutPlatform();
   if (hasUnsupportedPlatformModifier(e, platform)) return false;
   const parts = shortcut.split("+");
@@ -279,6 +285,7 @@ export function isRegisteredAppShortcutEvent(
  * Format a shortcut string for display, e.g. "mod+b" -> "⌘ B" or "Ctrl B".
  */
 export function formatShortcut(shortcut: string, isMac: boolean): string {
+  if (!shortcut || !shortcut.trim()) return "";
   return shortcut
     .split("+")
     .map((p) => {

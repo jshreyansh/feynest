@@ -5,6 +5,7 @@ import { listAgentAdapters } from "../../shared/agent-adapters.ts";
 import { CANVAS_COLORS, CANVAS_SIZES, ITEM_TYPES } from "../../shared/canvas-ops.ts";
 import { MEMORY_HOW_TO, FEYNEST_PLACE } from "../../shared/memory.ts";
 import { ARTIFACT_KINDS, normalizeArtifactKind } from "../../shared/artifacts.ts";
+import { BUG_AREAS } from "../../shared/bug-report.ts";
 import { isToolAllowedInPack, normalizeToolPack } from "../../shared/mcp-tool-packs.ts";
 
 /**
@@ -2036,6 +2037,50 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
         ...(target_branch ? { targetBranch: target_branch } : {}),
         ...(verify_command ? { verifyCommand: verify_command } : {}),
         ...(timeout_seconds ? { timeoutMs: timeout_seconds * 1000 } : {}),
+      });
+      return textResult(JSON.stringify(result, null, 2));
+    },
+  );
+
+  server.registerTool(
+    "bug_diagnose",
+    {
+      title: "Diagnose Feynest environment for a bug report (read-only)",
+      description:
+        "Returns allowlisted Feynest diagnostic facts (app version, channel, macOS version, architecture, view, open tile counts) and valid bug report areas. Local and read-only; makes no network calls.",
+      inputSchema: {
+        area: z.enum(BUG_AREAS).optional().describe("Optional Feynest area to include in the diagnostic facts"),
+      },
+    },
+    async ({ area }) => {
+      const query = area ? `?area=${encodeURIComponent(area)}` : "";
+      const result = await apiRequest("GET", `/bug-reports/diagnose${query}`);
+      return textResult(JSON.stringify(result, null, 2));
+    },
+  );
+
+  server.registerTool(
+    "bug_report",
+    {
+      title: "Draft a Feynest bug report for the user to review",
+      description:
+        "Creates or updates one bug report draft for this chat so it appears in the user's Needs you card. Returns waiting_for_you — end your turn so the user can review, optionally circle a screenshot, and decide whether to post. Agents cannot publish bug reports or attach pictures. Editing a draft after user review clears approval and returns it to draft state.",
+      inputSchema: {
+        title: z.string().min(1).max(120).describe("Short issue title (1-120 chars)"),
+        body: z.string().min(1).max(4000).describe("Clear description of what happened and what was expected"),
+        area: z.enum(BUG_AREAS).optional().describe("Feynest area affected"),
+        include_diagnostics: z
+          .boolean()
+          .optional()
+          .describe("Whether to include allowlisted technical details (default true)"),
+      },
+    },
+    async ({ title, body, area, include_diagnostics }) => {
+      const result = await apiRequest("POST", "/bug-reports/draft", {
+        title,
+        body,
+        ...(area ? { area } : {}),
+        ...(include_diagnostics !== undefined ? { includeDiagnostics: include_diagnostics } : {}),
       });
       return textResult(JSON.stringify(result, null, 2));
     },

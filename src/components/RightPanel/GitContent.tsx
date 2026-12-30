@@ -3,8 +3,16 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useGitLog } from "../../hooks/useGitLog";
 import { useGitStatus } from "../../hooks/useGitStatus";
 import { useT } from "../../i18n/useT";
+import {
+  EMPTY_GIT_LOG_CACHE,
+  EMPTY_GIT_STATUS_CACHE,
+  useLeftPanelRepoStore,
+} from "../../stores/leftPanelRepoStore";
 import { useNotificationStore } from "../../stores/notificationStore";
+import { useProjectStore } from "../../stores/projectStore";
 import { ConfirmDialog } from "../ui/ConfirmDialog";
+import { Button } from "../ui/parts";
+import { MergeRehearsalCard } from "./MergeRehearsalCard";
 import type {
   GitCommitDetail,
   GitFileDiff,
@@ -32,6 +40,43 @@ const ROW_HEIGHT = 40;
 const DEFAULT_CHANGES_PANE_MAX_HEIGHT = "40%";
 const MIN_CHANGES_PANE_HEIGHT = 72;
 const MIN_HISTORY_PANE_HEIGHT = 140;
+
+export type GitActionPhase = "staging" | "hooks" | "committing" | "pushing" | null;
+
+export function formatGitPhaseLabel(phase: GitActionPhase): string | null {
+  switch (phase) {
+    case "staging":
+      return "Staging…";
+    case "hooks":
+      return "Running hooks…";
+    case "committing":
+      return "Committing…";
+    case "pushing":
+      return "Pushing…";
+    default:
+      return null;
+  }
+}
+
+export function formatCommitButtonLabel(options: {
+  amendMode: boolean;
+  stagedCount: number;
+  unstagedCount: number;
+  defaultCommitLabel: string;
+  amendLabel: string;
+}): string {
+  if (options.amendMode) return options.amendLabel;
+  if (options.stagedCount === 0 && options.unstagedCount > 0) {
+    return `Commit all ${options.unstagedCount} ${options.unstagedCount === 1 ? "file" : "files"}`;
+  }
+  return options.defaultCommitLabel;
+}
+
+function formatLoadedClock(timestamp: number | null): string {
+  if (!timestamp || !Number.isFinite(timestamp)) return "--:--";
+  const d = new Date(timestamp);
+  return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
+}
 
 function clampNumber(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
@@ -1167,11 +1212,47 @@ export function GitContent({
     stashDrop,
   } = useGitStatus(worktreePath);
 
+  const gitLogCache = useLeftPanelRepoStore((state) =>
+    worktreePath
+      ? state.gitLogByPath[worktreePath] ?? EMPTY_GIT_LOG_CACHE
+      : EMPTY_GIT_LOG_CACHE,
+  );
+  const gitStatusCache = useLeftPanelRepoStore((state) =>
+    worktreePath
+      ? state.gitStatusByPath[worktreePath] ?? EMPTY_GIT_STATUS_CACHE
+      : EMPTY_GIT_STATUS_CACHE,
+  );
+  const projects = useProjectStore((state) => state.projects);
+  const worktreeContext = useMemo(() => {
+    if (!worktreePath) return null;
+    for (const project of projects) {
+      const wt = project.worktrees.find((w) => w.path === worktreePath);
+      if (wt) {
+        const primary = project.worktrees.find((w) => w.isPrimary) ?? project.worktrees[0];
+        return {
+          repoPath: project.path,
+          isPrimary: Boolean(wt.isPrimary || wt.path === project.path),
+          primaryBranchName: primary?.name ?? null,
+        };
+      }
+    }
+    return null;
+  }, [projects, worktreePath]);
+
   const branchInfo = useMemo(
     () => summarizeBranchInventory(branches),
     [branches],
   );
   const currentBranch = branches.find((b) => b.isCurrent);
+  const targetBranchInfo = useMemo(() => {
+    const preferred =
+      (worktreeContext?.primaryBranchName
+        ? branches.find((b) => !b.isRemote && b.name === worktreeContext.primaryBranchName)
+        : undefined) ??
+      branches.find((b) => !b.isRemote && (b.name === "main" || b.name === "master")) ??
+      branches.find((b) => !b.isRemote && !b.isCurrent);
+    return preferred ?? null;
+  }, [branches, worktreeContext]);
   const aheadBehind = currentBranch
     ? buildAheadBehindLabel(currentBranch.ahead, currentBranch.behind)
     : null;
@@ -1181,6 +1262,7 @@ export function GitContent({
   const [commitMessage, setCommitMessage] = useState("");
   const [committing, setCommitting] = useState(false);
   const [pushing, setPushing] = useState(false);
+  const [gitPhase, setGitPhase] = useState<GitActionPhase>(null);
   const [pulling, setPulling] = useState(false);
   const [fetching, setFetching] = useState(false);
   const [branchPopoverOpen, setBranchPopoverOpen] = useState(false);
@@ -1353,16 +1435,22 @@ export function GitContent({
       return;
     }
     setCommitting(true);
+    let hooksTimer: ReturnType<typeof setTimeout> | null = null;
     try {
       if (amendMode) {
+        setGitPhase("committing");
+        hooksTimer = setTimeout(() => setGitPhase("hooks"), 450);
         const hash = await amend(commitMessage);
         setCommitMessage("");
         setAmendMode(false);
         notify("info", t.git_amend_success(hash.slice(0, 7)));
       } else {
         if (stagedFiles.length === 0 && changedFiles.length > 0) {
+          setGitPhase("staging");
           await stageAll();
         }
+        setGitPhase("committing");
+        hooksTimer = setTimeout(() => setGitPhase("hooks"), 450);
         const hash = await commit(commitMessage);
         setCommitMessage("");
         notify("info", t.git_commit_success(hash.slice(0, 7)));
@@ -1371,6 +1459,8 @@ export function GitContent({
     } catch (error) {
       notify("error", amendMode ? t.git_amend_failed(String(error)) : t.git_commit_failed(String(error)));
     } finally {
+      if (hooksTimer) clearTimeout(hooksTimer);
+      setGitPhase(null);
       setCommitting(false);
     }
   }, [
@@ -1388,6 +1478,7 @@ export function GitContent({
 
   const handlePush = useCallback(async () => {
     setPushing(true);
+    setGitPhase("pushing");
     try {
       await push();
       notify("info", t.git_push_success);
@@ -1395,6 +1486,7 @@ export function GitContent({
     } catch (error) {
       notify("error", t.git_push_failed(String(error)));
     } finally {
+      setGitPhase(null);
       setPushing(false);
     }
   }, [push, refreshLog, notify, t]);
@@ -1561,6 +1653,22 @@ export function GitContent({
     );
   }
 
+  if (!gitLogCache.hasLoaded && gitLogCache.error) {
+    return (
+      <div className="flex flex-1 flex-col items-center justify-center gap-2 px-4 text-center" data-testid="git-log-load-error">
+        <div className="text-[12px] font-medium text-[var(--text-primary)]">
+          Couldn&apos;t load git history
+        </div>
+        <div className="max-w-[280px] text-[11px] text-[var(--text-secondary)] break-words">
+          {gitLogCache.error}
+        </div>
+        <Button tone="neutral" size="sm" onClick={() => void refreshAll()}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
+
   if (!isGitRepo) {
     // Top-aligned, full-width block instead of a vertically-and-
     // horizontally centred card. The centred version floated in the
@@ -1712,8 +1820,51 @@ export function GitContent({
         )}
       </div>
 
+      {/* ── Honest stale refresh banners for git status / git log ── */}
+      {(gitStatusCache.error && gitStatusCache.hasLoaded) ||
+      (gitLogCache.error && gitLogCache.hasLoaded) ? (
+        <div
+          className="shrink-0 flex flex-wrap items-center justify-between gap-2 border-b border-[var(--divider)] px-3 py-1.5 text-[11px]"
+          style={{
+            backgroundColor: "var(--status-warn-soft)",
+            color: "var(--status-warn-ink)",
+          }}
+          data-testid="git-stale-banner"
+        >
+          <span className="truncate">
+            Couldn&apos;t refresh · Showing{" "}
+            {formatLoadedClock(
+              gitStatusCache.error
+                ? gitStatusCache.loadedAt
+                : gitLogCache.loadedAt,
+            )}
+          </span>
+          <Button tone="quiet" size="sm" onClick={() => void refreshAll()}>
+            Try again
+          </Button>
+        </div>
+      ) : null}
+
       {/* ── Merge state banner ── */}
       <MergeStateBanner mergeState={mergeState} worktreePath={worktreePath!} onRefresh={refreshAll} />
+
+      {/* ── Non-destructive merge rehearsal for secondary worktrees ── */}
+      {worktreeContext &&
+        !worktreeContext.isPrimary &&
+        currentBranch &&
+        targetBranchInfo &&
+        currentBranch.name !== targetBranchInfo.name && (
+          <div className="shrink-0 border-b border-[var(--divider)] px-2.5 py-2">
+            <MergeRehearsalCard
+              repoPath={worktreeContext.repoPath}
+              worktreePath={worktreePath!}
+              sourceBranch={currentBranch.name}
+              targetBranch={targetBranchInfo.name}
+              sourceCommitHash={currentBranch.hash}
+              targetCommitHash={targetBranchInfo.hash}
+            />
+          </div>
+        )}
 
       <div
         className="shrink-0 border-b px-3 py-2"
@@ -1749,20 +1900,41 @@ export function GitContent({
           >
             <IconPencil size={12} />
           </button>
-          <button
-            title={amendMode ? t.git_amend : t.git_commit}
+          <Button
+            tone={amendMode ? "neutral" : "primary"}
+            size="sm"
+            title={formatCommitButtonLabel({
+              amendMode,
+              stagedCount: stagedFiles.length,
+              unstagedCount: changedFiles.length,
+              defaultCommitLabel: t.git_commit,
+              amendLabel: t.git_amend,
+            })}
             disabled={committing || !commitMessage.trim()}
+            busy={committing}
             onClick={handleCommit}
-            className="flex h-7 w-7 shrink-0 items-center justify-center self-end rounded-md transition-colors hover:bg-[var(--surface-card-hover)] disabled:opacity-40"
-            style={{
-              color: commitMessage.trim()
-                ? amendMode ? "var(--status-warn-ink)" : "var(--accent)"
-                : "var(--text-faint)",
-            }}
+            leading={<IconCheck size={13} />}
           >
-            <IconCheck size={16} />
-          </button>
+            {formatGitPhaseLabel(gitPhase) ??
+              formatCommitButtonLabel({
+                amendMode,
+                stagedCount: stagedFiles.length,
+                unstagedCount: changedFiles.length,
+                defaultCommitLabel: t.git_commit,
+                amendLabel: t.git_amend,
+              })}
+          </Button>
         </div>
+        {gitPhase && (
+          <div
+            className="mt-1.5 text-[11px] text-[var(--text-secondary)]"
+            style={MONO_STYLE}
+            aria-live="polite"
+            data-testid="git-action-phase"
+          >
+            {formatGitPhaseLabel(gitPhase)}
+          </div>
+        )}
       </div>
 
       {/* ── Changes area — shrinkable with cap ── */}
@@ -1944,7 +2116,19 @@ export function GitContent({
             />
           </button>
         </>
-      ) : !statusLoading ? (
+      ) : !statusLoading && !gitStatusCache.hasLoaded && gitStatusCache.error ? (
+        <div
+          className="shrink-0 flex flex-col items-center gap-2 px-4 py-5 text-center text-[11px]"
+          data-testid="git-status-load-error"
+        >
+          <span style={{ color: "var(--status-err-ink)" }}>
+            Couldn&apos;t load git status: {gitStatusCache.error}
+          </span>
+          <Button tone="neutral" size="sm" onClick={() => void refreshStatus()}>
+            Try again
+          </Button>
+        </div>
+      ) : !statusLoading && gitStatusCache.hasLoaded ? (
         <div
           className="shrink-0 px-4 py-6 text-center text-[11px]"
           style={{ ...MONO_STYLE, color: "var(--text-muted)" }}
