@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { contextSizeLevel, formatContextTokens } from "../../shared/context-size";
 import { useT } from "../i18n/useT";
+import { useDismissLayer } from "./ui/dismissStack";
 
 /**
  * T-16: a quiet chip once an agent's context is large, a stronger one past
@@ -34,6 +35,16 @@ export function ContextSizeChip({
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
+  const containerRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  useDismissLayer({
+    open,
+    onDismiss: () => setOpen(false),
+    containerRef,
+    triggerRef,
+    dismissOnOutsideClick: true,
+    dismissOnEscape: true,
+  });
   const level = contextSizeLevel(used);
   if (!level || level === "normal" || typeof used !== "number") return null;
   const strong = level === "very_large";
@@ -59,10 +70,9 @@ export function ContextSizeChip({
       data-context-size={level}
       onMouseDown={(e) => e.stopPropagation()}
       onDoubleClick={(e) => e.stopPropagation()}
-      onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setOpen(false); }}
-      onKeyDown={(e) => { if (e.key === "Escape") setOpen(false); }}
     >
       <button
+        ref={triggerRef}
         type="button"
         className="flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] whitespace-nowrap transition-colors duration-quick hover:bg-[var(--border)]"
         style={{
@@ -93,6 +103,7 @@ export function ContextSizeChip({
       </button>
       {open && (
         <div
+          ref={containerRef}
           role="dialog"
           aria-label={t.context_size_title(size)}
           className={`tc-float absolute right-0 z-50 flex w-[260px] flex-col gap-2 p-3 text-left ${placement === "above" ? "bottom-full mb-2" : "top-full mt-2"}`}

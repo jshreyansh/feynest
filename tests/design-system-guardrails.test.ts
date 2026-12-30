@@ -619,8 +619,25 @@ describe("Feynest Design System v1.0 guardrails", () => {
 
   it("never draws a sparkle or starburst icon on the desktop or the phone", () => {
     const files = [SRC_DIR, path.join(REPO_ROOT, "mobile/app/src")].flatMap((dir) => walkFiles(dir, [".ts", ".tsx", ".css"]));
-    const found = files.filter((f) => /\bSparkles?(Icon)?\b|\bWandSparkles\b|[\u2726\u2727\u2728]/.test(fs.readFileSync(f, "utf8"))).map(rel);
+    const sparkleNameRe = /\bSparkles?(Icon)?\b|\bWandSparkles\b|[\u2726\u2727\u2728]/;
+    // Catch hand-coded 4-point sparkle SVG star paths (e.g. M8 1.75l1.6 4.65L14.25 8...)
+    const handDrawnSparkleRe = /M8\s+1\.75l1\.6\s+4\.65L14\.25\s+8/;
+    const found = files.filter((f) => {
+      const content = fs.readFileSync(f, "utf8");
+      return sparkleNameRe.test(content) || handDrawnSparkleRe.test(content);
+    }).map(rel);
     assert.deepEqual(found, [], "use an icon that says what the control does");
+  });
+
+  it("never leaks internal React component names into Dropdown aria-label props", () => {
+    const tsxFiles = walkFiles(SRC_DIR, [".tsx"]);
+    const leaked: string[] = [];
+    const leakedDropdownRe = /<Dropdown\b[^>]*\blabel=\{\s*"(?:[A-Z][A-Za-z0-9]+(?:Settings|Modal|Panel|Dialog|Bar|Chip))\s+/g;
+    for (const file of tsxFiles) {
+      const content = fs.readFileSync(file, "utf8");
+      if (leakedDropdownRe.test(content)) leaked.push(rel(file));
+    }
+    assert.deepEqual(leaked, [], "Dropdown label props must be human-readable labels, never component+variable identifiers");
   });
 
   it("keeps one dock above each message box: the old bar and its styles stay gone", () => {

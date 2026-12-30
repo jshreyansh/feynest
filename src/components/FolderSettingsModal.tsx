@@ -718,7 +718,7 @@ function FolderSettingsModal({
                 <label className="text-[12.5px] font-medium text-[var(--text-primary)]">
                   Default Agent or Profile
                 </label>
-                <Dropdown label={"FolderSettingsModal defaultAgentValue"} value={defaultAgentValue} onChange={(next) => {
+                <Dropdown label="Default agent or profile" value={defaultAgentValue} onChange={(next) => {
                     setDefaultAgentValue(next);
                     setDefaultAgentTouched(true);
                   }} options={[{value:"",label:"Use global default (no folder override)"}, ...["claude","codex","antigravity","opencode"].map((id)=>({value: "harness:"+id,label: ({claude:"Claude Code",codex:"Codex",antigravity:"Antigravity",opencode:"OpenCode"})[id]!,detail:"Built-in Agents"})), ...enabledProfiles.map(p=>({value: "profile:"+p.id,label:p.label+" ("+p.harnessId+")",detail:"Named Harness Profiles"})), ...enabledCustomAgents.map(a=>({value:"custom:"+a.id,label:a.name+" ("+a.protocol.toUpperCase()+")",detail:"ACP & Custom CLIs"}))]}  />
@@ -737,7 +737,7 @@ function FolderSettingsModal({
                     {claudeAccounts.length > 1 && (
                       <div className="flex items-center justify-between gap-3">
                         <span className="text-[12px] text-[var(--text-secondary)]">Claude Code</span>
-                        <Dropdown label={"FolderSettingsModal currentFolderAccounts claude      "} value={currentFolderAccounts.claude ?? ""} onChange={(next) => {
+                        <Dropdown label="Default Claude Code account for folder" value={currentFolderAccounts.claude ?? ""} onChange={(next) => {
                             void setFolderAccountDefault(
                               folderPath,
                               "claude",
@@ -752,7 +752,7 @@ function FolderSettingsModal({
                     {codexAccounts.length > 1 && (
                       <div className="flex items-center justify-between gap-3">
                         <span className="text-[12px] text-[var(--text-secondary)]">Codex</span>
-                        <Dropdown label={"FolderSettingsModal currentFolderAccounts codex      "} value={currentFolderAccounts.codex ?? ""} onChange={(next) => {
+                        <Dropdown label="Default Codex account for folder" value={currentFolderAccounts.codex ?? ""} onChange={(next) => {
                             void setFolderAccountDefault(
                               folderPath,
                               "codex",
@@ -854,7 +854,7 @@ function FolderSettingsModal({
                     <label className="text-[12.5px] font-medium text-[var(--text-primary)]">
                       Default Base Branch (for new worktrees)
                     </label>
-                    <Dropdown label={"FolderSettingsModal baseBranch"} value={baseBranch} onChange={(next) => {
+                    <Dropdown label="Default base branch" value={baseBranch} onChange={(next) => {
                         setBaseBranch(next);
                         setBaseBranchTouched(true);
                       }} options={[{value: "", label: ["Current HEAD branch"].join(" ").trim()},
@@ -1088,7 +1088,7 @@ function FolderSettingsModal({
                         placeholder="Action name (e.g. Dev, Setup, Test)"
                         className="tc-btn tc-sq-ctl h-8 border border-[var(--divider)] bg-[var(--surface-card)] px-2.5 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--focus-ring)]"
                       />
-                      <Dropdown label={"FolderSettingsModal editingScript kind"} value={editingScript.kind} onChange={(next) => {
+                      <Dropdown label="Folder action kind" value={editingScript.kind} onChange={(next) => {
                           const kind = next as FolderScriptKind;
                           setEditingScript((prev) =>
                             prev

@@ -1303,6 +1303,16 @@ export class BrowserService {
     return this.secretLocks.has(cardId);
   }
 
+  hasAnySecretLock(): boolean {
+    return this.secretLocks.size > 0;
+  }
+
+  getGlobalSecretLockEpoch(): number {
+    let total = 0;
+    for (const v of this.secretLockEpochs.values()) total += v;
+    return total;
+  }
+
   getSecretLockEpoch(cardId: string): number {
     return this.secretLockEpochs.get(cardId) ?? 0;
   }

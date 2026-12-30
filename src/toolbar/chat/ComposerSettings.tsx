@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { RefreshCw, Search } from "lucide-react";
+import { Cpu, RefreshCw, Search } from "lucide-react";
 import { useT } from "../../i18n/useT";
 import type { ChatTranscript } from "../../../shared/chat-transcript";
 import {
@@ -168,11 +168,7 @@ function modelIconSrc(agent?: string, modelId?: string | null): string | undefin
 function ModelIcon({ agent, modelId }: { agent?: string; modelId?: string | null }) {
   const src = modelIconSrc(agent, modelId);
   if (src) return <img src={src} alt="" width={13} height={13} className="h-[13px] w-[13px] shrink-0 object-contain" aria-hidden="true" />;
-  return (
-    <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" aria-hidden="true">
-      <path d="M8 1.75l1.6 4.65L14.25 8 9.6 9.6 8 14.25 6.4 9.6 1.75 8 6.4 6.4z" />
-    </svg>
-  );
+  return <Cpu size={13} strokeWidth={1.75} className="shrink-0" aria-hidden="true" />;
 }
 
 function ModeIcon({ mode }: { mode: string | null }) {

@@ -3729,7 +3729,12 @@ export class ApiServer {
           const checkout = base ? await gitCheckoutOf(base) : null;
           if (!base || !checkout) {
             isolationMode = "non_git";
-            if (isolateOpt === "worktree") warnings.push(`${base ?? "The folder"} isn't in a git repository, so it has no worktree of its own.`);
+            if (isolateOpt === "worktree") {
+              throw Object.assign(
+                new Error(`${base ?? "The folder"} isn't in a git repository, so an isolated worktree cannot be created. Retry with isolate: "shared" or "auto" if you want to run in the shared folder.`),
+                { status: 409 },
+              );
+            }
             return undefined;
           }
           const writers = this.deps.delegations?.activeWritersInFolder(checkout, { sameCheckout: () => true }) ?? [];
@@ -3750,7 +3755,14 @@ export class ApiServer {
               return made.worktreePath;
             } catch (err) {
               if ((err as { status?: number }).status) throw err;
-              warnings.push(`Could not auto-create worktree (${err instanceof Error ? err.message : String(err)}); running on shared checkout.`);
+              const reason = err instanceof Error ? err.message : String(err);
+              if (isolateOpt === "worktree") {
+                throw Object.assign(
+                  new Error(`Could not create requested isolated worktree (${reason}). Stopped instead of falling back to the shared checkout — fix the worktree issue or retry with isolate: "shared".`),
+                  { status: 409 },
+                );
+              }
+              warnings.push(`Could not auto-create worktree (${reason}); running on shared checkout.`);
               isolationMode = "shared_explicit";
               return undefined;
             }

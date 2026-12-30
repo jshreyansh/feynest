@@ -368,13 +368,13 @@ export function CustomAgentsSettings() {
             <div className="grid grid-cols-2 gap-2.5">
               <label className="flex flex-col gap-1">
                 <span className="text-[11px] text-[var(--text-metadata)]">Starter template</span>
-                <Dropdown label={"CustomAgentsSettings draft presetId"} value={draft.presetId} onChange={(next) => setDraft(draftFromPreset(next))} options={[...(CUSTOM_AGENT_PRESETS.map((preset) => (
+                <Dropdown label="Starter template" value={draft.presetId} onChange={(next) => setDraft(draftFromPreset(next))} options={[...(CUSTOM_AGENT_PRESETS.map((preset) => (
                     ({value: preset.id, label: [(preset.label)].join(" ").trim()})
                   )))]}  />
               </label>
               <label className="flex flex-col gap-1">
                 <span className="text-[11px] text-[var(--text-metadata)]">Protocol</span>
-                <Dropdown label={"CustomAgentsSettings draft protocol"} value={draft.protocol} onChange={(next) => {
+                <Dropdown label="Agent protocol" value={draft.protocol} onChange={(next) => {
                     const protocol = next as CustomAgentProtocol;
                     setDraft({
                       ...draft,

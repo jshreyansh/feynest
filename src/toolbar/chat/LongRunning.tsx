@@ -2,6 +2,7 @@ import { totalChatUsage } from "../../../shared/chat-usage";
 import { suggestCompaction } from "../../../shared/chat-context";
 import { useEffect, useRef, useState } from "react";
 import { Dropdown } from "../../components/ui/parts";
+import { useDismissLayer } from "../../components/ui/dismissStack";
 import { useT } from "../../i18n/useT";
 import type { ChatTranscript } from "../../../shared/chat-transcript";
 import type { PlanStep } from "../../../shared/chat-events";
@@ -75,6 +76,16 @@ export function UsageMeter({ transcript, agent, terminalId }: { transcript: Chat
   const t = useT();
   const [requesting, setRequesting] = useState(false);
   const [controlsOpen, setControlsOpen] = useState(false);
+  const controlsContainerRef = useRef<HTMLDivElement>(null);
+  const controlsTriggerRef = useRef<HTMLButtonElement>(null);
+  useDismissLayer({
+    open: controlsOpen,
+    onDismiss: () => setControlsOpen(false),
+    containerRef: controlsContainerRef,
+    triggerRef: controlsTriggerRef,
+    dismissOnOutsideClick: true,
+    dismissOnEscape: true,
+  });
   const compacting = transcript.compaction?.status === "running";
   const suggested = !transcript.contextStale && suggestCompaction(transcript.context);
   const blocked = transcript.running || transcript.approvals.length > 0 || transcript.questions.length > 0 || transcript.jobs.some((j) => j.state === "running");
@@ -88,11 +99,11 @@ export function UsageMeter({ transcript, agent, terminalId }: { transcript: Chat
     finally { setRequesting(false); }
   };
   return <span className="flex items-center gap-1">
-    {terminalId && transcript.contextControls?.compact && <span className="relative flex" onBlur={(e) => { if (!e.currentTarget.contains(e.relatedTarget)) setControlsOpen(false); }} onKeyDown={(e) => { if (e.key === "Escape") setControlsOpen(false); }}>
-      <button type="button" className="tc-rail-btn flex h-7 w-6 items-center justify-center" aria-label={t.chat_context_policy} aria-expanded={controlsOpen} title={suggested ? t.chat_compact_suggest : t.chat_context_policy} onClick={() => setControlsOpen((v) => !v)}>
+    {terminalId && transcript.contextControls?.compact && <span className="relative flex">
+      <button ref={controlsTriggerRef} type="button" className="tc-rail-btn flex h-7 w-6 items-center justify-center" aria-label={t.chat_context_policy} aria-expanded={controlsOpen} title={suggested ? t.chat_compact_suggest : t.chat_context_policy} onClick={() => setControlsOpen((v) => !v)}>
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none" stroke={suggested ? "var(--amber)" : "currentColor"} strokeWidth="1.4" aria-hidden="true"><path d="M1 5h4V1m10 10h-4v4M5 5 1 1m10 10 4 4M11 1v4h4M5 15v-4H1" /></svg>
       </button>
-      {controlsOpen && <div className="tc-float absolute bottom-full right-0 z-40 mb-2 flex w-[230px] flex-col gap-2 p-3 text-left">
+      {controlsOpen && <div ref={controlsContainerRef} role="dialog" aria-label={t.chat_context_policy} className="tc-float absolute bottom-full right-0 z-40 mb-2 flex w-[230px] flex-col gap-2 p-3 text-left">
         <span className="tc-eyebrow">{t.chat_context_policy}</span>
         <button type="button" className="tc-rail-btn h-7 px-1.5 text-[12px] text-[var(--text-primary)]" disabled={requesting || blocked || compacting}
           title={compacting ? t.chat_compacting : blocked ? t.chat_compact_wait : t.chat_compact_hint} aria-label={t.chat_compact} onClick={() => void compact()}>{compacting ? t.chat_compacting : t.chat_compact}</button>
@@ -141,6 +152,16 @@ export function UsageMeter({ transcript, agent, terminalId }: { transcript: Chat
 function AccountContextMeter({ transcript, agent }: { transcript: ChatTranscript; agent: string | null }) {
   const t = useT();
   const [open, setOpen] = useState(false);
+  const popoverRef = useRef<HTMLDivElement>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  useDismissLayer({
+    open,
+    onDismiss: () => setOpen(false),
+    containerRef: popoverRef,
+    triggerRef,
+    dismissOnOutsideClick: true,
+    dismissOnEscape: true,
+  });
   const context = transcript.contextStale ? null : transcript.context;
   const consumption = totalChatUsage(transcript.usage);
   const percent = contextPercent(context);
@@ -180,14 +201,15 @@ function AccountContextMeter({ transcript, agent }: { transcript: ChatTranscript
     consumption ? t.chat_tokens_reported : null,
   ].filter(Boolean).join(" · ");
   return (
-    <span className="relative flex shrink-0" onMouseEnter={() => setOpen(true)} onMouseLeave={() => setOpen(false)}>
+    <span className="relative flex shrink-0">
       <button
+        ref={triggerRef}
         type="button"
         className="tc-rail-btn flex h-7 shrink-0 items-center justify-center gap-1 px-1.5"
         aria-label={label}
+        aria-haspopup="dialog"
         aria-expanded={open}
-        onFocus={() => setOpen(true)}
-        onBlur={() => setOpen(false)}
+        title={label}
         onClick={() => setOpen((v) => !v)}
       >
         <Ring percent={used ?? percent ?? 0} color={used !== undefined ? usedTone : tone} />
@@ -196,7 +218,9 @@ function AccountContextMeter({ transcript, agent }: { transcript: ChatTranscript
       </button>
       {open && (
         <div
-          role="tooltip"
+          ref={popoverRef}
+          role="dialog"
+          aria-label={label}
           className="tc-float absolute bottom-full right-0 z-30 mb-2 flex w-[250px] flex-col gap-2 p-3 text-left"
           style={{ borderRadius: 12 }}
         >

@@ -529,7 +529,7 @@ export function AccountsSettings() {
                           className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)]"
                         >
                           <span>{harnessLabel(g.id)}:</span>
-                          <Dropdown label={"AccountsSettings current g id       "} value={current[g.id] ?? ""} onChange={(next) => {
+                          <Dropdown label={`${harnessLabel(g.id)} default account for folder`} value={current[g.id] ?? ""} onChange={(next) => {
                               const nextVal = next || null;
                               void setFolderDefault(folderPath, g.id, nextVal);
                             }} options={[{value: "", label: ["Global default"].join(" ").trim()},

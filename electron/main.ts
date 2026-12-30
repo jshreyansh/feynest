@@ -6773,9 +6773,14 @@ function setupIpc() {
   });
   // A screenshot for the message: part of Feynest's own window (a tile, or an
   // area dragged out), never another app's. The rect is in the window's CSS
-  // pixels and is clamped to its content.
+  // pixels and is clamped to its content. Refuses if any blind sign-in lock is
+  // active before, during, or after capture.
   ipcMain.handle("chat:attach-screenshot", async (event, rect: unknown) => {
     if (!isMainWindowSender(event) || !mainWindow) return { attachments: [], errors: [] };
+    if (apiServer?.browser?.hasAnySecretLock()) {
+      return { attachments: [], errors: ["Screenshot refused while a protected browser sign-in is in progress."] };
+    }
+    const lockEpochBefore = apiServer?.browser?.getGlobalSecretLockEpoch() ?? 0;
     const r = rect as { x?: unknown; y?: unknown; width?: unknown; height?: unknown } | null;
     const nums = r ? [r.x, r.y, r.width, r.height] : [];
     if (nums.length !== 4 || !nums.every((n) => typeof n === "number" && Number.isFinite(n))) return { attachments: [], errors: ["invalid area"] };
@@ -6786,6 +6791,10 @@ function setupIpc() {
     const height = Math.min(Math.round(r!.height as number), ch - y);
     if (width < 4 || height < 4) return { attachments: [], errors: ["that area is too small to capture"] };
     const image = await mainWindow.webContents.capturePage({ x, y, width, height });
+    const lockEpochAfter = apiServer?.browser?.getGlobalSecretLockEpoch() ?? 0;
+    if (apiServer?.browser?.hasAnySecretLock() || lockEpochAfter !== lockEpochBefore) {
+      return { attachments: [], errors: ["Screenshot discarded because a protected browser sign-in started during capture."] };
+    }
     const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, ".");
     return attachEach([new Uint8Array(image.toPNG())], (b) => chatAttachments.addImage(`Screenshot ${stamp}.png`, b));
   });
