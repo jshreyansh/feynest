@@ -72,9 +72,11 @@ async function main() {
   });
   let log = "";
   for (const s of [app.stdout, app.stderr]) s.on("data", (d) => { log += d; writeFileSync(logFile, log); });
-  const ui = (expr) => evaluate(cdpPort, `:${vitePort}`, expr);
+  // Feynest's main window: the notch (notch.html) is a page on the same port, in either order.
+  const mainWindow = new RegExp(`:${vitePort}/(?!notch\\.html)`);
+  const ui = (expr) => evaluate(cdpPort, mainWindow, expr);
   const portFile = join(home, ".feynest-dev", "port");
-  await until("Feynest's window", async () => (await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json()).some((t) => t.url.includes(`:${vitePort}`)), 180_000, 1000);
+  await until("Feynest's window", async () => (await (await fetch(`http://127.0.0.1:${cdpPort}/json/list`)).json()).some((t) => mainWindow.test(t.url)), 180_000, 1000);
   await until("Feynest's API", () => existsSync(portFile) && readFileSync(portFile, "utf8").trim().split("\n").length >= 3, 60_000);
   await until("the app to be ready", () => ui("!!window.__tcApi && typeof window.__tcApi.getProjects === 'function'"), 60_000);
   const [apiPort, , auth] = readFileSync(portFile, "utf8").trim().split("\n");
@@ -307,8 +309,10 @@ async function main() {
   check("For this task: it's sent", actResult(res)?.ok === true && (await count("sent")) === "2", res.text);
   res = await A.call("browser_act", { browser: tile, steps: [{ do: "click", ref: k(/button "Send/) }] });
   check("the same agent's next Send goes ahead without asking", actResult(res)?.ok === true && (await count("sent")) === "3" && (await noAsk()), res.text);
-  const listed = await ui(`(() => { document.querySelector(${JSON.stringify(`[data-browser-card=${JSON.stringify(tile)}] .tc-br-level`)})?.click(); return true; })()`).then(() => until("the list of approvals", () => ui(`document.querySelector("[data-browser-approvals] [data-approval]")?.textContent || null`), 5000)).catch((e) => String(e));
-  check("the tile's agent switch lists it", /Sending/.test(listed), listed);
+  // The tile's ⋯ menu, then how freely agents act.
+  await ui(`(document.querySelector(${JSON.stringify(`[data-browser-card=${JSON.stringify(tile)}] .tc-br-btn[aria-haspopup="menu"]`)}).click(), true)`);
+  const listed = await until("the menu", () => ui(`(() => { const b = document.querySelector("[data-browser-level-menu-trigger]"); b?.click(); return !!b; })()`), 5000).then(() => until("the list of approvals", () => ui(`document.querySelector("[data-browser-approvals] [data-approval]")?.textContent || null`), 5000)).catch((e) => String(e));
+  check("the tile's menu lists it", /Sending/.test(listed), listed);
   await ui(`(document.querySelector("[data-browser-approvals] [data-approval-remove]").click(), true)`).catch(() => null);
   const emptied = await until("the approval gone", () => ui(`!document.querySelector("[data-browser-approvals] [data-approval]")`), 5000).catch(() => false);
   await ui(`(document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true })), true)`);
