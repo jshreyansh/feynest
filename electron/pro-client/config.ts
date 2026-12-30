@@ -11,7 +11,7 @@ const DEFAULT_API_URL = "https://api.feynest.si";
  * The public ids of Feynest's sign-in apps. A provider without one is shown as
  * not available yet. The environment can set them for staging.
  */
-const CLIENT_IDS = { github: "", google: "", apple: "" };
+const CLIENT_IDS = { github: "Ov23li0THlK7GTjcmEIr", google: "", apple: "" };
 /** One port for GitHub and Apple: the cloud and GitHub both compare the whole redirect address. */
 const DEFAULT_CALLBACK_PORT = 8915;
 

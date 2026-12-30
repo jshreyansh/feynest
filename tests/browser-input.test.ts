@@ -177,7 +177,9 @@ test("a press is the agent's only if it's at the same spot (scaled by the page's
   await d.mouse(30, 30);
   await d.mouse(120, 60);
   assert.equal(d.isOwnInput({ type: "mouseDown", x: 300, y: 200 }), false, "the person's click elsewhere");
-  assert.equal(d.isOwnInput({ type: "mouseDown", x: 120, y: 60 }), true);
+  const clickEvent = { type: "mouseDown", x: 120, y: 60 };
+  assert.equal(d.isOwnInput(clickEvent), true);
+  assert.equal(d.isOwnInput(clickEvent), true, "multiple input-event observers see the same agent press as ours");
   assert.equal(d.isOwnInput({ type: "mouseDown", x: 120, y: 60 }), false, "each owed press is matched once");
   zoom = 1.5;
   assert.equal(d.isOwnInput({ type: "mouseDown", x: 45, y: 45 }), true, "a zoomed page reports our 30,30 as 45,45");

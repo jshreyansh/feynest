@@ -97,6 +97,8 @@ export class PageDriver {
    * page reports is the agent's while one is owed, and otherwise the person's.
    */
   private owed: Array<{ kind: "mouse" | "key"; until: number; x?: number; y?: number; key?: string }> = [];
+  /** Same Electron input-event object is delivered to multiple listeners; once matched, all of them see it as ours. */
+  private matchedInputs = new WeakSet<object>();
   /** Called before each input event: throws to stop an agent mid-way (the person pressed Stop). */
   checkpoint: (() => void) | null = null;
   /**
@@ -485,6 +487,7 @@ export class PageDriver {
    * page reports it scaled by its zoom), or the same key, sent in the last 2 s.
    */
   isOwnInput(input: ReportedInput): boolean {
+    if (this.matchedInputs.has(input)) return true;
     const kind = input.type === "mouseDown" ? "mouse" : input.type === "keyDown" || input.type === "rawKeyDown" ? "key" : null;
     if (!kind) return false;
     const now = Date.now();
@@ -496,6 +499,7 @@ export class PageDriver {
       (kind === "mouse" ? near(o.x, input.x) && near(o.y, input.y) : o.key === undefined || input.key === undefined || o.key === input.key));
     if (i < 0) return false;
     this.owed.splice(i, 1);
+    this.matchedInputs.add(input);
     return true;
   }
 

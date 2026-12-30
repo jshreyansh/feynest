@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import {
   PRO_PROVIDERS,
   daysLeft,
@@ -541,9 +541,15 @@ export function PlanAccountView(s: PlanAccountViewProps) {
   const w = useT().pro;
   const locale = useLocaleStore((state) => state.locale);
   const [asking, setAsking] = useState<Asking | null>(null);
+  const confirmRef = useRef<HTMLDivElement>(null);
   const plan = s.state;
   const accountId = plan?.account?.accountId;
   useEffect(() => setAsking(null), [accountId]);
+  useEffect(() => {
+    if (s.confirming && !plan?.signingIn) {
+      confirmRef.current?.scrollIntoView?.({ behavior: "smooth", block: "nearest" });
+    }
+  }, [s.confirming, plan?.signingIn]);
 
   const problem = s.error && (
     <Notice
@@ -585,23 +591,25 @@ export function PlanAccountView(s: PlanAccountViewProps) {
         </Notice>
       )}
       {s.confirming && !plan.signingIn && (
-        <Notice
-          id="confirm-identity"
-          tone="info"
-          title={w.confirmTitle}
-          actions={
-            <>
-              {confirmWith.map((provider) => (
-                <Button key={provider} tone={s.confirming === "delete" ? "danger" : "neutral"} disabled={s.busy !== null} onClick={() => void s.confirmIdentity(provider)}>
-                  {w.confirmWith(PROVIDER_NAME[provider])}
-                </Button>
-              ))}
-              <Button tone="quiet" onClick={s.stopConfirming}>{w.cancel}</Button>
-            </>
-          }
-        >
-          <p>{s.confirming === "delete" ? w.confirmDelete : w.confirmBody}</p>
-        </Notice>
+        <div ref={confirmRef}>
+          <Notice
+            id="confirm-identity"
+            tone="info"
+            title={w.confirmTitle}
+            actions={
+              <>
+                {confirmWith.map((provider) => (
+                  <Button key={provider} tone={s.confirming === "delete" ? "danger" : "neutral"} disabled={s.busy !== null} onClick={() => void s.confirmIdentity(provider)}>
+                    {w.confirmWith(PROVIDER_NAME[provider])}
+                  </Button>
+                ))}
+                <Button tone="quiet" onClick={s.stopConfirming}>{w.cancel}</Button>
+              </>
+            }
+          >
+            <p>{s.confirming === "delete" ? w.confirmDelete : w.confirmBody}</p>
+          </Notice>
+        </div>
       )}
 
       {!plan.account ? (
