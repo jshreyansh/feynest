@@ -253,15 +253,16 @@ test("reactions: the person's on a finished reply, the agent's under what was se
   const { host, render } = await draw(draws("c1", said(true)));
   assert.equal(host.querySelector(`[role=img][aria-label="${en.chat_reaction_agent(en.chat_reactions["👀"])}"]`)?.textContent, "👀");
   chatCalls.length = 0;
+  await press(buttonOf(host, en.chat_react));
   await press(buttonOf(host, en.chat_reactions["👍"]));
   assert.deepEqual(chatCalls, [["react", "c1", "a1", "👍"]]);
   await render(draws("c1", said(true, { user: "👍" })));
   await press(buttonOf(host, en.chat_reaction_remove(en.chat_reactions["👍"])));
   assert.deepEqual(chatCalls.at(-1), ["react", "c1", "a1", null]);
   await render(draws("c1", said(false)));
-  assert.equal(host.querySelector(".tc-reaction-bar"), null);
+  assert.equal(buttonOf(host, en.chat_react), null);
   await render(draws(null, said(true)));
-  assert.equal(host.querySelector(".tc-reaction-bar"), null);
+  assert.equal(buttonOf(host, en.chat_react), null);
 });
 
 // ── the bar ─────────────────────────────────────────────────────────

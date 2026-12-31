@@ -4,6 +4,27 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.68.0] - 2026-12-31
+
+### Added
+- **Multi-Provider Subagents Bridge & Opaque Inspector**: Claude Code, Codex, Antigravity, OpenCode, and ACP Registry / Custom ACP subagents are now tracked directly inside Chat View with inline grouped cards, custom provider icons, live summaries in the unified Manager Tray, and an opaque Subagent Inspector for prompts, tool steps, and outputs.
+- **Unified Message Action Row, 6-Reaction Tray, Quoted Reply & Universal Fork**: Every finished message now offers Copy, Reply-to quote, a 6-emoji Reaction tray (`👍`, `👀`, `✅`, `❤️`, `🔥`, `🤔`), and Fork, plus a text-selection quick pill. Claude and Codex support native turn-level and cross-provider (`Claude ↔ Codex`) forks, capable ACP agents support native `session/fork` on the latest reply, and every other agent or turn falls back honestly to **Continue in new chat** carry-over branching without leaking future turns.
+- **Servers, Folder Actions & Scheduled Runs in the Manager Tray**: The collapsible floating tray above the chat composer now shows running Folder Actions (Dev, Build, Test, Setup), standalone and agent-spawned local dev servers (`localhost:<port>` with 1-click Browser Preview and Stop), and active Scheduled Tasks alongside workers, subagents, shells, monitors, tasks, pending asks, and queued messages.
+- **First-Principles Settings Overhaul**: Redesigned every Settings page (General, Appearance, Shortcuts, Agents, Sign-ins, Browser, Phone & Always-on Host, and Plan & Account) under Quiet Surface Design System v1.0 for clearer hierarchy, scannability, and direct visual controls.
+- **Composer & Context Craft**: Unified model and effort selection with proper effort labels (`Low`, `Medium`, `High`, `Ultra`), custom ACP icons across the composer and tray, and dismiss-stack-safe context compaction popovers.
+- **In-App Bug Reporter & Truth Surfaces**: File Feynest bug reports directly from the app with redacted diagnostic previews, paired with Phase 2 Truth Surfaces and Phase 3 Lenses.
+
+### Changed
+- **Active Workdesk & View Window Title**: The macOS title bar now displays `<Workdesk> · <View>[ · <Detail>] — Feynest` instead of `* Untitled`.
+- **Leaving Desk Pebble Icon**: Replaced the Left Rail away button with a bespoke quiet monochrome `PebbleIcon` matching the rest of the rail in Dark and Light themes.
+- **Production GitHub OAuth & Re-Auth Flow**: Wired production GitHub OAuth sign-in, smooth re-auth scrolling, and browser input deduplication.
+
+### Fixed
+- **Background Workdesk & Minimized-Window Agent Continuity**: Background workdesk managers can now spawn, list, and steer workers reliably while you are on another workdesk or in another app with Feynest minimized, backed by per-workdesk list/summary isolation and a temporary `RenderThrottlingCoordinator` wake lease for renderer-relayed MCP calls.
+- **Browser Page Script Permissions**: Page scripts now ask once at the tile's permission level instead of prompting repeatedly when set to *Ask for big steps* or *Full access*.
+- **Popover & Tray Row Crushing**: Added `flex-shrink: 0` layout guards across scrollable popover and tray flex columns so dense multi-item trays never crush or overlap rows in Dark or Light mode.
+- **Stale Failed Worker Cards**: A newer clean finish on the same worker now supersedes and clears older pinned `Failed` cards in Needs attention.
+
 ## [0.67.0] - 2026-12-29
 
 ### Added

@@ -976,13 +976,14 @@ test("the phone changes what waits and reacts, only with what the Mac understand
   assert.equal(await tryIt({ ...q, action: "remove" }), "ok");
   assert.equal(await tryIt({ ...q, action: "edit", text: "better" }), "ok");
   assert.equal(await tryIt({ type: "react", terminalId: "m1", messageId: "a1", emoji: "👍" }), "ok");
+  assert.equal(await tryIt({ type: "react", terminalId: "m1", messageId: "a1", emoji: "🔥" }), "ok");
   assert.equal(await tryIt({ type: "react", terminalId: "m1", messageId: "a1", emoji: null }), "ok");
-  assert.deepEqual(calls, ["send msg-1", "remove msg-1", "edit msg-1 better", "react a1 👍", "react a1 "]);
+  assert.deepEqual(calls, ["send msg-1", "remove msg-1", "edit msg-1 better", "react a1 👍", "react a1 🔥", "react a1 "]);
   calls.length = 0;
   assert.equal(await tryIt({ ...q, action: "clear" }), "malformed");
   assert.equal(await tryIt({ ...q, action: "edit" }), "malformed");
   assert.equal(await tryIt({ ...q, action: "edit", text: "x".repeat(200_000) }), "too_long");
-  assert.equal(await tryIt({ type: "react", terminalId: "m1", messageId: "a1", emoji: "🔥" }), "malformed");
+  assert.equal(await tryIt({ type: "react", terminalId: "m1", messageId: "a1", emoji: "🚀" }), "malformed");
   assert.equal(await tryIt({ type: "react", terminalId: "m2", messageId: "a1", emoji: "👍" }), "not_a_chat");
   assert.equal(await tryIt({ ...q, terminalId: "zz", action: "send" }), "unknown_manager");
   assert.deepEqual(calls, []);
