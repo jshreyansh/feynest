@@ -19,6 +19,20 @@ Run Claude Code, Codex, Antigravity, OpenCode, browsers, files, artifacts, and s
 
 </div>
 
+Feynest is derived from [TermCanvas](https://github.com/blueberrycongee/termcanvas) by blueberrycongee and contributors, licensed under MIT. TermCanvas supplied the Electron/React canvas and terminal workspace, worktree/session tooling, browser tiles, memory/session-indexing foundations, and Hydra orchestration. Its copyright and license notices are retained in [LICENSE](LICENSE); the original READMEs are preserved in [docs/upstream](docs/upstream/README.md).
+
+## What Feynest adds
+
+Building on that foundation, Feynest extends the workdesk with:
+
+- A shared cross-agent memory layer extending the upstream memory/session tooling.
+- Worker delegation and task tracking extending the inherited worktree/orchestration foundations.
+- Browser agent controls, profile and saved-login workflows extending the inherited browser tiles.
+- Interactive local artifacts, design boards and export tooling beyond the upstream headless artifact collection.
+- A mobile companion and host workflows for steering the workdesk remotely.
+
+Feynest is built with AI coding agents. The commit history keeps TermCanvas's original work and everything added since.
+
 https://github.com/user-attachments/assets/376d7171-e1ec-4221-b708-c78ac3ea7e59
 
 <p align="center">
