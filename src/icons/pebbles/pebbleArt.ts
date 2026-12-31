@@ -55,6 +55,8 @@ export const PEBBLE_DEFS = [
   `<mask id="pb-m7-task-card" maskUnits="userSpaceOnUse" x="0" y="0" width="20" height="20"><rect width="20" height="20" fill="white"/><circle cx="6.6" cy="10" r="2.75" fill="black"/><path d="M10.8 8.7h4.6M10.8 11.4h3.2" stroke="black" stroke-width="1.45" stroke-linecap="round"/></mask>`,
   `<mask id="pb-m7-clock-solid" maskUnits="userSpaceOnUse" x="0" y="0" width="20" height="20"><rect width="20" height="20" fill="white"/><path d="M10 5.7V10l2.9 2.0" stroke="black" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/></mask>`,
   `<mask id="pb-m7-fi-pdf-line" maskUnits="userSpaceOnUse" x="0" y="0" width="20" height="20"><rect width="20" height="20" fill="white"/><path d="M6.7 12.2h6.6" stroke="black" stroke-width="1.4" stroke-linecap="round"/></mask>`,
+  `<mask id="pb-m7-away" maskUnits="userSpaceOnUse" x="0" y="0" width="20" height="20"><rect width="20" height="20" fill="white"/><path d="M10 13.8V9.2M7.7 11.3L10 9.0l2.3 2.3" stroke="black" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/></mask>`,
+  `<mask id="pb-m7-away-back" maskUnits="userSpaceOnUse" x="0" y="0" width="20" height="20"><rect width="20" height="20" fill="white"/><rect x="4.5" y="9.8" width="10.6" height="6.6" rx="1.4" fill="black"/><circle cx="5.4" cy="12.6" r="4.0" fill="black"/><circle cx="9.6" cy="9.5" r="4.9" fill="black"/><circle cx="14.5" cy="12.8" r="3.8" fill="black"/></mask>`,
 ].join("");
 
 export const PEBBLE_ART = {
@@ -154,6 +156,15 @@ export const PEBBLE_ART = {
 
   settings:
     `<g class="pb-p pb-st-gear"><path fill-rule="evenodd" d="${GEAR_OUTER} M12.75 10 A2.75 2.75 0 1 0 7.25 10 A2.75 2.75 0 1 0 12.75 10 Z" fill="var(--pb-ink)"/></g>`,
+
+  away:
+    `<g class="pb-p pb-aw-puff" mask="url(#pb-m7-away-back)"><circle cx="14.4" cy="7.9" r="2.9" fill="var(--pb-mid)"/></g>` +
+    `<g class="pb-p pb-aw-cloud" fill="var(--pb-ink)" mask="url(#pb-m7-away)">` +
+      `<rect x="5.2" y="10.2" width="9.4" height="5.8" rx="1"/>` +
+      `<circle cx="5.4" cy="12.6" r="3.4"/>` +
+      `<circle cx="9.6" cy="9.5" r="4.3"/>` +
+      `<circle cx="14.5" cy="12.8" r="3.2"/>` +
+    `</g>`,
 
   /* ── Folder Strip ── */
   files:

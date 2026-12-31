@@ -5,7 +5,7 @@ import { useWaitingHere } from "../attention/waiting";
 import { useMemoryPendingCount } from "../components/MemoryView";
 import { openFolderTool, parseFolderToolId, workdeskArtifactsTool, workdeskMemoryTool } from "../actions/folderTools";
 import { openAllTasks, openUsage } from "../actions/openSession";
-import { ArtifactsIcon, ManagerChatIcon, MemoryIcon, NavigatorIcon, SettingsIcon, TasksIcon, UsageIcon } from "./railIcons";
+import { ArtifactsIcon, LeavingDeskIcon, ManagerChatIcon, MemoryIcon, NavigatorIcon, SettingsIcon, TasksIcon, UsageIcon } from "./railIcons";
 import { CHROME_INSET, LEFT_RAIL_WIDTH } from "../stores/canvasStore";
 import { useAccountsStore } from "../stores/accountsStore";
 import { TITLE_STRIP_CSS } from "./titleStripHeight";
@@ -30,7 +30,6 @@ import { AgentLaunchOptions, shouldShowLaunchOptions } from "../agents/AgentLaun
 import { addCloudTerminal } from "../actions/dockActions";
 import { CLOUD_LABEL } from "./chat/CloudSessionBar";
 import { HandoffDialogsHost } from "./chat/HandoffDialogsHost";
-import { CloudGlyph } from "../components/CloudGlyph";
 import { useHandoffStore } from "../stores/handoffStore";
 import { useNotificationStore } from "../stores/notificationStore";
 import { getTranslations } from "../i18n/useT";
@@ -665,7 +664,7 @@ export function LeftRail() {
           aria-label={t.handoff_leaving_desk}
           aria-haspopup="dialog"
         >
-          <CloudGlyph size={14} />
+          <LeavingDeskIcon />
         </button>
         {/* Update, and only when there is one. */}
         {updateStatus !== "idle" && (

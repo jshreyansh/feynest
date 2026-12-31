@@ -45,6 +45,11 @@ export function SettingsIcon() {
   return <PebbleIcon name="settings" size={RAIL_ICON_SIZE} />;
 }
 
+/** Leaving desk: solid duotone cloud carrying work away while you're out. */
+export function LeavingDeskIcon() {
+  return <PebbleIcon name="away" size={RAIL_ICON_SIZE} />;
+}
+
 /** The canvas: cards laid out freely, a wire between them. */
 export function CanvasModeIcon() {
   return <PebbleIcon name="canvas" size={22} />;

@@ -70,6 +70,7 @@
   flex-direction: column;
   min-width: 0;
 }
+.tc-jobs-list > * { flex-shrink: 0; }
 
 .tc-jobs-group + .tc-jobs-group { margin-top: 6px; padding-top: 0; border-top: 1px solid var(--divider); }
 .tc-jobs-group-head {

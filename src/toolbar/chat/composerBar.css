@@ -176,10 +176,21 @@
   flex-direction: column;
   gap: 2px;
   max-height: min(400px, 65vh);
+  overflow: hidden;
   padding: 6px;
   border-radius: var(--radius-tile);
   corner-shape: squircle;
   font-family: var(--font-sans);
+}
+
+.tc-cbar-pop-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 
 .tc-cbar-pop-sep {
@@ -191,6 +202,7 @@
 
 .tc-cbar-pop-head {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -229,6 +241,7 @@
 
 .tc-cbar-drill {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
@@ -272,6 +285,7 @@
 
 /* What a menu is about, as plain words above its choices. */
 .tc-cbar-pop-title {
+  flex-shrink: 0;
   padding: 4px 10px;
   font-size: var(--text-xs);
   font-weight: var(--weight-medium);
@@ -313,6 +327,7 @@
 /* ── Stepped Thinking / Effort Track (3–7 Levels) ─────────────────── */
 .tc-thinking-box {
   display: flex;
+  flex-shrink: 0;
   flex-direction: column;
   gap: 6px;
   padding: 4px 8px 6px;

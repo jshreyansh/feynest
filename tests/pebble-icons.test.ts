@@ -28,6 +28,7 @@ test("every board tool on the rail, and every shape form, has a tool icon", () =
   for (const tool of ["select", "hand", "text", "sticky", "section", "arrow", "pen", "file", "rect", "ellipse", "diamond"]) {
     assert.ok(`tl_${tool}` in PEBBLE_ART, `no icon for tool ${tool}`);
   }
+  assert.ok("away" in PEBBLE_ART, "leaving-desk rail icon must be a PebbleIcon");
 });
 
 test("a file's Finder icon follows its kind, folders open or closed", () => {

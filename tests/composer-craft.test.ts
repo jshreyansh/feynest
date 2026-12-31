@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs";
 import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
@@ -6,6 +7,7 @@ import { FALLBACK_DISABLED } from "../shared/chat-failure";
 import { EMPTY_TRANSCRIPT, replayChat, type ChatTranscript } from "../shared/chat-transcript";
 import { en } from "../src/i18n/en";
 import {
+  effortLabel,
   effortShortLabel,
   fallbackSummary,
   formatMergedModelChip,
@@ -441,5 +443,32 @@ describe("Track A1: Expandable Compaction Divider", () => {
     assert.match(host.textContent!, /Feynest added these back/);
     assert.match(host.textContent!, /Codex is working/);
     assert.doesNotMatch(host.textContent!, /agent remembers/i);
+  });
+});
+
+describe("Popovers and trays: non-crushing flex rows and effort labels", () => {
+  it("capitalizes provider-specific effort levels like ultra and persistent cleanly", () => {
+    assert.equal(effortLabel("ultra", en), "Ultra");
+    assert.equal(effortShortLabel("ultra", en), "Ultra");
+    assert.equal(effortLabel("persistent", en), "Persistent");
+    assert.equal(effortShortLabel("persistent", en), "Persistent");
+  });
+
+  it("keeps flex-shrink: 0 on menu options and scrollable flex-column tray containers so rows never collide", () => {
+    const indexCss = readFileSync("src/index.css", "utf8");
+    const cbarCss = readFileSync("src/toolbar/chat/composerBar.css", "utf8");
+    const dockCss = readFileSync("src/toolbar/chat/composerDock.css", "utf8");
+    const jobCss = readFileSync("src/toolbar/chat/jobBar.css", "utf8");
+    const settingsCss = readFileSync("src/components/settings/settings.css", "utf8");
+    const pickerCss = readFileSync("src/agents/agent-picker.css", "utf8");
+
+    assert.match(indexCss, /\.tc-menu-option\s*\{[^}]*flex-shrink:\s*0/s);
+    assert.match(cbarCss, /\.tc-cbar-pop\s*\{[^}]*overflow:\s*hidden/s);
+    assert.match(cbarCss, /\.tc-cbar-pop-list\s*\{[^}]*overflow-y:\s*auto/s);
+    assert.match(dockCss, /\.tc-dock-act-body\s*>\s*\*\s*\{[^}]*flex-shrink:\s*0/s);
+    assert.match(dockCss, /\.tc-dock-jump\s*>\s*\*\s*\{[^}]*flex-shrink:\s*0/s);
+    assert.match(jobCss, /\.tc-jobs-list\s*>\s*\*\s*\{[^}]*flex-shrink:\s*0/s);
+    assert.match(settingsCss, /\.st-picklist\s*>\s*\*\s*\{[^}]*flex-shrink:\s*0/s);
+    assert.match(pickerCss, /\.tc-ap-list\s*>\s*\*\s*\{[^}]*flex-shrink:\s*0/s);
   });
 });

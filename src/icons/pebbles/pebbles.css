@@ -118,6 +118,11 @@
 .pb.pb-fire .pb-st-gear { animation: pb-gearClick .35s var(--pb-spring); }
 @keyframes pb-gearClick { 0% { transform: rotate(45deg); } 100% { transform: rotate(135deg); } }
 
+/* Leaving desk / Cloud handoff */
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-aw-cloud { transform: translateY(-1.1px); }
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-aw-puff { transform: translate(.7px, -.6px); }
+.pb.pb-fire .pb-aw-cloud { animation: pb-hop .38s var(--pb-soft-ease); }
+
 /* Folder strip: Files */
 .pb-f-front { transform-origin: center bottom !important; }
 :is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-f-front { transform: translateY(-.5px) scaleY(.95); }

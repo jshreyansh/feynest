@@ -50,6 +50,15 @@ export type EffortDict = {
   chat_effort_none: string;
 };
 
+function fallbackEffortLabel(effort: string): string {
+  const trimmed = effort.trim();
+  if (!trimmed) return effort;
+  if (trimmed === trimmed.toLowerCase()) {
+    return trimmed.charAt(0).toUpperCase() + trimmed.slice(1);
+  }
+  return trimmed;
+}
+
 export function effortLabel(effort: string, t: EffortDict): string {
   const known: Record<string, string> = {
     none: t.chat_effort_none,
@@ -59,8 +68,9 @@ export function effortLabel(effort: string, t: EffortDict): string {
     high: t.chat_effort_high,
     xhigh: t.chat_effort_xhigh,
     max: t.chat_effort_max,
+    ultra: "Ultra",
   };
-  return known[effort] ?? effort;
+  return known[effort] ?? fallbackEffortLabel(effort);
 }
 
 /** Compact stop label for the stepped Thinking track and merged Model · Effort chip. */
@@ -74,6 +84,7 @@ export function effortShortLabel(effort: string, t: EffortDict): string {
       high: "High",
       xhigh: "XHigh",
       max: "Max",
+      ultra: "Ultra",
     };
     if (compact[effort]) return compact[effort];
   }
@@ -137,7 +148,7 @@ export function modeIsFullAccess(mode: string | null): boolean {
 }
 
 /** The settings menus' width, when there is room for it. */
-export const MENU_WIDTH = 264;
+export const MENU_WIDTH = 284;
 /** Wider width for searchable live-discovered model catalogs. */
 export const DISCOVERY_MENU_WIDTH = 304;
 

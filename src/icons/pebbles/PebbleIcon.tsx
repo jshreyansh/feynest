@@ -17,9 +17,17 @@ const SVG_NS = "http://www.w3.org/2000/svg";
  * than one per button.
  */
 function ensurePebbles(doc: Document): void {
-  if (doc.getElementById("pb-defs")) return;
+  const existing = doc.getElementById("pb-defs");
+  if (existing) {
+    if (existing.getAttribute("data-pb-defs-len") !== String(PEBBLE_DEFS.length)) {
+      existing.innerHTML = `<defs>${PEBBLE_DEFS}</defs>`;
+      existing.setAttribute("data-pb-defs-len", String(PEBBLE_DEFS.length));
+    }
+    return;
+  }
   const svg = doc.createElementNS(SVG_NS, "svg");
   svg.setAttribute("id", "pb-defs");
+  svg.setAttribute("data-pb-defs-len", String(PEBBLE_DEFS.length));
   svg.setAttribute("aria-hidden", "true");
   svg.setAttribute("width", "0");
   svg.setAttribute("height", "0");

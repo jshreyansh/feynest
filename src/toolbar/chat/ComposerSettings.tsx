@@ -225,41 +225,43 @@ function ModeChip({
           style={{ left: place.left, width: place.width, maxWidth: "none" }}
         >
           <div className="tc-cbar-pop-title">{title}</div>
-          {items.map((item) => {
-            const itemWarns = modeWarns(item.id);
-            return (
-              <button
-                key={item.id}
-                type="button"
-                role="menuitemradio"
-                aria-checked={item.id === selected}
-                className="tc-menu-option !items-start"
-                onClick={() => {
-                  setOpen(false);
-                  onPick(item.id);
-                }}
-              >
-                <span
-                  className="mt-[2px] flex shrink-0 items-center"
-                  style={{ color: itemWarns ? "var(--status-err-ink)" : "var(--text-secondary)" }}
+          <div className="tc-cbar-pop-list">
+            {items.map((item) => {
+              const itemWarns = modeWarns(item.id);
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={item.id === selected}
+                  className="tc-menu-option !items-start"
+                  onClick={() => {
+                    setOpen(false);
+                    onPick(item.id);
+                  }}
                 >
-                  <ModeIcon mode={item.id} />
-                </span>
-                <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
                   <span
-                    className="text-[length:var(--text-base)]"
-                    style={{ color: itemWarns ? "var(--status-err-ink)" : "var(--text-primary)" }}
+                    className="mt-[2px] flex shrink-0 items-center"
+                    style={{ color: itemWarns ? "var(--status-err-ink)" : "var(--text-secondary)" }}
                   >
-                    {item.label}
+                    <ModeIcon mode={item.id} />
                   </span>
-                  {item.description && (
-                    <span className="tc-menu-option-detail">{item.description}</span>
-                  )}
-                </span>
-                <Check size={14} strokeWidth={1.75} aria-hidden="true" className="tc-menu-check mt-0.5" />
-              </button>
-            );
-          })}
+                  <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
+                    <span
+                      className="w-full text-[length:var(--text-base)] leading-[1.35] [overflow-wrap:anywhere]"
+                      style={{ color: itemWarns ? "var(--status-err-ink)" : "var(--text-primary)" }}
+                    >
+                      {item.label}
+                    </span>
+                    {item.description && (
+                      <span className="tc-menu-option-detail w-full [overflow-wrap:anywhere]">{item.description}</span>
+                    )}
+                  </span>
+                  <Check size={14} strokeWidth={1.75} aria-hidden="true" className="tc-menu-check mt-0.5" />
+                </button>
+              );
+            })}
+          </div>
         </div>
       )}
     </span>
@@ -511,7 +513,7 @@ function ModelThinkingChip({
           {subview === "main" ? (
             <>
               <div className="tc-cbar-pop-title">{title}</div>
-              <div className="flex min-h-0 flex-col overflow-y-auto">
+              <div className="tc-cbar-pop-list">
                 {models.map((item) => {
                   const isCurrent = item.id === selectedModelId;
                   return (
@@ -539,9 +541,11 @@ function ModelThinkingChip({
                         </span>
                       )}
                       <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
-                        <span className="text-[length:var(--text-base)] text-[var(--text-primary)]">{item.label}</span>
+                        <span className="w-full text-[length:var(--text-base)] leading-[1.35] text-[var(--text-primary)] [overflow-wrap:anywhere]">
+                          {item.label}
+                        </span>
                         {item.description && (
-                          <span className="tc-menu-option-detail">{item.description}</span>
+                          <span className="tc-menu-option-detail w-full [overflow-wrap:anywhere]">{item.description}</span>
                         )}
                       </span>
                       <Check size={14} strokeWidth={1.75} aria-hidden="true" className="tc-menu-check mt-0.5" />
@@ -579,7 +583,7 @@ function ModelThinkingChip({
               )}
             </>
           ) : (
-            <div className="flex flex-col gap-1.5 px-1 pb-1 pt-0.5">
+            <div className="flex min-h-0 flex-1 flex-col gap-1.5 overflow-y-auto px-1 pb-1 pt-0.5">
               <div className="tc-cbar-pop-head !px-0 !py-0">
                 <button
                   type="button"

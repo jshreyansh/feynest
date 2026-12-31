@@ -107,7 +107,8 @@
 .tc-ap-state[data-state="free"]::before { background: var(--green); }
 .tc-ap-state[data-state="on"]::before { background: var(--cyan); }
 .tc-ap-state[data-state="busy"]::before { background: var(--amber); }
-.tc-ap-list { display: flex; flex-direction: column; gap: 1px; max-height: 236px; overflow-y: auto; }
+.tc-ap-list { display: flex; flex-direction: column; gap: 1px; max-height: 236px; overflow-y: auto; overscroll-behavior: contain; }
+.tc-ap-list > * { flex-shrink: 0; }
 .tc-ap-tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(68px, 1fr)); gap: 2px; }
 .tc-ap-tile {
   display: flex;

@@ -4036,15 +4036,17 @@ button.tc-br-in:hover { background: color-mix(in srgb, var(--text-primary) 9%, t
 }
 .tc-menu-option {
   display: flex;
+  flex-shrink: 0;
   align-items: center;
   gap: 10px;
   width: 100%;
   min-height: 30px;
-  padding: 5px 8px 5px 10px;
+  padding: 6px 8px 6px 10px;
   border-radius: 7px;
   corner-shape: squircle;
   text-align: left;
   font-size: var(--text-base);
+  line-height: 1.35;
   color: var(--text-primary);
   cursor: pointer;
 }
