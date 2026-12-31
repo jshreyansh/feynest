@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { Fingerprint, KeyRound, MessageCircleQuestion, ShieldCheck, X } from "lucide-react";
 import type {
   BrowserLoginSummary,
   ChromeImportableLoginPreview,
@@ -7,7 +8,9 @@ import type {
 import type { ImportableBrowserProfile } from "../../shared/browser-profile-import";
 import { useIdentityStore } from "../stores/identityStore";
 import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
-import { Button, Checkbox, Dropdown, EmptyState, SearchInput, StatusChip, TextInput } from "./ui/parts";
+import { useT } from "../i18n/useT";
+import { Blank, Block, Item, List, MarkTile, Note, OptionCards, RowMenu } from "./settings/settingsKit";
+import { Button, Checkbox, Dropdown, Field, IconButton, SearchInput, StatusChip, TextInput } from "./ui/parts";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 
 interface EditDraft {
@@ -39,6 +42,7 @@ const EMPTY_DRAFT: EditDraft = {
  *   sites/usernames, and only checked rows are decrypted and saved.
  */
 export function BrowserLoginsSettings() {
+  const w = useT().cx.logins;
   const identitiesMap = useIdentityStore((s) => s.identities);
   const activeIdentityId = useIdentityStore((s) => s.activeIdentityId);
   const canvases = useCanvasRegistryStore((s) => s.canvases);
@@ -94,11 +98,11 @@ export function BrowserLoginsSettings() {
       setLogins(items);
       setNeverSave(never);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load saved logins.");
+      setError(e instanceof Error ? e.message : w.errors.load);
     } finally {
       setBusy(false);
     }
-  }, []);
+  }, [w]);
 
   useEffect(() => {
     void reload(selectedIdentityId);
@@ -140,10 +144,10 @@ export function BrowserLoginsSettings() {
         askPolicy: editing.askPolicy,
       });
       setEditing(null);
-      setNotice("Login saved encrypted on this Mac.");
+      setNotice(w.saved);
       await reload(selectedIdentityId);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not save login.");
+      setError(e instanceof Error ? e.message : w.errors.save);
     } finally {
       setSaving(false);
     }
@@ -157,7 +161,7 @@ export function BrowserLoginsSettings() {
       setDeleteTarget(null);
       await reload(selectedIdentityId);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not delete login.");
+      setError(e instanceof Error ? e.message : w.errors.remove);
     }
   };
 
@@ -168,11 +172,11 @@ export function BrowserLoginsSettings() {
       const res = await window.feynest.browserLogins.copyPassword(login.id);
       if (res.copied) {
         setCopiedId(login.id);
-        setNotice(`Password copied to concealed clipboard (clears in ${res.clearAfterSec}s).`);
+        setNotice(w.copiedNotice(res.clearAfterSec));
         setTimeout(() => setCopiedId((prev) => (prev === login.id ? null : prev)), 2500);
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not copy password.");
+      setError(e instanceof Error ? e.message : w.errors.copy);
     }
   };
 
@@ -193,7 +197,7 @@ export function BrowserLoginsSettings() {
         setChromePreviews(preview);
       }
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not scan Chrome profiles.");
+      setError(e instanceof Error ? e.message : w.errors.scan);
     } finally {
       setChromeLoading(false);
     }
@@ -209,7 +213,7 @@ export function BrowserLoginsSettings() {
       setChromePreviews(preview);
     } catch (e) {
       setChromePreviews([]);
-      setError(e instanceof Error ? e.message : "Could not read saved sites from that Chrome profile.");
+      setError(e instanceof Error ? e.message : w.errors.preview);
     } finally {
       setChromeLoading(false);
     }
@@ -227,13 +231,13 @@ export function BrowserLoginsSettings() {
       });
       setChromeOpen(false);
       setChromeSelected(new Set());
-      const parts = [`Imported ${res.imported} ${res.imported === 1 ? "login" : "logins"}`];
-      if (res.unsupported > 0) parts.push(`${res.unsupported} app-bound skipped`);
-      if (res.failed > 0) parts.push(`${res.failed} failed`);
-      setNotice(`${parts.join(", ")}.`);
+      const parts = [w.imported(res.imported)];
+      if (res.unsupported > 0) parts.push(w.unsupported(res.unsupported));
+      if (res.failed > 0) parts.push(w.failed(res.failed));
+      setNotice(w.join(parts));
       await reload(selectedIdentityId);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Chrome password import failed.");
+      setError(e instanceof Error ? e.message : w.errors.import);
     } finally {
       setChromeImporting(false);
     }
@@ -252,56 +256,46 @@ export function BrowserLoginsSettings() {
     });
   };
 
+  const openAdd = () => {
+    setChromeOpen(false);
+    setEditing({ ...EMPTY_DRAFT });
+    setError(null);
+  };
+  const openEdit = (login: BrowserLoginSummary) => {
+    setChromeOpen(false);
+    setEditing({
+      id: login.id,
+      site: login.site,
+      username: login.username,
+      password: "",
+      label: login.label ?? "",
+      askPolicy: login.askPolicy,
+      workdeskIds: login.workdeskIds ?? [],
+    });
+    setError(null);
+  };
+  const patch = (next: Partial<EditDraft>) => setEditing((prev) => (prev ? { ...prev, ...next } : prev));
+  const empty = logins.length === 0;
+  const actions = (
+    <>
+      <Button size="sm" tone={empty ? "quiet" : "neutral"} onClick={() => void openChromeImport()} disabled={!status.available}>{w.import}</Button>
+      <Button size="sm" onClick={openAdd} disabled={!status.available}>{w.add}</Button>
+    </>
+  );
+  const showBlank = !busy && empty && !editing && !chromeOpen;
+
   return (
-    <div className="flex flex-col gap-4 border-t border-[var(--divider)] pt-6">
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <div className="text-[13px] font-medium text-[var(--text-primary)]">Saved logins</div>
-          <p className="mt-0.5 text-[12px] leading-relaxed text-[var(--text-metadata)]">
-            Encrypted with your Mac Keychain and scoped to each browser profile. Agents can ask Feynest to sign in without ever seeing the password.
-          </p>
-        </div>
-        <div className="flex items-center gap-2 shrink-0">
-          <Button size="sm" tone="quiet" onClick={() => void openChromeImport()} disabled={!status.available}>
-            Import from Chrome
-          </Button>
-          <Button
-            size="sm"
-            tone="primary"
-            onClick={() => {
-              setChromeOpen(false);
-              setEditing({ ...EMPTY_DRAFT });
-              setError(null);
-            }}
-            disabled={!status.available}
-          >
-            Add login
-          </Button>
-        </div>
-      </div>
+    <Block title={w.title} count={logins.length} hint={w.hint} action={!showBlank && actions}>
+      {!status.available && <Note tone="err">{w.noStorage}</Note>}
+      {error && <Note tone="err" role="alert">{error}</Note>}
+      {notice && <Note tone="ok" icon={ShieldCheck} role="status">{notice}</Note>}
 
-      {!status.available && (
-        <div className="rounded-[var(--radius-sm)] border border-[var(--control-border)] bg-[var(--surface-inset)] px-3 py-2 text-[12px] text-[var(--status-err-ink)]">
-          Secure storage is unavailable on this Mac. Feynest will not save passwords unencrypted.
-        </div>
-      )}
-
-      {error && (
-        <div className="rounded-[var(--radius-sm)] border border-[var(--control-border)] bg-[var(--surface-inset)] px-3 py-2 text-[12px] text-[var(--status-err-ink)]">
-          {error}
-        </div>
-      )}
-
-      {notice && (
-        <div className="rounded-[var(--radius-sm)] border border-[var(--control-border)] bg-[var(--surface-inset)] px-3 py-2 text-[12px] text-[var(--status-ok-ink)]">
-          {notice}
-        </div>
-      )}
-
-      <div className="flex flex-wrap items-center gap-2.5">
-        <div className="min-w-[160px]">
+      {(identities.length > 1 || !empty) && (
+        <div className="flex items-center gap-2">
           <Dropdown
-            label="Browser profile"
+            size="md"
+            width={200}
+            label={w.profile}
             value={selectedIdentityId}
             options={identities.map((id) => ({ value: id.id, label: id.name }))}
             onChange={(val) => {
@@ -309,323 +303,207 @@ export function BrowserLoginsSettings() {
               setEditing(null);
             }}
           />
+          <div className="min-w-0 flex-1">
+            <SearchInput value={query} onChange={setQuery} placeholder={w.search} aria-label={w.search} />
+          </div>
         </div>
-        <div className="flex-1 min-w-[180px]">
-          <SearchInput
-            value={query}
-            onChange={setQuery}
-            placeholder="Filter by site or username"
-          />
-        </div>
-      </div>
+      )}
 
       {editing && (
-        <div className="rounded-[var(--radius-md)] border border-[var(--control-border)] bg-[var(--surface-card)] p-4 flex flex-col gap-3">
-          <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
-            {editing.id ? "Edit saved login" : "Add saved login"}
-          </div>
-          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <label className="flex flex-col gap-1">
-              <span className="text-[11.5px] text-[var(--text-metadata)]">Site (exact HTTPS host or localhost)</span>
-              <TextInput
-                size="sm"
-                value={editing.site}
-                onChange={(e) => setEditing({ ...editing, site: e.target.value })}
-                placeholder="vercel.com"
-                autoComplete="off"
-              />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-[11.5px] text-[var(--text-metadata)]">Username or email</span>
-              <TextInput
-                size="sm"
-                value={editing.username}
-                onChange={(e) => setEditing({ ...editing, username: e.target.value })}
-                placeholder="you@company.com"
-                autoComplete="off"
-              />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-[11.5px] text-[var(--text-metadata)]">
-                {editing.id ? "New password (leave blank to keep current)" : "Password"}
-              </span>
-              <TextInput
-                size="sm"
-                type="password"
-                value={editing.password}
-                onChange={(e) => setEditing({ ...editing, password: e.target.value })}
-                placeholder={editing.id ? "Unchanged" : "Enter password"}
-                autoComplete="new-password"
-              />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-[11.5px] text-[var(--text-metadata)]">Label (optional)</span>
-              <TextInput
-                size="sm"
-                value={editing.label}
-                onChange={(e) => setEditing({ ...editing, label: e.target.value })}
-                placeholder="Staging bot account"
-                autoComplete="off"
-              />
-            </label>
-          </div>
-
-          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <div className="min-w-[220px]">
-              <Dropdown
-                label="When an agent asks to sign in"
-                value={editing.askPolicy}
-                options={[
-                  { value: "ask", label: "Ask (can allow for task or site)" },
-                  { value: "always_touch_id", label: "Ask every time with Touch ID" },
-                ]}
-                onChange={(v) => setEditing({ ...editing, askPolicy: v as LoginAskPolicy })}
-              />
+        <div className="st-list st-formcard">
+          <div className="st-form">
+            <span className="st-card-title">{editing.id ? w.editTitle : w.newTitle}</span>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label={w.site} htmlFor="login-site" hint={w.siteHint}>
+                <TextInput id="login-site" value={editing.site} onChange={(e) => patch({ site: e.target.value })} placeholder="vercel.com" autoComplete="off" />
+              </Field>
+              <Field label={w.label} htmlFor="login-label">
+                <TextInput id="login-label" value={editing.label} onChange={(e) => patch({ label: e.target.value })} placeholder={w.labelPlaceholder} autoComplete="off" />
+              </Field>
+              <Field label={w.username} htmlFor="login-username">
+                <TextInput id="login-username" value={editing.username} onChange={(e) => patch({ username: e.target.value })} placeholder="you@company.com" autoComplete="off" />
+              </Field>
+              <Field label={editing.id ? w.newPassword : w.password} htmlFor="login-password">
+                <TextInput
+                  id="login-password"
+                  type="password"
+                  value={editing.password}
+                  onChange={(e) => patch({ password: e.target.value })}
+                  placeholder={editing.id ? w.keepPassword : ""}
+                  autoComplete="new-password"
+                />
+              </Field>
             </div>
+            <Field label={w.policy}>
+              <OptionCards<LoginAskPolicy>
+                columns={2}
+                label={w.policy}
+                value={editing.askPolicy}
+                onChange={(askPolicy) => patch({ askPolicy })}
+                options={[
+                  { value: "ask", label: w.ask, hint: w.askHint, tile: <MarkTile name=""><MessageCircleQuestion size={15} strokeWidth={1.75} /></MarkTile> },
+                  { value: "always_touch_id", label: w.touchId, hint: w.touchIdHint, tile: <MarkTile name=""><Fingerprint size={15} strokeWidth={1.75} /></MarkTile> },
+                ]}
+              />
+            </Field>
             {canvases.length > 1 && (
-              <div className="flex flex-col gap-1.5">
-                <span className="text-[11px] text-[var(--text-metadata)]">
-                  Limit to workdesks (leave all unchecked for any workdesk)
-                </span>
-                <div className="flex flex-wrap gap-3">
+              <Field label={w.workdesks} hint={w.workdesksHint}>
+                <div className="flex flex-wrap gap-x-4 gap-y-2 py-1">
                   {canvases.map((c) => (
-                    <Checkbox
-                      key={c.id}
-                      checked={editing.workdeskIds.includes(c.id)}
-                      onChange={() => toggleWorkdesk(c.id)}
-                      label={<span className="text-[12px]">{c.name}</span>}
-                    />
+                    <Checkbox key={c.id} checked={editing.workdeskIds.includes(c.id)} onChange={() => toggleWorkdesk(c.id)} label={c.name} />
                   ))}
                 </div>
-              </div>
+              </Field>
             )}
           </div>
-
-          <div className="flex items-center justify-end gap-2 pt-1">
-            <Button size="sm" tone="quiet" onClick={() => setEditing(null)} disabled={saving}>
-              Cancel
-            </Button>
+          <div className="st-form-foot">
+            <Button size="sm" tone="quiet" onClick={() => setEditing(null)} disabled={saving}>{w.cancel}</Button>
             <Button
               size="sm"
               tone="primary"
+              busy={saving}
               disabled={saving || !editing.site.trim() || !editing.username.trim() || (!editing.id && !editing.password)}
               onClick={() => void handleSave()}
             >
-              {saving ? "Saving..." : "Save login"}
+              {w.save}
             </Button>
           </div>
         </div>
       )}
 
       {chromeOpen && (
-        <div className="rounded-[var(--radius-md)] border border-[var(--control-border)] bg-[var(--surface-card)] p-4 flex flex-col gap-3">
-          <div className="flex items-center justify-between gap-3">
-            <div>
-              <div className="text-[12.5px] font-medium text-[var(--text-primary)]">Import chosen logins from Chrome</div>
-              <p className="text-[11.5px] text-[var(--text-metadata)]">
-                Pick only the sites you want to copy into this profile. macOS will ask for Chrome Safe Storage only when you click Import.
-              </p>
+        <div className="st-list st-formcard">
+          <div className="st-form">
+            <div className="flex flex-col gap-0.5">
+              <span className="st-card-title">{w.chromeTitle}</span>
+              <p className="tc-meta">{w.chromeHint}</p>
             </div>
-            <Button size="sm" tone="quiet" onClick={() => setChromeOpen(false)}>
-              Close
-            </Button>
-          </div>
-
-          {chromeProfiles.length > 0 && (
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="min-w-[180px]">
+            {chromeProfiles.length > 0 && (
+              <div className="flex items-center gap-2">
                 <Dropdown
-                  label="Chrome profile"
+                  size="md"
+                  width={220}
+                  label={w.chromeProfile}
                   value={chromeProfileId}
-                  options={chromeProfiles.map((p) => ({
-                    value: p.profileId,
-                    label: p.accountHint ? `${p.name} (${p.accountHint})` : p.name,
-                  }))}
+                  options={chromeProfiles.map((p) => ({ value: p.profileId, label: p.name, detail: p.accountHint || undefined }))}
                   onChange={(v) => void loadChromeProfilePreview(v)}
                 />
+                <div className="min-w-0 flex-1">
+                  <SearchInput value={chromeQuery} onChange={setChromeQuery} placeholder={w.chromeSearch} aria-label={w.chromeSearch} />
+                </div>
               </div>
-              <div className="flex-1 min-w-[180px]">
-                <SearchInput
-                  value={chromeQuery}
-                  onChange={setChromeQuery}
-                  placeholder="Search Chrome sites"
-                />
+            )}
+            {chromeLoading ? (
+              <p role="status" className="tc-meta py-6 text-center">{w.scanning}</p>
+            ) : filteredChrome.length === 0 ? (
+              <p className="tc-meta py-6 text-center">{w.chromeNone}</p>
+            ) : (
+              <div className="st-picklist">
+                {filteredChrome.map((item) => (
+                  <Checkbox
+                    key={item.key}
+                    checked={chromeSelected.has(item.key)}
+                    onChange={(next) => {
+                      setChromeSelected((prev) => {
+                        const copy = new Set(prev);
+                        if (next) copy.add(item.key);
+                        else copy.delete(item.key);
+                        return copy;
+                      });
+                    }}
+                    label={
+                      <span className="flex min-w-0 items-baseline gap-2">
+                        <span className="shrink-0 text-[var(--text-primary)]">{item.site}</span>
+                        <span className="tc-meta truncate">{item.username}</span>
+                      </span>
+                    }
+                  />
+                ))}
               </div>
-            </div>
-          )}
-
-          {chromeLoading ? (
-            <p className="py-4 text-[12px] text-[var(--text-metadata)]">Scanning sites in Chrome profile...</p>
-          ) : filteredChrome.length === 0 ? (
-            <p className="py-3 text-[12px] text-[var(--text-metadata)]">No matching HTTPS logins found in this Chrome profile.</p>
-          ) : (
-            <div className="max-h-[220px] overflow-y-auto rounded-[var(--radius-sm)] border border-[var(--divider)] divide-y divide-[var(--divider)]">
-              {filteredChrome.map((item) => {
-                const checked = chromeSelected.has(item.key);
-                return (
-                  <div key={item.key} className="px-3 py-2 hover:bg-[var(--surface-inset)]">
-                    <Checkbox
-                      checked={checked}
-                      onChange={(next) => {
-                        setChromeSelected((prev) => {
-                          const copy = new Set(prev);
-                          if (next) copy.add(item.key);
-                          else copy.delete(item.key);
-                          return copy;
-                        });
-                      }}
-                      label={
-                        <span className="flex items-center gap-2 min-w-0">
-                          <span className="tc-mono text-[12px] text-[var(--text-primary)]">{item.site}</span>
-                          <span className="text-[12px] text-[var(--text-secondary)] truncate">{item.username}</span>
-                        </span>
-                      }
-                    />
-                  </div>
-                );
-              })}
-            </div>
-          )}
-
-          <div className="flex items-center justify-between gap-2 pt-1">
-            <span className="text-[11.5px] text-[var(--text-metadata)] tabular-nums">
-              {chromeSelected.size} selected
-            </span>
-            <div className="flex items-center gap-2">
-              {chromeSelected.size > 0 && (
-                <Button size="sm" tone="quiet" onClick={() => setChromeSelected(new Set())}>
-                  Clear
-                </Button>
-              )}
-              <Button
-                size="sm"
-                tone="primary"
-                disabled={chromeImporting || chromeSelected.size === 0}
-                onClick={() => void handleChromeImport()}
-              >
-                {chromeImporting ? "Importing..." : `Import selected (${chromeSelected.size})`}
-              </Button>
-            </div>
+            )}
+          </div>
+          <div className="st-form-foot">
+            <span className="tc-meta mr-auto tabular-nums">{w.selected(chromeSelected.size)}</span>
+            {chromeSelected.size > 0 && <Button size="sm" tone="quiet" onClick={() => setChromeSelected(new Set())}>{w.clear}</Button>}
+            <Button size="sm" tone="quiet" onClick={() => setChromeOpen(false)}>{w.cancel}</Button>
+            <Button size="sm" tone="primary" busy={chromeImporting} disabled={chromeImporting || chromeSelected.size === 0} onClick={() => void handleChromeImport()}>
+              {w.importSelected(chromeSelected.size)}
+            </Button>
           </div>
         </div>
       )}
 
-      {busy && logins.length === 0 ? (
-        <p className="py-3 text-[12px] text-[var(--text-metadata)]">Loading saved logins...</p>
-      ) : filteredLogins.length === 0 ? (
-        <EmptyState
-          title={logins.length === 0 ? "No saved logins in this profile" : "No logins match your filter"}
-          description={
-            logins.length === 0
-              ? "Sign in on a site inside Feynest to save it, add one above, or import chosen sites from Chrome."
-              : "Try a different site or username."
-          }
-        />
-      ) : (
-        <div className="rounded-[var(--radius-md)] border border-[var(--divider)] divide-y divide-[var(--divider)] bg-[var(--surface-card)]">
+      {busy && empty ? (
+        <p role="status" className="tc-meta py-6 text-center">{w.loading}</p>
+      ) : showBlank ? (
+        <Blank icon={KeyRound} title={w.none} action={actions}>{w.noneHint}</Blank>
+      ) : !empty && filteredLogins.length === 0 ? (
+        <Blank icon={KeyRound} title={w.noMatch}>{w.noMatchHint}</Blank>
+      ) : !empty && (
+        <List>
           {filteredLogins.map((login) => (
-            <div key={login.id} className="flex items-center justify-between gap-3 px-3.5 py-2.5">
-              <div className="min-w-0 flex flex-col gap-0.5">
-                <div className="flex items-center gap-2 min-w-0">
-                  <span className="tc-mono text-[12.5px] font-medium text-[var(--text-primary)] truncate">
-                    {login.site}
-                  </span>
-                  {login.label && (
-                    <span className="text-[11.5px] text-[var(--text-secondary)] truncate">
-                      ({login.label})
-                    </span>
-                  )}
-                  {login.effectivePolicy === "always_touch_id" && (
-                    <StatusChip tone="warn">
-                      {login.moneySite ? "Bank / Touch ID" : "Touch ID"}
-                    </StatusChip>
-                  )}
-                  {login.source === "chrome_import" && (
-                    <StatusChip tone="neutral">Chrome</StatusChip>
-                  )}
-                </div>
-                <div className="text-[12px] text-[var(--text-metadata)] truncate">
-                  {login.username}
-                  {login.workdeskIds && login.workdeskIds.length > 0
-                    ? ` · ${login.workdeskIds.length} ${login.workdeskIds.length === 1 ? "workdesk" : "workdesks"}`
-                    : ""}
-                </div>
-              </div>
-              <div className="flex items-center gap-1.5 shrink-0">
-                <Button size="sm" tone="quiet" onClick={() => void handleCopyPassword(login)}>
-                  {copiedId === login.id ? "Copied" : status.touchIdAvailable ? "Copy (Touch ID)" : "Copy password"}
-                </Button>
-                <Button
-                  size="sm"
-                  tone="quiet"
-                  onClick={() => {
-                    setChromeOpen(false);
-                    setEditing({
-                      id: login.id,
-                      site: login.site,
-                      username: login.username,
-                      password: "",
-                      label: login.label ?? "",
-                      askPolicy: login.askPolicy,
-                      workdeskIds: login.workdeskIds ?? [],
-                    });
-                    setError(null);
-                  }}
-                >
-                  Edit
-                </Button>
-                <Button size="sm" tone="quiet" onClick={() => setDeleteTarget(login)}>
-                  Delete
-                </Button>
-              </div>
-            </div>
+            <Item
+              key={login.id}
+              tile={<MarkTile name={login.site.replace(/^www\./, "")} />}
+              title={login.site}
+              chips={
+                <>
+                  {login.label && <span className="tc-meta truncate">{login.label}</span>}
+                  {login.effectivePolicy === "always_touch_id" && <StatusChip>{login.moneySite ? w.bank : w.touchIdChip}</StatusChip>}
+                </>
+              }
+              meta={[login.username, login.workdeskIds?.length ? w.inWorkdesks(login.workdeskIds.length) : null, login.source === "chrome_import" ? w.fromChrome : null].filter(Boolean).join(" · ")}
+              actions={
+                <>
+                  <Button
+                    size="sm"
+                    tone="quiet"
+                    leading={status.touchIdAvailable ? <Fingerprint size={13} strokeWidth={1.75} /> : undefined}
+                    title={status.touchIdAvailable ? w.copyTouchId : undefined}
+                    aria-label={copiedId === login.id ? undefined : w.copyNamed(login.site)}
+                    onClick={() => void handleCopyPassword(login)}
+                  >
+                    {copiedId === login.id ? w.copied : w.copy}
+                  </Button>
+                  <Button size="sm" tone="quiet" onClick={() => openEdit(login)}>{w.edit}</Button>
+                  <RowMenu label={w.more(login.site)} items={[{ label: w.remove, danger: true, onSelect: () => setDeleteTarget(login) }]} />
+                </>
+              }
+            />
           ))}
-        </div>
+        </List>
       )}
 
       {neverSave.length > 0 && (
-        <div className="flex flex-col gap-2 pt-1">
-          <div className="text-[11.5px] font-medium text-[var(--text-metadata)]">
-            Never offer to save on these sites
-          </div>
-          <div className="flex flex-wrap gap-1.5">
-            {neverSave.map((site) => (
-              <span
-                key={site}
-                className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--control-border)] bg-[var(--surface-inset)] px-2 py-1 text-[11.5px] text-[var(--text-secondary)]"
+        <div className="flex flex-wrap items-center gap-1.5 px-1 pt-1">
+          <span className="tc-meta mr-1">{w.never}</span>
+          {neverSave.map((site) => (
+            <span key={site} className="st-token">
+              {site}
+              <IconButton
+                label={w.neverRemove(site)}
+                onClick={async () => {
+                  await window.feynest?.browserLogins?.removeNeverSave(selectedIdentityId, site);
+                  await reload(selectedIdentityId);
+                }}
               >
-                <span className="tc-mono">{site}</span>
-                <button
-                  type="button"
-                  className="text-[var(--text-metadata)] hover:text-[var(--text-primary)]"
-                  aria-label={`Remove ${site} from never-save list`}
-                  onClick={async () => {
-                    await window.feynest?.browserLogins?.removeNeverSave(selectedIdentityId, site);
-                    await reload(selectedIdentityId);
-                  }}
-                >
-                  ×
-                </button>
-              </span>
-            ))}
-          </div>
+                <X size={12} strokeWidth={1.75} />
+              </IconButton>
+            </span>
+          ))}
         </div>
       )}
 
       <ConfirmDialog
         open={Boolean(deleteTarget)}
-        title="Delete saved login?"
-        body={
-          deleteTarget
-            ? `Remove the saved login for ${deleteTarget.site} (${deleteTarget.username}) from this Mac?`
-            : ""
-        }
-        confirmLabel="Delete"
+        title={w.removeTitle}
+        body={deleteTarget ? w.removeBody(deleteTarget.site, deleteTarget.username) : ""}
+        confirmLabel={w.remove}
         confirmTone="danger"
         focusCancel
         onCancel={() => setDeleteTarget(null)}
         onConfirm={() => void handleDelete()}
       />
-    </div>
+    </Block>
   );
 }

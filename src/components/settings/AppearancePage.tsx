@@ -5,12 +5,14 @@ import { WallpaperLayers } from "../../canvas/WallpaperLayers";
 import { useT } from "../../i18n/useT";
 import { useNotificationStore } from "../../stores/notificationStore";
 import { usePreferencesStore } from "../../stores/preferencesStore";
-import { useThemeStore, type ThemePreference } from "../../stores/themeStore";
+import { useThemeStore, XTERM_THEMES, type ThemePreference } from "../../stores/themeStore";
 import { loadFont } from "../../terminal/fontLoader";
-import { FONT_REGISTRY } from "../../terminal/fontRegistry";
+import { buildFontFamily, FONT_REGISTRY } from "../../terminal/fontRegistry";
 import { Button } from "../ui/parts";
+import { WorkspaceMini } from "./settingsArt";
 import {
   OnOffSwitch,
+  OptionCards,
   SettingsGroup,
   SettingsPageHeader,
   SettingsRow,
@@ -18,147 +20,115 @@ import {
   SliderControl,
 } from "./settingsShared";
 
-function ThemeMiniPreview({ mode }: { mode: ThemePreference }) {
-  if (mode === "system") {
-    return (
-      <div
-        aria-hidden="true"
-        className="grid h-12 w-full grid-cols-2 overflow-hidden rounded-[var(--radius-ctrl)] border border-[var(--divider-strong)]"
-      >
-        <div
-          data-theme="light"
-          className="flex gap-1 bg-[var(--bg)] p-1.5"
-        >
-          <div className="w-[34%] rounded-[3px] bg-[var(--surface-inset)]" />
-          <div className="flex-1 rounded-[3px] bg-[var(--surface-card)] border border-[var(--divider)]" />
-        </div>
-        <div
-          data-theme="dark"
-          className="flex gap-1 bg-[var(--bg)] p-1.5"
-        >
-          <div className="w-[34%] rounded-[3px] bg-[var(--surface-inset)]" />
-          <div className="flex-1 rounded-[3px] bg-[var(--surface-card)] border border-[var(--divider)]" />
-        </div>
-      </div>
-    );
-  }
+function ThemeMini({ mode }: { mode: ThemePreference }) {
+  if (mode !== "system") return <WorkspaceMini theme={mode} />;
+  return (
+    <>
+      <WorkspaceMini theme="light" clip="polygon(0 0, 54% 0, 46% 100%, 0 100%)" />
+      <WorkspaceMini theme="dark" clip="polygon(54% 0, 100% 0, 100% 100%, 46% 100%)" />
+    </>
+  );
+}
 
+const PREVIEW_WIDTH = 268;
+
+/** The canvas with its picture, as the sliders leave it. */
+function WallpaperPreview({ image, look }: { image: string | null; look: WallpaperLook }) {
+  const t = useT();
   return (
     <div
-      aria-hidden="true"
-      data-theme={mode}
-      className="flex h-12 w-full gap-1.5 overflow-hidden rounded-[var(--radius-ctrl)] border border-[var(--divider-strong)] bg-[var(--bg)] p-1.5"
+      className="relative isolate shrink-0 overflow-hidden rounded-[var(--radius-ctrl)] border border-[var(--divider-strong)] bg-[var(--bg)]"
+      style={{ width: PREVIEW_WIDTH, aspectRatio: "16 / 10" }}
+      aria-label={image ? t.wallpaper_preview : t.sv.wallpaperEmpty}
+      role="img"
     >
-      <div className="w-[26%] rounded-[4px] bg-[var(--surface-inset)]" />
-      <div className="flex-1 rounded-[4px] bg-[var(--surface-card)] border border-[var(--divider)]" />
+      {image && <WallpaperLayers image={image} look={look} scale={PREVIEW_WIDTH / Math.max(window.innerWidth, 1)} />}
+      {(look.showGrid || !image) && (
+        <div
+          className="absolute inset-0"
+          style={{
+            backgroundImage: "radial-gradient(var(--control-border) 0.6px, transparent 0.8px)",
+            backgroundSize: "9px 9px",
+          }}
+        />
+      )}
+      <div className="st-mini-tile absolute left-[9%] top-[14%] h-[34%] w-[34%]" />
+      <div className="st-mini-tile absolute left-[48%] top-[24%] h-[38%] w-[40%]" />
+      <div className="absolute bottom-[7%] left-1/2 h-[10%] w-[46%] -translate-x-1/2 rounded-full border border-[var(--divider-strong)] bg-[var(--surface-card)]" />
+    </div>
+  );
+}
+
+function LookSlider({
+  label,
+  hint,
+  limits,
+  value,
+  format,
+  onChange,
+}: {
+  label: string;
+  hint?: string;
+  limits: { min: number; max: number };
+  value: number;
+  format: (v: number) => string;
+  onChange: (next: number) => void;
+}) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1">
+      <span className="tc-body-sm">{label}</span>
+      <SliderControl fill min={limits.min} max={limits.max} step={1} value={value} ariaLabel={label} onChange={onChange} format={format} />
+      {hint && <span className="tc-meta text-pretty">{hint}</span>}
     </div>
   );
 }
 
 function WallpaperControls({
-  image,
   look,
   onChange,
 }: {
-  image: string;
   look: WallpaperLook;
   onChange: (change: Partial<WallpaperLook>) => void;
 }) {
   const t = useT();
-  const previewWidth = 200;
   const percent = (v: number) => `${Math.round(v)}%`;
+  const orOff = (say: (v: number) => string) => (v: number) => (v <= 0 ? t.setting_off : say(v));
 
   return (
-    <div className="flex items-start">
-      <div className="sticky top-0 shrink-0 py-4 pl-4">
-        <div
-          className="relative isolate overflow-hidden rounded-[var(--radius-ctrl)] border border-[var(--divider-strong)] bg-[var(--bg)]"
-          style={{ width: previewWidth, aspectRatio: "16 / 10" }}
-          aria-label={t.wallpaper_preview}
-          role="img"
-        >
-          <WallpaperLayers
-            image={image}
-            look={look}
-            scale={previewWidth / Math.max(window.innerWidth, 1)}
-          />
-          {look.showGrid && (
-            <div
-              className="absolute inset-0"
-              style={{
-                backgroundImage:
-                  "radial-gradient(color-mix(in srgb, var(--divider-strong) 80%, transparent) 0.45px, transparent 0.55px)",
-                backgroundSize: "5px 5px",
-              }}
-            />
-          )}
-          <div className="absolute bottom-[8%] left-1/2 h-[10%] w-[52%] -translate-x-1/2 rounded-full border border-[var(--divider-strong)] bg-[color-mix(in_srgb,var(--surface-card)_75%,transparent)]" />
-        </div>
+    <>
+      <div className="grid grid-cols-2 gap-x-8 gap-y-4 px-4 py-4">
+        <LookSlider label={t.wallpaper_dim} hint={t.wallpaper_dim_desc} limits={WALLPAPER_LIMITS.dim} value={look.dim} format={percent} onChange={(dim) => onChange({ dim })} />
+        <LookSlider label={t.wallpaper_blur} limits={WALLPAPER_LIMITS.blur} value={look.blur} format={orOff((v) => `${Math.round(v)}px`)} onChange={(blur) => onChange({ blur })} />
+        <LookSlider label={t.wallpaper_fade} hint={t.wallpaper_fade_desc} limits={WALLPAPER_LIMITS.fadeStrength} value={look.fadeStrength} format={orOff(percent)} onChange={(fadeStrength) => onChange({ fadeStrength })} />
+        {look.fadeStrength > 0 && (
+          <LookSlider label={t.wallpaper_fade_height} hint={t.wallpaper_fade_height_desc} limits={WALLPAPER_LIMITS.fadeHeight} value={look.fadeHeight} format={percent} onChange={(fadeHeight) => onChange({ fadeHeight })} />
+        )}
       </div>
-
-      <div className="min-w-0 flex-1 divide-y divide-[var(--divider)]">
-      <SettingsRow label={t.wallpaper_dim} description={t.wallpaper_dim_desc}>
-        <SliderControl
-          min={WALLPAPER_LIMITS.dim.min}
-          max={WALLPAPER_LIMITS.dim.max}
-          step={1}
-          value={look.dim}
-          ariaLabel={t.wallpaper_dim}
-          onChange={(dim) => onChange({ dim })}
-          format={percent}
-        />
-      </SettingsRow>
-
-      <SettingsRow label={t.wallpaper_blur}>
-        <SliderControl
-          min={WALLPAPER_LIMITS.blur.min}
-          max={WALLPAPER_LIMITS.blur.max}
-          step={1}
-          value={look.blur}
-          ariaLabel={t.wallpaper_blur}
-          onChange={(blur) => onChange({ blur })}
-          format={(v) => (v <= 0 ? t.setting_off : `${Math.round(v)}px`)}
-        />
-      </SettingsRow>
-
-      <SettingsRow label={t.wallpaper_fade} description={t.wallpaper_fade_desc}>
-        <SliderControl
-          min={WALLPAPER_LIMITS.fadeStrength.min}
-          max={WALLPAPER_LIMITS.fadeStrength.max}
-          step={1}
-          value={look.fadeStrength}
-          ariaLabel={t.wallpaper_fade}
-          onChange={(fadeStrength) => onChange({ fadeStrength })}
-          format={(v) => (v <= 0 ? t.setting_off : percent(v))}
-        />
-      </SettingsRow>
-
-      {look.fadeStrength > 0 && (
-        <SettingsRow
-          label={t.wallpaper_fade_height}
-          description={t.wallpaper_fade_height_desc}
-          indent
-        >
-          <SliderControl
-            min={WALLPAPER_LIMITS.fadeHeight.min}
-            max={WALLPAPER_LIMITS.fadeHeight.max}
-            step={1}
-            value={look.fadeHeight}
-            ariaLabel={t.wallpaper_fade_height}
-            onChange={(fadeHeight) => onChange({ fadeHeight })}
-            format={percent}
-          />
-        </SettingsRow>
-      )}
-
       <SettingsRow label={t.wallpaper_grid} description={t.wallpaper_grid_desc}>
-        <OnOffSwitch
-          value={look.showGrid}
-          label={t.wallpaper_grid}
-          onChange={(showGrid) => onChange({ showGrid })}
-        />
+        <OnOffSwitch value={look.showGrid} label={t.wallpaper_grid} onChange={(showGrid) => onChange({ showGrid })} />
       </SettingsRow>
-      </div>
+    </>
+  );
+}
+
+/** Real terminal colours, in the chosen font at its real size. */
+function TerminalSpecimen({ fontId, size }: { fontId: string; size: number }) {
+  const t = useT();
+  const c = XTERM_THEMES[useThemeStore((s) => s.theme)];
+  const ink = (color: string | undefined, text: string) => <span style={{ color }}>{text}</span>;
+  return (
+    <div
+      role="img"
+      aria-label={t.sv.specimenLabel}
+      className="h-[164px] overflow-hidden whitespace-pre px-4 py-3.5"
+      style={{ background: c.background, color: c.foreground, fontFamily: buildFontFamily(fontId), fontSize: size, lineHeight: 1.35 }}
+    >
+      <div>{ink(c.green, "~/feynest")} {ink(c.blue, "main")} {ink(c.brightBlack, "$")} {t.sv.specimenRun}</div>
+      <div>{ink(c.green, "✓")} {t.sv.specimenPassed}  {ink(c.red, "✗")} {t.sv.specimenFailed}</div>
+      <div>{ink(c.magenta, "const")} total = items.{ink(c.blue, "reduce")}(</div>
+      <div>{"  "}(sum, i) {ink(c.magenta, "=>")} sum + i.price, {ink(c.yellow, "0")}</div>
+      <div>); {ink(c.brightBlack, "// 0O 1lI |{}[]")}</div>
+      <div>{ink(c.brightBlack, "$")} <span className="inline-block align-text-bottom" style={{ width: "0.6em", height: "1.2em", background: c.cursor }} /></div>
     </div>
   );
 }
@@ -209,40 +179,13 @@ export function AppearancePage({ onClose }: { onClose: () => void }) {
           subtitle={t.settings_theme_desc}
           sectionId="appearance-theme"
         >
-          <div
-            role="radiogroup"
-            aria-label={t.settings_theme}
-            className="grid grid-cols-3 gap-2.5"
-          >
-            {themeCards.map((opt) => {
-              const selected = preference === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  role="radio"
-                  aria-checked={selected}
-                  onClick={() => setTheme(opt.value)}
-                  className={`flex flex-col items-center gap-2 rounded-[var(--radius-card)] border p-2.5 transition-colors duration-quick focus-visible:outline-2 focus-visible:outline-[var(--focus-ring)] focus-visible:outline-offset-2 ${
-                    selected
-                      ? "border-[var(--accent)] bg-[var(--surface-card)] shadow-[inset_0_0_0_1px_var(--accent)]"
-                      : "border-[var(--divider)] bg-[var(--surface-card)] hover:border-[var(--divider-strong)] hover:bg-[var(--surface-card-hover)]"
-                  }`}
-                >
-                  <ThemeMiniPreview mode={opt.value} />
-                  <span
-                    className={`text-[length:var(--text-sm)] ${
-                      selected
-                        ? "font-medium text-[var(--text-primary)]"
-                        : "text-[var(--text-secondary)]"
-                    }`}
-                  >
-                    {opt.label}
-                  </span>
-                </button>
-              );
-            })}
-          </div>
+          <OptionCards
+            label={t.settings_theme}
+            value={preference}
+            artHeight={112}
+            options={themeCards.map((o) => ({ ...o, art: <ThemeMini mode={o.value} /> }))}
+            onChange={setTheme}
+          />
         </SettingsSection>
 
         {/* Canvas Wallpaper + ALL 5 WallpaperControls */}
@@ -251,10 +194,13 @@ export function AppearancePage({ onClose }: { onClose: () => void }) {
           sectionId="appearance-wallpaper"
         >
           <SettingsGroup>
-            <SettingsRow
-              label={t.wallpaper_picture}
-              description={t.canvas_background_image_desc}
-            >
+            <div className="flex items-center gap-5 p-4">
+              <WallpaperPreview image={canvasBackgroundImage} look={wallpaperLook} />
+              <div className="flex min-w-0 flex-1 flex-col items-start gap-3">
+                <div className="flex flex-col gap-1">
+                  <span className="st-card-title">{t.wallpaper_picture}</span>
+                  <span className="tc-meta text-pretty">{t.canvas_background_image_desc}</span>
+                </div>
               <div className="flex items-center gap-2">
                 <Button
                   size="sm"
@@ -279,11 +225,11 @@ export function AppearancePage({ onClose }: { onClose: () => void }) {
                   </Button>
                 )}
               </div>
-            </SettingsRow>
+              </div>
+            </div>
 
             {canvasBackgroundImage && (
               <WallpaperControls
-                image={canvasBackgroundImage}
                 look={wallpaperLook}
                 onChange={setWallpaperLook}
               />
@@ -292,8 +238,9 @@ export function AppearancePage({ onClose }: { onClose: () => void }) {
         </SettingsSection>
 
         {/* Terminal Typography & Font Installer */}
-        <SettingsSection title={t.terminal_font} sectionId="appearance-font">
+        <SettingsSection title={t.terminal_font} subtitle={t.sv.uiFontNote} sectionId="appearance-font">
           <SettingsGroup>
+            <TerminalSpecimen fontId={terminalFontFamily} size={fontSizeDraft} />
             <SettingsRow
               settingId="appearance-font-size"
               label={t.terminal_font_size}
@@ -312,7 +259,8 @@ export function AppearancePage({ onClose }: { onClose: () => void }) {
               />
             </SettingsRow>
 
-            <div role="radiogroup" aria-label={t.terminal_font_family} className="max-h-[280px] overflow-y-auto divide-y divide-[var(--divider)]">
+          </SettingsGroup>
+          <div role="radiogroup" aria-label={t.terminal_font_family} className="st-grid st-grid-2">
               {FONT_REGISTRY.map((font) => {
                 const isBuiltin = font.source === "builtin";
                 const isDownloaded = downloadedFonts.has(font.fileName);
@@ -336,41 +284,29 @@ export function AppearancePage({ onClose }: { onClose: () => void }) {
                           },
                         }
                       : {})}
-                    className={`flex min-h-[48px] items-center justify-between gap-3 px-4 py-2 text-left transition-colors duration-quick focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--focus-ring)] ${
-                      isSelected
-                        ? "bg-[var(--fill-selected)] text-[var(--text-primary)]"
-                        : isAvailable
-                          ? "text-[var(--text-secondary)] hover:bg-[var(--fill-hover)] cursor-pointer"
-                          : "text-[var(--text-muted)]"
-                    }`}
+                    className={`st-card st-option st-option-row ${isAvailable ? "" : "!cursor-default"}`}
                     onClick={() => {
                       if (isAvailable) setTerminalFontFamily(font.id);
                     }}
                   >
-                    <div className="flex min-w-0 flex-col gap-0.5">
-                      <span className="text-[length:var(--text-base)] text-[var(--text-primary)]">
-                        {font.name}
-                      </span>
+                    <span
+                      className={`st-tile st-tile-lg !text-[length:var(--text-xl)] !font-normal ${isAvailable ? "" : "opacity-50"}`}
+                      style={isAvailable ? { fontFamily: `${font.cssFamily}, monospace` } : undefined}
+                      aria-hidden="true"
+                    >
+                      Ag
+                    </span>
+                    <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="st-card-title truncate">{font.name}</span>
                       {isAvailable && (
-                        <span
-                          className="truncate text-[length:var(--text-sm)] text-[var(--text-muted)]"
-                          style={{ fontFamily: `${font.cssFamily}, monospace` }}
-                        >
-                          {"AaBbCc 0123 →→ {}"}
+                        <span className="tc-meta truncate">
+                          {isSelected ? t.font_in_use : isBuiltin ? t.font_builtin : t.font_downloaded}
                         </span>
                       )}
                     </div>
-                    <div className="ml-2 flex shrink-0 items-center gap-1.5">
-                      {isAvailable && !isSelected && (
-                        <span className="text-[length:var(--text-xs)] text-[var(--text-muted)]">
-                          {isBuiltin ? t.font_builtin : t.font_downloaded}
-                        </span>
-                      )}
-                      {isSelected && (
-                        <span className="flex items-center gap-1.5 text-[length:var(--text-xs)] text-[var(--text-primary)]">
-                          <Check size={14} strokeWidth={1.75} aria-hidden="true" />
-                          {t.font_in_use}
-                        </span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {isAvailable && (
+                        <span className="st-check" aria-hidden="true"><Check size={11} strokeWidth={2.5} /></span>
                       )}
                       {!isBuiltin && !isDownloaded && !isDownloading && (
                         <Button
@@ -422,8 +358,7 @@ export function AppearancePage({ onClose }: { onClose: () => void }) {
                   </div>
                 );
               })}
-            </div>
-          </SettingsGroup>
+          </div>
         </SettingsSection>
       </div>
     </div>

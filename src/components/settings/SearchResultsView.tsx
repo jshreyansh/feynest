@@ -1,8 +1,24 @@
-import { ChevronRight, Search } from "lucide-react";
+import { Search } from "lucide-react";
 import { useT } from "../../i18n/useT";
+import type { SettingsPage } from "../../stores/settingsModalStore";
 import { Button, EmptyState } from "../ui/parts";
 import type { SettingsSearchItem } from "./settingsSearch";
-import { SettingsGroup, SettingsPageHeader } from "./settingsShared";
+import { PAGE_ICONS } from "./SettingsRail";
+import { MarkTile, SettingsDrillInRow, SettingsGroup, SettingsPageHeader, SettingsSection } from "./settingsShared";
+
+/** The part of a title that matched, picked out. */
+function Marked({ text, query }: { text: string; query: string }) {
+  const q = query.trim();
+  const at = q ? text.toLowerCase().indexOf(q.toLowerCase()) : -1;
+  if (at < 0) return <>{text}</>;
+  return (
+    <>
+      {text.slice(0, at)}
+      <mark className="rounded-[3px] bg-[var(--fill-pressed)] text-inherit">{text.slice(at, at + q.length)}</mark>
+      {text.slice(at + q.length)}
+    </>
+  );
+}
 
 export function SearchResultsView({
   query,
@@ -18,6 +34,13 @@ export function SearchResultsView({
   onClose: () => void;
 }) {
   const t = useT();
+  // Grouped by page, in the order the best match of each page came back.
+  const groups: Array<{ page: SettingsPage; breadcrumb: string; items: SettingsSearchItem[] }> = [];
+  for (const item of results) {
+    const group = groups.find((g) => g.breadcrumb === item.breadcrumb);
+    if (group) group.items.push(item);
+    else groups.push({ page: item.page, breadcrumb: item.breadcrumb, items: [item] });
+  }
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <SettingsPageHeader
@@ -37,30 +60,26 @@ export function SearchResultsView({
             }
           />
         ) : (
-          <SettingsGroup>
-            {results.map((item) => (
-              <button
-                key={item.id}
-                type="button"
-                onClick={() => onPick(item)}
-                className="flex w-full items-center justify-between gap-4 px-4 py-2.5 text-left transition-colors duration-quick hover:bg-[var(--fill-hover)] focus-visible:outline-2 focus-visible:outline-[var(--focus-ring)] focus-visible:-outline-offset-2"
-              >
-                <div className="flex min-w-0 flex-col gap-0.5">
-                  <span className="tc-body-sm text-[var(--text-primary)]">{item.title}</span>
-                  <span className="tc-meta text-pretty">{item.description}</span>
-                </div>
-                <span className="ml-auto shrink-0 text-[length:var(--text-xs)] text-[var(--text-muted)]">
-                  {item.breadcrumb}
-                </span>
-                <ChevronRight
-                  size={15}
-                  strokeWidth={1.75}
-                  className="shrink-0 text-[var(--text-muted)]"
-                  aria-hidden="true"
-                />
-              </button>
-            ))}
-          </SettingsGroup>
+          <div className="flex flex-col gap-5">
+            {groups.map(({ page, breadcrumb, items }) => {
+              const Icon = PAGE_ICONS[page];
+              return (
+                <SettingsSection key={breadcrumb} title={breadcrumb}>
+                  <SettingsGroup>
+                    {items.map((item) => (
+                      <SettingsDrillInRow
+                        key={item.id}
+                        leading={<MarkTile name={breadcrumb}><Icon size={15} strokeWidth={1.75} /></MarkTile>}
+                        label={<Marked text={item.title} query={query} />}
+                        description={item.description}
+                        onClick={() => onPick(item)}
+                      />
+                    ))}
+                  </SettingsGroup>
+                </SettingsSection>
+              );
+            })}
+          </div>
         )}
       </div>
     </div>

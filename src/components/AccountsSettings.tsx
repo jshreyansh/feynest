@@ -1,5 +1,5 @@
-import { Dropdown, Checkbox, StatusChip, type ChipTone } from "./ui/parts";
 import { useEffect, useMemo, useState } from "react";
+import { Check, Folder, RefreshCw, UserRoundPlus } from "lucide-react";
 import {
   ACCOUNT_CRIT_THRESHOLD,
   ACCOUNT_WARN_THRESHOLD,
@@ -11,72 +11,62 @@ import {
 import { useAccountsStore } from "../stores/accountsStore";
 import { useProjectStore } from "../stores/projectStore";
 import { agentIcon } from "../toolbar/agentIcons";
+import type { connectionsWords } from "../i18n/connections.en";
+import { useT } from "../i18n/useT";
+import { Blank, Block, Gauge, Item, List, Note, RowMenu } from "./settings/settingsKit";
+import { MarkTile, OptionCards } from "./settings/settingsShared";
+import { Button, Checkbox, Dropdown, Field, Modal, StatusChip, TextInput, type ChipTone } from "./ui/parts";
 
-const inputCls =
-  "w-full rounded-md border border-[var(--border)] bg-[var(--surface)]/60 px-2.5 py-1.5 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-faint)] outline-none transition-colors duration-quick hover:border-[var(--border-hover)] focus:border-[var(--accent)]";
+type Words = (typeof connectionsWords)["accounts"];
 
-const primaryBtnCls =
-  "rounded-md bg-[var(--text-primary)] px-3 py-1.5 text-[12px] font-medium text-[var(--bg)] transition-opacity duration-quick hover:opacity-90 disabled:opacity-40";
-
-const ghostBtnCls =
-  "rounded-md border border-[var(--border)] px-2.5 py-1 text-[11.5px] text-[var(--text-secondary)] transition-colors duration-quick hover:border-[var(--border-hover)] hover:text-[var(--text-primary)] disabled:opacity-40";
-
-function formatResetCountdown(iso: string | undefined): string {
-  if (!iso) return "—";
+function untilReset(iso: string | undefined, w: Words): string | null {
+  if (!iso) return null;
   const ms = Date.parse(iso) - Date.now();
-  if (!Number.isFinite(ms) || ms <= 0) return "reset";
+  if (!Number.isFinite(ms) || ms <= 0) return w.justReset;
   const mins = Math.round(ms / 60_000);
-  if (mins < 60) return `${mins}m`;
   const hours = Math.floor(mins / 60);
-  const remMins = mins % 60;
-  if (hours < 24) return remMins > 0 ? `${hours}h ${remMins}m` : `${hours}h`;
   const days = Math.floor(hours / 24);
-  const remHours = hours % 24;
-  return remHours > 0 ? `${days}d ${remHours}h` : `${days}d`;
+  const pair = (big: string, small: number, unit: (n: number) => string) => (small > 0 ? `${big} ${unit(small)}` : big);
+  return w.resetsIn(
+    mins < 60 ? w.minutes(mins)
+    : hours < 24 ? pair(w.hours(hours), mins % 60, w.minutes)
+    : pair(w.days(days), hours % 24, w.hours),
+  );
 }
 
-function utilizationBarColor(util: number): string {
-  if (util >= ACCOUNT_CRIT_THRESHOLD) return "bg-[var(--status-err)]";
-  if (util >= ACCOUNT_WARN_THRESHOLD) return "bg-[var(--status-warn)]";
-  return "bg-[var(--status-ok)]";
-}
-
-const STATUS_CHIPS: Partial<Record<AccountStatus, { tone: ChipTone; label: string }>> = {
-  connected: { tone: "ok", label: "Connected" },
-  near_limit: { tone: "warn", label: "Near limit" },
-  rate_limited: { tone: "err", label: "Rate limited" },
-  expired: { tone: "err", label: "Token expired" },
-  signed_out: { tone: "err", label: "Signed out" },
-  api_key_mode: { tone: "info", label: "API-key mode" },
+const STATUS_TONES: Partial<Record<AccountStatus, ChipTone>> = {
+  connected: "ok",
+  near_limit: "warn",
+  rate_limited: "err",
+  expired: "err",
+  signed_out: "neutral",
+  api_key_mode: "info",
 };
 
-function StatusBadge({ status }: { status: AccountStatus }) {
-  const chip = STATUS_CHIPS[status];
-  return <StatusChip tone={chip?.tone}>{chip?.label ?? "Unchecked"}</StatusChip>;
-}
-
-function QuotaBar({ label, utilization, resetsAt }: { label: string; utilization: number; resetsAt: string }) {
+/** How much of a limit is used, and when it comes back. */
+function Quota({ label, name, utilization, resetsAt }: { label: string; name: string; utilization: number; resetsAt: string }) {
+  const w = useT().cx.accounts;
   const pct = Math.max(0, Math.min(100, Math.round(utilization * 100)));
+  const tone = utilization >= ACCOUNT_CRIT_THRESHOLD ? "err" : utilization >= ACCOUNT_WARN_THRESHOLD ? "warn" : "ok";
+  const reset = untilReset(resetsAt, w);
   return (
-    <div className="flex min-w-0 items-center gap-2">
-      <span className="w-5 shrink-0 text-[10.5px] text-[var(--text-metadata)]">{label}</span>
-      <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-[var(--border)]">
-        <div
-          className={`h-full rounded-full transition-all ${utilizationBarColor(utilization)}`}
-          style={{ width: `${pct}%` }}
-        />
-      </div>
-      <span className="shrink-0 font-mono text-[10.5px] text-[var(--text-secondary)]">
-        {pct}% · {formatResetCountdown(resetsAt)}
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <span className="flex items-baseline justify-between gap-2 text-[length:var(--text-xs)] tabular-nums text-[var(--text-metadata)]">
+        <span className="truncate">
+          <span className="text-[var(--text-secondary)]">{label}</span>
+          {reset && ` · ${reset}`}
+        </span>
+        <span className="font-medium text-[var(--text-primary)]">{pct}%</span>
       </span>
+      <Gauge value={pct} tone={tone} label={w.usedOf(name, label)} />
     </div>
   );
 }
 
-const HARNESS_GROUPS: ReadonlyArray<{ id: AccountHarnessId; name: string; modeHint?: string }> = [
+const HARNESS_GROUPS: ReadonlyArray<{ id: AccountHarnessId; name: string }> = [
   { id: "claude", name: "Claude Code" },
   { id: "codex", name: "OpenAI Codex" },
-  { id: "antigravity", name: "Antigravity", modeHint: "Active slot · 1 active at a time" },
+  { id: "antigravity", name: "Antigravity" },
 ];
 
 function harnessLabel(harness: AccountHarnessId): string {
@@ -86,6 +76,7 @@ function harnessLabel(harness: AccountHarnessId): string {
 }
 
 export function AccountsSettings() {
+  const w = useT().cx.accounts;
   const accounts = useAccountsStore((s) => s.accounts);
   const folderDefaults = useAccountsStore((s) => s.folderDefaults);
   const readOnlySummaries = useAccountsStore((s) => s.readOnlySummaries);
@@ -102,7 +93,6 @@ export function AccountsSettings() {
   const remove = useAccountsStore((s) => s.remove);
   const projects = useProjectStore((s) => s.projects);
 
-  const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
   const [feedback, setFeedback] = useState<{ kind: "ok" | "error"; text: string } | null>(null);
@@ -117,13 +107,6 @@ export function AccountsSettings() {
   useEffect(() => {
     void refresh({ forceQuota: false });
   }, [refresh]);
-
-  useEffect(() => {
-    if (!menuOpenId) return;
-    const close = () => setMenuOpenId(null);
-    window.addEventListener("click", close);
-    return () => window.removeEventListener("click", close);
-  }, [menuOpenId]);
 
   const grouped = useMemo(
     () =>
@@ -142,8 +125,8 @@ export function AccountsSettings() {
         kind: "ok",
         text:
           acct.harness === "antigravity"
-            ? `Active Antigravity sign-in switched to "${acct.label}". New sessions will use this Google account.`
-            : `Default for new ${harnessLabel(acct.harness)} launches set to "${acct.label}". Running chats stay bound to their original sign-in.`,
+            ? w.switchedAntigravity(acct.label)
+            : w.switched(harnessLabel(acct.harness), acct.label),
       });
     } else if (res.error) {
       setFeedback({ kind: "error", text: res.error });
@@ -151,13 +134,12 @@ export function AccountsSettings() {
   };
 
   const handleReauth = async (acct: AccountView) => {
-    setMenuOpenId(null);
     setFeedback(null);
     const res = await reauth(acct.id);
     if (res.ok) {
-      setFeedback({ kind: "ok", text: `Re-authenticated "${acct.label}".` });
+      setFeedback({ kind: "ok", text: w.reauthed(acct.label) });
     } else {
-      setFeedback({ kind: "error", text: res.error ?? "Re-authentication failed." });
+      setFeedback({ kind: "error", text: res.error ?? w.reauthFailed });
     }
   };
 
@@ -167,18 +149,17 @@ export function AccountsSettings() {
     const res = await rename(acct.id, trimmed);
     setRenamingId(null);
     if (res.ok) {
-      setFeedback({ kind: "ok", text: `Renamed display label to "${trimmed}" (folder path unchanged).` });
+      setFeedback({ kind: "ok", text: w.renamed(trimmed) });
     } else if (res.error) {
       setFeedback({ kind: "error", text: res.error });
     }
   };
 
   const handleRemove = async (acct: AccountView) => {
-    setMenuOpenId(null);
     setFeedback(null);
     const res = await remove(acct.id);
     if (res.ok) {
-      setFeedback({ kind: "ok", text: `Logged out and removed "${acct.label}".` });
+      setFeedback({ kind: "ok", text: w.removed(acct.label) });
     } else if (res.error) {
       setFeedback({ kind: "error", text: res.error });
     }
@@ -188,7 +169,7 @@ export function AccountsSettings() {
     setAddError(null);
     const label = addLabel.trim();
     if (!label) {
-      setAddError("Enter a short display label (e.g. Personal, Work, Client A).");
+      setAddError(w.needName);
       return;
     }
     const res = await startLogin({
@@ -203,538 +184,301 @@ export function AccountsSettings() {
         kind: "ok",
         text:
           addHarness === "antigravity"
-            ? `Added Antigravity sign-in "${label}". Click "Set Default" anytime to switch your active agy account.`
-            : `Added isolated ${harnessLabel(addHarness)} sign-in "${label}".`,
+            ? w.addedAntigravity(label)
+            : w.added(harnessLabel(addHarness), label),
       });
     } else {
-      setAddError(res.error ?? "Sign-in did not complete.");
+      setAddError(res.error ?? w.notCompleted);
     }
   };
 
+  const parallel = grouped.filter((g) => isParallelAccountHarnessId(g.id) && g.items.length > 1);
+
   return (
-    <div className="flex flex-col gap-4 border-t border-[var(--border)] pt-5" data-testid="accounts-settings">
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-[200px] flex-1">
-          <div className="text-[11px] font-medium uppercase tracking-[0.06em] text-[var(--text-metadata)]">
-            Sign-ins
+    <div className="flex flex-col gap-6" data-testid="accounts-settings">
+      <div className="flex flex-col gap-2.5">
+        <div className="flex items-end justify-between gap-4 px-1">
+          <div className="min-w-0">
+            <h2 className="text-[length:var(--text-md)] font-semibold text-[var(--text-primary)]">{w.title}</h2>
+            <p className="tc-meta max-w-[56ch] text-pretty">{w.subtitle}</p>
           </div>
-          <p className="mt-1 text-[12px] text-[var(--text-secondary)]">
-            Subscription CLI accounts. Each added sign-in gets its own isolated folder — Feynest never writes or refreshes your CLI credentials.
-          </p>
+          <div className="flex shrink-0 items-center gap-2">
+            <Button size="sm" busy={refreshing} leading={<RefreshCw size={12} strokeWidth={1.75} />} onClick={() => void refresh({ forceQuota: true })}>
+              {w.refresh}
+            </Button>
+            <Button
+              size="sm"
+              tone="primary"
+              onClick={() => {
+                setAddError(null);
+                setAddOpen(true);
+              }}
+            >
+              {w.add}
+            </Button>
+          </div>
         </div>
-        <div className="flex shrink-0 items-center gap-2">
-          <button
-            type="button"
-            className={ghostBtnCls}
-            disabled={refreshing}
-            onClick={() => void refresh({ forceQuota: true })}
-          >
-            {refreshing ? "Refreshing…" : "Refresh status"}
-          </button>
-          <button
-            type="button"
-            className={primaryBtnCls}
-            onClick={() => {
-              setAddError(null);
-              setAddOpen(true);
-            }}
-          >
-            + Add Sign-in
-          </button>
-        </div>
+
+        {migrationNotices.length > 0 && (
+          <Note tone="warn">
+            {migrationNotices.map((n, idx) => (
+              <div key={idx}>{n}</div>
+            ))}
+          </Note>
+        )}
+        {feedback && (
+          <Note tone={feedback.kind === "ok" ? "ok" : "err"} role={feedback.kind === "ok" ? "status" : "alert"}>{feedback.text}</Note>
+        )}
       </div>
 
-      {migrationNotices.length > 0 && (
-        <div className="rounded-md border border-[color-mix(in_srgb,var(--status-warn)_30%,transparent)] bg-[var(--status-warn-soft)] px-3 py-2 text-[11.5px] text-[var(--status-warn-ink)]">
-          {migrationNotices.map((n, idx) => (
-            <div key={idx}>{n}</div>
-          ))}
-        </div>
-      )}
-
-      {feedback && (
-        <div
-          className={`rounded-md border px-3 py-2 text-[11.5px] ${
-            feedback.kind === "ok"
-              ? "border-[color-mix(in_srgb,var(--status-ok)_30%,transparent)] bg-[var(--status-ok-soft)] text-[var(--status-ok-ink)]"
-              : "border-[color-mix(in_srgb,var(--status-err)_30%,transparent)] bg-[var(--status-err-soft)] text-[var(--status-err-ink)]"
-          }`}
-        >
-          {feedback.text}
-        </div>
-      )}
-
-      <div className="flex flex-col gap-3.5">
-        {grouped.map((group) => {
-          const iconSrc = agentIcon(group.id);
-          const activeCount = group.items.filter(
-            (a) => a.status !== "signed_out" && a.status !== "expired",
-          ).length;
-
-          return (
-            <div key={group.id} className="flex flex-col gap-1.5">
-              <div className="flex items-center justify-between px-0.5 text-[11.5px] font-medium text-[var(--text-primary)]">
-                <span className="inline-flex items-center gap-1.5">
-                  {iconSrc ? (
-                    <img
-                      src={iconSrc}
-                      alt=""
-                      width={15}
-                      height={15}
-                      className="h-3.5 w-3.5 shrink-0 object-contain"
-                      draggable={false}
-                    />
-                  ) : null}
-                  {group.name}
-                  {group.modeHint && (
-                    <span className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[10px] font-normal text-[var(--text-metadata)]">
-                      {group.modeHint}
-                    </span>
-                  )}
+      {grouped.map((group) => {
+        const ready = group.items.filter((a) => a.status !== "signed_out" && a.status !== "expired").length;
+        const mark = agentIcon(group.id);
+        return (
+          <Block
+            key={group.id}
+            title={
+              <span className="flex items-center gap-2">
+                {mark && <img src={mark} alt="" width={16} height={16} className="h-4 w-4 object-contain" draggable={false} />}
+                {group.name}
+              </span>
+            }
+            action={
+              group.items.length > 0 && (
+                <span className="tc-meta tabular-nums">
+                  {w.active(ready, group.items.length)}
+                  {group.id === "antigravity" && ` · ${w.oneAtATime}`}
                 </span>
-                <span className="text-[11px] font-normal text-[var(--text-metadata)]">
-                  {activeCount} of {group.items.length} active
-                </span>
-              </div>
-
-              <div className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)] bg-[var(--surface)]/40">
+              )
+            }
+          >
+            {group.items.length === 0 ? (
+              <Blank icon={UserRoundPlus} title={w.none} />
+            ) : (
+              <List label={group.name}>
                 {group.items.map((acct) => {
-                  const showOrg = Boolean(acct.orgName && acct.orgName !== acct.label);
                   const needsAuth = acct.status === "expired" || acct.status === "signed_out";
-                  const isRenaming = renamingId === acct.id;
-
+                  const facts = [
+                    acct.email,
+                    acct.orgName && acct.orgName !== acct.label ? acct.orgName : null,
+                    acct.planTier,
+                  ].filter(Boolean);
+                  const more = [
+                    acct.quota?.source === "jsonl" ? w.lastTurn : null,
+                    acct.quota?.stale ? w.stale : null,
+                    acct.activeSessions > 0 ? w.runningChats(acct.activeSessions) : null,
+                  ].filter(Boolean);
                   return (
-                    <div
+                    <Item
                       key={acct.id}
-                      className={`grid grid-cols-[minmax(0,1fr)_auto] items-center gap-3 px-3.5 py-3 ${
-                        acct.isDefault ? "bg-[var(--text-primary)]/[0.025]" : ""
-                      }`}
-                    >
-                      <div className="min-w-0">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          {isRenaming ? (
-                            <form
-                              className="flex items-center gap-1.5"
-                              onSubmit={(e) => {
-                                e.preventDefault();
-                                void handleRenameSubmit(acct);
+                      tile={<MarkTile name={acct.label} />}
+                      muted={acct.status === "signed_out"}
+                      title={
+                        renamingId === acct.id ? (
+                          <form
+                            className="flex items-center gap-1.5 p-0.5"
+                            onSubmit={(e) => {
+                              e.preventDefault();
+                              void handleRenameSubmit(acct);
+                            }}
+                          >
+                            <TextInput
+                              size="sm"
+                              className="!w-44"
+                              aria-label={w.renameLabel}
+                              value={renameDraft}
+                              onChange={(e) => setRenameDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key !== "Escape") return;
+                                e.stopPropagation();
+                                e.nativeEvent.stopImmediatePropagation();
+                                setRenamingId(null);
                               }}
-                            >
-                              <input
-                                className={`${inputCls} !w-36 !py-0.5`}
-                                value={renameDraft}
-                                onChange={(e) => setRenameDraft(e.target.value)}
-                                autoFocus
-                              />
-                              <button type="submit" className={ghostBtnCls}>
-                                Save
-                              </button>
-                              <button
-                                type="button"
-                                className={ghostBtnCls}
-                                onClick={() => setRenamingId(null)}
-                              >
-                                Cancel
-                              </button>
-                            </form>
+                              autoFocus
+                            />
+                            <Button type="submit" size="sm" tone="primary">{w.save}</Button>
+                            <Button size="sm" tone="quiet" onClick={() => setRenamingId(null)}>{w.cancel}</Button>
+                          </form>
+                        ) : (
+                          acct.label
+                        )
+                      }
+                      chips={<StatusChip tone={STATUS_TONES[acct.status] ?? "neutral"}>{(w.status as Record<string, string>)[acct.status] ?? w.status.unknown}</StatusChip>}
+                      meta={facts.length > 0 ? facts.join(" · ") : undefined}
+                      actions={
+                        <>
+                          {needsAuth ? (
+                            <Button size="sm" disabled={loginInProgress} onClick={() => void handleReauth(acct)}>{w.signInAgain}</Button>
+                          ) : acct.isDefault ? (
+                            <span className="flex items-center gap-1 px-2 text-[length:var(--text-sm)] font-medium text-[var(--text-primary)]">
+                              <Check size={13} strokeWidth={2} aria-hidden="true" />
+                              {w.isDefault}
+                            </span>
                           ) : (
-                            <span className="text-[12.5px] font-semibold text-[var(--text-primary)]">
-                              {acct.label}
-                            </span>
+                            <Button size="sm" tone="quiet" onClick={() => void handleSetDefault(acct)}>{w.makeDefault}</Button>
                           )}
-                          {showOrg && (
-                            <span className="rounded-full border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[10.5px] text-[var(--text-secondary)]">
-                              {acct.orgName}
-                            </span>
-                          )}
-                          {acct.email && (
-                            <span className="truncate text-[11.5px] text-[var(--text-secondary)]">
-                              {acct.email}
-                            </span>
-                          )}
-                          {acct.planTier && (
-                            <span className="rounded-full border border-[var(--border)] px-2 py-0.5 text-[10.5px] text-[var(--text-secondary)]">
-                              {acct.planTier}
-                            </span>
-                          )}
-                          <StatusBadge status={acct.status} />
-                        </div>
-
+                          <RowMenu
+                            label={w.more(acct.label)}
+                            items={[
+                              { label: w.signInAgain, note: acct.isSystemDefault ? w.systemNote : undefined, disabled: loginInProgress, onSelect: () => void handleReauth(acct) },
+                              {
+                                label: w.rename,
+                                onSelect: () => {
+                                  setRenameDraft(acct.label);
+                                  setRenamingId(acct.id);
+                                },
+                              },
+                              ...(acct.isSystemDefault
+                                ? []
+                                : [{ label: w.remove, note: acct.activeSessions > 0 ? w.busy : undefined, danger: true, onSelect: () => void handleRemove(acct) }]),
+                            ]}
+                          />
+                        </>
+                      }
+                    >
+                      <div className="flex flex-col gap-2 pl-[42px]">
                         {acct.status === "api_key_mode" ? (
-                          <div className="mt-1.5 text-[11px] text-[var(--status-info-ink)]">
-                            Routed via API key — subscription quota bars do not apply.
-                          </div>
+                          <span className="tc-meta">{w.apiKeyLine}</span>
                         ) : acct.status === "signed_out" ? (
-                          <div className="mt-1.5 text-[11px] text-[var(--status-err-ink)]">
-                            Signed out
-                            {acct.isSystemDefault
-                              ? " — re-authenticating System default updates your system-wide CLI login."
-                              : "."}
-                          </div>
+                          acct.isSystemDefault && <span className="tc-meta">{w.signedOutSystem}</span>
                         ) : acct.quota ? (
-                          <div className="mt-2 grid max-w-[540px] grid-cols-1 gap-x-5 gap-y-1.5 sm:grid-cols-2">
-                            <QuotaBar
-                              label="5h"
-                              utilization={acct.quota.fiveHour.utilization}
-                              resetsAt={acct.quota.fiveHour.resetsAt}
-                            />
-                            <QuotaBar
-                              label="7d"
-                              utilization={acct.quota.sevenDay.utilization}
-                              resetsAt={acct.quota.sevenDay.resetsAt}
-                            />
+                          <div className="grid max-w-[560px] grid-cols-2 gap-6">
+                            <Quota label={w.fiveHours} name={acct.label} utilization={acct.quota.fiveHour.utilization} resetsAt={acct.quota.fiveHour.resetsAt} />
+                            <Quota label={w.sevenDays} name={acct.label} utilization={acct.quota.sevenDay.utilization} resetsAt={acct.quota.sevenDay.resetsAt} />
                           </div>
                         ) : null}
-
-                        <div className="mt-1.5 flex flex-wrap items-center gap-2 text-[10.5px] text-[var(--text-metadata)]">
-                          <span className="font-mono">{acct.sourceLabel}</span>
-                          {acct.quota?.source === "jsonl" && (
-                            <span>· Quota as of last turn</span>
-                          )}
-                          {acct.quota?.stale && <span>· Quota stale (refreshes on next run)</span>}
-                          {acct.activeSessions > 0 && (
-                            <span className="text-[var(--text-secondary)]">
-                              · {acct.activeSessions} running chat{acct.activeSessions === 1 ? "" : "s"} bound
-                            </span>
-                          )}
-                        </div>
+                        <span className="st-item-meta">
+                          <span className="st-code !text-[var(--text-metadata)]">{acct.sourceLabel}</span>
+                          {more.length > 0 && ` · ${more.join(" · ")}`}
+                        </span>
                       </div>
-
-                      <div className="relative flex items-center gap-1.5">
-                        {needsAuth ? (
-                          <button
-                            type="button"
-                            className="rounded-md border border-[color-mix(in_srgb,var(--status-warn)_30%,transparent)] bg-[var(--status-warn-soft)] px-2.5 py-1 text-[11.5px] font-medium text-[var(--status-warn-ink)] hover:border-[var(--status-warn)] disabled:opacity-40"
-                            disabled={loginInProgress}
-                            onClick={() => void handleReauth(acct)}
-                          >
-                            Re-auth
-                          </button>
-                        ) : acct.isDefault ? (
-                          <span className="rounded-full border border-[var(--border-hover)] bg-[var(--text-primary)]/10 px-2.5 py-0.5 text-[11px] font-semibold text-[var(--text-primary)]">
-                            ★ Default
-                          </span>
-                        ) : (
-                          <button
-                            type="button"
-                            className={ghostBtnCls}
-                            onClick={() => void handleSetDefault(acct)}
-                          >
-                            Set Default
-                          </button>
-                        )}
-
-                        <button
-                          type="button"
-                          className="rounded-md px-1.5 py-1 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--surface)] hover:text-[var(--text-primary)]"
-                          aria-label={`More actions for ${acct.label}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            setMenuOpenId(menuOpenId === acct.id ? null : acct.id);
-                          }}
-                        >
-                          ···
-                        </button>
-
-                        {menuOpenId === acct.id && (
-                          <div
-                            className="absolute right-0 top-full z-30 mt-1 w-52 rounded-lg border border-[var(--border-hover)] bg-[var(--surface)] p-1 shadow-xl"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <button
-                              type="button"
-                              disabled={loginInProgress}
-                              className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[11.5px] text-[var(--text-primary)] hover:bg-[var(--text-primary)]/10 disabled:opacity-40"
-                              onClick={() => void handleReauth(acct)}
-                            >
-                              <span>Re-authenticate</span>
-                              {acct.isSystemDefault && (
-                                <span className="text-[10px] text-[var(--text-metadata)]">system</span>
-                              )}
-                            </button>
-                            <button
-                              type="button"
-                              className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[11.5px] text-[var(--text-primary)] hover:bg-[var(--text-primary)]/10"
-                              onClick={() => {
-                                setMenuOpenId(null);
-                                setRenameDraft(acct.label);
-                                setRenamingId(acct.id);
-                              }}
-                            >
-                              <span>Rename label</span>
-                            </button>
-                            {!acct.isSystemDefault && (
-                              <>
-                                <div className="my-1 h-px bg-[var(--border)]" />
-                                <button
-                                  type="button"
-                                  className="flex w-full items-center justify-between rounded-md px-2.5 py-1.5 text-left text-[11.5px] text-[var(--status-err-ink)] hover:bg-[var(--status-err-soft)]"
-                                  onClick={() => void handleRemove(acct)}
-                                >
-                                  <span>Remove sign-in</span>
-                                  {acct.activeSessions > 0 && (
-                                    <span className="text-[10px]">busy</span>
-                                  )}
-                                </button>
-                              </>
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    </div>
+                    </Item>
                   );
                 })}
-              </div>
-            </div>
-          );
-        })}
-      </div>
+              </List>
+            )}
+          </Block>
+        );
+      })}
 
-      {/* Per-folder default sign-in bindings (Phase 3 / Step B precedence #3; parallel env-dir harnesses only) */}
-      {projects.length > 0 && grouped.some((g) => isParallelAccountHarnessId(g.id) && g.items.length > 1) && (
-        <div className="rounded-lg border border-[var(--border)] bg-[var(--surface)]/30 p-3.5">
-          <div className="mb-2 flex items-center justify-between">
-            <div>
-              <h4 className="text-[12px] font-semibold text-[var(--text-primary)]">
-                Folder defaults
-              </h4>
-              <p className="text-[11px] text-[var(--text-muted)]">
-                Optional per-project sign-in override for new sessions (overrides global default).
-              </p>
-            </div>
-          </div>
-          <div className="divide-y divide-[var(--border)]">
+      {/* Only agents that can run several sign-ins at once can differ by folder. */}
+      {projects.length > 0 && parallel.length > 0 && (
+        <Block title={w.foldersTitle} hint={w.foldersHint}>
+          <List>
             {projects.map((proj) => {
-              const folderPath = proj.path;
-              const current = folderDefaults[folderPath] ?? {};
+              const current = folderDefaults[proj.path] ?? {};
               return (
-                <div
+                <Item
                   key={proj.id}
-                  className="flex flex-wrap items-center justify-between gap-2 py-2 text-[11.5px]"
-                >
-                  <div className="min-w-0 flex-1">
-                    <div className="truncate font-medium text-[var(--text-primary)]">
-                      {proj.name}
-                    </div>
-                    <div className="truncate font-mono text-[10px] text-[var(--text-metadata)]">
-                      {folderPath}
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap items-center gap-2">
-                    {grouped
-                      .filter((g) => isParallelAccountHarnessId(g.id) && g.items.length > 1)
-                      .map((g) => (
-                        <label
-                          key={g.id}
-                          className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-secondary)]"
-                        >
-                          <span>{harnessLabel(g.id)}:</span>
-                          <Dropdown label={`${harnessLabel(g.id)} default account for folder`} value={current[g.id] ?? ""} onChange={(next) => {
-                              const nextVal = next || null;
-                              void setFolderDefault(folderPath, g.id, nextVal);
-                            }} options={[{value: "", label: ["Global default"].join(" ").trim()},
-...(g.items.map((acct) => (
-                              ({value: acct.id, label: [(acct.label)].join(" ").trim()})
-                            )))]}  />
-                        </label>
-                      ))}
-                  </div>
-                </div>
+                  icon={Folder}
+                  title={proj.name}
+                  meta={<span className="st-code !text-[var(--text-metadata)]">{proj.path}</span>}
+                  actions={parallel.map((g) => (
+                    <span key={g.id} className="flex items-center gap-1.5" title={harnessLabel(g.id)}>
+                      <img src={agentIcon(g.id)} alt="" width={14} height={14} className="h-3.5 w-3.5 object-contain" />
+                      <Dropdown
+                        size="sm"
+                        width={132}
+                        label={w.folderFor(harnessLabel(g.id), proj.name)}
+                        value={current[g.id] ?? ""}
+                        onChange={(next) => void setFolderDefault(proj.path, g.id, next || null)}
+                        options={[{ value: "", label: w.globalDefault }, ...g.items.map((acct) => ({ value: acct.id, label: acct.label }))]}
+                      />
+                    </span>
+                  ))}
+                />
               );
             })}
-          </div>
-        </div>
+          </List>
+        </Block>
       )}
 
       {readOnlySummaries.length > 0 && (
-        <div className="divide-y divide-[var(--border)] rounded-lg border border-[var(--border)] bg-[var(--surface)]/30">
-          {readOnlySummaries.map((item) => {
-            const iconSrc = agentIcon(item.harness);
-            return (
-              <div
+        <Block title={w.otherTitle}>
+          <List>
+            {readOnlySummaries.map((item) => (
+              <Item
                 key={item.harness}
-                className="flex flex-wrap items-center justify-between gap-2 px-3.5 py-2.5 text-[11.5px]"
-              >
-                <div className="flex flex-wrap items-center gap-2">
-                  {iconSrc ? (
-                    <img
-                      src={iconSrc}
-                      alt=""
-                      width={14}
-                      height={14}
-                      className="h-3.5 w-3.5 shrink-0 object-contain"
-                      draggable={false}
-                    />
-                  ) : null}
-                  <span className="font-medium text-[var(--text-primary)]">{item.title}</span>
-                  <span className="rounded-full border border-[var(--border)] px-2 py-0.5 text-[10px] text-[var(--text-metadata)]">
-                    {item.badge}
-                  </span>
-                  <span className="text-[var(--text-secondary)]">{item.detail}</span>
-                </div>
-                <span className="text-[11px] text-[var(--text-metadata)]">{item.note}</span>
-              </div>
-            );
-          })}
-        </div>
+                tile={<MarkTile src={agentIcon(item.harness)} name={item.title} />}
+                title={item.title}
+                chips={<StatusChip>{item.badge}</StatusChip>}
+                meta={[item.detail, item.note].filter(Boolean).join(" · ")}
+              />
+            ))}
+          </List>
+        </Block>
       )}
 
-      {/* Guided Add Sign-in Modal */}
-      {addOpen && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-xs"
-          onClick={() => {
-            if (!loginInProgress) setAddOpen(false);
-          }}
-        >
-          <div
-            className="w-full max-w-[460px] rounded-xl border border-[var(--border-hover)] bg-[var(--bg)] p-5 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <div className="flex items-center justify-between">
-              <h3 className="text-[14px] font-semibold text-[var(--text-primary)]">
-                Add Subscription Sign-in
-              </h3>
-              <button
-                type="button"
-                className="text-[12px] text-[var(--text-metadata)] hover:text-[var(--text-primary)]"
-                onClick={() => {
-                  if (loginInProgress) void cancelLogin();
-                  setAddOpen(false);
-                }}
-              >
-                ✕
-              </button>
+      <Modal
+        open={addOpen}
+        onClose={() => setAddOpen(false)}
+        title={w.dialogTitle}
+        subtitle={w.dialogSubtitle}
+        width="min(560px, 92vw)"
+        busy={loginInProgress}
+        footer={
+          <>
+            <Button
+              onClick={() => {
+                if (loginInProgress) void cancelLogin();
+                setAddOpen(false);
+              }}
+            >
+              {loginInProgress ? w.cancelSignIn : w.cancel}
+            </Button>
+            <Button tone="primary" busy={loginInProgress} disabled={loginInProgress} onClick={() => void handleAddSubmit()}>
+              {loginInProgress ? w.waitingButton : w.signIn}
+            </Button>
+          </>
+        }
+      >
+        <div className="flex flex-col gap-4 p-5">
+          <Field label={w.whichAgent}>
+            <fieldset disabled={loginInProgress} className="min-w-0 disabled:opacity-50">
+              <OptionCards
+                label={w.whichAgent}
+                value={addHarness}
+                onChange={setAddHarness}
+                options={HARNESS_GROUPS.map((g) => ({
+                  value: g.id,
+                  label: harnessLabel(g.id),
+                  hint: w.accountKind[g.id as keyof Words["accountKind"]],
+                  tile: <MarkTile src={agentIcon(g.id)} name={g.name} />,
+                }))}
+              />
+            </fieldset>
+          </Field>
+
+          <Field label={w.name} htmlFor="add-sign-in-name" error={addError} hint={addHarness === "antigravity" ? w.nameHintAntigravity : w.nameHint}>
+            <TextInput
+              id="add-sign-in-name"
+              placeholder={w.namePlaceholder}
+              value={addLabel}
+              disabled={loginInProgress}
+              onChange={(e) => setAddLabel(e.target.value)}
+            />
+          </Field>
+
+          {addHarness === "antigravity" ? (
+            <Note>
+              <div className="font-medium text-[var(--text-primary)]">{w.switchingTitle}</div>
+              {w.switchingBody}
+            </Note>
+          ) : (
+            <div className="flex flex-col gap-2.5">
+              <Checkbox checked={addCopyFromDefault} onChange={setAddCopyFromDefault} disabled={loginInProgress} label={w.copy} />
+              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1 pl-6 text-[length:var(--text-xs)] text-[var(--text-metadata)]">
+                <dt className="font-medium text-[var(--text-secondary)]">{w.copies}</dt>
+                <dd>{addHarness === "claude" ? w.copyClaude : w.copyCodex}</dd>
+                <dt className="font-medium text-[var(--text-secondary)]">{w.neverCopies}</dt>
+                <dd>{addHarness === "claude" ? w.neverClaude : w.neverCodex}</dd>
+              </dl>
             </div>
+          )}
 
-            <div className="mt-4 flex flex-col gap-3.5">
-              <div>
-                <div className="mb-1.5 text-[11.5px] font-medium text-[var(--text-secondary)]">
-                  1. Choose CLI harness
-                </div>
-                <div className="grid grid-cols-3 gap-2">
-                  {HARNESS_GROUPS.map((g) => (
-                    <button
-                      key={g.id}
-                      type="button"
-                      disabled={loginInProgress}
-                      onClick={() => setAddHarness(g.id)}
-                      className={`rounded-lg border px-2.5 py-2 text-left transition-colors ${
-                        addHarness === g.id
-                          ? "border-[var(--text-primary)] bg-[var(--text-primary)]/[0.06]"
-                          : "border-[var(--border)] bg-[var(--surface)]/40 hover:border-[var(--border-hover)]"
-                      }`}
-                    >
-                      <div className="text-[12px] font-semibold text-[var(--text-primary)]">
-                        {g.name}
-                      </div>
-                      <div className="mt-0.5 font-mono text-[9.5px] text-[var(--text-metadata)] truncate">
-                        {g.id === "claude"
-                          ? "CLAUDE_CONFIG_DIR"
-                          : g.id === "codex"
-                            ? "CODEX_HOME"
-                            : "Active slot"}
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-[11.5px] font-medium text-[var(--text-secondary)]">
-                  2. Display label
-                </label>
-                <input
-                  className={inputCls}
-                  placeholder="e.g. Personal, Work, Client A"
-                  value={addLabel}
-                  disabled={loginInProgress}
-                  onChange={(e) => setAddLabel(e.target.value)}
-                />
-                <div className="mt-1 text-[10.5px] text-[var(--text-metadata)]">
-                  {addHarness === "antigravity"
-                    ? "Signed in via `agy login` in a private 0700 vault without disturbing your current session. Renaming never moves the slot."
-                    : "Stored in an opaque isolated folder (mode 0700) with Feynest hooks auto-provisioned. Renaming never moves the folder."}
-                </div>
-              </div>
-
-              {addHarness === "antigravity" ? (
-                <div className="rounded-md border border-[var(--border)] bg-[var(--surface)]/40 px-2.5 py-2 text-[10.5px] leading-relaxed text-[var(--text-secondary)]">
-                  <div className="font-medium text-[var(--text-primary)]">How Antigravity switching works</div>
-                  <div className="mt-0.5">
-                    Antigravity (<code className="font-mono">agy</code>) uses one active Google sign-in at a time. Feynest keeps each login saved in its own vault so you can track live quota for all accounts and 1-click swap atomically whenever you want. Your skills, MCP servers, and settings stay shared automatically.
-                  </div>
-                </div>
-              ) : (
-                <div className="flex flex-col gap-1.5">
-                  <Checkbox checked={addCopyFromDefault} onChange={(checked) => setAddCopyFromDefault(checked)} disabled={loginInProgress} label={<><span>
-                      Copy skills, commands &amp; preferences once from System default{" "}
-                      <span className="text-[var(--text-metadata)]">(never symlinks)</span>
-                    </span></>} />
-                  <div className="rounded-md border border-[var(--border)] bg-[var(--surface)]/40 px-2.5 py-2 text-[10.5px] leading-relaxed">
-                    {addHarness === "claude" ? (
-                      <>
-                        <div className="text-[var(--status-ok-ink)]">
-                          ✓ Copies: <code className="font-mono">skills/</code>, <code className="font-mono">commands/</code>,{" "}
-                          <code className="font-mono">agents/</code>, <code className="font-mono">CLAUDE.md</code>, sanitized{" "}
-                          <code className="font-mono">settings.json</code>
-                        </div>
-                        <div className="text-[var(--status-err-ink)]">
-                          ✕ Never copies: <code className="font-mono">.claude.json</code>, credentials,{" "}
-                          <code className="font-mono">projects/</code>, <code className="font-mono">history</code>
-                        </div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="text-[var(--status-warn-ink)]">
-                          ⚠ Copies <code className="font-mono">config.toml</code> only when no inline API secrets are detected
-                        </div>
-                        <div className="text-[var(--status-err-ink)]">
-                          ✕ Never copies: <code className="font-mono">auth.json</code>, <code className="font-mono">sessions/</code>,{" "}
-                          <code className="font-mono">history.jsonl</code>, <code className="font-mono">*.sqlite</code>
-                        </div>
-                      </>
-                    )}
-                  </div>
-                </div>
-              )}
-
-              {loginInProgress && (
-                <div className="rounded-md border border-[color-mix(in_srgb,var(--status-warn)_30%,transparent)] bg-[var(--status-warn-soft)] px-3 py-2 text-[11.5px] text-[var(--status-warn-ink)]">
-                  Waiting for browser sign-in to finish (5-minute timeout)… Complete sign-in in your browser; Feynest will verify credentials landed in the isolated folder.
-                </div>
-              )}
-
-              {addError && (
-                <div className="rounded-md border border-[color-mix(in_srgb,var(--status-err)_30%,transparent)] bg-[var(--status-err-soft)] px-3 py-2 text-[11.5px] text-[var(--status-err-ink)]">
-                  {addError}
-                </div>
-              )}
-
-              <div className="mt-1 flex items-center justify-end gap-2">
-                <button
-                  type="button"
-                  className={ghostBtnCls}
-                  onClick={() => {
-                    if (loginInProgress) void cancelLogin();
-                    setAddOpen(false);
-                  }}
-                >
-                  {loginInProgress ? "Cancel sign-in" : "Cancel"}
-                </button>
-                <button
-                  type="button"
-                  className={primaryBtnCls}
-                  disabled={loginInProgress}
-                  onClick={() => void handleAddSubmit()}
-                >
-                  {loginInProgress ? "Waiting for browser…" : "Sign in with Browser →"}
-                </button>
-              </div>
-            </div>
-          </div>
+          {loginInProgress && <Note tone="warn" role="status">{w.waiting}</Note>}
         </div>
-      )}
+      </Modal>
     </div>
   );
 }

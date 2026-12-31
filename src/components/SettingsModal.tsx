@@ -274,7 +274,7 @@ export function SettingsModal({ onClose }: Props) {
                   subtitle={t.pro.subtitle}
                   onClose={onClose}
                 />
-                <div className="flex-1 overflow-y-auto px-6 py-5">
+                <div className="st-embed flex-1 overflow-y-auto px-6 py-5">
                   <PlanAccountSettings />
                 </div>
               </div>
@@ -299,6 +299,8 @@ export function SettingsModal({ onClose }: Props) {
               <GeneralPage
                 onOpenShortcuts={() => setSubpage("shortcuts")}
                 onOpenAdvanced={() => setSubpage("advanced")}
+                onReportProblem={handleReportProblem}
+                appVersion={appVersion}
                 onClose={onClose}
               />
             ) : page === "appearance" ? (

@@ -11,7 +11,7 @@ import {
 import { useHarnessProfilesStore } from "../stores/harnessProfilesStore";
 
 const inputCls =
-  "w-full rounded-md border border-[var(--border)] bg-[var(--surface)]/60 px-2.5 py-1.5 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-faint)] outline-none transition-colors duration-quick hover:border-[var(--border-hover)] focus:border-[var(--accent)]";
+  "tc-input w-full";
 
 const MAX_RENDERED_ITEMS = 120;
 
@@ -173,10 +173,10 @@ export function ModelPickerCombobox({
           role="dialog"
           aria-label={`${ariaLabel} catalog`}
           data-settings-popover-open="true"
-          className="absolute right-0 z-50 mt-1 flex w-full flex-col overflow-hidden rounded-md border border-[var(--border-hover)] bg-[var(--bg)] shadow-lg"
+          className="absolute right-0 z-50 mt-1 flex w-full flex-col overflow-hidden rounded-[10px] border border-[var(--divider-strong)] bg-[var(--surface-card)] shadow-[var(--shadow-elev-2)]"
           style={{ minWidth: 292 }}
         >
-          <div className="flex items-center gap-1.5 border-b border-[var(--border)] bg-[var(--surface)]/50 px-2 py-1.5">
+          <div className="flex items-center gap-1.5 border-b border-[var(--border)] bg-[var(--surface-inset)] px-2 py-1.5">
             <Search size={12} className="shrink-0 text-[var(--text-faint)]" aria-hidden="true" />
             <input
               ref={searchInputRef}
@@ -193,7 +193,7 @@ export function ModelPickerCombobox({
                 aria-pressed={freeOnly}
                 className={`shrink-0 rounded px-1.5 py-0.5 text-[10.5px] font-medium transition-colors duration-quick ${
                   freeOnly
-                    ? "bg-[var(--green,#16a34a)]/18 text-[var(--green,#16a34a)] ring-1 ring-[var(--green,#16a34a)]/40"
+                    ? "bg-[var(--status-ok-soft)] text-[var(--status-ok-ink)] ring-1 ring-[var(--status-ok)]"
                     : "border border-[var(--border)] text-[var(--text-metadata)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)]"
                 }`}
                 onClick={() => setFreeOnly((v) => !v)}
@@ -267,7 +267,7 @@ export function ModelPickerCombobox({
                         <span
                           className={`shrink-0 rounded px-1 py-0.2 text-[9.5px] font-medium ${
                             model.isFree
-                              ? "bg-[var(--green,#16a34a)]/15 text-[var(--green,#16a34a)]"
+                              ? "bg-[var(--status-ok-soft)] text-[var(--status-ok-ink)]"
                               : "bg-[var(--surface)] text-[var(--text-metadata)]"
                           }`}
                         >

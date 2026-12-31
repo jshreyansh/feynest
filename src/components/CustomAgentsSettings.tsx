@@ -1,5 +1,5 @@
-import { Dropdown, Checkbox } from "./ui/parts";
 import { useEffect, useMemo, useState } from "react";
+import { MessageSquare, PackagePlus, RefreshCw, SquareTerminal } from "lucide-react";
 import {
   CUSTOM_AGENT_PRESETS,
   builtinOverlapForRegistryId,
@@ -10,24 +10,13 @@ import {
   type CustomAgentProtocol,
   type CustomAgentRecord,
 } from "../../shared/custom-agents";
+import { useT } from "../i18n/useT";
 import { useCustomAgentsStore } from "../stores/customAgentsStore";
+import { RegistryIntro } from "./settings/AgentIntros";
+import { Blank, Block, Item, List, MarkTile, Note, OptionCards } from "./settings/settingsKit";
+import { Button, Checkbox, Dropdown, Field, SearchInput, StatusChip, Switch, TextArea, TextInput } from "./ui/parts";
 
-const inputCls =
-  "w-full rounded-md border border-[var(--border)] bg-[var(--surface)]/60 px-2.5 py-1.5 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-faint)] outline-none transition-colors duration-quick hover:border-[var(--border-hover)] focus:border-[var(--accent)]";
-
-const selectCls =
-  "w-full rounded-md border border-[var(--border)] bg-[var(--surface)]/60 px-2.5 py-1.5 text-[12px] text-[var(--text-primary)] outline-none transition-colors duration-quick hover:border-[var(--border-hover)] focus:border-[var(--accent)]";
-
-const primaryBtnCls =
-  "rounded-md bg-[var(--text-primary)] px-3 py-1.5 text-[12px] font-medium text-[var(--bg)] transition-opacity duration-quick hover:opacity-90 disabled:opacity-40";
-
-const ghostBtnCls =
-  "rounded-md border border-[var(--border)] px-2.5 py-1 text-[11.5px] text-[var(--text-secondary)] transition-colors duration-quick hover:border-[var(--border-hover)] hover:text-[var(--text-primary)] disabled:opacity-40";
-
-const dangerTextBtnCls =
-  "text-[11.5px] text-[var(--text-metadata)] transition-colors duration-quick hover:text-[var(--status-err-ink)]";
-
-function parseEnvText(text: string): { env?: Record<string, string>; error?: string } {
+function parseEnvText(text: string, badLine: (line: number) => string): { env?: Record<string, string>; error?: string } {
   const lines = text.split(/\r?\n/);
   const out: Record<string, string> = {};
   for (let i = 0; i < lines.length; i += 1) {
@@ -35,7 +24,7 @@ function parseEnvText(text: string): { env?: Record<string, string>; error?: str
     if (!line || line.startsWith("#")) continue;
     const eq = line.indexOf("=");
     if (eq <= 0) {
-      return { error: `Line ${i + 1}: expected KEY=VALUE format.` };
+      return { error: badLine(i + 1) };
     }
     const key = line.slice(0, eq).trim();
     const val = line.slice(eq + 1);
@@ -110,27 +99,14 @@ function draftFromRecord(record: CustomAgentRecord): CustomAgentDraft {
   };
 }
 
+/** Registry icons are drawn for a light page, so they sit on a white plate in both themes. */
 function AgentAvatar({ name, iconUrl }: { name: string; iconUrl?: string }) {
-  if (iconUrl) {
-    return (
-      <img
-        src={iconUrl}
-        alt=""
-        width={20}
-        height={20}
-        className="h-5 w-5 shrink-0 rounded-[4px] bg-white/90 object-contain p-[2px]"
-        draggable={false}
-      />
-    );
-  }
-  return (
-    <span className="inline-flex h-[18px] w-[18px] shrink-0 items-center justify-center rounded-[4px] border border-[var(--border)] bg-[var(--surface)] text-[10px] font-semibold text-[var(--text-secondary)]">
-      {(name.trim()[0] ?? "A").toUpperCase()}
-    </span>
-  );
+  if (!iconUrl) return <MarkTile name={name || "A"} />;
+  return <span className="st-tile st-tile-plate" aria-hidden="true"><img src={iconUrl} alt="" draggable={false} /></span>;
 }
 
 export function CustomAgentsSettings() {
+  const w = useT().cx.customAgents;
   const agents = useCustomAgentsStore((s) => s.agents);
   const platformTarget = useCustomAgentsStore((s) => s.platformTarget);
   const runners = useCustomAgentsStore((s) => s.runners);
@@ -179,6 +155,19 @@ export function CustomAgentsSettings() {
     );
   }, [registry, search]);
 
+  // With nothing added yet, the page shows what there is to add.
+  const bare = loaded && agents.length === 0;
+  useEffect(() => {
+    if (bare && !registry && !registryLoading && !registryError) void fetchRegistry(false);
+  }, [bare, registry, registryLoading, registryError, fetchRegistry]);
+  const others = useMemo(() => (registry?.agents ?? []).filter((a) => !builtinOverlapForRegistryId(a.id)), [registry]);
+  const introActions = (
+    <span className="flex flex-none gap-2">
+      <Button size="sm" tone="quiet" onClick={() => openEditor()}>{w.add}</Button>
+      <Button size="sm" aria-expanded={false} onClick={() => openRegistry()}>{w.browse}</Button>
+    </span>
+  );
+
   const openRegistry = () => {
     const next = !registryOpen;
     setRegistryOpen(next);
@@ -190,7 +179,7 @@ export function CustomAgentsSettings() {
   const handleSaveCustom = async () => {
     if (!draft) return;
     setDraftError(null);
-    const parsedEnv = parseEnvText(draft.envText);
+    const parsedEnv = parseEnvText(draft.envText, w.envError);
     if (parsedEnv.error) {
       setDraftError(parsedEnv.error);
       return;
@@ -240,425 +229,278 @@ export function CustomAgentsSettings() {
     }
   };
 
+  const openEditor = () => {
+    setDraftError(null);
+    setDraft(draftFromPreset("aider"));
+  };
+  const patch = (next: Partial<CustomAgentDraft>) => setDraft((d) => (d ? { ...d, ...next } : d));
+  const runnerNames = ["npx", "uvx"] as const;
+
   return (
-    <div className="flex flex-col gap-5">
-      <div className="flex items-start justify-between gap-4">
-        <div className="flex flex-col gap-1">
-          <div className="tc-eyebrow">ACP Registry &amp; Custom CLIs</div>
-          <p className="text-[12px] text-[var(--text-metadata)]">
-            Install verified Agent Client Protocol (ACP) agents for Chat mode, or register any local
-            CLI (Aider, Goose, Pi, OpenClaw, custom scripts) for Terminal tiles.
-          </p>
-        </div>
-        <div className="flex shrink-0 items-center gap-1.5">
-          <button type="button" className={ghostBtnCls} onClick={openRegistry}>
-            {registryOpen ? "Hide Registry" : "Browse ACP Registry"}
-          </button>
-          <button
-            type="button"
-            className={ghostBtnCls}
-            onClick={() => {
-              setDraftError(null);
-              setDraft(draftFromPreset("aider"));
-            }}
-          >
-            + Add Custom CLI
-          </button>
-        </div>
-      </div>
-
-      {/* Installed ACP Registry & Custom CLI agents */}
-      {agents.length > 0 ? (
-        <div className="flex flex-col gap-2">
-          {agents.map((agent) => {
-            const protocolLabel =
-              agent.protocol === "acp"
-                ? agent.supportsTerminal
-                  ? "ACP + Terminal"
-                  : "ACP Chat"
-                : "Terminal CLI";
-            return (
-              <div
-                key={agent.id}
-                className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface)]/35 px-3 py-2.5"
-              >
-                <div className="flex min-w-0 items-center gap-2.5">
-                  <AgentAvatar name={agent.name} iconUrl={agent.iconUrl} />
-                  <div className="flex min-w-0 flex-col gap-0.5">
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="truncate text-[12.5px] font-medium text-[var(--text-primary)]">
-                        {agent.name}
-                      </span>
-                      <span className="rounded bg-[var(--surface)] px-1.5 py-0.5 text-[10.5px] text-[var(--text-metadata)]">
-                        {protocolLabel}
-                      </span>
-                      {agent.source === "acp-registry" && (
-                        <span className="rounded bg-[var(--surface)] px-1.5 py-0.5 text-[10.5px] text-[var(--text-metadata)]">
-                          {agent.runnerKind ?? "registry"}
-                          {agent.registryVersion ? ` · v${agent.registryVersion}` : ""}
-                        </span>
-                      )}
-                      {!agent.enabled && (
-                        <span className="rounded bg-[var(--surface)] px-1.5 py-0.5 text-[10.5px] text-[var(--text-faint)]">
-                          Disabled
-                        </span>
-                      )}
-                    </div>
-                    <span className="truncate font-mono text-[11px] text-[var(--text-metadata)]">
-                      {[agent.command, ...agent.args].join(" ")}
+    <div className="flex flex-col gap-6">
+      <Block
+        title={w.title}
+        count={agents.length}
+        hint={w.hint}
+        action={
+          (agents.length > 0 || draft || registryOpen) && (
+            <>
+              <Button size="sm" aria-expanded={registryOpen} onClick={openRegistry}>{registryOpen ? w.hide : w.browse}</Button>
+              {!draft && <Button size="sm" onClick={openEditor}>{w.add}</Button>}
+            </>
+          )
+        }
+      >
+        {agents.length > 0 ? (
+          <List>
+            {agents.map((agent) => {
+              const registryAgent = agent.source === "acp-registry";
+              const kind = agent.protocol !== "acp" ? w.kinds.terminal : agent.supportsTerminal ? w.kinds.both : w.kinds.chat;
+              return (
+                <Item
+                  key={agent.id}
+                  tile={<AgentAvatar name={agent.name} iconUrl={agent.iconUrl} />}
+                  muted={!agent.enabled}
+                  title={agent.name}
+                  chips={<StatusChip>{kind}</StatusChip>}
+                  meta={
+                    <span className="line-clamp-1" title={[agent.command, ...agent.args].join(" ")}>
+                      {registryAgent && `${[w.fromRegistry, agent.registryVersion && `v${agent.registryVersion}`, agent.runnerKind].filter(Boolean).join(" · ")} · `}
+                      <span className="st-code !text-[var(--text-metadata)]">{[agent.command, ...agent.args].join(" ")}</span>
                     </span>
-                  </div>
-                </div>
-                <div className="flex shrink-0 items-center gap-2.5">
-                  <button
-                    type="button"
-                    className={ghostBtnCls}
-                    onClick={() => void setEnabled(agent.id, !agent.enabled)}
-                  >
-                    {agent.enabled ? "Disable" : "Enable"}
-                  </button>
-                  {agent.source === "custom" && (
-                    <button
-                      type="button"
-                      className={ghostBtnCls}
-                      onClick={() => {
-                        setDraftError(null);
-                        setDraft(draftFromRecord(agent));
-                      }}
-                    >
-                      Edit
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    className={dangerTextBtnCls}
-                    onClick={() => void removeAgent(agent.id)}
-                  >
-                    {agent.source === "acp-registry" ? "Uninstall" : "Remove"}
-                  </button>
-                </div>
-              </div>
-            );
-          })}
-        </div>
-      ) : (
-        <div className="rounded-lg border border-dashed border-[var(--border)] px-3 py-3 text-[12px] text-[var(--text-metadata)]">
-          No ACP Registry or custom CLI agents added yet. Browse the official ACP Registry or add a
-          local CLI to launch it from any agent picker.
-        </div>
-      )}
-
-      {/* Custom CLI / Custom ACP editor */}
-      {draft && (
-        <div className="flex flex-col gap-3 rounded-lg border border-[var(--border-hover)] bg-[var(--surface)]/50 p-3.5">
-          <div className="flex items-center justify-between">
-            <span className="text-[12.5px] font-medium text-[var(--text-primary)]">
-              {draft.id ? "Edit Custom Agent" : "Add Custom CLI or ACP Agent"}
-            </span>
-            <button
-              type="button"
-              className="text-[11.5px] text-[var(--text-metadata)] hover:text-[var(--text-primary)]"
-              onClick={() => setDraft(null)}
-            >
-              Cancel
-            </button>
-          </div>
-
-          {!draft.id && (
-            <div className="grid grid-cols-2 gap-2.5">
-              <label className="flex flex-col gap-1">
-                <span className="text-[11px] text-[var(--text-metadata)]">Starter template</span>
-                <Dropdown label="Starter template" value={draft.presetId} onChange={(next) => setDraft(draftFromPreset(next))} options={[...(CUSTOM_AGENT_PRESETS.map((preset) => (
-                    ({value: preset.id, label: [(preset.label)].join(" ").trim()})
-                  )))]}  />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="text-[11px] text-[var(--text-metadata)]">Protocol</span>
-                <Dropdown label="Agent protocol" value={draft.protocol} onChange={(next) => {
-                    const protocol = next as CustomAgentProtocol;
-                    setDraft({
-                      ...draft,
-                      protocol,
-                      supportsTerminal: protocol === "pty-only" ? true : draft.supportsTerminal,
-                    });
-                  }} options={[{value: "pty-only", label: ["Terminal CLI (Native PTY tile)"].join(" ").trim()},
-{value: "acp", label: ["ACP Server (Structured Chat over stdio)"].join(" ").trim()}]}  />
-              </label>
-            </div>
-          )}
-
-          <div className="grid grid-cols-2 gap-2.5">
-            <label className="flex flex-col gap-1">
-              <span className="text-[11px] text-[var(--text-metadata)]">Display name</span>
-              <input
-                type="text"
-                className={inputCls}
-                value={draft.name}
-                placeholder="e.g. Aider, Goose, My Agent"
-                onChange={(e) => setDraft({ ...draft, name: e.target.value })}
-              />
-            </label>
-            <label className="flex flex-col gap-1">
-              <span className="text-[11px] text-[var(--text-metadata)]">
-                {draft.protocol === "acp" ? "ACP executable" : "CLI command or path"}
-              </span>
-              <input
-                type="text"
-                className={`${inputCls} font-mono`}
-                value={draft.command}
-                placeholder={draft.protocol === "acp" ? "e.g. goose or /usr/local/bin/my-acp" : "e.g. aider"}
-                onChange={(e) => setDraft({ ...draft, command: e.target.value })}
-              />
-            </label>
-          </div>
-
-          <label className="flex flex-col gap-1">
-            <span className="text-[11px] text-[var(--text-metadata)]">
-              {draft.protocol === "acp" ? "ACP arguments (space-separated)" : "Launch arguments (optional)"}
-            </span>
-            <input
-              type="text"
-              className={`${inputCls} font-mono`}
-              value={draft.argsText}
-              placeholder={draft.protocol === "acp" ? "e.g. acp or --acp" : "e.g. --model sonnet"}
-              onChange={(e) => setDraft({ ...draft, argsText: e.target.value })}
+                  }
+                  actions={
+                    <>
+                      {agent.source === "custom" && (
+                        <Button
+                          size="sm"
+                          tone="quiet"
+                          aria-label={w.editNamed(agent.name)}
+                          onClick={() => {
+                            setDraftError(null);
+                            setDraft(draftFromRecord(agent));
+                          }}
+                        >
+                          {w.edit}
+                        </Button>
+                      )}
+                      <Button size="sm" tone="quiet" aria-label={w.removeNamed(agent.name)} onClick={() => void removeAgent(agent.id)}>
+                        {registryAgent ? w.uninstall : w.remove}
+                      </Button>
+                      <Switch checked={agent.enabled} label={w.turnOn(agent.name)} onChange={(on) => void setEnabled(agent.id, on)} />
+                    </>
+                  }
+                />
+              );
+            })}
+          </List>
+        ) : !draft && !registryOpen && (
+          others.length > 0 ? (
+            <RegistryIntro
+              agents={others}
+              action={introActions}
+              onPick={(name) => {
+                setSearch(name);
+                setRegistryOpen(true);
+              }}
             />
-          </label>
+          ) : (
+            <Blank icon={PackagePlus} title={w.none} action={introActions}>{w.noneHint}</Blank>
+          )
+        )}
 
-          {draft.protocol === "acp" && (
-            <div className="flex flex-col gap-2 rounded-md border border-[var(--border)] bg-[var(--surface)]/30 p-2.5">
-              <Checkbox checked={draft.supportsTerminal} onChange={(checked) => setDraft({ ...draft, supportsTerminal: checked })}  label={<>Also allow switching to interactive Native Terminal mode
-              </>} />
-              {draft.supportsTerminal && (
-                <div className="grid grid-cols-2 gap-2.5">
-                  <label className="flex flex-col gap-1">
-                    <span className="text-[11px] text-[var(--text-metadata)]">
-                      Terminal command (defaults to executable)
-                    </span>
-                    <input
-                      type="text"
-                      className={`${inputCls} font-mono`}
-                      value={draft.terminalCommand}
-                      placeholder={draft.command || "same as ACP executable"}
-                      onChange={(e) => setDraft({ ...draft, terminalCommand: e.target.value })}
+        {draft && (
+          <div className="st-list st-formcard">
+            <div className="st-form">
+              <span className="st-card-title">{draft.id ? w.editTitle : w.newTitle}</span>
+              {!draft.id && (
+                <>
+                  <Field label={w.template}>
+                    <Dropdown
+                      size="md"
+                      label="Starter template"
+                      value={draft.presetId}
+                      onChange={(next) => setDraft(draftFromPreset(next))}
+                      options={CUSTOM_AGENT_PRESETS.map((preset) => ({ value: preset.id, label: preset.label }))}
                     />
-                  </label>
-                  <label className="flex flex-col gap-1">
-                    <span className="text-[11px] text-[var(--text-metadata)]">Terminal arguments</span>
-                    <input
-                      type="text"
-                      className={`${inputCls} font-mono`}
-                      value={draft.terminalArgsText}
-                      placeholder="e.g. session"
-                      onChange={(e) => setDraft({ ...draft, terminalArgsText: e.target.value })}
-                    />
-                  </label>
-                </div>
+                  </Field>
+                  <OptionCards<CustomAgentProtocol>
+                    columns={2}
+                    label={w.protocol}
+                    value={draft.protocol}
+                    onChange={(protocol) => patch({ protocol, supportsTerminal: protocol === "pty-only" ? true : draft.supportsTerminal })}
+                    options={[
+                      { value: "pty-only", label: w.inTerminal, hint: w.inTerminalHint, tile: <MarkTile name=""><SquareTerminal size={15} strokeWidth={1.75} /></MarkTile> },
+                      { value: "acp", label: w.inChat, hint: w.inChatHint, tile: <MarkTile name=""><MessageSquare size={15} strokeWidth={1.75} /></MarkTile> },
+                    ]}
+                  />
+                </>
               )}
+              <Field label={w.name} htmlFor="custom-agent-name">
+                <TextInput id="custom-agent-name" value={draft.name} placeholder={w.namePlaceholder} onChange={(e) => patch({ name: e.target.value })} />
+              </Field>
+              <div className="grid grid-cols-2 gap-3">
+                <Field label={w.command} htmlFor="custom-agent-command">
+                  <TextInput
+                    id="custom-agent-command"
+                    className="!font-mono"
+                    value={draft.command}
+                    placeholder={draft.protocol === "acp" ? "goose" : "aider"}
+                    onChange={(e) => patch({ command: e.target.value })}
+                  />
+                </Field>
+                <Field label={w.args} htmlFor="custom-agent-args">
+                  <TextInput
+                    id="custom-agent-args"
+                    className="!font-mono"
+                    value={draft.argsText}
+                    placeholder={draft.protocol === "acp" ? "acp" : "--model sonnet"}
+                    onChange={(e) => patch({ argsText: e.target.value })}
+                  />
+                </Field>
+              </div>
+              {draft.protocol === "acp" && (
+                <>
+                  <Checkbox checked={draft.supportsTerminal} onChange={(supportsTerminal) => patch({ supportsTerminal })} label={w.alsoTerminal} />
+                  {draft.supportsTerminal && (
+                    <div className="grid grid-cols-2 gap-3">
+                      <Field label={w.terminalCommand} htmlFor="custom-agent-terminal-command">
+                        <TextInput
+                          id="custom-agent-terminal-command"
+                          className="!font-mono"
+                          value={draft.terminalCommand}
+                          placeholder={draft.command || w.terminalCommandSame}
+                          onChange={(e) => patch({ terminalCommand: e.target.value })}
+                        />
+                      </Field>
+                      <Field label={w.terminalArgs} htmlFor="custom-agent-terminal-args">
+                        <TextInput
+                          id="custom-agent-terminal-args"
+                          className="!font-mono"
+                          value={draft.terminalArgsText}
+                          placeholder="session"
+                          onChange={(e) => patch({ terminalArgsText: e.target.value })}
+                        />
+                      </Field>
+                    </div>
+                  )}
+                </>
+              )}
+              {(draft.protocol === "pty-only" || draft.supportsTerminal) && (
+                <Field label={w.flags}>
+                  <div className="grid grid-cols-3 gap-3">
+                    {([
+                      ["promptFlag", w.promptFlag, "--message"],
+                      ["resumeFlag", w.resumeFlag, "--resume"],
+                      ["autoApproveFlag", w.approveFlag, "--yes"],
+                    ] as const).map(([key, label, example]) => (
+                      <label key={key} className="flex min-w-0 flex-col gap-1">
+                        <span className="tc-meta">{label}</span>
+                        <TextInput className="!font-mono" value={draft[key]} placeholder={example} onChange={(e) => patch({ [key]: e.target.value })} />
+                      </label>
+                    ))}
+                  </div>
+                </Field>
+              )}
+              <Field label={w.env} htmlFor="custom-agent-env" hint={w.envHint}>
+                <TextArea
+                  id="custom-agent-env"
+                  rows={2}
+                  className="!font-mono"
+                  value={draft.envText}
+                  placeholder="OLLAMA_API_BASE=http://127.0.0.1:11434"
+                  onChange={(e) => patch({ envText: e.target.value })}
+                />
+              </Field>
+              {draftError && <Note tone="err" role="alert">{draftError}</Note>}
             </div>
-          )}
-
-          {(draft.protocol === "pty-only" || draft.supportsTerminal) && (
-            <div className="grid grid-cols-3 gap-2.5">
-              <label className="flex flex-col gap-1">
-                <span className="text-[11px] text-[var(--text-metadata)]">Prompt flag (optional)</span>
-                <input
-                  type="text"
-                  className={`${inputCls} font-mono`}
-                  value={draft.promptFlag}
-                  placeholder="e.g. --message"
-                  onChange={(e) => setDraft({ ...draft, promptFlag: e.target.value })}
-                />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="text-[11px] text-[var(--text-metadata)]">Resume flag (optional)</span>
-                <input
-                  type="text"
-                  className={`${inputCls} font-mono`}
-                  value={draft.resumeFlag}
-                  placeholder="e.g. --resume"
-                  onChange={(e) => setDraft({ ...draft, resumeFlag: e.target.value })}
-                />
-              </label>
-              <label className="flex flex-col gap-1">
-                <span className="text-[11px] text-[var(--text-metadata)]">Auto-approve flag</span>
-                <input
-                  type="text"
-                  className={`${inputCls} font-mono`}
-                  value={draft.autoApproveFlag}
-                  placeholder="e.g. --yes"
-                  onChange={(e) => setDraft({ ...draft, autoApproveFlag: e.target.value })}
-                />
-              </label>
+            <div className="st-form-foot">
+              <Button size="sm" tone="quiet" onClick={() => setDraft(null)}>{w.cancel}</Button>
+              <Button size="sm" tone="primary" busy={saving} disabled={saving} onClick={() => void handleSaveCustom()}>
+                {draft.id ? w.save : w.addAgent}
+              </Button>
             </div>
-          )}
-
-          <label className="flex flex-col gap-1">
-            <span className="text-[11px] text-[var(--text-metadata)]">
-              Environment overrides (optional, one KEY=VALUE per line)
-            </span>
-            <textarea
-              rows={2}
-              className={`${inputCls} font-mono`}
-              value={draft.envText}
-              placeholder="OLLAMA_API_BASE=http://127.0.0.1:11434"
-              onChange={(e) => setDraft({ ...draft, envText: e.target.value })}
-            />
-          </label>
-
-          {draftError && (
-            <p className="text-[11.5px] text-[var(--status-err-ink)]">{draftError}</p>
-          )}
-
-          <div className="flex items-center justify-end gap-2">
-            <button type="button" className={ghostBtnCls} onClick={() => setDraft(null)}>
-              Cancel
-            </button>
-            <button
-              type="button"
-              className={primaryBtnCls}
-              disabled={saving}
-              onClick={() => void handleSaveCustom()}
-            >
-              {saving ? "Saving…" : draft.id ? "Update Agent" : "Add Agent"}
-            </button>
           </div>
-        </div>
-      )}
+        )}
+      </Block>
 
-      {/* Official ACP Registry Browser */}
       {registryOpen && (
-        <div className="flex flex-col gap-3 rounded-lg border border-[var(--border)] bg-[var(--surface)]/30 p-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-col gap-0.5">
-              <span className="text-[12.5px] font-medium text-[var(--text-primary)]">
-                Official ACP Registry
-                {registry ? ` (${registry.agents.length} agents)` : ""}
-              </span>
-              <span className="text-[11px] text-[var(--text-metadata)]">
-                Platform: {platformTarget ?? "unknown"} · npx: {runners.npx ? "ready" : "missing"} ·
-                uvx: {runners.uvx ? "ready" : "missing"}
-                {registry ? ` · ${registry.source}` : ""}
-              </span>
-            </div>
-            <button
-              type="button"
-              className={ghostBtnCls}
-              disabled={registryLoading}
-              onClick={() => void fetchRegistry(true)}
-            >
-              {registryLoading ? "Refreshing…" : "Refresh"}
-            </button>
-          </div>
-
-          <input
-            type="text"
-            className={inputCls}
-            value={search}
-            placeholder="Search ACP agents (e.g. Amp, Auggie, Copilot, Goose, Kimi, Pi…)"
-            onChange={(e) => setSearch(e.target.value)}
-          />
-
-          {registryError && (
-            <p className="text-[11.5px] text-[var(--status-err-ink)]">{registryError}</p>
-          )}
-          {installError && (
-            <p className="text-[11.5px] text-[var(--status-err-ink)]">{installError}</p>
-          )}
+        <Block
+          title={w.registry}
+          count={registry?.agents.length}
+          hint={w.registryHint}
+          action={
+            <>
+              {runnerNames.map((name) =>
+                // Quiet when all is well; only a missing one asks for attention.
+                runners[name] ? (
+                  <span key={name} className="tc-meta">{w.runner(name, true)}</span>
+                ) : (
+                  <StatusChip key={name} tone="warn" title={w.runnerMissing(name)}>{w.runner(name, false)}</StatusChip>
+                ),
+              )}
+              <Button
+                size="sm"
+                busy={registryLoading}
+                disabled={registryLoading}
+                leading={<RefreshCw size={12} strokeWidth={1.75} />}
+                title={[platformTarget && w.platform(platformTarget), registry?.source].filter(Boolean).join(" · ") || undefined}
+                onClick={() => void fetchRegistry(true)}
+              >
+                {w.refresh}
+              </Button>
+            </>
+          }
+        >
+          <SearchInput aria-label={w.search} placeholder={w.search} value={search} onChange={setSearch} />
+          {registryError && <Note tone="err" role="alert">{registryError}</Note>}
+          {installError && <Note tone="err" role="alert">{installError}</Note>}
 
           {registryLoading && !registry ? (
-            <div className="py-4 text-center text-[12px] text-[var(--text-metadata)]">
-              Loading official ACP Registry…
-            </div>
+            <p role="status" className="tc-meta py-8 text-center">{w.loading}</p>
+          ) : filteredRegistry.length === 0 ? (
+            <p className="tc-meta py-8 text-center">{search.trim() ? w.noMatch(search.trim()) : w.empty}</p>
           ) : (
-            <div className="flex max-h-[300px] flex-col gap-1.5 overflow-y-auto pr-1">
+            <div className="st-store">
               {filteredRegistry.map((entry) => {
                 const installed = installedByRegistryId.get(entry.id);
                 const runner = selectAcpDistribution(entry, platformTarget, runners);
                 const overlap = builtinOverlapForRegistryId(entry.id);
-                const missingRunner =
-                  (runner?.kind === "npx" && !runners.npx) ||
-                  (runner?.kind === "uvx" && !runners.uvx);
-                const needsUpdate =
-                  installed && installed.registryVersion !== entry.version;
+                const missingRunner = (runner?.kind === "npx" && !runners.npx) || (runner?.kind === "uvx" && !runners.uvx);
+                const needsUpdate = installed && installed.registryVersion !== entry.version;
                 const busy = installingId === entry.id;
-
                 return (
-                  <div
-                    key={entry.id}
-                    className="flex items-center justify-between gap-3 rounded-md border border-[var(--border)]/80 bg-[var(--surface)]/45 px-2.5 py-2"
-                  >
-                    <div className="flex min-w-0 items-start gap-2.5">
-                      <div className="mt-0.5">
-                        <AgentAvatar name={entry.name} iconUrl={entry.icon} />
+                  <div key={entry.id} className="st-store-item">
+                    <div className="flex items-center gap-3">
+                      <AgentAvatar name={entry.name} iconUrl={entry.icon} />
+                      <div className="flex min-w-0 flex-1 flex-col">
+                        <span className="st-item-title whitespace-nowrap" title={entry.name}>{entry.name}</span>
+                        <span className="st-item-meta truncate">{["v" + entry.version, runner?.kind, overlap && w.builtIn].filter(Boolean).join(" · ")}</span>
                       </div>
-                      <div className="flex min-w-0 flex-col gap-0.5">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="truncate text-[12px] font-medium text-[var(--text-primary)]">
-                            {entry.name}
-                          </span>
-                          <span className="text-[10.5px] text-[var(--text-faint)]">
-                            v{entry.version}
-                          </span>
-                          {runner && (
-                            <span className="rounded bg-[var(--surface)] px-1.5 py-0.5 text-[10px] text-[var(--text-metadata)]">
-                              {runner.kind}
-                            </span>
-                          )}
-                          {overlap && (
-                            <span className="rounded bg-[var(--surface)] px-1.5 py-0.5 text-[10px] text-[var(--text-metadata)]">
-                              Built-in {overlap} available
-                            </span>
-                          )}
-                        </div>
-                        {entry.description && (
-                          <span className="line-clamp-2 text-[11px] text-[var(--text-metadata)]">
-                            {entry.description}
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <div className="shrink-0">
                       {!runner ? (
-                        <span className="text-[11px] text-[var(--text-faint)]">Unsupported OS</span>
+                        <span className="tc-meta">{w.unsupported}</span>
                       ) : installed && !needsUpdate ? (
-                        <span className="rounded-md border border-[var(--border)] px-2 py-1 text-[11px] text-[var(--text-metadata)]">
-                          Installed
-                        </span>
+                        <StatusChip tone="ok">{w.installed}</StatusChip>
                       ) : (
-                        <button
-                          type="button"
-                          className={ghostBtnCls}
+                        <Button
+                          size="sm"
+                          busy={busy}
                           disabled={busy || missingRunner}
-                          title={
-                            missingRunner
-                              ? `Install ${runner.kind} on PATH first`
-                              : `Install ${entry.name} via ${runner.kind}`
-                          }
+                          title={missingRunner ? w.runnerMissing(runner.kind) : undefined}
+                          aria-label={missingRunner ? undefined : needsUpdate ? `${w.update} ${entry.name} v${entry.version}` : w.installNamed(entry.name)}
                           onClick={() => void handleInstall(entry)}
                         >
-                          {busy
-                            ? "Installing…"
-                            : missingRunner
-                              ? `Needs ${runner.kind}`
-                              : needsUpdate
-                                ? `Update v${entry.version}`
-                                : "Install"}
-                        </button>
+                          {missingRunner ? w.needs(runner.kind) : needsUpdate ? w.update : w.install}
+                        </Button>
                       )}
                     </div>
+                    {entry.description && <span className="tc-meta line-clamp-2" title={entry.description}>{entry.description}</span>}
                   </div>
                 );
               })}
-              {filteredRegistry.length === 0 && (
-                <div className="py-3 text-center text-[12px] text-[var(--text-metadata)]">
-                  No ACP Registry agents match “{search}”.
-                </div>
-              )}
             </div>
           )}
-        </div>
+        </Block>
       )}
     </div>
   );

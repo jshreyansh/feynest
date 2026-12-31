@@ -1,23 +1,101 @@
 import { useCallback, useEffect, useState } from "react";
+import { Flag, Keyboard, SlidersHorizontal } from "lucide-react";
 import { orderEditors } from "../../../shared/editors";
 import { useT } from "../../i18n/useT";
 import { useEditorStore, watchEditors } from "../../stores/editorStore";
 import { useLocaleStore } from "../../stores/localeStore";
 import { useNotificationStore } from "../../stores/notificationStore";
 import { usePreferencesStore } from "../../stores/preferencesStore";
-import { Dropdown, Segmented } from "../ui/parts";
+import { checkForUpdates, useUpdaterStore } from "../../stores/updaterStore";
+import { Button, StatusChip } from "../ui/parts";
+import { CliArt, DockArt, SearchArt, SwipeArt } from "./settingsArt";
 import {
+  FeynestTile,
   isMac,
+  MarkTile,
   OnOffSwitch,
+  OptionCards,
   SettingsDrillInRow,
   SettingsGroup,
   SettingsPageHeader,
-  SettingsRow,
   SettingsSection,
+  ToggleCard,
 } from "./settingsShared";
 
+/** Which version this is, whether a newer one is out, and where to say something is wrong. */
+function AboutCard({ appVersion, onReportProblem }: { appVersion: string | null; onReportProblem: () => void }) {
+  const t = useT();
+  const { status, downloadPercent, errorMessage, checked } = useUpdaterStore();
+  const [restarting, setRestarting] = useState(false);
+  useEffect(() => {
+    if (status !== "ready") setRestarting(false);
+  }, [status]);
+
+  const busy = status === "checking" || status === "downloading";
+  const upToDate = status === "idle" && checked === "up-to-date";
+  const line =
+    status === "checking" ? t.update_checking_short
+    : status === "downloading" ? t.update_modal_downloading(downloadPercent)
+    : status === "ready" ? t.update_modal_title_ready
+    : status === "error" ? errorMessage ?? t.update_error
+    : upToDate ? t.update_modal_latest
+    : checked === "failed" ? `${t.update_modal_check_failed} ${t.update_modal_check_failed_hint}`
+    : checked === "misplaced" ? t.update_modal_misplaced_hint
+    : t.sv.aboutIdle;
+
+  return (
+    <div className="st-card" data-settings-section="general-about">
+      <div className="flex items-center gap-3.5 px-4 py-3.5">
+        <FeynestTile />
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex items-center gap-2">
+            <span className="text-[length:var(--text-lg)] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+              Feynest <span className="tabular-nums">{appVersion ?? ""}</span>
+            </span>
+            {upToDate && <StatusChip tone="ok">{t.sv.aboutUpToDate}</StatusChip>}
+          </span>
+          <span className="tc-meta text-pretty" aria-live="polite">{line}</span>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          <Button
+            size="sm"
+            tone="quiet"
+            leading={<Flag size={13} strokeWidth={1.75} aria-hidden="true" />}
+            onClick={onReportProblem}
+          >
+            {t.sv.aboutReport}
+          </Button>
+          {status === "ready" ? (
+            <Button
+              size="sm"
+              tone="primary"
+              busy={restarting}
+              onClick={() => {
+                if (restarting) return;
+                setRestarting(true);
+                window.feynest.updater.install();
+              }}
+            >
+              {t.update_restart_short}
+            </Button>
+          ) : (
+            <Button size="sm" tone="neutral" disabled={busy} onClick={() => void checkForUpdates()}>
+              {t.update_check}
+            </Button>
+          )}
+        </div>
+      </div>
+      {status === "downloading" && (
+        <div className="h-[3px] bg-[var(--surface-inset)]" aria-hidden="true">
+          <div className="h-full bg-[var(--accent)]" style={{ width: `${Math.round(downloadPercent)}%` }} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 /** Which editor "Open in" offers first (T20). Nothing to choose from, nothing shown. */
-function DefaultEditorRow() {
+function DefaultEditorCards() {
   const t = useT();
   const editors = useEditorStore((s) => s.editors);
   const defaultEditor = usePreferencesStore((s) => s.defaultEditor);
@@ -26,30 +104,31 @@ function DefaultEditorRow() {
   const current = orderEditors(editors, defaultEditor)[0];
   if (!current) return null;
   return (
-    <SettingsRow
-      settingId="general-default-editor"
-      label={t["editor.defaultLabel"]}
-      description={t["editor.defaultHint"]}
-    >
-      <Dropdown
-        size="md"
-        width={180}
-        label={t["editor.defaultLabel"]}
-        value={current.id}
-        options={editors.map((editor) => ({ value: editor.id, label: editor.name }))}
-        onChange={setDefaultEditor}
-      />
-    </SettingsRow>
+    <SettingsSection title={t["editor.defaultLabel"]} subtitle={t["editor.defaultHint"]}>
+      <div data-setting-id="general-default-editor" className="rounded-[var(--radius-card)]">
+        <OptionCards
+          label={t["editor.defaultLabel"]}
+          value={current.id}
+          columns={3}
+          options={editors.map((editor) => ({ value: editor.id, label: editor.name, tile: <MarkTile name={editor.name} /> }))}
+          onChange={setDefaultEditor}
+        />
+      </div>
+    </SettingsSection>
   );
 }
 
 export function GeneralPage({
   onOpenShortcuts,
   onOpenAdvanced,
+  onReportProblem,
+  appVersion,
   onClose,
 }: {
   onOpenShortcuts: () => void;
   onOpenAdvanced: () => void;
+  onReportProblem: () => void;
+  appVersion: string | null;
   onClose: () => void;
 }) {
   const t = useT();
@@ -132,42 +211,34 @@ export function GeneralPage({
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <SettingsPageHeader title={t.settings_general} onClose={onClose} />
-      <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">
-        <SettingsSection>
-          <SettingsGroup>
-            <SettingsRow settingId="general-language" label={t.language}>
-              <Segmented
-                as="radio"
-                label={t.language}
-                value={locale}
-                options={[
-                  { value: "zh", label: "中文" },
-                  { value: "en", label: "English" },
-                ]}
-                onChange={(v) => setLocale(v)}
-              />
-            </SettingsRow>
+      <div className="flex flex-1 flex-col gap-6 overflow-y-auto px-6 py-5">
+        <AboutCard appVersion={appVersion} onReportProblem={onReportProblem} />
 
-            <DefaultEditorRow />
+        <SettingsSection title={t.language}>
+          <div data-setting-id="general-language" className="rounded-[var(--radius-card)]">
+            <OptionCards
+              label={t.language}
+              value={locale}
+              columns={2}
+              options={[
+                { value: "en", label: "English", tile: <MarkTile name="A" /> },
+                { value: "zh", label: "中文", tile: <MarkTile name="文" /> },
+              ]}
+              onChange={(v) => setLocale(v)}
+            />
+          </div>
+        </SettingsSection>
 
+        <DefaultEditorCards />
+
+        <SettingsSection title={t.sv.behaviourGroup}>
+          <div className="st-grid st-grid-2">
             {cliRegistered !== null && (
-              <SettingsRow
+              <ToggleCard
                 settingId="general-shell-cli"
-                label={
-                  <span className="flex items-center gap-2">
-                    {t.cli_label}
-                    <span
-                      className={`inline-flex h-1.5 w-1.5 rounded-full transition-opacity duration-quick motion-safe:animate-pulse ${
-                        cliBusyLabel
-                          ? "bg-[var(--accent)] opacity-100"
-                          : "opacity-0"
-                      }`}
-                      aria-label={cliBusyLabel ?? undefined}
-                      title={cliBusyLabel ?? undefined}
-                    />
-                  </span>
-                }
-                description={cliStatusText}
+                art={<CliArt on={!!effectiveCliRegistered} />}
+                label={t.cli_label}
+                description={<span aria-live="polite">{cliBusyLabel ?? cliStatusText}</span>}
               >
                 <OnOffSwitch
                   value={!!effectiveCliRegistered}
@@ -178,12 +249,13 @@ export function GeneralPage({
                     off: cliLoading || effectiveCliRegistered === false,
                   }}
                 />
-              </SettingsRow>
+              </ToggleCard>
             )}
 
             {isMac && (
-              <SettingsRow
+              <ToggleCard
                 settingId="general-quit-last-window"
+                art={<DockArt quits={quitOnLastWindowClosed} />}
                 label={t.quit_on_last_window_closed_toggle}
                 description={t.quit_on_last_window_closed_toggle_desc}
               >
@@ -192,15 +264,12 @@ export function GeneralPage({
                   label={t.quit_on_last_window_closed_toggle}
                   onChange={setQuitOnLastWindowClosed}
                 />
-              </SettingsRow>
+              </ToggleCard>
             )}
-          </SettingsGroup>
-        </SettingsSection>
 
-        <SettingsSection title={t.settings_features_group_input}>
-          <SettingsGroup>
-            <SettingsRow
+            <ToggleCard
               settingId="general-global-search"
+              art={<SearchArt on={globalSearchEnabled} />}
               label={t.global_search_toggle}
               description={t.global_search_toggle_desc}
             >
@@ -209,11 +278,12 @@ export function GeneralPage({
                 label={t.global_search_toggle}
                 onChange={setGlobalSearchEnabled}
               />
-            </SettingsRow>
+            </ToggleCard>
 
             {isMac && (
-              <SettingsRow
+              <ToggleCard
                 settingId="general-trackpad-swipe"
+                art={<SwipeArt on={trackpadSwipeFocusEnabled} />}
                 label={t.trackpad_swipe_focus_toggle}
                 description={t.trackpad_swipe_focus_toggle_desc}
               >
@@ -222,21 +292,23 @@ export function GeneralPage({
                   label={t.trackpad_swipe_focus_toggle}
                   onChange={setTrackpadSwipeFocusEnabled}
                 />
-              </SettingsRow>
+              </ToggleCard>
             )}
-          </SettingsGroup>
+          </div>
         </SettingsSection>
 
-        <SettingsSection>
+        <SettingsSection title={t.sv.moreGroup}>
           <SettingsGroup>
             <SettingsDrillInRow
               settingId="shortcuts-overview"
+              leading={<MarkTile name="K"><Keyboard size={16} strokeWidth={1.75} /></MarkTile>}
               label={t.settings_shortcuts}
               description={t.settings_shortcuts_desc}
               onClick={onOpenShortcuts}
             />
             <SettingsDrillInRow
               settingId="advanced-overview"
+              leading={<MarkTile name="A"><SlidersHorizontal size={16} strokeWidth={1.75} /></MarkTile>}
               label={t.settings_advanced}
               description={t.settings_advanced_desc}
               onClick={onOpenAdvanced}

@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
-import { ChevronLeft, ChevronRight, X } from "lucide-react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { Check, ChevronLeft, ChevronRight, X } from "lucide-react";
 import { useT } from "../../i18n/useT";
 import { checkForUpdates, useUpdaterStore } from "../../stores/updaterStore";
 import { Button, Switch } from "../ui/parts";
+import feynestMark from "../../assets/feynest-mark.png";
+import "./settings.css";
+import { Art } from "./settingsKit";
 
 export const isMac =
   typeof window !== "undefined"
@@ -10,6 +13,8 @@ export const isMac =
     : true;
 
 export const MONO_STYLE = { fontFamily: "var(--font-mono)" } as const;
+
+export { Art, MarkTile, OptionCards, type OptionCard } from "./settingsKit";
 
 export function SettingsPageHeader({
   title,
@@ -157,12 +162,14 @@ export function SettingsDrillInRow({
   label,
   description,
   trailing,
+  leading,
   onClick,
   settingId,
 }: {
   label: ReactNode;
   description?: ReactNode;
   trailing?: ReactNode;
+  leading?: ReactNode;
   onClick: () => void;
   settingId?: string;
 }) {
@@ -173,7 +180,8 @@ export function SettingsDrillInRow({
       onClick={onClick}
       className="flex w-full items-center justify-between gap-4 px-4 py-2.5 text-left transition-colors duration-quick hover:bg-[var(--fill-hover)] focus-visible:outline-2 focus-visible:outline-[var(--focus-ring)] focus-visible:-outline-offset-2"
     >
-      <div className="flex min-w-0 flex-col gap-0.5">
+      {leading}
+      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="tc-body-sm text-[var(--text-primary)]">{label}</span>
         {description && <span className="tc-meta">{description}</span>}
       </div>
@@ -182,6 +190,72 @@ export function SettingsDrillInRow({
         <ChevronRight size={15} strokeWidth={1.75} aria-hidden="true" />
       </div>
     </button>
+  );
+}
+
+/** A setting you turn on or off, under a picture of what it does. */
+export function ToggleCard({
+  art,
+  label,
+  description,
+  children,
+  settingId,
+}: {
+  art: ReactNode;
+  label: ReactNode;
+  description?: ReactNode;
+  /** The switch. */
+  children: ReactNode;
+  settingId?: string;
+}) {
+  return (
+    <div className="st-card" data-setting-id={settingId}>
+      <Art>{art}</Art>
+      <div className="st-card-body">
+        <div className="st-card-head">
+          <span className="st-card-title">{label}</span>
+          {children}
+        </div>
+        {description && <span className="tc-meta text-pretty">{description}</span>}
+      </div>
+    </div>
+  );
+}
+
+/** Feynest's own mark is white, so it always sits on a dark tile. */
+export function FeynestTile({ size = 44 }: { size?: number }) {
+  return (
+    <span
+      data-theme="dark"
+      aria-hidden="true"
+      className="grid shrink-0 place-items-center border border-[var(--divider-strong)] bg-[var(--bg)]"
+      style={{ width: size, height: size, borderRadius: size * 0.24 }}
+    >
+      <img src={feynestMark} alt="" style={{ width: size * 0.6, height: size * 0.6 }} />
+    </span>
+  );
+}
+
+const CAP_WORDS: Record<string, string> = { escape: "Esc", enter: "↩", tab: "⇥", backspace: "⌫", " ": "Space", arrowup: "↑", arrowdown: "↓", arrowleft: "←", arrowright: "→" };
+
+/** A stored shortcut ("mod+shift+s") as the caps to draw. */
+export function shortcutCaps(value: string): string[] {
+  if (!value) return [];
+  return value.split("+").map((part) =>
+    part === "mod" ? (isMac ? "⌘" : "Ctrl")
+    : part === "shift" ? (isMac ? "⇧" : "Shift")
+    : part === "alt" ? (isMac ? "⌥" : "Alt")
+    : CAP_WORDS[part] ?? part.toUpperCase(),
+  );
+}
+
+export function Keycaps({ value }: { value: string }) {
+  return (
+    <span className="st-caps">
+      {shortcutCaps(value).map((cap, i) => (
+        <kbd key={i} className="st-cap">{cap}</kbd>
+      ))}
+    </span>
   );
 }
 
@@ -221,6 +295,7 @@ export function SliderControl({
   onChange,
   format,
   ariaLabel,
+  fill = false,
 }: {
   min: number;
   max: number;
@@ -229,6 +304,8 @@ export function SliderControl({
   onChange: (next: number) => void;
   format: (v: number) => string;
   ariaLabel?: string;
+  /** Take the row's whole width. */
+  fill?: boolean;
 }) {
   return (
     <div className="flex items-center gap-3">
@@ -240,7 +317,8 @@ export function SliderControl({
         value={value}
         aria-label={ariaLabel}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="w-36 accent-[var(--accent)]"
+        className={`st-range ${fill ? "min-w-0 flex-1" : ""}`}
+        style={{ "--st-at": `${((value - min) / (max - min)) * 100}%` } as CSSProperties}
       />
       <span
         className="min-w-12 whitespace-nowrap text-right text-[length:var(--text-sm)] tabular-nums text-[var(--text-secondary)]"

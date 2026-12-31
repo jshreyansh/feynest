@@ -1,6 +1,8 @@
 import { taskWords } from "./tasks.zh";
 import { memoryWords } from "./memory.zh";
 import { phoneWords } from "./phone.zh";
+import { connectionsWords } from "./connections.zh";
+import { settingsWords } from "./settings.zh";
 import { proWords } from "./pro.zh";
 import { remoteWords } from "./remote.zh";
 import { artifactWords } from "./artifacts.zh";
@@ -9,6 +11,8 @@ export const zh = {
   tb: taskWords,
   mp: memoryWords,
   ph: phoneWords,
+  sv: settingsWords,
+  cx: connectionsWords,
   pro: proWords,
   rh: remoteWords,
   art: artifactWords,
@@ -3077,7 +3081,7 @@ export const zh = {
     agentsSection: "主机智能体",
     agentsDesc: "直接在这台主机的授权文件夹中运行的编程智能体。新建主机智能体默认以安全权限模式启动。",
     agentsEmpty: "还没有主机智能体。",
-    agentsOffline: "主机运行时，智能体会显示在这里。",
+    agentsOffline: "在主机上启动编程智能体，退出 Feynest 后仍会继续工作。",
     agentsFailed: (reason: string) => `无法读取主机智能体：${reason}`,
     agentHarness: "智能体",
     agentFolder: "授权文件夹",
@@ -3102,7 +3106,7 @@ export const zh = {
     mobileSection: "全天候 iPhone 配对",
     mobileDesc: "可选功能，默认关闭。通过免费的端到端加密中继将 iPhone 直接配对到此主机，控制其常驻工作台。",
     mobileToggle: "启用全天候 iPhone 配对",
-    mobileOffline: "启动主机后可配置直接 iPhone 配对。",
+    mobileOffline: "将 iPhone 直接与主机配对，Feynest 关闭时也能回应。",
     mobilePairedCount: (count: number) => `已配对 ${count} 台设备`,
     mobilePairButton: "配对 iPhone",
     mobileCancelPair: "取消配对",
@@ -3110,8 +3114,11 @@ export const zh = {
     mobilePairLink: "配对链接",
     mobileCopyLink: "复制配对链接",
     connection: "连接",
-    modeLocal: "这台 Mac（本地）",
-    modeRemote: "远程主机（Mac mini / VPS）",
+    modeLocal: "这台 Mac",
+    modeLocalHint: "最简单的方式",
+    modeRemote: "另一台机器",
+    modeRemoteHint: "你自己的 Mac mini 或 Linux 服务器",
+    whenRunning: "主机运行后可用",
     localDesc: "Feynest 使用这台 Mac 上的主机，只有这台 Mac 能访问它。",
     useThisMac: "使用这台 Mac",
     useThisMacDesc: "切换回这台 Mac，并忘记远程主机的地址和令牌。远程主机会继续运行。",
@@ -3126,7 +3133,7 @@ export const zh = {
     queue: "唤醒后拉取队列",
     queueDesc: "等待主机唤醒的云端工作。每一项都会放进自己的工作树或产物文件夹，由你检查。",
     queueEmpty: "没有等待的项目。",
-    queueOffline: "主机运行时，队列会显示在这里。",
+    queueOffline: "云端工作会在此等待，主机运行时放入各自的工作树供你查看。",
     queueFailed: (reason: string) => `无法读取队列：${reason}`,
     queueHidden: (count: number) => `还有 ${count} 个较早完成的拉取未显示。`,
     noSource: "没有分支或提交",

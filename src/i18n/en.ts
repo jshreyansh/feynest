@@ -1,6 +1,8 @@
 import { taskWords } from "./tasks.en";
 import { memoryWords } from "./memory.en";
 import { phoneWords } from "./phone.en";
+import { connectionsWords } from "./connections.en";
+import { settingsWords } from "./settings.en";
 import { proWords } from "./pro.en";
 import { remoteWords } from "./remote.en";
 import { artifactWords } from "./artifacts.en";
@@ -9,6 +11,8 @@ export const en = {
   tb: taskWords,
   mp: memoryWords,
   ph: phoneWords,
+  sv: settingsWords,
+  cx: connectionsWords,
   pro: proWords,
   rh: remoteWords,
   art: artifactWords,
@@ -3140,7 +3144,7 @@ export const en = {
     agentsSection: "Host agents",
     agentsDesc: "Coding agents running directly on this host in authorized folders. New host agents always start in safe permission mode.",
     agentsEmpty: "No host agents yet.",
-    agentsOffline: "Host agents show here when the host is running.",
+    agentsOffline: "Start coding agents that live on the host and keep going after you quit Feynest.",
     agentsFailed: (reason: string) => `Couldn't read host agents: ${reason}`,
     agentHarness: "Agent",
     agentFolder: "Authorized folder",
@@ -3165,7 +3169,7 @@ export const en = {
     mobileSection: "24/7 iPhone pairing",
     mobileDesc: "Optional and off by default. Pair an iPhone directly to this host over the free end-to-end encrypted relay to control its Always-on workdesk.",
     mobileToggle: "Enable 24/7 iPhone pairing",
-    mobileOffline: "Start the host to configure direct iPhone pairing.",
+    mobileOffline: "Pair an iPhone straight to the host, so it answers when Feynest is closed.",
     mobilePairedCount: (count: number) => `${count} paired ${count === 1 ? "device" : "devices"}`,
     mobilePairButton: "Pair iPhone",
     mobileCancelPair: "Cancel pairing",
@@ -3173,8 +3177,11 @@ export const en = {
     mobilePairLink: "Pairing link",
     mobileCopyLink: "Copy pairing link",
     connection: "Connection",
-    modeLocal: "This Mac (local)",
-    modeRemote: "Remote host (Mac mini / VPS)",
+    modeLocal: "This Mac",
+    modeLocalHint: "The simplest start",
+    modeRemote: "Another machine",
+    modeRemoteHint: "A Mac mini or Linux server you own",
+    whenRunning: "Once the host runs",
     localDesc: "Feynest uses the host on this Mac. Only this Mac can reach it.",
     useThisMac: "Use this Mac",
     useThisMacDesc: "Switches back to this Mac and forgets the remote host's address and token. The remote host keeps running.",
@@ -3189,7 +3196,7 @@ export const en = {
     queue: "Pull-on-wake queue",
     queueDesc: "Cloud work waiting for the host to wake. Each one lands in its own worktree or artifacts folder for you to review.",
     queueEmpty: "Nothing is waiting.",
-    queueOffline: "The queue shows here when the host is running.",
+    queueOffline: "Cloud work waits here, then lands in its own worktree when the host is running.",
     queueFailed: (reason: string) => `Couldn't read the queue: ${reason}`,
     queueHidden: (count: number) => `${count} older finished ${count === 1 ? "pull isn't" : "pulls aren't"} shown.`,
     noSource: "No branch or commit",

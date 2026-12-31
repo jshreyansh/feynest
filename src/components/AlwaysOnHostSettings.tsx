@@ -9,29 +9,17 @@ import type {
   PullIntentStatus,
   PullOnWakeIntentV1,
 } from "../../shared/host-contract";
+import { Bot, CloudDownload, GitBranch, Laptop, Server, Smartphone } from "lucide-react";
 import { useT } from "../i18n/useT";
 import { useAlwaysOnHostStore, type AlwaysOnHostState } from "../stores/alwaysOnHostStore";
 import { useNotificationStore } from "../stores/notificationStore";
-import {
-  Button,
-  Dropdown,
-  EmptyState,
-  Field,
-  SectionHeader,
-  Segmented,
-  StatusChip,
-  Switch,
-  TextInput,
-  type ChipTone,
-} from "./ui/parts";
+import { PairingCard } from "./settings/PairingCard";
+import { AgentTile, Blank, Block, Item, List, Note, OptionCards } from "./settings/settingsKit";
+import { Button, Dropdown, Field, Segmented, StatusChip, Switch, TextInput, type ChipTone } from "./ui/parts";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 
 const MONO_STYLE = { fontFamily: "var(--font-mono)" } as const;
 const REFRESH_MS = 10_000;
-/** Lines the heading up with the rest of the settings column. */
-const HEAD = "!px-0 !pt-0";
-const CARD = "rounded-[var(--radius-card)] border border-[var(--divider)] bg-[var(--surface-card)]";
-
 type HostMode = "local" | "remote";
 type ServicePlatform = "darwin" | "linux";
 
@@ -128,6 +116,8 @@ export function AlwaysOnHostView(props: AlwaysOnHostViewProps) {
   const local = config?.isLocal ?? true;
   const running = status?.state === "running";
   const { open, shown, hidden } = arrangeIntents(intents);
+  const showAgents = running || props.agents.length > 0 || props.agentsError !== null;
+  const showQueue = running || intents.length > 0 || intentsError !== null;
   const working = (status?.activeTerminals ?? 0) + (status?.activeHandoffs ?? 0);
   const statusErrorVisible =
     error &&
@@ -146,99 +136,111 @@ export function AlwaysOnHostView(props: AlwaysOnHostViewProps) {
         </div>
       )}
 
-      <section aria-label={words.status}>
-        <SectionHeader
-          label={words.status}
-          className={HEAD}
-          action={
-            <Button size="sm" tone="quiet" busy={loading} disabled={busy !== null} onClick={() => void props.refresh()}>
-              {words.refresh}
-            </Button>
-          }
-        />
-        <div className={`flex flex-col gap-3 p-4 ${CARD}`} data-host-status={status?.state ?? "loading"}>
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="tc-body-sm truncate text-[var(--text-primary)]">{status?.label || (local ? words.thisMac : words.remoteHost)}</span>
-              <StatusChip tone={status ? STATE_TONE[status.state] : "neutral"}>{status ? words.states[status.state] : words.checking}</StatusChip>
-            </div>
-            {local && status && (
-              running ? (
-                <Button
-                  size="sm"
-                  busy={busy === "stop"}
-                  disabled={busy !== null}
-                  onClick={() => (working > 0 ? setStopping(true) : void props.stopLocal())}
-                >
-                  {words.stop}
-                </Button>
-              ) : (
-                <Button size="sm" tone="primary" busy={busy === "start"} disabled={busy !== null} onClick={() => void props.startLocal()}>
-                  {words.start}
-                </Button>
+      <Block
+        title={words.status}
+        action={
+          <Button size="sm" tone="quiet" busy={loading} disabled={busy !== null} onClick={() => void props.refresh()}>
+            {words.refresh}
+          </Button>
+        }
+      >
+        <List>
+          <Item
+            data-host-status={status?.state ?? "loading"}
+            icon={local ? Laptop : Server}
+            title={status?.label || (local ? words.thisMac : words.remoteHost)}
+            chips={<StatusChip tone={status ? STATE_TONE[status.state] : "neutral"}>{status ? words.states[status.state] : words.checking}</StatusChip>}
+            meta={
+              status?.error ? <span className="text-[var(--status-err-ink)]">{status.error}</span>
+              : status?.state === "stopped" ? words.stoppedHint
+              : running && status?.uptimeMs != null ? `${words.uptime} ${words.duration(Math.floor(status.uptimeMs / 60_000))}`
+              : undefined
+            }
+            actions={
+              local && status && (
+                running ? (
+                  <Button
+                    size="sm"
+                    busy={busy === "stop"}
+                    disabled={busy !== null}
+                    onClick={() => (working > 0 ? setStopping(true) : void props.stopLocal())}
+                  >
+                    {words.stop}
+                  </Button>
+                ) : (
+                  <Button size="sm" tone="primary" busy={busy === "start"} disabled={busy !== null} onClick={() => void props.startLocal()}>
+                    {words.start}
+                  </Button>
+                )
               )
-            )}
-          </div>
+            }
+          />
           {status && <HostFacts status={status} />}
-          {status?.error && <span className="tc-meta text-[var(--status-err-ink)]">{status.error}</span>}
-          {status?.state === "stopped" && <span className="tc-meta">{words.stoppedHint}</span>}
-        </div>
-        {statusErrorVisible && (
-          <p className="tc-field-error mt-2" role="alert">
-            {error}
-          </p>
-        )}
-      </section>
+        </List>
+        {statusErrorVisible && <Note tone="err" role="alert">{error}</Note>}
+      </Block>
 
-      <HostAgentsSection
-        running={running}
-        agents={props.agents}
-        folders={props.agentFolders}
-        agentsError={props.agentsError}
-        busy={busy}
-        error={error}
-        errorFrom={errorFrom}
-        startAgent={props.startAgent}
-        stopAgent={props.stopAgent}
-      />
+      {/* A stopped host has three empty lists. One card says what they're for. */}
+      {!running && (
+        <Block title={words.whenRunning}>
+          <List>
+            {!showAgents && <Item icon={Bot} title={words.agentsSection} meta={words.agentsOffline} muted />}
+            <Item icon={Smartphone} title={words.mobileSection} meta={words.mobileOffline} muted />
+            {!showQueue && <Item icon={CloudDownload} title={words.queue} meta={words.queueOffline} muted />}
+          </List>
+        </Block>
+      )}
 
-      <HostMobileSection
-        running={running}
-        mobile={props.mobile}
-        busy={busy}
-        error={error}
-        errorFrom={errorFrom}
-        setMobileEnabled={props.setMobileEnabled}
-        startMobilePairing={props.startMobilePairing}
-        cancelMobilePairing={props.cancelMobilePairing}
-      />
+      {showAgents && (
+        <HostAgentsSection
+          running={running}
+          agents={props.agents}
+          folders={props.agentFolders}
+          agentsError={props.agentsError}
+          busy={busy}
+          error={error}
+          errorFrom={errorFrom}
+          startAgent={props.startAgent}
+          stopAgent={props.stopAgent}
+        />
+      )}
+
+      {running && (
+        <HostMobileSection
+          mobile={props.mobile}
+          busy={busy}
+          error={error}
+          errorFrom={errorFrom}
+          setMobileEnabled={props.setMobileEnabled}
+          startMobilePairing={props.startMobilePairing}
+          cancelMobilePairing={props.cancelMobilePairing}
+        />
+      )}
+
+      {showQueue && (
+        <Block title={words.queue} count={open.length} hint={words.queueDesc}>
+          {intentsError ? (
+            <Note tone="err" role="alert">{words.queueFailed(intentsError)}</Note>
+          ) : shown.length > 0 ? (
+            <List>
+              {shown.map((intent) => (
+                <PullIntentRow
+                  key={intent.intentId}
+                  intent={intent}
+                  cancelling={busy === `cancel:${intent.intentId}`}
+                  disabled={busy !== null}
+                  onCancel={() => void props.cancelPullIntent(intent.intentId)}
+                />
+              ))}
+            </List>
+          ) : (
+            <Blank icon={CloudDownload} title={words.queueEmpty} />
+          )}
+          {hidden > 0 && <p className="tc-meta px-1">{words.queueHidden(hidden)}</p>}
+        </Block>
+      )}
 
       <HostConnection {...props} />
-
-      <section aria-label={words.queue}>
-        <SectionHeader label={words.queue} count={open.length || undefined} className={HEAD} />
-        <p className="tc-meta mb-2">{words.queueDesc}</p>
-        {intentsError ? (
-          <p className="tc-field-error" role="alert">
-            {words.queueFailed(intentsError)}
-          </p>
-        ) : shown.length > 0 ? (
-          <ul className={`flex flex-col divide-y divide-[var(--divider)] ${CARD}`}>
-            {shown.map((intent) => (
-              <PullIntentRow
-                key={intent.intentId}
-                intent={intent}
-                cancelling={busy === `cancel:${intent.intentId}`}
-                disabled={busy !== null}
-                onCancel={() => void props.cancelPullIntent(intent.intentId)}
-              />
-            ))}
-          </ul>
-        ) : (
-          <EmptyState>{running ? words.queueEmpty : words.queueOffline}</EmptyState>
-        )}
-        {hidden > 0 && <p className="tc-meta mt-2">{words.queueHidden(hidden)}</p>}
-      </section>
 
       <HostService template={props.template} loadServiceTemplate={props.loadServiceTemplate} />
 
@@ -260,33 +262,44 @@ export function AlwaysOnHostView(props: AlwaysOnHostViewProps) {
 
 function HostFacts({ status }: { status: HostStatusV1 }) {
   const words = useT().host;
-  const running = status.state === "running";
-  const facts: Array<[label: string, value: string, mono?: boolean]> = [];
-  if (status.baseUrl) facts.push([words.endpoint, status.baseUrl, true]);
-  if (status.hostId) facts.push([words.hostId, status.hostId, true]);
   // The counts of a host that didn't answer aren't known, so they aren't shown as zero.
-  if (running) {
-    if (status.version) facts.push([words.version, status.version, true]);
-    if (status.uptimeMs !== null) facts.push([words.uptime, words.duration(Math.floor(status.uptimeMs / 60_000))]);
-    facts.push(
-      [words.activeTerminals, String(status.activeTerminals)],
-      ...(status.activeAgents !== undefined ? [[words.activeAgents, String(status.activeAgents)] as [string, string]] : []),
-      [words.activeHandoffs, String(status.activeHandoffs)],
-      [words.pendingPulls, String(status.pendingPullIntents)],
-    );
-  }
-  if (!facts.length) return null;
+  const running = status.state === "running";
+  const counts: Array<[string, number]> = running
+    ? [
+        [words.activeTerminals, status.activeTerminals],
+        ...(status.activeAgents !== undefined ? [[words.activeAgents, status.activeAgents] as [string, number]] : []),
+        [words.activeHandoffs, status.activeHandoffs],
+        [words.pendingPulls, status.pendingPullIntents],
+      ]
+    : [];
+  const facts = [
+    [words.endpoint, status.baseUrl],
+    [words.hostId, status.hostId],
+    [words.version, running ? status.version : null],
+  ].filter((fact): fact is [string, string] => Boolean(fact[1]));
   return (
-    <dl className="grid grid-cols-[max-content_minmax(0,1fr)] gap-x-6 gap-y-1">
-      {facts.map(([label, value, mono]) => (
-        <div key={label} className="contents">
-          <dt className="tc-meta">{label}</dt>
-          <dd className="tc-meta break-all text-[var(--text-primary)]" style={mono ? MONO_STYLE : undefined}>
-            {value}
-          </dd>
-        </div>
-      ))}
-    </dl>
+    <>
+      {counts.length > 0 && (
+        <dl className="st-stats">
+          {counts.map(([label, value]) => (
+            <div key={label} data-zero={value === 0 ? "" : undefined}>
+              <dd>{value}</dd>
+              <dt>{label}</dt>
+            </div>
+          ))}
+        </dl>
+      )}
+      {facts.length > 0 && (
+        <dl className="flex flex-wrap gap-x-6 gap-y-1 px-3.5 py-2.5">
+          {facts.map(([label, value]) => (
+            <div key={label} className="flex min-w-0 items-baseline gap-2">
+              <dt className="tc-meta">{label}</dt>
+              <dd className="st-code break-all">{value}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
+    </>
   );
 }
 
@@ -335,22 +348,35 @@ function HostAgentsSection({
   };
 
   return (
-    <section aria-label={words.agentsSection}>
-      <SectionHeader label={words.agentsSection} count={liveCount || undefined} className={HEAD} />
-      <p className="tc-meta mb-3">{words.agentsDesc}</p>
+    <Block title={words.agentsSection} count={liveCount} hint={words.agentsDesc}>
+      {agentsError ? (
+        <Note tone="err" role="alert">{words.agentsFailed(agentsError)}</Note>
+      ) : agents.length > 0 ? (
+        <List>
+          {agents.map((agent) => (
+            <HostAgentRow
+              key={agent.sessionKey}
+              agent={agent}
+              stopping={busy === `stop-agent:${agent.sessionKey}`}
+              disabled={busy !== null}
+              onStop={() => void stopAgent(agent.sessionKey)}
+            />
+          ))}
+        </List>
+      ) : (
+        <span className="tc-meta px-1">{running ? words.agentsEmpty : words.agentsOffline}</span>
+      )}
 
       {running && (
-        <form className={`mb-3 flex flex-col gap-3 p-4 ${CARD}`} onSubmit={(event) => void submit(event)}>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label={words.agentHarness}>
-              <Dropdown
-                label={words.agentHarness}
-                value={harness}
-                onChange={setHarness}
-                options={AGENT_OPTIONS}
-                size="md"
-              />
-            </Field>
+        <form className="st-list" onSubmit={(event) => void submit(event)}>
+          <div className="st-form">
+            <OptionCards
+              label={words.agentHarness}
+              columns={4}
+              value={harness}
+              onChange={setHarness}
+              options={AGENT_OPTIONS.map((o) => ({ ...o, tile: <AgentTile agent={o.value} name={o.label} /> }))}
+            />
             <Field label={words.agentFolder} htmlFor="always-on-host-agent-folder" hint={words.agentFolderHint}>
               {folders.length > 0 ? (
                 <Dropdown
@@ -372,66 +398,36 @@ function HostAgentsSection({
                 />
               )}
             </Field>
+            <div className="grid grid-cols-[2fr_3fr] gap-3">
+              <Field label={words.agentName} htmlFor="always-on-host-agent-name">
+                <TextInput
+                  id="always-on-host-agent-name"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  placeholder={words.agentNamePlaceholder}
+                  maxLength={80}
+                />
+              </Field>
+              <Field label={words.agentPrompt} htmlFor="always-on-host-agent-prompt">
+                <TextInput
+                  id="always-on-host-agent-prompt"
+                  value={prompt}
+                  onChange={(event) => setPrompt(event.target.value)}
+                  placeholder={words.agentPromptPlaceholder}
+                  maxLength={4000}
+                />
+              </Field>
+            </div>
+            {error && errorFrom === "start-agent" && <Note tone="err" role="alert">{error}</Note>}
           </div>
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            <Field label={words.agentName} htmlFor="always-on-host-agent-name">
-              <TextInput
-                id="always-on-host-agent-name"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                placeholder={words.agentNamePlaceholder}
-                maxLength={80}
-              />
-            </Field>
-            <Field label={words.agentPrompt} htmlFor="always-on-host-agent-prompt">
-              <TextInput
-                id="always-on-host-agent-prompt"
-                value={prompt}
-                onChange={(event) => setPrompt(event.target.value)}
-                placeholder={words.agentPromptPlaceholder}
-                maxLength={4000}
-              />
-            </Field>
-          </div>
-          {error && errorFrom === "start-agent" && (
-            <p className="tc-field-error" role="alert">
-              {error}
-            </p>
-          )}
-          <div className="flex justify-end">
-            <Button
-              type="submit"
-              size="sm"
-              tone="primary"
-              busy={busy === "start-agent"}
-              disabled={busy !== null || !effectiveFolder.trim()}
-            >
+          <div className="st-form-foot">
+            <Button type="submit" size="sm" tone="primary" busy={busy === "start-agent"} disabled={busy !== null || !effectiveFolder.trim()}>
               {words.startAgent}
             </Button>
           </div>
         </form>
       )}
-
-      {agentsError ? (
-        <p className="tc-field-error" role="alert">
-          {words.agentsFailed(agentsError)}
-        </p>
-      ) : agents.length > 0 ? (
-        <ul className={`flex flex-col divide-y divide-[var(--divider)] ${CARD}`}>
-          {agents.map((agent) => (
-            <HostAgentRow
-              key={agent.sessionKey}
-              agent={agent}
-              stopping={busy === `stop-agent:${agent.sessionKey}`}
-              disabled={busy !== null}
-              onStop={() => void stopAgent(agent.sessionKey)}
-            />
-          ))}
-        </ul>
-      ) : (
-        <EmptyState>{running ? words.agentsEmpty : words.agentsOffline}</EmptyState>
-      )}
-    </section>
+    </Block>
   );
 }
 
@@ -448,40 +444,30 @@ function HostAgentRow({
 }) {
   const words = useT().host;
   return (
-    <li className="flex items-center justify-between gap-4 px-4 py-3" data-host-agent={agent.sessionKey}>
-      <div className="flex min-w-0 flex-col gap-1">
-        <div className="flex min-w-0 items-center gap-2">
-          <span className="tc-body-sm truncate text-[var(--text-primary)]">{agent.name}</span>
-          <StatusChip tone="neutral">{AGENT_LABEL[agent.agent]}</StatusChip>
-          <span className="tc-meta">{words.agentMode(agent.mode)}</span>
-        </div>
-        <span className="tc-meta truncate" style={MONO_STYLE} title={agent.cwd}>
-          {agent.cwd}
+    <Item
+      data-host-agent={agent.sessionKey}
+      tile={<AgentTile agent={agent.agent} name={AGENT_LABEL[agent.agent]} />}
+      title={agent.name}
+      chips={<StatusChip tone={AGENT_TONE[agent.status]}>{words.agentStates[agent.status]}</StatusChip>}
+      meta={
+        <span className="flex flex-col gap-0.5">
+          <span title={agent.cwd}>{AGENT_LABEL[agent.agent]} · {words.agentMode(agent.mode)} · <span className="st-code">{agent.cwd}</span></span>
+          {agent.lastReplyPreview && <span className="line-clamp-2 text-[var(--text-secondary)]">{agent.lastReplyPreview}</span>}
+          {agent.lastError && <span className="text-[var(--status-err-ink)]">{agent.lastError}</span>}
         </span>
-        {agent.lastReplyPreview && <span className="tc-meta line-clamp-2">{agent.lastReplyPreview}</span>}
-        {agent.lastError && <span className="tc-meta text-[var(--status-err-ink)]">{agent.lastError}</span>}
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
-        <StatusChip tone={AGENT_TONE[agent.status]}>{words.agentStates[agent.status]}</StatusChip>
-        {agent.running && (
-          <Button
-            size="sm"
-            tone="quiet"
-            busy={stopping}
-            disabled={disabled}
-            aria-label={words.stopAgentLabel(agent.name)}
-            onClick={onStop}
-          >
+      }
+      actions={
+        agent.running && (
+          <Button size="sm" tone="quiet" busy={stopping} disabled={disabled} aria-label={words.stopAgentLabel(agent.name)} onClick={onStop}>
             {words.stopAgent}
           </Button>
-        )}
-      </div>
-    </li>
+        )
+      }
+    />
   );
 }
 
 function HostMobileSection({
-  running,
   mobile,
   busy,
   error,
@@ -490,7 +476,6 @@ function HostMobileSection({
   startMobilePairing,
   cancelMobilePairing,
 }: {
-  running: boolean;
   mobile: HostMobileStatusV1 | null;
   busy: AlwaysOnHostState["busy"];
   error: string | null;
@@ -499,7 +484,8 @@ function HostMobileSection({
   startMobilePairing: AlwaysOnHostState["startMobilePairing"];
   cancelMobilePairing: AlwaysOnHostState["cancelMobilePairing"];
 }) {
-  const words = useT().host;
+  const t = useT();
+  const words = t.host;
   const notify = useNotificationStore((s) => s.notify);
   const copy = (text: string) =>
     navigator.clipboard.writeText(text).then(
@@ -510,85 +496,51 @@ function HostMobileSection({
   const enabled = mobile?.enabled === true;
 
   return (
-    <section aria-label={words.mobileSection}>
-      <SectionHeader label={words.mobileSection} count={mobile?.pairedDevices || undefined} className={HEAD} />
-      <p className="tc-meta mb-2">{words.mobileDesc}</p>
-      {!running ? (
-        <EmptyState>{words.mobileOffline}</EmptyState>
-      ) : (
-        <div className={`flex flex-col gap-3 p-4 ${CARD}`} data-host-mobile={enabled ? "enabled" : "disabled"}>
-          <div className="flex items-center justify-between gap-4">
-            <div className="flex min-w-0 flex-col gap-1">
-              <div className="flex items-center gap-2">
-                <span className="tc-body-sm text-[var(--text-primary)]">{words.mobileToggle}</span>
-                <StatusChip tone={enabled ? (mobile?.relay === "live" ? "live" : "info") : "neutral"}>
-                  {enabled ? mobile?.relay ?? "connecting" : words.states.stopped}
-                </StatusChip>
-              </div>
-              <span className="tc-meta">{words.mobilePairedCount(mobile?.pairedDevices ?? 0)}</span>
-            </div>
-            <div className="flex shrink-0 items-center gap-3">
-              {enabled && (
-                mobile?.pairing ? (
-                  <Button
-                    size="sm"
-                    tone="quiet"
-                    busy={busy === "mobile-cancel"}
-                    disabled={busy !== null}
-                    onClick={() => void cancelMobilePairing()}
-                  >
+    <Block title={words.mobileSection} hint={words.mobileDesc}>
+      <List>
+        <Item
+          data-host-mobile={enabled ? "enabled" : "disabled"}
+          icon={Smartphone}
+          title={words.mobileToggle}
+          chips={
+            enabled && (
+              <StatusChip tone={mobile?.relay === "live" ? "ok" : mobile?.relay === "error" ? "err" : "info"}>
+                {(t.sv.topoRelayStates as Record<string, string>)[mobile?.relay ?? "connecting"] ?? mobile?.relay}
+              </StatusChip>
+            )
+          }
+          meta={words.mobilePairedCount(mobile?.pairedDevices ?? 0)}
+          actions={
+            <>
+              {enabled && !mobile?.pairing && (
+                <Button size="sm" tone="primary" busy={busy === "mobile-pair"} disabled={busy !== null} onClick={() => void startMobilePairing()}>
+                  {words.mobilePairButton}
+                </Button>
+              )}
+              <Switch checked={enabled} disabled={busy !== null} label={words.mobileToggle} onChange={(next) => void setMobileEnabled(next)} />
+            </>
+          }
+        />
+        {enabled && mobile?.pairing && (
+          <div>
+            <PairingCard
+              link={mobile.pairing.link}
+              code={mobile.pairing.code}
+              note={<span className="st-code break-all" aria-label={words.mobilePairLink}>{mobile.pairing.link}</span>}
+              footer={
+                <>
+                  <Button size="sm" tone="quiet" onClick={() => void copy(mobile.pairing!.link)}>{words.mobileCopyLink}</Button>
+                  <Button size="sm" busy={busy === "mobile-cancel"} disabled={busy !== null} onClick={() => void cancelMobilePairing()}>
                     {words.mobileCancelPair}
                   </Button>
-                ) : (
-                  <Button
-                    size="sm"
-                    busy={busy === "mobile-pair"}
-                    disabled={busy !== null}
-                    onClick={() => void startMobilePairing()}
-                  >
-                    {words.mobilePairButton}
-                  </Button>
-                )
-              )}
-              <Switch
-                checked={enabled}
-                disabled={busy !== null}
-                label={words.mobileToggle}
-                onChange={(next) => void setMobileEnabled(next)}
-              />
-            </div>
+                </>
+              }
+            />
           </div>
-          {mobile?.pairing && (
-            <div className="flex flex-col gap-2 border-t border-[var(--divider)] pt-3">
-              <div className="flex items-center justify-between gap-3">
-                <span className="tc-meta">{words.mobilePairCode}</span>
-                <code className="text-[13px] font-medium text-[var(--text-primary)]" style={MONO_STYLE}>
-                  {mobile.pairing.code}
-                </code>
-              </div>
-              <div className="flex items-center justify-between gap-3">
-                <code className="min-w-0 flex-1 truncate text-[11px] text-[var(--text-secondary)]" style={MONO_STYLE}>
-                  {mobile.pairing.link}
-                </code>
-                <Button
-                  size="sm"
-                  tone="quiet"
-                  aria-label={words.mobileCopyLink}
-                  onClick={() => void copy(mobile.pairing!.link)}
-                >
-                  {words.copy}
-                </Button>
-              </div>
-            </div>
-          )}
-          {mobileError && (
-            <p className="tc-field-error" role="alert">
-              {error}
-            </p>
-          )}
-        </div>
-      )}
-    </section>
+        )}
+      </List>
+      {mobileError && <Note tone="err" role="alert">{error}</Note>}
+    </Block>
   );
 }
 
@@ -620,38 +572,34 @@ function HostConnection({ config, busy, error, errorFrom, configureRemote, reset
   };
 
   return (
-    <section aria-label={words.connection}>
-      <SectionHeader label={words.connection} className={HEAD} />
-      <div className="flex flex-col gap-4">
-        <Segmented
-          as="radio"
-          fill
-          label={words.connection}
-          value={mode}
-          onChange={setPicked}
-          options={[
-            { value: "local", label: words.modeLocal },
-            { value: "remote", label: words.modeRemote },
-          ]}
-        />
-        {mode === "local" ? (
+    <Block title={words.connection}>
+      <OptionCards
+        columns={2}
+        label={words.connection}
+        value={mode}
+        onChange={setPicked}
+        options={[
+          { value: "local", label: words.modeLocal, hint: words.modeLocalHint, tile: <span className="st-tile" aria-hidden="true"><Laptop size={16} strokeWidth={1.5} /></span> },
+          { value: "remote", label: words.modeRemote, hint: words.modeRemoteHint, tile: <span className="st-tile" aria-hidden="true"><Server size={15} strokeWidth={1.5} /></span> },
+        ]}
+      />
+      {mode === "local" ? (
           inUse === "local" ? (
-            <span className="tc-meta">{words.localDesc}</span>
+            <span className="tc-meta px-1">{words.localDesc}</span>
           ) : (
-            <div className="flex items-center justify-between gap-6">
-              <span className="tc-meta">{words.useThisMacDesc}</span>
-              <Button
-                size="sm"
-                busy={busy === "reset"}
-                disabled={busy !== null}
-                onClick={() => void resetToLocal().then((ok) => ok && clear())}
-              >
-                {words.useThisMac}
-              </Button>
-            </div>
+            <Note
+              action={
+                <Button size="sm" busy={busy === "reset"} disabled={busy !== null} onClick={() => void resetToLocal().then((ok) => ok && clear())}>
+                  {words.useThisMac}
+                </Button>
+              }
+            >
+              {words.useThisMacDesc}
+            </Note>
           )
         ) : (
-          <form className="flex flex-col gap-4" onSubmit={(event) => void connect(event)}>
+          <form className="st-list" onSubmit={(event) => void connect(event)}>
+            <div className="st-form">
             <Field label={words.url} htmlFor="always-on-host-url" hint={words.urlHint}>
               <TextInput
                 id="always-on-host-url"
@@ -689,26 +637,16 @@ function HostConnection({ config, busy, error, errorFrom, configureRemote, reset
                 style={MONO_STYLE}
               />
             </Field>
-            {error && errorFrom === "connect" && (
-              <p className="tc-field-error" role="alert">
-                {error}
-              </p>
-            )}
-            <div className="flex justify-end">
-              <Button
-                type="submit"
-                size="sm"
-                tone="primary"
-                busy={busy === "connect"}
-                disabled={busy !== null || !urlValue.trim() || !token.trim()}
-              >
+            {error && errorFrom === "connect" && <Note tone="err" role="alert">{error}</Note>}
+            </div>
+            <div className="st-form-foot">
+              <Button type="submit" size="sm" tone="primary" busy={busy === "connect"} disabled={busy !== null || !urlValue.trim() || !token.trim()}>
                 {words.connect}
               </Button>
             </div>
           </form>
         )}
-      </div>
-    </section>
+    </Block>
   );
 }
 
@@ -728,24 +666,26 @@ function PullIntentRow({
   const source = [intent.remoteBranch, commit].filter(Boolean).join(" @ ") || words.noSource;
   const result = intent.resultBranch ?? intent.resultWorktreePath;
   return (
-    <li className="flex items-center justify-between gap-4 px-4 py-3" data-pull-intent={intent.intentId}>
-      <div className="flex min-w-0 flex-col gap-1">
-        <span className="truncate text-[12px] text-[var(--text-primary)]" style={MONO_STYLE} title={source}>
-          {source}
+    <Item
+      data-pull-intent={intent.intentId}
+      icon={GitBranch}
+      muted={intent.status === "cancelled" || intent.status === "expired"}
+      title={<span title={source} style={MONO_STYLE}>{source}</span>}
+      chips={<StatusChip tone={INTENT_TONE[intent.status]}>{words.intentStates[intent.status]}</StatusChip>}
+      meta={
+        <span className="flex flex-col gap-0.5">
+          <span>{words.modes[intent.mode]}{result && ` · ${words.result(result)}`}</span>
+          {intent.reason && <span className="text-[var(--text-secondary)]">{intent.reason}</span>}
         </span>
-        <span className="tc-meta">{words.modes[intent.mode]}</span>
-        {result && <span className="tc-meta break-all">{words.result(result)}</span>}
-        {intent.reason && <span className="tc-meta break-words">{intent.reason}</span>}
-      </div>
-      <div className="flex shrink-0 items-center gap-2">
-        <StatusChip tone={INTENT_TONE[intent.status]}>{words.intentStates[intent.status]}</StatusChip>
-        {canCancel(intent.status) && (
+      }
+      actions={
+        canCancel(intent.status) && (
           <Button size="sm" tone="quiet" busy={cancelling} disabled={disabled} aria-label={words.cancelPull(source)} onClick={onCancel}>
             {words.cancel}
           </Button>
-        )}
-      </div>
-    </li>
+        )
+      }
+    />
   );
 }
 
@@ -758,51 +698,43 @@ function HostService({ template, loadServiceTemplate }: Pick<AlwaysOnHostState, 
       () => notify("error", words.copyFailed),
     );
   return (
-    <section aria-label={words.service}>
-      <SectionHeader label={words.service} className={HEAD} />
-      <div className="flex flex-col gap-3">
-        <span className="tc-meta">{words.serviceDesc}</span>
-        {template && (
-          <>
-            <Segmented<ServicePlatform>
-              as="radio"
-              fill
-              label={words.servicePlatform}
-              value={template.platform}
-              onChange={(platform) => void loadServiceTemplate(platform)}
-              options={[
-                { value: "darwin", label: "macOS launchd" },
-                { value: "linux", label: "Linux systemd" },
-              ]}
-            />
-            <Field label={words.installPath}>
-              <code className="break-all text-[12px] text-[var(--text-secondary)]" style={MONO_STYLE}>
-                {template.installPath}
-              </code>
-            </Field>
-            <Field label={words.installCommand} hint={words.installHint}>
-              <div className={`flex items-start justify-between gap-3 p-3 ${CARD}`}>
-                <code className="min-w-0 whitespace-pre-wrap break-words text-[12px] text-[var(--text-primary)]" style={MONO_STYLE}>
-                  {template.installCommand}
-                </code>
-                <Button size="sm" tone="quiet" aria-label={words.copyCommand} onClick={() => void copy(template.installCommand)}>
-                  {words.copy}
-                </Button>
-              </div>
-            </Field>
-            <details>
-              <summary className="tc-meta cursor-pointer select-none text-[var(--text-secondary)]">{words.preview}</summary>
-              <pre
-                className={`mt-2 max-h-64 overflow-auto p-3 text-[11px] leading-[1.5] text-[var(--text-secondary)] ${CARD}`}
-                style={MONO_STYLE}
-                tabIndex={0}
-              >
-                {template.content}
-              </pre>
-            </details>
-          </>
-        )}
-      </div>
-    </section>
+    <Block
+      title={words.service}
+      hint={words.serviceDesc}
+      action={
+        template && (
+          <Segmented<ServicePlatform>
+            as="radio"
+            label={words.servicePlatform}
+            value={template.platform}
+            onChange={(platform) => void loadServiceTemplate(platform)}
+            options={[
+              { value: "darwin", label: "macOS launchd" },
+              { value: "linux", label: "Linux systemd" },
+            ]}
+          />
+        )
+      }
+    >
+      {template && (
+        <div className="st-list">
+          <div className="st-codebox">
+            <div className="flex items-center justify-between gap-3">
+              <span className="st-card-title">{words.installCommand}</span>
+              <Button size="sm" aria-label={words.copyCommand} onClick={() => void copy(template.installCommand)}>{words.copy}</Button>
+            </div>
+            <pre tabIndex={0}>{template.installCommand}</pre>
+            <span className="tc-meta">{words.installHint}</span>
+          </div>
+          <details className="st-codebox">
+            <summary className="flex cursor-pointer select-none items-baseline gap-2">
+              <span className="st-card-title">{words.preview}</span>
+              <span className="st-code min-w-0 truncate" title={`${words.installPath}: ${template.installPath}`}>{template.installPath}</span>
+            </summary>
+            <pre className="mt-2.5 max-h-64" tabIndex={0}>{template.content}</pre>
+          </details>
+        </div>
+      )}
+    </Block>
   );
 }

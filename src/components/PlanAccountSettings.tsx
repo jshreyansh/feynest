@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
+import { CircleAlert, Cloud, Info, Laptop, LayoutGrid, MonitorSmartphone, Plus, Server, Smartphone, Trash2, TriangleAlert, type LucideIcon } from "lucide-react";
 import {
   PRO_PROVIDERS,
   daysLeft,
@@ -16,12 +17,11 @@ import type { ProWords } from "../i18n/pro.en";
 import { useT } from "../i18n/useT";
 import { useLocaleStore, type Locale } from "../stores/localeStore";
 import { useProStore, watchPro, type ProBusy, type ProStoreState } from "../stores/proStore";
-import { Button, SectionHeader, StatusChip, type ChipTone } from "./ui/parts";
+import { ProviderMark } from "./settings/ProviderMark";
+import { Block, Gauge, Item, List, MarkTile } from "./settings/settingsKit";
+import { Button, StatusChip, type ChipTone } from "./ui/parts";
 import { ConfirmDialog } from "./ui/ConfirmDialog";
 
-/** Lines the heading up with the rest of the settings column. */
-const HEAD = "!px-0 !pt-0";
-const CARD = "rounded-[var(--radius-card)] border border-[var(--divider)] bg-[var(--surface-card)]";
 const MINUTE_MS = 60_000;
 
 const PROVIDER_NAME: Record<ProProvider, string> = { apple: "Apple", google: "Google", github: "GitHub" };
@@ -67,66 +67,140 @@ const errorText = (error: ProError, w: ProWords) => w.errors[error.code] ?? w.re
 // ── Pieces ──────────────────────────────────────────────────────────
 
 type NoticeTone = "info" | "warn" | "err";
-const NOTICE: Record<NoticeTone, string> = {
-  info: "border-[var(--divider)] bg-[var(--surface-inset)]",
-  warn: "border-[color-mix(in_srgb,var(--status-warn)_35%,transparent)] bg-[var(--status-warn-soft)]",
-  err: "border-[color-mix(in_srgb,var(--status-err)_35%,transparent)] bg-[var(--status-err-soft)]",
+const NOTICE: Record<NoticeTone, { box: string; ink: string; icon: LucideIcon }> = {
+  info: { box: "", ink: "text-[var(--text-primary)]", icon: Info },
+  warn: { box: "!bg-[var(--status-warn-soft)]", ink: "text-[var(--status-warn-ink)]", icon: TriangleAlert },
+  err: { box: "!bg-[var(--status-err-soft)]", ink: "text-[var(--status-err-ink)]", icon: CircleAlert },
 };
-const NOTICE_INK: Record<NoticeTone, string> = { info: "text-[var(--text-primary)]", warn: "text-[var(--status-warn-ink)]", err: "text-[var(--status-err-ink)]" };
 
 function Notice({ tone, title, aside, actions, children, id }: { tone: NoticeTone; title?: string; aside?: string; actions?: ReactNode; children?: ReactNode; id: string }) {
+  const { box, ink, icon: Icon } = NOTICE[tone];
   return (
-    <div role={tone === "info" ? "status" : "alert"} data-pro-notice={id} className={`flex flex-col gap-2 rounded-[var(--radius-card)] border px-4 py-3 ${NOTICE[tone]}`}>
-      {title && (
-        <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-          <span className={`text-[length:var(--text-md)] font-semibold ${NOTICE_INK[tone]}`}>{title}</span>
-          {aside && <span className={`text-[length:var(--text-sm)] font-medium tabular-nums ${NOTICE_INK[tone]}`}>{aside}</span>}
-        </div>
-      )}
-      {children && <div className="tc-body-sm flex flex-col gap-1">{children}</div>}
-      {actions && <div className="flex flex-wrap gap-2 pt-0.5">{actions}</div>}
+    <div role={tone === "info" ? "status" : "alert"} data-pro-notice={id} data-tone={tone} className={`st-note ${box}`.trim()}>
+      <Icon size={14} strokeWidth={1.75} className="st-note-icon" aria-hidden="true" />
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        {title && (
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+            <span className={`text-[length:var(--text-base)] font-medium ${ink}`}>{title}</span>
+            {aside && <span className={`font-medium tabular-nums ${ink}`}>{aside}</span>}
+          </div>
+        )}
+        {children && <div className="flex max-w-[84ch] flex-col gap-1 text-pretty">{children}</div>}
+        {actions && <div className="flex flex-wrap gap-2 pt-1.5">{actions}</div>}
+      </div>
     </div>
   );
 }
 
-function Section({ label, count, hint, action, children }: { label: string; count?: number; hint?: string; action?: ReactNode; children: ReactNode }) {
+/** How much of one allowance is used. */
+function Meter({ label, value, detail, share, settingId }: { label: string; value: string; detail?: string; share: number; settingId: string }) {
+  const percent = share * 100;
   return (
-    <section className="flex flex-col gap-2">
-      <SectionHeader label={label} count={count} action={action} className={HEAD} />
-      {hint && <p className="tc-meta">{hint}</p>}
-      {children}
-    </section>
-  );
-}
-
-function Meter({ label, value, detail, share }: { label: string; value: string; detail?: string; share: number }) {
-  const percent = Math.round(Math.min(1, Math.max(0, share)) * 100);
-  return (
-    <div className="flex min-w-0 flex-1 basis-[200px] flex-col gap-1.5">
+    <div data-setting-id={settingId} className="flex min-w-0 flex-col gap-2 px-3.5 py-3">
       <div className="flex items-baseline justify-between gap-2">
         <span className="tc-meta">{label}</span>
-        <span className="tc-body-sm tabular-nums">{value}</span>
+        {detail && <span className="tc-meta">{detail}</span>}
       </div>
-      <div role="progressbar" aria-label={label} aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100} aria-valuetext={value} className="h-1 overflow-hidden rounded-full bg-[var(--surface-inset)]">
-        <div className="h-full rounded-full bg-[var(--accent)]" style={{ width: `${percent}%` }} />
-      </div>
-      {detail && <span className="tc-meta">{detail}</span>}
+      <span className="st-meter-value">{value}</span>
+      <Gauge value={percent} tone={percent >= 100 ? "err" : percent >= 85 ? "warn" : "neutral"} label={label} />
     </div>
   );
 }
 
-function Points({ items }: { items: string[] }) {
+/** What you get for nothing, each with a picture of the thing itself. */
+function Points({ items, icons }: { items: string[]; icons: readonly LucideIcon[] }) {
   return (
-    <ul className="flex flex-col gap-1">
-      {items.map((item) => (
-        <li key={item} className="tc-body-sm flex gap-2">
-          <span aria-hidden="true" className="mt-[7px] h-1 w-1 shrink-0 rounded-full bg-[var(--text-muted)]" />
-          {item}
-        </li>
-      ))}
+    <ul className="grid grid-cols-2 gap-x-6 gap-y-3">
+      {items.map((item, i) => {
+        const Icon = icons[i] ?? Info;
+        return (
+          <li key={item} className="tc-body-sm flex gap-2.5">
+            <Icon size={15} strokeWidth={1.75} aria-hidden="true" className="mt-0.5 shrink-0 text-[var(--text-metadata)]" />
+            <span className="text-pretty">{item}</span>
+          </li>
+        );
+      })}
     </ul>
   );
 }
+
+/** The picture of Pro, with the way in beside it. The artwork follows the theme (settings.css). */
+function Hero({ settingId, status, now, w, children }: { settingId: string; status?: string; now: string; w: ProWords; children?: ReactNode }) {
+  return (
+    <div className="st-list pro-hero" data-setting-id={settingId} data-pro-plan={status}>
+      <div className="pro-hero-art" aria-hidden="true" />
+      <div className="pro-hero-words">
+        <span className="pro-hero-eyebrow"><span className="pro-hero-now">{now}</span>{w.proName}<span className="pro-hero-price">{w.price}</span></span>
+        <h4 className="pro-hero-title">{w.heroTitle}</h4>
+        <p className="pro-hero-body">{w.heroBody}</p>
+        <div className="pro-hero-act">{children}</div>
+      </div>
+    </div>
+  );
+}
+
+/** What Pro adds, one picture each. */
+const PRO_ART = ["share", "voice", "inbox"] as const;
+function ProCards({ w, settingIds }: { w: ProWords; settingIds?: readonly (string | undefined)[] }) {
+  return (
+    <div className="flex flex-col gap-3">
+      <ChiefCard w={w} settingId={settingIds?.[1]} />
+      <ul className="st-grid st-grid-2">
+        {w.proPoints.map((point, i) =>
+          PRO_ART[i] === "voice" ? null : (
+            <li key={point} className="st-list pro-card" data-setting-id={settingIds?.[i]}>
+              <div className="pro-card-art" data-art={PRO_ART[i]} aria-hidden="true" />
+              <div className="flex flex-col gap-1 px-3.5 pb-4 pt-3">
+                <span className="st-card-title">{w.proCards[i]}</span>
+                <span className="tc-meta text-pretty">{point}</span>
+              </div>
+            </li>
+          ),
+        )}
+      </ul>
+    </div>
+  );
+}
+
+const CHIEF_LOOKS = ["minimal", "editorial", "orb"] as const;
+
+/** Your Chief of Staff: who it can be, and a moment of talking to it. The conversation is an example. */
+function ChiefCard({ w, settingId }: { w: ProWords; settingId?: string }) {
+  return (
+    <section className="st-list pro-chief" data-setting-id={settingId}>
+      <div className="pro-chief-words">
+        <h4 className="pro-chief-title">{w.chief.title}</h4>
+        <p className="tc-body-sm text-pretty text-[var(--text-secondary)]">{w.chief.body}</p>
+        <ul className="pro-looks">
+          {CHIEF_LOOKS.map((look, i) => (
+            <li key={look}>
+              <span className="pro-look" data-look={look} aria-hidden="true" />
+              {w.chief.looks[i]}
+            </li>
+          ))}
+          <li>
+            <span className="pro-look" data-look="more" aria-hidden="true"><Plus size={16} strokeWidth={1.75} /></span>
+            {w.chief.more}
+          </li>
+        </ul>
+        <p className="tc-meta text-pretty">{w.proPoints[1]}</p>
+      </div>
+      <div className="pro-chief-scene" aria-hidden="true">
+        <div className="pro-talk">
+          <div className="pro-talk-who">
+            <span className="pro-look" data-look="minimal" />
+            <span className="pro-talk-name">{w.chief.name}</span>
+          </div>
+          {w.chief.talk.map((line, i) => (
+            <p key={line} className="pro-talk-line" data-from={i % 2 ? "chief" : "you"}>{line}</p>
+          ))}
+        </div>
+      </div>
+    </section>
+  );
+}
+const FREE_ICONS = [LayoutGrid, Smartphone, Cloud, Server] as const;
+const PRO_IDS = ["pro-storage", "pro-voice"] as const;
 
 // ── Plan ────────────────────────────────────────────────────────────
 
@@ -185,6 +259,31 @@ function PlanSection({ s, plan, w, locale }: { s: PlanAccountViewProps; plan: Pr
   const bannerWords = banner ? w.banner[banner.code] : undefined;
   const tone: NoticeTone = banner?.severity === "critical" ? "err" : banner?.severity === "warning" ? "warn" : "info";
 
+  const buy = (
+    <div className="flex flex-wrap items-center gap-3">
+      <Button size={free ? "md" : undefined} tone={summary.status === "cancelled_active" ? "neutral" : "primary"} busy={s.busy === "checkout"} disabled={busy} onClick={() => void s.startCheckout()}>
+        {free ? w.upgrade : w.resubscribe}
+      </Button>
+      <span className="tc-meta">{w.upgradeHint}</span>
+    </div>
+  );
+  const checkoutRow = checkout && (
+    <div role="status" data-pro-checkout className={`flex flex-wrap items-center justify-between gap-3 ${free ? "" : "px-4 py-3"}`}>
+      <div className="flex min-w-0 flex-col gap-0.5">
+        <span className="tc-body-sm font-medium">{w.checkoutOpen}</span>
+        <span className="tc-meta">{w.checkoutOpenHint}</span>
+      </div>
+      <div className="flex gap-2">
+        <Button busy={s.busy === "checkout"} disabled={busy} onClick={() => void s.startCheckout()}>
+          {w.checkoutReopen}
+        </Button>
+        <Button tone="quiet" busy={s.busy === "cancel-checkout"} disabled={busy} onClick={() => void s.cancelCheckout()}>
+          {w.checkoutCancel}
+        </Button>
+      </div>
+    </div>
+  );
+
   return (
     <>
       {refundedRenewing && (
@@ -205,63 +304,51 @@ function PlanSection({ s, plan, w, locale }: { s: PlanAccountViewProps; plan: Pr
         </Notice>
       )}
 
-      <div className={`${CARD} flex flex-col gap-4 p-4`} data-pro-plan={summary.status}>
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="flex min-w-0 flex-col gap-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="text-[length:var(--text-md)] font-semibold text-[var(--text-primary)]">{free ? w.freePlan : w.proName}</span>
-              {!free && <span className="tc-meta">{w.price}</span>}
-              {!free && <StatusChip tone={STATUS_TONE[summary.status]}>{w.status[summary.status]}</StatusChip>}
-            </div>
-            <span className="tc-meta">
-              {free ? w.freeSignedIn : [planLine(summary, w, date), summary.store === "paddle" ? w.throughPaddle : summary.store ? w.throughAppStore : ""].filter(Boolean).join(" · ")}
-            </span>
-          </div>
-          {!free && !paymentFailed && !duplicate && !refundedRenewing && summary.store && (summary.store === "paddle" ? manageWeb() : manageApple())}
-        </div>
-
-        {voice.limitMs > 0 && (
-          <div className="flex flex-wrap gap-x-6 gap-y-3">
-            <Meter
-              label={w.voice}
-              value={w.voiceUsed(Math.min(Math.ceil(voice.usedMs / MINUTE_MS), Math.round(voice.limitMs / MINUTE_MS)), Math.round(voice.limitMs / MINUTE_MS))}
-              share={voice.usedMs / voice.limitMs}
-              detail={voice.resetsAt ? w.resets(date(voice.resetsAt)) : undefined}
-            />
-            {artifacts.limitBytes > 0 && (
-              <Meter label={w.storage} value={w.storageUsed(formatStored(artifacts.usedBytes), formatStored(artifacts.limitBytes))} share={artifacts.usedBytes / artifacts.limitBytes} />
-            )}
-          </div>
-        )}
-
-        {canBuy && (
-          <div className="flex flex-col gap-3">
-            {free && <Points items={w.proPoints} />}
-            <div className="flex flex-wrap items-center gap-3">
-              <Button tone={summary.status === "cancelled_active" ? "neutral" : "primary"} busy={s.busy === "checkout"} disabled={busy} onClick={() => void s.startCheckout()}>
-                {free ? w.upgrade : w.resubscribe}
-              </Button>
-              <span className="tc-meta">{w.upgradeHint}</span>
-            </div>
-          </div>
-        )}
-        {checkout && (
-          <div role="status" data-pro-checkout className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--divider)] pt-3">
+      {free ? (
+        <>
+          <Hero settingId="pro-plan" status={summary.status} now={w.freePlan} w={w}>
+            {canBuy && buy}
+            {checkoutRow}
+          </Hero>
+          <p className="tc-body-sm -mb-3 text-[var(--text-secondary)]">{w.freeSignedIn}</p>
+          <ProCards w={w} settingIds={voice.limitMs > 0 ? undefined : PRO_IDS} />
+        </>
+      ) : (
+        <div className="st-list pro-plan" data-setting-id="pro-plan" data-pro-plan={summary.status}>
+          <div className="pro-hero-art" aria-hidden="true" />
+          <div className="pro-plan-head">
             <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="tc-body-sm">{w.checkoutOpen}</span>
-              <span className="tc-meta">{w.checkoutOpenHint}</span>
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="st-plan-name">{w.proName}</span>
+                <span className="tc-meta">{w.price}</span>
+                <StatusChip tone={STATUS_TONE[summary.status]}>{w.status[summary.status]}</StatusChip>
+              </div>
+              <span className="tc-meta">
+                {[planLine(summary, w, date), summary.store === "paddle" ? w.throughPaddle : summary.store ? w.throughAppStore : ""].filter(Boolean).join(" · ")}
+              </span>
             </div>
-            <div className="flex gap-2">
-              <Button busy={s.busy === "checkout"} disabled={busy} onClick={() => void s.startCheckout()}>
-                {w.checkoutReopen}
-              </Button>
-              <Button tone="quiet" busy={s.busy === "cancel-checkout"} disabled={busy} onClick={() => void s.cancelCheckout()}>
-                {w.checkoutCancel}
-              </Button>
-            </div>
+            {!paymentFailed && !duplicate && !refundedRenewing && summary.store && (summary.store === "paddle" ? manageWeb() : manageApple())}
           </div>
-        )}
-      </div>
+
+          {voice.limitMs > 0 && (
+            <div className="st-stats">
+              <Meter
+                settingId="pro-voice"
+                label={w.voice}
+                value={w.voiceUsed(Math.min(Math.ceil(voice.usedMs / MINUTE_MS), Math.round(voice.limitMs / MINUTE_MS)), Math.round(voice.limitMs / MINUTE_MS))}
+                share={voice.usedMs / voice.limitMs}
+                detail={voice.resetsAt ? w.resets(date(voice.resetsAt)) : undefined}
+              />
+              {artifacts.limitBytes > 0 && (
+                <Meter settingId="pro-storage" label={w.storage} value={w.storageUsed(formatStored(artifacts.usedBytes), formatStored(artifacts.limitBytes))} share={artifacts.usedBytes / artifacts.limitBytes} />
+              )}
+            </div>
+          )}
+
+          {canBuy && <div className="px-4 py-3">{buy}</div>}
+          {checkoutRow}
+        </div>
+      )}
     </>
   );
 }
@@ -276,9 +363,9 @@ const KIND_CLASS: Partial<Record<BillingHistoryItemV1["kind"], string>> = {
 
 function HistorySection({ s, w, locale }: { s: PlanAccountViewProps; w: ProWords; locale: Locale }) {
   const items = s.history;
-  const cell = "px-4 py-2 text-left font-normal";
+  const cell = "px-3.5 py-2 text-left font-normal";
   return (
-    <Section label={w.history}>
+    <Block title={w.history} settingId="pro-invoices">
       {s.historyError && (
         <Notice id="history-error" tone="info" actions={<Button onClick={() => void s.loadHistory()}>{w.retry}</Button>}>
           <p>{w.historyFailed}</p>
@@ -286,7 +373,7 @@ function HistorySection({ s, w, locale }: { s: PlanAccountViewProps; w: ProWords
       )}
       {items && items.length === 0 && <p className="tc-meta">{w.historyEmpty}</p>}
       {items && items.length > 0 && (
-        <div className={`${CARD} overflow-x-auto`}>
+        <div className="st-list overflow-x-auto">
           <table className="w-full border-collapse">
             <thead>
               <tr className="tc-meta border-b border-[var(--divider)]">
@@ -308,7 +395,7 @@ function HistorySection({ s, w, locale }: { s: PlanAccountViewProps; w: ProWords
                     <td className={`${cell} whitespace-nowrap !text-right tabular-nums`}>
                       {item.amountMinor !== null && item.currency ? formatMoney(item.amountMinor, item.currency, locale) : <span className="tc-meta">{item.receipt ? w.amountUnknown : ""}</span>}
                     </td>
-                    <td className="px-4 py-1 text-right">
+                    <td className="px-3.5 py-1 text-right">
                       {item.receipt?.type === "paddle_invoice_pdf" && (
                         <Button tone="quiet" busy={s.busy === `receipt:${item.id}`} disabled={s.busy !== null} aria-label={`${w.invoice}, ${when}`} onClick={() => void s.openReceipt(item.id)}>
                           {w.invoice}
@@ -332,7 +419,7 @@ function HistorySection({ s, w, locale }: { s: PlanAccountViewProps; w: ProWords
           <Button tone="quiet" onClick={() => void s.loadHistory(true)}>{w.historyMore}</Button>
         </div>
       )}
-    </Section>
+    </Block>
   );
 }
 
@@ -349,24 +436,27 @@ function AccountSection({ s, plan, w, locale, ask }: { s: PlanAccountViewProps; 
   const trusted = account.enrollment === "trusted_device";
   const missing = PRO_PROVIDERS.filter((provider) => plan.providers[provider] && !account.identities.some((known) => known.provider === provider));
   return (
-    <Section
-      label={w.account}
+    <Block
+      title={w.account}
+      settingId="pro-linked-signins"
       action={
-        <Button tone="quiet" busy={s.busy === "sign-out"} disabled={s.busy !== null} onClick={() => ask({ what: "sign-out" })}>
+        <Button size="sm" tone="quiet" busy={s.busy === "sign-out"} disabled={s.busy !== null} onClick={() => ask({ what: "sign-out" })}>
           {w.signOut}
         </Button>
       }
     >
-      <div className={CARD}>
-        <ul aria-label={w.signedInWith} className="divide-y divide-[var(--divider)]">
-          {account.identities.map((identity) => (
-            <li key={`${identity.provider}:${identity.subjectRef}`} data-pro-identity={identity.provider} className="flex items-center justify-between gap-3 px-4 py-2.5">
-              <div className="flex min-w-0 flex-col">
-                <span className="tc-body-sm">{PROVIDER_NAME[identity.provider]}</span>
-                <span className="tc-meta">{w.linked(formatDate(identity.linkedAt, locale))}</span>
-              </div>
-              {trusted && account.identities.length > 1 && (
+      <List label={w.signedInWith}>
+        {account.identities.map((identity) => (
+          <Item
+            key={`${identity.provider}:${identity.subjectRef}`}
+            data-pro-identity={identity.provider}
+            tile={<MarkTile name=""><ProviderMark provider={identity.provider} /></MarkTile>}
+            title={PROVIDER_NAME[identity.provider]}
+            meta={w.linked(formatDate(identity.linkedAt, locale))}
+            actions={
+              trusted && account.identities.length > 1 && (
                 <Button
+                  size="sm"
                   tone="quiet"
                   busy={s.busy === `unlink:${identity.subjectRef}`}
                   disabled={s.busy !== null}
@@ -375,62 +465,67 @@ function AccountSection({ s, plan, w, locale, ask }: { s: PlanAccountViewProps; 
                 >
                   {w.removeSignIn}
                 </Button>
-              )}
-            </li>
-          ))}
-        </ul>
+              )
+            }
+          />
+        ))}
         {trusted && missing.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[var(--divider)] px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
             <span className="tc-meta min-w-0 flex-1 basis-[220px]">{w.addSignInHint}</span>
             <div className="flex flex-wrap gap-2">
               {missing.map((provider) => (
-                <Button key={provider} busy={s.busy === `link:${provider}`} disabled={s.busy !== null} onClick={() => void s.linkIdentity(provider)}>
+                <Button key={provider} size="sm" leading={<ProviderMark provider={provider} size={13} />} busy={s.busy === `link:${provider}`} disabled={s.busy !== null} onClick={() => void s.linkIdentity(provider)}>
                   {w.addSignIn(PROVIDER_NAME[provider])}
                 </Button>
               ))}
             </div>
           </div>
         )}
-      </div>
-    </Section>
+      </List>
+    </Block>
   );
 }
+
+const DEVICE_ICON: Record<string, LucideIcon> = { mac: Laptop, phone: Smartphone, host: Server };
 
 function DevicesSection({ s, plan, w, locale, ask }: { s: PlanAccountViewProps; plan: ProState; w: ProWords; locale: Locale; ask: (asking: Asking) => void }) {
   const trusted = plan.account?.enrollment === "trusted_device";
   return (
-    <Section label={w.devices} count={plan.devices.length || undefined} hint={w.devicesHint}>
+    <Block title={w.devices} count={plan.devices.length} hint={w.devicesHint} settingId="pro-trusted-devices">
       {!trusted && (
         <Notice id="mac-waiting" tone="warn">
           <p>{w.thisMacWaiting}</p>
         </Notice>
       )}
       {plan.devices.length > 0 && (
-        <ul className={`${CARD} divide-y divide-[var(--divider)]`}>
+        <List>
           {plan.devices.map((device) => (
-            <li key={device.deviceId} data-pro-device={device.enrollment} className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5">
-              <div className="flex min-w-0 flex-col">
-                <span className="tc-body-sm truncate">{device.name}</span>
-                <span className="tc-meta">{device.current ? w.thisMac : `${w.kinds[device.kind] ?? w.kinds.other} · ${w.lastSeen(formatDate(device.lastSeenAt, locale))}`}</span>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <StatusChip tone={device.enrollment === "trusted_device" ? "ok" : "warn"}>{device.enrollment === "trusted_device" ? w.trusted : w.waiting}</StatusChip>
-                {!device.current && device.enrollment === "untrusted" && trusted && (
-                  <Button busy={s.busy === `approve:${device.deviceId}`} disabled={s.busy !== null} aria-label={`${w.approve} ${device.name}`} onClick={() => ask({ what: "approve", device })}>
-                    {w.approve}
-                  </Button>
-                )}
-                {!device.current && (
-                  <Button tone="quiet" busy={s.busy === `revoke:${device.deviceId}`} disabled={s.busy !== null} aria-label={`${w.revoke} ${device.name}`} onClick={() => ask({ what: "revoke", device })}>
-                    {w.revoke}
-                  </Button>
-                )}
-              </div>
-            </li>
+            <Item
+              key={device.deviceId}
+              data-pro-device={device.enrollment}
+              icon={DEVICE_ICON[device.kind] ?? MonitorSmartphone}
+              title={device.name}
+              chips={<StatusChip tone={device.enrollment === "trusted_device" ? "ok" : "warn"}>{device.enrollment === "trusted_device" ? w.trusted : w.waiting}</StatusChip>}
+              meta={device.current ? w.thisMac : `${w.kinds[device.kind] ?? w.kinds.other} · ${w.lastSeen(formatDate(device.lastSeenAt, locale))}`}
+              actions={
+                !device.current && (
+                  <>
+                    {device.enrollment === "untrusted" && trusted && (
+                      <Button size="sm" busy={s.busy === `approve:${device.deviceId}`} disabled={s.busy !== null} aria-label={`${w.approve} ${device.name}`} onClick={() => ask({ what: "approve", device })}>
+                        {w.approve}
+                      </Button>
+                    )}
+                    <Button size="sm" tone="quiet" busy={s.busy === `revoke:${device.deviceId}`} disabled={s.busy !== null} aria-label={`${w.revoke} ${device.name}`} onClick={() => ask({ what: "revoke", device })}>
+                      {w.revoke}
+                    </Button>
+                  </>
+                )
+              }
+            />
           ))}
-        </ul>
+        </List>
       )}
-    </Section>
+    </Block>
   );
 }
 
@@ -440,14 +535,14 @@ function DevicesSection({ s, plan, w, locale, ask }: { s: PlanAccountViewProps; 
 function DeletionFacts({ preview, webPlan, w }: { preview: DeletionPreviewV1; webPlan: boolean; w: ProWords }) {
   return (
     <div className="flex flex-col gap-3 whitespace-normal">
-      <Points
-        items={[
+      <ul className="flex list-disc flex-col gap-1 pl-4">
+        {[
           w.deleteArtifacts(preview.artifacts),
           ...(preview.onlyInCloud > 0 ? [w.deleteOnlyCloud(preview.onlyInCloud, formatStored(preview.onlyInCloudBytes))] : []),
           ...(webPlan ? [w.deletePaddle] : []),
           w.deleteDevices,
-        ]}
-      />
+        ].map((line) => <li key={line}>{line}</li>)}
+      </ul>
       {preview.appStoreSubscription && <p className="text-[var(--status-warn-ink)]">{w.deleteApple}</p>}
       <p>{w.deleteStays}</p>
     </div>
@@ -499,7 +594,7 @@ function SignInButtons({ s, plan, w }: { s: PlanAccountViewProps; plan: ProState
     <div className="flex flex-col gap-2">
       <div className="flex flex-wrap gap-2">
         {offered.map((provider) => (
-          <Button key={provider} size="md" busy={s.busy === `sign-in:${provider}`} disabled={s.busy !== null} onClick={() => void s.signIn(provider)}>
+          <Button key={provider} leading={<ProviderMark provider={provider} />} size="md" busy={s.busy === `sign-in:${provider}`} disabled={s.busy !== null} onClick={() => void s.signIn(provider)}>
             {w.signInWith(PROVIDER_NAME[provider])}
           </Button>
         ))}
@@ -512,24 +607,17 @@ function SignInButtons({ s, plan, w }: { s: PlanAccountViewProps; plan: ProState
 function SignedOut({ s, plan, w }: { s: PlanAccountViewProps; plan: ProState; w: ProWords }) {
   return (
     <>
-      <div className={`${CARD} flex flex-col gap-3 p-4`} data-pro-plan="local">
-        <span className="text-[length:var(--text-md)] font-semibold text-[var(--text-primary)]">{w.freeTitle}</span>
-        <Points items={w.freePoints} />
-        <p className="tc-meta">{w.freeNoAccount}</p>
-      </div>
-      <div className={`${CARD} flex flex-col gap-4 p-4`}>
-        <div className="flex flex-col gap-3">
-          <div className="flex items-baseline gap-2">
-            <span className="text-[length:var(--text-md)] font-semibold text-[var(--text-primary)]">{w.proName}</span>
-            <span className="tc-meta">{w.price}</span>
-          </div>
-          <Points items={w.proPoints} />
-        </div>
-        <div className="flex flex-col gap-2 border-t border-[var(--divider)] pt-4">
-          <span className="tc-body-sm font-medium">{w.signInTitle}</span>
+      <Hero settingId="pro-plan" now={w.freeTitle} w={w}>
+        <div data-setting-id="pro-linked-signins" role="group" aria-label={w.signInTitle}>
           <SignInButtons s={s} plan={plan} w={w} />
         </div>
-      </div>
+      </Hero>
+      <ProCards w={w} settingIds={PRO_IDS} />
+      <Block title={w.freeList} hint={w.freeNoAccount}>
+        <div className="st-list p-4" data-pro-plan="local">
+          <Points items={w.freePoints} icons={FREE_ICONS} />
+        </div>
+      </Block>
     </>
   );
 }
@@ -582,7 +670,7 @@ export function PlanAccountView(s: PlanAccountViewProps) {
   const { summary } = plan;
 
   return (
-    <div className="flex flex-col gap-6" data-pro-view={plan.account ? "account" : "signed-out"}>
+    <div className="flex flex-col gap-7" data-pro-view={plan.account ? "account" : "signed-out"}>
       {plan.deletion && !plan.account && <DeletionReceipt s={s} receipt={plan.deletion} w={w} locale={locale} />}
       {problem}
       {plan.signingIn && (
@@ -620,13 +708,18 @@ export function PlanAccountView(s: PlanAccountViewProps) {
           {(s.historyError || (s.history && (s.history.length > 0 || summary?.status !== "free"))) && <HistorySection s={s} w={w} locale={locale} />}
           <AccountSection s={s} plan={plan} w={w} locale={locale} ask={setAsking} />
           <DevicesSection s={s} plan={plan} w={w} locale={locale} ask={setAsking} />
-          <Section label={w.delete} hint={w.deleteHint}>
-            <div>
-              <Button tone="danger" busy={s.busy === "preview-deletion" || s.busy === "delete"} disabled={s.busy !== null} onClick={() => void startDelete()}>
-                {s.busy === "delete" ? w.deleting : w.deleteAction}
-              </Button>
-            </div>
-          </Section>
+          <List>
+            <Item
+              icon={Trash2}
+              title={w.delete}
+              meta={w.deleteHint}
+              actions={
+                <Button size="sm" tone="danger" busy={s.busy === "preview-deletion" || s.busy === "delete"} disabled={s.busy !== null} onClick={() => void startDelete()}>
+                  {s.busy === "delete" ? w.deleting : w.deleteAction}
+                </Button>
+              }
+            />
+          </List>
         </>
       )}
 

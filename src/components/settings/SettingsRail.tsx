@@ -41,14 +41,26 @@ interface NavItemConfig {
   gapBefore?: boolean;
 }
 
+/** Each page's icon, shared with the search results. */
+export const PAGE_ICONS: Record<SettingsPage, NavItemConfig["icon"]> = {
+  account: User,
+  general: Settings,
+  appearance: Sun,
+  notifications: Bell,
+  agent: Cpu,
+  "sign-ins": KeyRound,
+  browser: Globe,
+  phone: Smartphone,
+};
+
 const NAV_ITEMS: readonly NavItemConfig[] = [
-  { id: "general", icon: Settings, labelKey: "settings_general" },
-  { id: "appearance", icon: Sun, labelKey: "settings_appearance" },
-  { id: "notifications", icon: Bell, labelKey: "settings_notifications" },
-  { id: "agent", icon: Cpu, labelKey: "settings_agents", gapBefore: true },
-  { id: "sign-ins", icon: KeyRound, labelKey: "settings_sign_ins" },
-  { id: "browser", icon: Globe, labelKey: "settings_browser" },
-  { id: "phone", icon: Smartphone, labelKey: "settings_phone_always_on", gapBefore: true },
+  { id: "general", icon: PAGE_ICONS["general"], labelKey: "settings_general" },
+  { id: "appearance", icon: PAGE_ICONS["appearance"], labelKey: "settings_appearance" },
+  { id: "notifications", icon: PAGE_ICONS["notifications"], labelKey: "settings_notifications" },
+  { id: "agent", icon: PAGE_ICONS["agent"], labelKey: "settings_agents", gapBefore: true },
+  { id: "sign-ins", icon: PAGE_ICONS["sign-ins"], labelKey: "settings_sign_ins" },
+  { id: "browser", icon: PAGE_ICONS["browser"], labelKey: "settings_browser" },
+  { id: "phone", icon: PAGE_ICONS["phone"], labelKey: "settings_phone_always_on", gapBefore: true },
 ];
 
 function providerDisplayName(provider: string | undefined): string {
@@ -130,12 +142,10 @@ export function SettingsRail({
           data-rail-active={accountActive ? "true" : "false"}
           aria-current={accountActive ? "page" : undefined}
           onClick={() => onSelectPage("account")}
-          className={`flex w-full items-center gap-2.5 rounded-[var(--radius-ctrl)] px-2.5 py-2 text-left transition-colors duration-quick focus-visible:outline-2 focus-visible:outline-[var(--focus-ring)] focus-visible:-outline-offset-2 ${
-            accountActive
-              ? "bg-[var(--surface-card)] shadow-[inset_0_0_0_1px_var(--divider-strong)]"
-              : "hover:bg-[var(--fill-hover)]"
-          }`}
+          className="pro-tile"
         >
+          <span className="pro-tile-art" aria-hidden="true" />
+          <span className="pro-tile-row">
           <span
             aria-hidden="true"
             className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--surface-card)] border border-[var(--divider-strong)] text-[length:var(--text-sm)] font-semibold text-[var(--text-primary)]"
@@ -146,7 +156,7 @@ export function SettingsRail({
             <span className="truncate text-[length:var(--text-base)] font-medium leading-snug text-[var(--text-primary)]">
               {accountTitle}
             </span>
-            <span className="truncate text-[length:var(--text-xs)] leading-snug text-[var(--text-muted)]">
+            <span className="truncate text-[length:var(--text-xs)] leading-snug text-[var(--text-metadata)]">
               {accountSubtitle}
             </span>
           </span>
@@ -157,6 +167,8 @@ export function SettingsRail({
               aria-label={t.settings_action_needed}
             />
           )}
+          {proState && !accountNeedsAttention && (!account || summary?.status === "free") && <span className="pro-tile-get">{t.pro.railGet}</span>}
+          </span>
         </button>
 
         {/* 7 Icon-Led Navigation Items (zero group headings, zero noisy chips) */}

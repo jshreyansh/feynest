@@ -30,12 +30,12 @@ export const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
   },
   {
     id: "pro-voice",
-    title: "Voice relay quota",
-    description: "Monthly voice dictation minutes used and reset date.",
+    title: "Chief of Staff voice minutes",
+    description: "Minutes used this month talking to your Chief of Staff, and when they start over.",
     page: "account",
     subpage: null,
     breadcrumb: "Plan & Account",
-    keywords: ["voice", "dictation", "alina", "minutes", "quota", "pro"],
+    keywords: ["voice", "dictation", "chief of staff", "relay", "assistant", "minutes", "quota", "pro"],
   },
   {
     id: "pro-storage",

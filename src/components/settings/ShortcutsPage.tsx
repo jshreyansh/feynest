@@ -1,12 +1,14 @@
+import { useState } from "react";
 import { useT } from "../../i18n/useT";
 import {
   formatShortcut,
   useShortcutStore,
   type ShortcutMap,
 } from "../../stores/shortcutStore";
-import { Button } from "../ui/parts";
+import { Button, StatusChip } from "../ui/parts";
 import {
   isMac,
+  Keycaps,
   SettingsGroup,
   SettingsPageHeader,
   SettingsSection,
@@ -78,14 +80,55 @@ const SHORTCUT_GROUPS: ReadonlyArray<{
   },
 ];
 
+type BoardKey = { k: string; cap?: string; w?: number };
+const keys = (row: string): BoardKey[] => row.split("").map((k) => ({ k }));
+const MOD: BoardKey = { k: "mod", cap: isMac ? "⌘" : "Ctrl", w: 1.6 };
+const BOARD: readonly BoardKey[][] = [
+  [...keys("`1234567890-="), { k: "backspace", cap: "⌫", w: 1.6 }],
+  [{ k: "tab", cap: "⇥", w: 1.6 }, ...keys("qwertyuiop[]\\")],
+  [{ k: "capslock", cap: "⇪", w: 1.9 }, ...keys("asdfghjkl;'"), { k: "enter", cap: "↩", w: 1.8 }],
+  [{ k: "shift", cap: isMac ? "⇧" : "Shift", w: 2.4 }, ...keys("zxcvbnm,./"), { k: "shift", cap: isMac ? "⇧" : "Shift", w: 2.4 }],
+  [{ k: "alt", cap: isMac ? "⌥" : "Alt", w: 1.6 }, MOD, { k: " ", cap: "", w: 7.4 }, MOD, { k: "alt", cap: isMac ? "⌥" : "Alt", w: 1.6 }],
+];
+
+/** The keys Feynest has taken, and the ones the shortcut you point at uses. */
+function KeyboardMap({ used, lit, caption }: { used: ReadonlySet<string>; lit: string; caption: string }) {
+  const t = useT();
+  const on = new Set(lit ? lit.split("+") : []);
+  return (
+    <div className="st-stage" role="img" aria-label={t.sv.keyboardLabel}>
+      <div className="st-board">
+        {BOARD.map((row, r) => (
+          <div key={r} className="st-board-row">
+            {row.map((key, i) => (
+              <span
+                key={i}
+                className="st-key"
+                style={{ flex: `${key.w ?? 1} 1 0` }}
+                data-used={used.has(key.k) ? "" : undefined}
+                data-lit={on.has(key.k) ? "" : undefined}
+              >
+                {key.cap ?? key.k.toUpperCase()}
+              </span>
+            ))}
+          </div>
+        ))}
+      </div>
+      <p className="tc-meta border-t border-[var(--divider)] bg-[var(--surface-card)] px-4 py-2">{caption}</p>
+    </div>
+  );
+}
+
 function ShortcutChip({
   value,
+  label,
   isRecording,
   onClick,
   onClear,
   conflict,
 }: {
   value: string;
+  label: string;
   isRecording: boolean;
   onClick: () => void;
   onClear?: () => void;
@@ -94,12 +137,8 @@ function ShortcutChip({
   const t = useT();
   const formatted = formatShortcut(value, isMac);
   return (
-    <div className="flex items-center gap-2">
-      {conflict && (
-        <span className="text-[length:var(--text-xs)] text-[var(--status-err-ink)]">
-          {t.shortcuts_conflict}
-        </span>
-      )}
+    <div className="flex shrink-0 items-center gap-2">
+      {conflict && <StatusChip tone="err">{t.shortcuts_conflict}</StatusChip>}
       {onClear && formatted && !isRecording && (
         <button
           type="button"
@@ -111,18 +150,19 @@ function ShortcutChip({
       )}
       <button
         type="button"
-        className={`tc-kbd min-w-[120px] justify-center ${
-          isRecording
-            ? "border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--text-primary)]"
-            : !formatted
-              ? "text-[var(--text-muted)]"
-              : ""
-        }`}
+        className="st-capbtn"
+        data-recording={isRecording ? "" : undefined}
+        data-conflict={conflict ? "" : undefined}
+        aria-label={`${label}: ${isRecording ? t.shortcuts_press_hint : formatted || t.shortcuts_set_key}`}
         onClick={onClick}
       >
-        {isRecording
-          ? t.shortcuts_press_hint
-          : formatted || t.shortcuts_set_key}
+        {isRecording ? (
+          <><span className="st-rec" aria-hidden="true" />{t.shortcuts_press_hint}</>
+        ) : formatted ? (
+          <Keycaps value={value} />
+        ) : (
+          t.shortcuts_set_key
+        )}
       </button>
     </div>
   );
@@ -146,6 +186,11 @@ export function ShortcutsPage({
   const t = useT();
   const dict = t as unknown as Record<string, string>;
   const { shortcuts, setShortcut, resetAll } = useShortcutStore();
+  const [pointed, setPointed] = useState<keyof ShortcutMap | null>(null);
+  const items = SHORTCUT_GROUPS.flatMap((g) => g.items);
+  const used = new Set(items.flatMap(({ key }) => shortcuts[key].split("+")).filter(Boolean));
+  const shown = recordingKey ?? pointed;
+  const shownItem = items.find((i) => i.key === shown);
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -167,7 +212,14 @@ export function ShortcutsPage({
           </Button>
         }
       />
-      <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">
+      <div className="px-6 pt-4" data-setting-id="shortcuts-overview">
+        <KeyboardMap
+          used={used}
+          lit={recordingKey || !shown ? "" : shortcuts[shown]}
+          caption={recordingKey ? t.sv.keyboardRecording : shownItem ? dict[shownItem.labelKey] ?? shownItem.labelKey : t.sv.keyboardHint}
+        />
+      </div>
+      <div className="flex min-h-0 flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">
         {SHORTCUT_GROUPS.map(({ eyebrowKey, items }) => (
           <SettingsSection key={eyebrowKey} title={dict[eyebrowKey] ?? eyebrowKey}>
             <SettingsGroup>
@@ -175,7 +227,11 @@ export function ShortcutsPage({
                 <div
                   key={key}
                   data-setting-id={`shortcut-${key}`}
-                  className="flex items-center justify-between gap-4 px-4 py-2.5"
+                  className="st-row flex items-center justify-between gap-4 py-1.5 pl-4 pr-2.5"
+                  data-shown={pointed === key ? "" : undefined}
+                  onPointerEnter={() => setPointed(key)}
+                  onPointerLeave={() => setPointed(null)}
+                  onFocus={() => setPointed(key)}
                 >
                   <div className="flex min-w-0 flex-col gap-0.5">
                     <span className="tc-body-sm text-[var(--text-primary)]">
@@ -187,6 +243,7 @@ export function ShortcutsPage({
                   </div>
                   <ShortcutChip
                     value={shortcuts[key]}
+                    label={dict[labelKey] ?? labelKey}
                     isRecording={recordingKey === key}
                     onClick={() =>
                       onRecordKey(recordingKey === key ? null : key)

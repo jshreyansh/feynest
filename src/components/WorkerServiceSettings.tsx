@@ -1,7 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { WorkerDaemonSession, WorkerDaemonStatus } from "../../shared/worker-daemon";
+import { Activity, Moon } from "lucide-react";
 import { useT } from "../i18n/useT";
-import { Button, ConfirmDialog, SectionHeader, StatusChip, Switch } from "./ui/parts";
+import { agentIcon } from "../toolbar/agentIcons";
+import { Block, Item, List, Note } from "./settings/settingsKit";
+import { MarkTile } from "./settings/settingsShared";
+import { Button, ConfirmDialog, StatusChip, Switch } from "./ui/parts";
 
 const REFRESH_MS = 5000;
 
@@ -158,78 +162,51 @@ export function WorkerServiceSettings() {
       : t.offDesc;
 
   return (
-    <section aria-label={t.title} className="flex flex-col gap-3">
-      <SectionHeader label={t.title} />
-
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0 flex-1">
-          <div className="text-[13px] font-medium text-[var(--text-primary)]">{t.toggleLabel}</div>
-          <p className="mt-0.5 text-[12px] leading-snug text-[var(--text-secondary)]">
-            {envOverride === "on"
-              ? t.envLockedOn
-              : envOverride === "off"
-                ? t.envLockedOff
-                : t.toggleDesc}
-          </p>
-        </div>
-        <Switch
-          checked={status.enabled}
-          disabled={toggling || envOverride !== null || !available}
-          label={t.toggleLabel}
-          onChange={(next) => void toggleEnabled(next)}
+    <Block title={t.title} aria-label={t.title}>
+      <List>
+        <Item
+          icon={Moon}
+          title={t.toggleLabel}
+          meta={envOverride === "on" ? t.envLockedOn : envOverride === "off" ? t.envLockedOff : t.toggleDesc}
+          actions={
+            <Switch
+              checked={status.enabled}
+              disabled={toggling || envOverride !== null || !available}
+              label={t.toggleLabel}
+              onChange={(next) => void toggleEnabled(next)}
+            />
+          }
         />
-      </div>
-
-      <div className="flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0 flex-1 basis-[240px]">
-          <div className="flex flex-wrap items-center gap-2 text-[13px] text-[var(--text-primary)]">
-            <StatusChip tone={chipTone}>{chipText}</StatusChip>
-            {running && <span role="status">{t.agents(live)}</span>}
-          </div>
-          <p className="mt-1 text-[12px] leading-snug text-[var(--text-secondary)]">{summaryText}</p>
-        </div>
-        {running && (
-          <Button tone="danger" size="sm" busy={stopping} onClick={() => setAsking(true)}>
-            {t.stop}
-          </Button>
-        )}
-      </div>
-
-      {liveSessions.length > 0 && (
-        <ul
-          aria-label={t.title}
-          className="divide-y divide-[var(--divider)] overflow-hidden rounded-[var(--radius-card)] bg-[var(--surface-inset)]"
-        >
-          {liveSessions.map((session) => {
-            const key = session.instanceId ?? session.terminalId;
-            const agentLabel = formatProvider(session.provider, t.unknownAgent);
-            const folder = folderBasename(session.cwd);
-            const busy = Boolean(stoppingIds[key] || session.closing);
-            return (
-              <li
-                key={key}
-                className="flex items-center justify-between gap-3 px-3 py-2"
-              >
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2 text-[13px] text-[var(--text-primary)]">
-                    <span className="font-medium">{agentLabel}</span>
-                    <span
-                      className="truncate text-[12px] text-[var(--text-secondary)]"
-                      title={session.cwd}
-                    >
-                      {folder}
-                    </span>
-                    {session.closing && <StatusChip tone="warn">{t.closing}</StatusChip>}
-                  </div>
-                  <div
-                    className="mt-0.5 flex items-center gap-2 text-[11px] text-[var(--text-metadata)] tabular-nums"
-                    style={{ fontFamily: "var(--font-mono)" }}
-                  >
-                    <span>PID {session.pid}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{formatUptime(session.startedAt, now)}</span>
-                  </div>
-                </div>
+        <Item
+          icon={Activity}
+          title={running ? <span role="status">{t.agents(live)}</span> : t.emptyList}
+          chips={<StatusChip tone={chipTone}>{chipText}</StatusChip>}
+          meta={summaryText}
+          actions={
+            running && (
+              <Button tone="danger" size="sm" busy={stopping} onClick={() => setAsking(true)}>
+                {t.stop}
+              </Button>
+            )
+          }
+        />
+        {liveSessions.map((session) => {
+          const key = session.instanceId ?? session.terminalId;
+          const agentLabel = formatProvider(session.provider, t.unknownAgent);
+          const folder = folderBasename(session.cwd);
+          const busy = Boolean(stoppingIds[key] || session.closing);
+          return (
+            <Item
+              key={key}
+              tile={<MarkTile src={session.provider ? agentIcon(session.provider) : undefined} name={agentLabel} />}
+              title={agentLabel}
+              chips={session.closing && <StatusChip tone="warn">{t.closing}</StatusChip>}
+              meta={
+                <span title={session.cwd}>
+                  {folder} · {formatUptime(session.startedAt, now)} · PID {session.pid}
+                </span>
+              }
+              actions={
                 <Button
                   tone="quiet"
                   size="sm"
@@ -240,17 +217,13 @@ export function WorkerServiceSettings() {
                 >
                   {t.stopWorker}
                 </Button>
-              </li>
-            );
-          })}
-        </ul>
-      )}
+              }
+            />
+          );
+        })}
+      </List>
 
-      {error && (
-        <p role="alert" className="text-[12px] text-[var(--status-err-ink)]">
-          {error}
-        </p>
-      )}
+      {error && <Note tone="err" role="alert">{error}</Note>}
 
       <ConfirmDialog
         open={asking}
@@ -262,6 +235,6 @@ export function WorkerServiceSettings() {
         onCancel={() => setAsking(false)}
         onConfirm={() => void stop()}
       />
-    </section>
+    </Block>
   );
 }
