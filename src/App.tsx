@@ -160,7 +160,7 @@ import { initHarnessProfilesStore } from "./stores/harnessProfilesStore";
 import { initCustomAgentsStore } from "./stores/customAgentsStore";
 import { useSnapshotHistoryStore } from "./stores/snapshotHistoryStore";
 import { startRemoteHosts, useRemoteStore } from "./remote/remoteStore";
-import { updateWindowTitle } from "./titleHelper";
+import { subscribeWindowTitle } from "./titleHelper";
 import { resolveTerminalWithRuntimeState, useTerminalRuntimeStateStore } from "./stores/terminalRuntimeStateStore";
 import { logSlowRendererPath } from "./utils/devPerf";
 import {
@@ -972,11 +972,7 @@ export function App() {
     loadAllDownloadedFonts();
   }, []);
 
-  useEffect(() => {
-    const unsubscribe = useWorkspaceStore.subscribe(() => updateWindowTitle());
-    updateWindowTitle();
-    return unsubscribe;
-  }, []);
+  useEffect(() => subscribeWindowTitle(), []);
 
   useEffect(() => {
     const findCanvasView = (workdeskId?: string | null) => {
