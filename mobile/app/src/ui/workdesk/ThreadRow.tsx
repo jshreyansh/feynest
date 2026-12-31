@@ -67,6 +67,7 @@ export function ThreadRow({
   animate,
   macOnline = true,
   dim = false,
+  compact = false,
   onPress,
   onLongPress,
 }: {
@@ -78,6 +79,8 @@ export function ThreadRow({
   animate: boolean;
   macOnline?: boolean;
   dim?: boolean;
+  /** Native sidebar density; other lists keep the full metadata row. */
+  compact?: boolean;
   onPress: () => void;
   onLongPress: () => void;
 }) {
@@ -96,6 +99,62 @@ export function ThreadRow({
   const preview = threadPreview(thread, { macOnline, now });
   const age = threadAge(thread.lastAt, now);
   const agentText = cloud ? cloud.providerLabel : agentLabel(thread.agent);
+  if (compact) {
+    const twoLines = effectiveStatus === "need" || effectiveStatus === "run" || effectiveStatus === "unread";
+    return <Pressable
+      onPress={onPress}
+      onLongPress={onLongPress}
+      delayLongPress={300}
+      accessibilityRole="button"
+      accessibilityLabel={[name, STATUS_WORDS[effectiveStatus], agentText, age, preview].filter(Boolean).join(", ")}
+      accessibilityActions={[{
+        name: "longpress",
+        label: "Thread actions"
+      }]}
+      onAccessibilityAction={e => e.nativeEvent.actionName === "longpress" && onLongPress()}
+      style={({
+        pressed
+      }) => [{
+        flexDirection: "row",
+        alignItems: "center",
+        gap: 12,
+        minHeight: twoLines ? 64 : 46,
+        paddingHorizontal: 14,
+        paddingVertical: 8,
+        backgroundColor: selected || pressed ? c.accentSoft : "transparent"
+      }]}>
+
+      <AgentLogo agent={thread.agent} size={24} />
+
+      <View style={{
+        flex: 1,
+        gap: 3
+      }}>
+        <View style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 8
+        }}>
+          <Text numberOfLines={1} style={{
+            flex: 1,
+            color: c.text,
+            fontSize: 16,
+            fontWeight: twoLines ? "600" : "400"
+          }}>{name}</Text>
+          {!!age && <Text style={{
+            fontSize: 12,
+            color: c.textSecondary
+          }}>{age}</Text>}
+          <StatusGlyph status={effectiveStatus} animate={animate} />
+        </View>
+        {twoLines && <Text numberOfLines={1} style={{
+          color: effectiveStatus === "need" ? c.amberInk : c.textSecondary,
+          fontSize: 14,
+          lineHeight: 19
+        }}>{preview || STATUS_WORDS[effectiveStatus]}</Text>}
+      </View>
+    </Pressable>;
+  }
   return (
     <Pressable
       onPress={onPress}

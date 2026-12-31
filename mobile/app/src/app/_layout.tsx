@@ -132,6 +132,7 @@ export default function Root() {
             <Stack.Screen name="index" options={{ gestureEnabled: false }} />
             <Stack.Screen name="pair" options={{ presentation: "modal" }} />
             <Stack.Screen name="settings" options={{ presentation: "modal" }} />
+            <Stack.Screen name="wallpaper" />
             <Stack.Screen name="usage" options={{ presentation: "modal" }} />
             <Stack.Screen name="concierge" options={{ presentation: "modal" }} />
             <Stack.Screen name="chat/[id]" options={{ gestureEnabled: false }} />

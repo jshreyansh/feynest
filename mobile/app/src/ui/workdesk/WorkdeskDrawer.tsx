@@ -1,58 +1,27 @@
+import { BlurView } from "expo-blur";
 import * as Haptics from "expo-haptics";
 import { router, type Href } from "expo-router";
-import {
-  BarChart3,
-  ChevronDown,
-  ChevronRight,
-  Cloud,
-  Crown,
-  ExternalLink,
-  Layers,
-  MoreHorizontal,
-  Plus,
-  Search,
-  X,
-} from "lucide-react-native";
+import { BarChart3, ChevronDown, ChevronRight, Layers, MoreHorizontal, Settings, SquarePen, Check, Search, X } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  Keyboard,
-  Linking,
-  Pressable,
-  ScrollView,
-  StyleSheet,
-  Text,
-  TextInput,
-  useWindowDimensions,
-  View,
-} from "react-native";
+import { Keyboard, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
-import Animated, {
-  Extrapolation,
-  FadeIn,
-  FadeOut,
-  interpolate,
-  runOnJS,
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-} from "react-native-reanimated";
+import Animated, { Easing, Extrapolation, interpolate, runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { awaySummaryTotal, buildAwaySummary, formatAwaySummaryHeadline } from "../../../../../shared/away-summary";
 import { isAllowedVendorCloudUrl } from "../../../../../shared/execution-target";
 import type { MobileAwaySummaryItem, MobileThread, MobileWorkdesk } from "../../../../../shared/mobile-protocol";
 import { describeMobileCloudExecution } from "../../chat/cloudExecutionModel";
 import { reconcileThreads, useThreadInbox } from "../../chat/threadInbox";
-import { isSettled, isWorking, sortThreads, threadAge, threadStatus, type ThreadStatus } from "../../chat/threadInboxModel";
+import { isWorking, threadAge, threadStatus, type ThreadStatus } from "../../chat/threadInboxModel";
 import { macLink, useLink } from "../../link/app";
-import { AgentLogo, AgentOrbit, ManagerMark } from "../AgentLogo";
-import { squircle } from "../Glass";
+import { ManagerMark } from "../AgentLogo";
+import { GlassSurface, squircle } from "../Glass";
+import { matchesSidebarFilter, searchSidebar, sidebarFolders, sidebarUsage, type SidebarFilter } from "./sidebarModel";
 import { DrawerSkeleton } from "../Skeleton";
-import { agentLabel, cleanManagerName, stripMarkdown, useTheme } from "../theme";
+import { alpha, cleanManagerName, stripMarkdown, useTheme } from "../theme";
 import { artifactsInScope } from "./ScopeBottomSheet";
 import { ThreadActionsSheet, type ThreadActionsTarget } from "./ThreadActionsSheet";
-import { Pill, ThreadPill, ThreadRow } from "./ThreadRow";
-import { WorkdeskCard } from "./WorkdeskCard";
-
+import { ThreadRow } from "./ThreadRow";
 const DRAWER_EDGE_PX = 48;
 const SPRING = { damping: 28, stiffness: 320, mass: 0.9, overshootClamping: true };
 
@@ -291,7 +260,7 @@ function WorkdeskSidebar({
   onSelectThread,
   onOpenSpawn,
   onManageManager,
-  onOpenArtifacts,
+  onOpenArtifacts
 }: {
   visible: boolean;
   currentTerminalId: string | null;
@@ -301,735 +270,803 @@ function WorkdeskSidebar({
   onManageManager?: (workdeskId: string) => void;
   onOpenArtifacts: (workdeskId: string) => void;
 }) {
-  const { c, dark } = useTheme();
+  const {
+    c
+  } = useTheme();
   const insets = useSafeAreaInsets();
-  const workdesks = useLink((s) => s.workdesks);
-  const workdesksLoaded = useLink((s) => s.workdesksLoaded);
-  const activeWorkdeskId = useLink((s) => s.activeWorkdeskId);
-  const macOnline = useLink((s) => s.macOnline);
-  const paired = useLink((s) => s.paired);
-  const pullIntents = useLink((s) => s.pullIntents);
-  const serverAwaySummary = useLink((s) => s.awaySummary);
-  const artifactCount = useLink((s) => artifactsInScope(s.devices, s.hubScope));
+  const workdesks = useLink(s => s.workdesks);
+  const loaded = useLink(s => s.workdesksLoaded);
+  const activeWorkdeskId = useLink(s => s.activeWorkdeskId);
+  const macOnline = useLink(s => s.macOnline);
+  const paired = useLink(s => s.paired);
+  const devices = useLink(s => s.devices);
+  const artifactCount = useLink(s => artifactsInScope(s.devices, s.hubScope));
+  const serverAwaySummary = useLink(s => s.awaySummary);
+  const pullIntents = useLink(s => s.pullIntents);
   const inbox = useThreadInbox();
   const now = useNow(visible);
-
   const [switcherOpen, setSwitcherOpen] = useState(false);
+  const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
-  const [needsExpanded, setNeedsExpanded] = useState(false);
-  const [awayExpanded, setAwayExpanded] = useState(false);
-  const [dismissedAwayKey, setDismissedAwayKey] = useState<string | null>(null);
-  const [settledExpanded, setSettledExpanded] = useState(false);
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  const revealFolder = useRef<string | null>(null);
+  const [filter, setFilter] = useState<SidebarFilter>("all");
+  const [folds, setFolds] = useState<Record<string, boolean>>({});
   const [actions, setActions] = useState<ThreadActionsTarget | null>(null);
-
-  const awaySummary = useMemo(() => {
-    if (serverAwaySummary && awaySummaryTotal(serverAwaySummary) > 0) return serverAwaySummary;
-    const allThreads = workdesks.flatMap((w) => w.threads);
-    return buildAwaySummary({ threads: allThreads, pullIntents, now });
-  }, [serverAwaySummary, workdesks, pullIntents, now]);
-  const awayHeadline = formatAwaySummaryHeadline(awaySummary);
-  const awayKey = awayHeadline
-    ? `${awaySummary.finished.map((i) => i.id).join(",")}|${awaySummary.needsReview.map((i) => i.id).join(",")}|${awaySummary.failed.map((i) => i.id).join(",")}`
-    : null;
-  const showAwaySummary = Boolean(awayHeadline && awayKey && awayKey !== dismissedAwayKey);
-
-  const openVendorUrl = useCallback((url: string | undefined) => {
-    if (!url || !isAllowedVendorCloudUrl(url)) return;
-    void Haptics.selectionAsync();
-    void Linking.openURL(url).catch(() => {
-      macLink().showNotice("Couldn't open that page in the browser.");
-    });
-  }, []);
-
-  // A settled thread that woke up is no longer settled, even once it's quiet again.
-  useEffect(() => reconcileThreads(workdesks.flatMap((w) => w.threads)), [workdesks]);
-
-  // Collapse inline workdesk switcher cleanly whenever the sidebar closes.
+  const [dismissedAway, setDismissedAway] = useState<string | null>(null);
+  const [awayExpanded, setAwayExpanded] = useState(false);
+  const activeWorkdesk = workdesks.find(w => w.workdeskId === activeWorkdeskId) ?? workdesks.find(w => w.active) ?? workdesks[0];
+  const manager = activeWorkdesk?.threads.find(t => t.terminalId === activeWorkdesk.managerId || t.isManager);
+  const folders = useMemo(() => activeWorkdesk ? sidebarFolders(activeWorkdesk, inbox, now, currentTerminalId) : [], [activeWorkdesk, inbox, now, currentTerminalId]);
+  const results = useMemo(() => activeWorkdesk ? searchSidebar(activeWorkdesk, folders, query) : null, [activeWorkdesk, folders, query]);
+  const usage = useMemo(() => sidebarUsage(macLink().mergedUsage({
+    period: "today",
+    includeQuotas: true
+  })), [devices]);
+  const away = useMemo(() => serverAwaySummary && awaySummaryTotal(serverAwaySummary) > 0 ? serverAwaySummary : buildAwaySummary({
+    threads: workdesks.flatMap(w => w.threads),
+    pullIntents,
+    now
+  }), [serverAwaySummary, workdesks, pullIntents, now]);
+  const awayHeadline = formatAwaySummaryHeadline(away);
+  const awayKey = [...away.finished, ...away.needsReview, ...away.failed].map(i => i.id).join(",");
+  const onlineIds = devices.filter(d => d.online).map(d => d.macId).join(",");
+  useEffect(() => {
+    if (visible) macLink().loadAllUsage();
+  }, [visible, onlineIds]);
+  useEffect(() => reconcileThreads(workdesks.flatMap(w => w.threads)), [workdesks]);
   useEffect(() => {
     if (!visible) {
       setSwitcherOpen(false);
+      setSearching(false);
       setQuery("");
     }
   }, [visible]);
-
-  const activeWorkdesk: MobileWorkdesk | null = useMemo(() => {
-    if (!workdesks.length) return null;
-    return (
-      workdesks.find((w) => w.workdeskId === activeWorkdeskId) ??
-      workdesks.find((w) => w.active) ??
-      workdesks[0]
-    );
-  }, [workdesks, activeWorkdeskId]);
-
-  const otherWorkdeskNeeds = useMemo(
-    () =>
-      workdesks
-        .filter((w) => w.workdeskId !== activeWorkdesk?.workdeskId)
-        .reduce((sum, w) => sum + w.openAsks + w.taskCounts.needs, 0),
-    [workdesks, activeWorkdesk],
-  );
-
-  const filteredWorkdesks = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return workdesks;
-    return workdesks.filter(
-      (w) =>
-        w.name.toLowerCase().includes(q) ||
-        w.folders.some((f) => f.projectName.toLowerCase().includes(q)),
-    );
-  }, [workdesks, query]);
-
-  const { managerThread, activeThreads, settledThreads, allWaitingThreads } = useMemo(() => {
-    const waitingAll: MobileThread[] = [];
-    for (const wd of workdesks) {
-      for (const t of wd.threads) {
-        if (t.openAsks > 0) waitingAll.push(t);
-      }
-    }
-    if (!activeWorkdesk) {
-      return { managerThread: null, activeThreads: [], settledThreads: [], allWaitingThreads: waitingAll };
-    }
-    const mgr =
-      activeWorkdesk.threads.find((t) => t.terminalId === activeWorkdesk.managerId) ??
-      activeWorkdesk.threads.find((t) => t.isManager) ??
-      null;
-    const workers = activeWorkdesk.threads.filter((t) => t.terminalId !== mgr?.terminalId);
-    const active: MobileThread[] = [];
-    const settled: MobileThread[] = [];
-    for (const t of workers) (isSettled(t, inbox, now, t.terminalId === currentTerminalId) ? settled : active).push(t);
-    return {
-      managerThread: mgr,
-      activeThreads: sortThreads(active, inbox),
-      settledThreads: sortThreads(settled, inbox),
-      allWaitingThreads: waitingAll,
-    };
-  }, [workdesks, activeWorkdesk, currentTerminalId, inbox, now]);
-
-  const openThread = (terminalId: string) => {
+  useEffect(() => {
+    setFilter("all");
+  }, [activeWorkdesk?.workdeskId]);
+  const openThread = (id: string) => {
     void Haptics.selectionAsync();
-    onSelectThread(terminalId);
-    onClose();
+    Keyboard.dismiss();
+    onSelectThread(id);
   };
-  const openActions = (thread: MobileThread, settled: boolean) => {
-    void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-    setActions({ thread, settled, managerName: managerThread ? cleanManagerName(managerThread.name) : null });
+  const toggle = (key: string, defaultOpen = false) => {
+    void Haptics.selectionAsync();
+    setFolds(v => ({
+      ...v,
+      [key]: !(v[key] ?? defaultOpen)
+    }));
   };
+  const row = (t: MobileThread, archived = false) => <ThreadRow
+    compact
+    key={t.terminalId}
+    thread={t}
+    status={threadStatus(t, inbox)}
+    now={now}
+    animate={visible}
+    macOnline={macOnline}
+    selected={t.terminalId === currentTerminalId}
+    dim={archived}
+    onPress={() => openThread(t.terminalId)}
+    onLongPress={() => {
+      void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      setActions({
+        thread: t,
+        settled: archived,
+        managerName: manager ? cleanManagerName(manager.name) : null
+      });
+    }} />;
+  const section = (name: string, count: number, key: string, open: boolean, onPress: () => void) => <Pressable
+    key={key}
+    onPress={onPress}
+    accessibilityRole="button"
+    accessibilityLabel={`${name}, ${count}`}
+    accessibilityState={{
+      expanded: open
+    }}
+    style={nativeStyles.folderHeader}>
+    <Text style={{
+      color: c.textSecondary,
+      fontSize: 15,
+      fontWeight: "600",
+      flex: 1
+    }}>{name}</Text>
+    <Text style={{
+      color: c.textSecondary,
+      fontSize: 13
+    }}>{count}</Text>
+    <ChevronRight
+      size={15}
+      color={c.textSecondary}
+      style={{
+        transform: [{
+          rotate: open ? "90deg" : "0deg"
+        }]
+      }} />
+  </Pressable>;
+  const counts = {
+    need: activeWorkdesk?.threads.filter(t => threadStatus(t, inbox) === "need").length ?? 0,
+    run: activeWorkdesk?.threads.filter(t => threadStatus(t, inbox) === "run").length ?? 0
+  };
+  return <KeyboardAvoidingView behavior={Platform.OS === "ios" ? "padding" : "height"} style={[styles.sidebarInner, {
+    paddingTop: insets.top + 12
+  }]}>
 
-  const macLabel = paired?.macName ?? "Mac";
-  const folderCount = activeWorkdesk?.folders.length || 1;
-  const totalBusyAcrossWorkdesks = useMemo(
-    () => workdesks.reduce((sum, wd) => sum + wd.threads.filter((t) => isWorking(t)).length, 0),
-    [workdesks],
-  );
-  const totalWaitingAcrossWorkdesks = useMemo(
-    () => workdesks.reduce((sum, wd) => sum + wd.openAsks + wd.taskCounts.needs, 0),
-    [workdesks],
-  );
-  const switcherSubtitle = [
-    `${workdesks.length} ${workdesks.length === 1 ? "workdesk" : "workdesks"}`,
-    totalBusyAcrossWorkdesks > 0 ? `${totalBusyAcrossWorkdesks} working` : null,
-    totalWaitingAcrossWorkdesks > 0 ? `${totalWaitingAcrossWorkdesks} waiting` : null,
-  ]
-    .filter(Boolean)
-    .join(" · ");
-  const subtitle = !macOnline
-    ? `${macLabel} is away`
-    : workdesks.length > 1
-      ? `${folderCount} ${folderCount === 1 ? "folder" : "folders"} · ${workdesks.length} workdesks${otherWorkdeskNeeds > 0 ? ` · ${otherWorkdeskNeeds} waiting` : ""}`
-      : `${folderCount} ${folderCount === 1 ? "folder" : "folders"}`;
+    {!searching && <View style={nativeStyles.header}>
 
-  return (
-    <View
-      style={[
-        styles.sidebarInner,
-        {
-          paddingTop: insets.top + 14,
-        },
-      ]}
-    >
-      {/* ── Clean Borderless Typographic Workdesk Header (no box, no logo clutter, no X button) ── */}
       <Pressable
-        onPress={() => {
-          void Haptics.selectionAsync();
-          setSwitcherOpen((v) => !v);
-        }}
-        style={({ pressed }) => [styles.header, { opacity: pressed ? 0.68 : 1 }]}
+        onPress={() => setSwitcherOpen(true)}
         accessibilityRole="button"
         accessibilityLabel="Switch workdesk"
-      >
+        style={{
+          flex: 1,
+          gap: 4
+        }}>
+
         <View style={styles.headerTitleRow}>
-          <Text style={[styles.wdTitle, { color: c.text }]} numberOfLines={1}>
-            {activeWorkdesk?.name ?? "Feynest"}
-          </Text>
-          <ChevronDown
-            size={18}
-            color={c.textMuted}
-            strokeWidth={2}
-            style={{
-              marginTop: 2,
-              transform: [{ rotate: switcherOpen ? "180deg" : "0deg" }],
-            }}
-          />
+          <Text style={[styles.wdTitle, {
+            color: c.text
+          }]} numberOfLines={1}>{activeWorkdesk?.name ?? "Feynest"}</Text>
+          <ChevronDown size={17} color={c.textSecondary} />
         </View>
-        <Text style={[styles.wdSub, { color: c.textMuted }]} numberOfLines={1}>
-          {switcherOpen ? switcherSubtitle : subtitle}
-        </Text>
+
+        <View style={{
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 6
+        }}>
+          <View style={[styles.wdStatusDot, {
+            backgroundColor: macOnline ? c.green : c.textMuted
+          }]} />
+          <Text style={{
+            fontSize: 13,
+            color: c.textSecondary
+          }}>{paired?.macName ?? "Mac"}, {macOnline ? "online" : "away"}</Text>
+        </View>
       </Pressable>
 
-      {/* ── Body: either inline Workdesk Switcher OR active Workdesk workspace ── */}
-      {switcherOpen ? (
-        <Animated.View entering={FadeIn.duration(150)} exiting={FadeOut.duration(120)} style={{ flex: 1 }}>
-          {workdesks.length > 4 && (
-            <View style={{ paddingHorizontal: 16, paddingTop: 12 }}>
-              <View
-                style={[
-                  styles.searchBox,
-                  squircle(13),
-                  {
-                    backgroundColor: dark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.05)",
-                    borderColor: c.borderSubtle,
-                  },
-                ]}
-              >
-                <Search size={14} color={c.textMuted} />
-                <TextInput
-                  value={query}
-                  onChangeText={setQuery}
-                  placeholder="Filter workdesks"
-                  placeholderTextColor={c.textMuted}
-                  style={[styles.searchInput, { color: c.text }]}
-                  autoCorrect={false}
-                />
-              </View>
-            </View>
-          )}
+      <Pressable
+        onPress={() => {
+          onClose();
+          router.push("/settings");
+        }}
+        style={nativeStyles.iconButton}
+        accessibilityRole="button"
+        accessibilityLabel="Settings">
+        <Settings size={21} color={c.textSecondary} />
+      </Pressable>
+    </View>}
 
-          <ScrollView
-            style={{ flex: 1 }}
-            contentContainerStyle={[styles.switcherBody, { paddingBottom: insets.bottom + 20 }]}
-            showsVerticalScrollIndicator={false}
-            keyboardShouldPersistTaps="handled"
-          >
-            {filteredWorkdesks.map((wd) => (
-              <WorkdeskCard
-                key={wd.workdeskId}
-                workdesk={wd}
-                selected={wd.workdeskId === activeWorkdesk?.workdeskId}
-                now={now}
-                onPress={() => {
-                  macLink().selectWorkdesk(wd.workdeskId);
-                  setSwitcherOpen(false);
-                  setQuery("");
-                }}
-              />
-            ))}
-          </ScrollView>
+    <ScrollView
+      ref={scrollRef}
+      style={{
+        flex: 1
+      }}
+      contentContainerStyle={nativeStyles.body}
+      keyboardShouldPersistTaps="handled"
+      keyboardDismissMode="interactive"
+      showsVerticalScrollIndicator={false}>
 
-          <View
-            style={[
-              styles.switcherFooter,
-              {
-                paddingBottom: Math.max(insets.bottom, 12) + 4,
-                borderTopColor: dark ? "rgba(255,255,255,0.06)" : "rgba(0,0,0,0.06)",
-              },
-            ]}
-          >
-            <View style={[styles.wdStatusDot, { backgroundColor: macOnline ? c.green : c.textFaint }]} />
-            <Text style={[styles.switcherFooterText, { color: c.textMuted }]} numberOfLines={1}>
-              {macOnline ? `Connected to ${macLabel}` : `${macLabel} is away`}
-            </Text>
+      {!loaded ? <DrawerSkeleton /> : !activeWorkdesk ? <Text style={{
+        color: c.textSecondary,
+        padding: 16
+      }}>{macOnline ? "Open a workdesk on your Mac to begin." : "Your Mac is away. Your workdesks will appear when it reconnects."}</Text> : searching ? <>
+        {([["Active chats", results?.active ?? [], false], ["Archived", results?.archived ?? [], true]] as const).map(([name, threads, archived]) => threads.length > 0 && <View key={name}>
+          <Text style={[nativeStyles.resultTitle, {
+            color: c.textSecondary
+          }]}>{name} · {threads.length}</Text>
+          <View style={[nativeStyles.group, {
+            backgroundColor: c.surface
+          }]}>
+            {threads.map(t => row(t, archived))}
           </View>
-        </Animated.View>
-      ) : (
-        <ScrollView
-          style={{ flex: 1 }}
-          contentContainerStyle={[styles.scrollBody, { paddingBottom: insets.bottom + 24 }]}
-          showsVerticalScrollIndicator={false}
-        >
-          {!workdesksLoaded ? (
-            <DrawerSkeleton />
-          ) : !activeWorkdesk ? (
-            <View
-              style={[
-                styles.emptyBox,
-                squircle(18),
-                { backgroundColor: c.surface, borderColor: c.borderSubtle },
-              ]}
-            >
-              <Text style={[styles.emptyTitle, { color: c.text }]}>
-                {macOnline ? "No workdesks open yet" : `${macLabel} is away`}
-              </Text>
-              <Text style={[styles.emptySub, { color: c.textMuted }]}>
-                {macOnline
-                  ? "Open a workdesk in Feynest on your Mac and it will appear here."
-                  : "Open Feynest on your Mac to see your workdesks, agents, tasks, and artifacts."}
-              </Text>
+        </View>)}
+        {!!results?.folders.length && <View>
+          <Text style={[nativeStyles.resultTitle, {
+            color: c.textSecondary
+          }]}>Folders · {results.folders.length}</Text>
+          <View style={[nativeStyles.group, {
+            backgroundColor: c.surface
+          }]}>
+            {results.folders.map(f => section(f.name, f.active.length + f.terminals.length + f.archived.length, f.id, false, () => {
+              revealFolder.current = f.id;
+              setFilter("all");
+              setSearching(false);
+              setQuery("");
+              Keyboard.dismiss();
+              setFolds(v => ({
+                ...v,
+                [`${activeWorkdesk.workdeskId}:${f.id}:all`]: true
+              }));
+            }))}
+          </View>
+        </View>}
+        {results && !results.active.length && !results.archived.length && !results.folders.length && <Text accessibilityLiveRegion="polite" style={{
+          color: c.textSecondary,
+          padding: 16
+        }}>No chats or folders found.</Text>}
+      </> : <>
+        <View style={nativeStyles.tiles}>
+
+          <Pressable
+            onPress={() => onOpenArtifacts(activeWorkdesk.workdeskId)}
+            accessibilityRole="button"
+            accessibilityLabel={`Artifacts, ${artifactCount}`}
+            style={[nativeStyles.tile, {
+              backgroundColor: c.surface
+            }]}>
+            <View style={nativeStyles.tileTop}>
+              <Layers size={21} color={c.textSecondary} />
+              <Text style={{
+                color: c.textSecondary
+              }}>{artifactCount}</Text>
             </View>
-          ) : (
-            <>
-              {/* ── #1 PINNED WORKDESK MANAGER CARD (or Assign Manager CTA when none is seated) ── */}
-              {managerThread ? (
-                <ManagerCard
-                  thread={managerThread}
-                  status={threadStatus(managerThread, inbox)}
-                  now={now}
-                  animate={visible}
-                  macOnline={macOnline}
-                  selected={managerThread.terminalId === currentTerminalId}
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    onSelectThread(managerThread.terminalId);
-                    onClose();
-                  }}
-                  onManage={
-                    onManageManager
-                      ? () => {
-                          void Haptics.selectionAsync();
-                          onManageManager(activeWorkdesk.workdeskId);
-                        }
-                      : undefined
-                  }
-                />
-              ) : onManageManager ? (
-                <Pressable
-                  onPress={() => {
-                    void Haptics.selectionAsync();
-                    onManageManager(activeWorkdesk.workdeskId);
-                  }}
-                  style={({ pressed }) => [
-                    styles.managerCard,
-                    squircle(20),
-                    {
-                      backgroundColor: dark ? "#121215" : "rgba(255,255,255,0.84)",
-                      borderColor: c.borderSubtle,
-                      borderWidth: StyleSheet.hairlineWidth,
-                      opacity: pressed ? 0.8 : 1,
-                    },
-                    !dark && styles.lightCardShadow,
-                  ]}
-                  accessibilityRole="button"
-                  accessibilityLabel="Assign workdesk manager"
-                >
-                  <View style={styles.managerTop}>
-                    <View
-                      style={[
-                        styles.assignMark,
-                        squircle(12),
-                        { backgroundColor: dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)" },
-                      ]}
-                    >
-                      <Crown size={17} color={c.text} strokeWidth={2} />
-                    </View>
-                    <View style={{ flex: 1, gap: 2 }}>
-                      <Text style={[styles.managerTitle, { color: c.text }]}>Assign manager</Text>
-                      <Text style={[styles.managerSub, { color: c.textMuted }]} numberOfLines={1}>
-                        Pick an agent or start a new one
-                      </Text>
-                    </View>
-                    <ChevronRight size={16} color={c.textMuted} />
-                  </View>
-                </Pressable>
-              ) : null}
+            <Text style={{
+              color: c.text,
+              fontSize: 15,
+              fontWeight: "600"
+            }}>Artifacts</Text>
+          </Pressable>
 
-              {/* ── #2 COMPACT 1-ROW NEEDS YOU STRIP (Fixed height even with 5+ waiting agents) ── */}
-              {allWaitingThreads.length > 0 && (
-                <View style={styles.needsWrap}>
-                  <Pressable
-                    onPress={() => {
-                      void Haptics.selectionAsync();
-                      if (allWaitingThreads.length === 1) {
-                        onSelectThread(allWaitingThreads[0].terminalId);
-                        onClose();
-                      } else {
-                        setNeedsExpanded((v) => !v);
-                      }
-                    }}
-                    style={({ pressed }) => [
-                      styles.needsStrip,
-                      squircle(15),
-                      {
-                        backgroundColor: dark ? "#18181c" : "#ffffff",
-                        opacity: pressed ? 0.78 : 1,
-                      },
-                      !dark && styles.lightCardShadow,
-                    ]}
-                    accessibilityRole="button"
-                  >
-                    <View style={styles.avatarStack}>
-                      {allWaitingThreads.slice(0, 3).map((t, idx) => (
-                        <View
-                          key={t.terminalId}
-                          style={[
-                            styles.stackChip,
-                            squircle(8),
-                            {
-                              backgroundColor: dark ? "#27272a" : "#f4f4f5",
-                              borderColor: dark ? "#18181b" : "#ffffff",
-                              marginLeft: idx === 0 ? 0 : -6,
-                            },
-                          ]}
-                        >
-                          <AgentLogo agent={t.agent} size={14} />
-                        </View>
-                      ))}
-                    </View>
-                    <Text style={[styles.needsTitle, { color: c.text }]} numberOfLines={1}>
-                      {allWaitingThreads.length === 1
-                        ? `Needs you · ${cleanManagerName(allWaitingThreads[0].name)}`
-                        : `${allWaitingThreads.length} agents need you`}
-                    </Text>
-                    {allWaitingThreads.length === 1 ? (
-                      <ChevronRight size={14} color={c.textMuted} />
-                    ) : (
-                      <ChevronDown
-                        size={14}
-                        color={c.textMuted}
-                        style={{ transform: [{ rotate: needsExpanded ? "180deg" : "0deg" }] }}
-                      />
-                    )}
-                  </Pressable>
+          <Pressable
+            onPress={() => {
+              onClose();
+              router.push("/usage" as Href);
+            }}
+            accessibilityRole="button"
+            accessibilityLabel={`Usage, five hour ${usage.label}${usage.stale ? ", cached" : ""}`}
+            style={[nativeStyles.tile, {
+              backgroundColor: c.surface
+            }]}>
+            <View style={nativeStyles.tileTop}>
+              <BarChart3 size={21} color={c.textSecondary} />
+              <Text style={{
+                color: c.textSecondary
+              }}>{usage.label}</Text>
+            </View>
+            <Text style={{
+              color: c.text,
+              fontSize: 15,
+              fontWeight: "600"
+            }}>Usage{usage.stale ? " · saved" : ""}</Text>
+          </Pressable>
+        </View>
+        {manager ? <ManagerCard
+          thread={manager}
+          status={threadStatus(manager, inbox)}
+          now={now}
+          animate={visible}
+          macOnline={macOnline}
+          selected={manager.terminalId === currentTerminalId}
+          onPress={() => openThread(manager.terminalId)}
+          onManage={onManageManager ? () => onManageManager(activeWorkdesk.workdeskId) : undefined} /> : onManageManager && <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Assign workdesk manager"
+            onPress={() => onManageManager(activeWorkdesk.workdeskId)}
+            style={[nativeStyles.group, {
+              backgroundColor: c.surface,
+              padding: 16
+            }]}>
+            <Text style={{
+              color: c.text
+            }}>Assign manager</Text>
+          </Pressable>}
+        <View style={nativeStyles.filters}>
+          {([["all", "All"], ["need", "Needs you"], ["run", "Working"]] as const).map(([id, label]) => <Pressable
+            key={id}
+            onPress={() => setFilter(v => v === id ? "all" : id)}
+            accessibilityRole="button"
+            accessibilityState={{
+              selected: filter === id
+            }}
+            style={[nativeStyles.filter, {
+              backgroundColor: filter === id ? c.accentSoft : "transparent"
+            }]}>
+            {id === "need" && counts.need > 0 && <View style={[styles.unreadDot, {
+              backgroundColor: c.amber
+            }]} />}
+            <Text style={{
+              fontSize: 13,
+              fontWeight: "600",
+              color: filter === id ? c.text : c.textSecondary
+            }}>{label}{id !== "all" && counts[id] > 0 ? ` ${counts[id]}` : ""}</Text>
+          </Pressable>)}
+        </View>
+        {awayHeadline && dismissedAway !== awayKey && <View style={[nativeStyles.group, {
+          backgroundColor: c.surface
+        }]}>
+          <View style={{
+            flexDirection: "row",
+            alignItems: "center"
+          }}>
+            <Pressable
+              onPress={() => setAwayExpanded(v => !v)}
+              accessibilityRole="button"
+              accessibilityState={{
+                expanded: awayExpanded
+              }}
+              style={{
+                flex: 1,
+                padding: 12
+              }}>
+              <Text style={{
+                color: c.text,
+                fontWeight: "600"
+              }}>While you were away</Text>
+              <Text style={{
+                color: c.textSecondary,
+                fontSize: 13
+              }}>{awayHeadline}</Text>
+            </Pressable>
+            <Pressable
+              onPress={() => setDismissedAway(awayKey)}
+              style={nativeStyles.iconButton}
+              accessibilityRole="button"
+              accessibilityLabel="Dismiss away summary">
+              <X size={16} color={c.textSecondary} />
+            </Pressable>
+          </View>
+          {awayExpanded && [...away.needsReview, ...away.failed, ...away.finished].map(item => <View key={item.id} style={{
+            padding: 12,
+            gap: 4
+          }}>
+            <Pressable onPress={() => openThread(item.terminalId)}>
+              <Text style={{
+                color: c.text
+              }}>{item.title}</Text>
+              <Text style={{
+                color: c.textSecondary,
+                fontSize: 13
+              }}>{item.detail}</Text>
+            </Pressable>
+            {item.browserUrl && item.openInBrowserRecommended && isAllowedVendorCloudUrl(item.browserUrl) && <Pressable accessibilityRole="link" onPress={() => void Linking.openURL(item.browserUrl!).catch(() => macLink().showNotice("Couldn't open that page in the browser."))}>
+              <Text style={{
+                color: c.textSecondary
+              }}>{item.browserLabel ?? "Open in browser"}</Text>
+            </Pressable>}
+          </View>)}
+        </View>}
+        {folders.map((folder, index) => {
+          const key = `${activeWorkdesk.workdeskId}:${folder.id}:${filter}`;
+          const active = folder.active.filter(t => matchesSidebarFilter(t, filter, inbox));
+          const terminals = folder.terminals.filter(t => matchesSidebarFilter(t, filter, inbox));
+          const archived = folder.archived.filter(t => matchesSidebarFilter(t, filter, inbox));
+          const count = active.length + terminals.length + archived.length;
+          if (filter !== "all" && count === 0) return null;
+          const open = folds[key] ?? (filter !== "all" || index === 0);
+          return <View key={folder.id} onLayout={(event) => {
+            if (revealFolder.current !== folder.id) return;
+            revealFolder.current = null;
+            const y = event.nativeEvent.layout.y;
+            requestAnimationFrame(() => scrollRef.current?.scrollTo({ y, animated: false }));
+          }}>
+            {section(folder.name, count, key, open, () => toggle(key, filter !== "all" || index === 0))}
+            {open && <View style={[nativeStyles.group, {
+              backgroundColor: c.surface
+            }]}>
+              {active.map(t => row(t))}
+              {([["Terminals", terminals, false], ["Archived", archived, true]] as const).map(([name, threads, archivedRow]) => {
+                if (!threads.length) return null;
+                const foldKey = `${key}:${name}`;
+                const expanded = folds[foldKey] ?? filter !== "all";
+                return <View key={name}>
+                  {section(name, threads.length, foldKey, expanded, () => toggle(foldKey, filter !== "all"))}
+                  {expanded && threads.map(t => row(t, archivedRow))}
+                </View>;
+              })}
+              {count === 0 && <Text style={{
+                padding: 16,
+                color: c.textSecondary,
+                fontSize: 13
+              }}>No threads yet</Text>}
+            </View>}
+          </View>;
+        })}
+        {filter !== "all" && !folders.some(f => [...f.active, ...f.terminals, ...f.archived].some(t => matchesSidebarFilter(t, filter, inbox))) && <Text style={{
+          padding: 12,
+          color: c.textSecondary
+        }}>{filter === "need" ? "Nothing waiting for you." : "No threads working right now."}</Text>}
+      </>}
+    </ScrollView>
 
-                  {needsExpanded && allWaitingThreads.length > 1 && (
-                    <Animated.View
-                      entering={FadeIn.duration(150)}
-                      style={[
-                        styles.needsList,
-                        squircle(16),
-                        {
-                          backgroundColor: dark ? "#131316" : "#ffffff",
-                        },
-                        !dark && styles.lightCardShadow,
-                      ]}
-                    >
-                      {allWaitingThreads.map((t, idx) => (
-                        <Pressable
-                          key={t.terminalId}
-                          onPress={() => {
-                            void Haptics.selectionAsync();
-                            onSelectThread(t.terminalId);
-                            onClose();
-                          }}
-                          style={({ pressed }) => [
-                            styles.needsRow,
-                            idx > 0 && {
-                              borderTopWidth: StyleSheet.hairlineWidth,
-                              borderTopColor: c.borderSubtle,
-                            },
-                            { opacity: pressed ? 0.72 : 1 },
-                          ]}
-                        >
-                          <AgentLogo agent={t.agent} size={18} />
-                          <View style={{ flex: 1 }}>
-                            <Text style={[styles.needsRowName, { color: c.text }]} numberOfLines={1}>
-                              {cleanManagerName(t.name)}
-                            </Text>
-                            <Text style={[styles.needsRowSub, { color: c.textMuted }]} numberOfLines={1}>
-                              {t.workdeskName} · {t.openAsks === 1 ? "Waiting for reply" : `${t.openAsks} waiting`}
-                            </Text>
-                          </View>
-                          <ChevronRight size={14} color={c.textMuted} />
-                        </Pressable>
-                      ))}
-                    </Animated.View>
-                  )}
-                </View>
-              )}
+    <View style={[nativeStyles.thumbBar, {
+      paddingBottom: searching ? 8 : Math.max(insets.bottom, 14)
+    }]}>
 
-              {/* ── #2b AWAY SUMMARY (what finished, what needs review, what failed) ── */}
-              {showAwaySummary && awayHeadline && (
-                <View style={styles.needsWrap}>
-                  <Pressable
-                    onPress={() => {
-                      void Haptics.selectionAsync();
-                      setAwayExpanded((v) => !v);
-                    }}
-                    style={({ pressed }) => [
-                      styles.needsStrip,
-                      squircle(15),
-                      {
-                        backgroundColor: dark ? "#18181c" : "#ffffff",
-                        opacity: pressed ? 0.78 : 1,
-                      },
-                      !dark && styles.lightCardShadow,
-                    ]}
-                    accessibilityRole="button"
-                    accessibilityLabel={`Cloud summary: ${awayHeadline}`}
-                  >
-                    <Cloud size={15} color={c.textSecondary} strokeWidth={2} />
-                    <View style={{ flex: 1, gap: 1 }}>
-                      <Text style={[styles.needsTitle, { color: c.text }]} numberOfLines={1}>
-                        While you were away
-                      </Text>
-                      <Text style={[styles.needsRowSub, { color: c.textMuted }]} numberOfLines={1}>
-                        {awayHeadline}
-                      </Text>
-                    </View>
-                    <Pressable
-                      onPress={(e) => {
-                        e.stopPropagation();
-                        void Haptics.selectionAsync();
-                        setDismissedAwayKey(awayKey);
-                        setAwayExpanded(false);
-                      }}
-                      hitSlop={8}
-                      accessibilityRole="button"
-                      accessibilityLabel="Dismiss summary"
-                    >
-                      <X size={14} color={c.textMuted} />
-                    </Pressable>
-                    <ChevronDown
-                      size={14}
-                      color={c.textMuted}
-                      style={{ transform: [{ rotate: awayExpanded ? "180deg" : "0deg" }] }}
-                    />
-                  </Pressable>
+      <GlassSurface radius={24} style={{
+        flex: 1
+      }}>
+        <View style={nativeStyles.searchPill}>
+          <Search size={18} color={c.textSecondary} />
+          {searching ? <TextInput
+            autoFocus
+            value={query}
+            onChangeText={setQuery}
+            placeholder="Search chats"
+            placeholderTextColor={c.textSecondary}
+            accessibilityLabel="Search chats"
+            autoCorrect={false}
+            returnKeyType="search"
+            style={{
+              flex: 1,
+              color: c.text,
+              fontSize: 16,
+              padding: 0
+            }} /> : <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Search chats"
+              style={{
+                flex: 1,
+                paddingVertical: 12
+              }}
+              onPress={() => setSearching(true)}>
+            <Text style={{
+              color: c.textSecondary,
+              fontSize: 16
+            }}>Search chats</Text>
+          </Pressable>}
+          {searching && query.length > 0 && <Pressable
+            onPress={() => setQuery("")}
+            hitSlop={8}
+            accessibilityRole="button"
+            accessibilityLabel="Clear search">
+            <X size={16} color={c.textSecondary} />
+          </Pressable>}
+        </View>
+      </GlassSurface>
 
-                  {awayExpanded && (
-                    <Animated.View
-                      entering={FadeIn.duration(150)}
-                      style={[
-                        styles.needsList,
-                        squircle(16),
-                        { backgroundColor: dark ? "#131316" : "#ffffff" },
-                        !dark && styles.lightCardShadow,
-                      ]}
-                    >
-                      {[
-                        ...awaySummary.needsReview,
-                        ...awaySummary.failed,
-                        ...awaySummary.finished,
-                      ].map((item: MobileAwaySummaryItem, idx: number) => {
-                        const bucketLabel =
-                          item.bucket === "finished"
-                            ? "Finished"
-                            : item.bucket === "needs_review"
-                              ? "Needs review"
-                              : "Failed";
-                        const bucketColor =
-                          item.bucket === "finished"
-                            ? c.greenInk
-                            : item.bucket === "needs_review"
-                              ? c.amberInk
-                              : c.red;
-                        return (
-                          <Pressable
-                            key={item.id}
-                            onPress={() => {
-                              void Haptics.selectionAsync();
-                              onSelectThread(item.terminalId);
-                              onClose();
-                            }}
-                            style={({ pressed }) => [
-                              styles.needsRow,
-                              idx > 0 && {
-                                borderTopWidth: StyleSheet.hairlineWidth,
-                                borderTopColor: c.borderSubtle,
-                              },
-                              { opacity: pressed ? 0.72 : 1 },
-                            ]}
-                          >
-                            <AgentLogo agent={item.provider} size={18} />
-                            <View style={{ flex: 1, gap: 2 }}>
-                              <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
-                                <Text style={[styles.needsRowName, { color: c.text, flex: 1 }]} numberOfLines={1}>
-                                  {cleanManagerName(item.title)}
-                                </Text>
-                                <Text style={{ fontSize: 11, fontWeight: "600", color: bucketColor }}>
-                                  {bucketLabel}
-                                </Text>
-                              </View>
-                              <Text style={[styles.needsRowSub, { color: c.textMuted }]} numberOfLines={2}>
-                                {item.detail}
-                              </Text>
-                              {item.browserUrl && item.openInBrowserRecommended && (
-                                <Pressable
-                                  onPress={(e) => {
-                                    e.stopPropagation();
-                                    openVendorUrl(item.browserUrl);
-                                  }}
-                                  hitSlop={6}
-                                  style={{ flexDirection: "row", alignItems: "center", gap: 4, marginTop: 3 }}
-                                  accessibilityRole="link"
-                                  accessibilityLabel={item.browserLabel ?? "Open in browser"}
-                                >
-                                  <ExternalLink size={11.5} color={c.textSecondary} />
-                                  <Text style={{ fontSize: 11.5, fontWeight: "600", color: c.textSecondary }}>
-                                    {item.browserLabel ?? "Open in browser"}
-                                  </Text>
-                                </Pressable>
-                              )}
-                            </View>
-                          </Pressable>
-                        );
-                      })}
-                    </Animated.View>
-                  )}
-                </View>
-              )}
-
-              {/* ── #3 "+ NEW THREAD" PINNED ABOVE THREADS SO LONG LISTS NEVER PUSH IT DOWN ── */}
-              <Pressable
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  onOpenSpawn(activeWorkdesk.workdeskId);
-                }}
-                style={({ pressed }) => [
-                  styles.newThreadRow,
-                  squircle(15),
-                  {
-                    backgroundColor: pressed
-                      ? dark
-                        ? "rgba(255,255,255,0.08)"
-                        : "rgba(0,0,0,0.06)"
-                      : "transparent",
-                  },
-                ]}
-                accessibilityRole="button"
-                accessibilityLabel="Start a new thread"
-              >
-                <View
-                  style={[
-                    styles.newThreadPlus,
-                    squircle(10),
-                    {
-                      backgroundColor: dark ? "rgba(255,255,255,0.08)" : "rgba(0,0,0,0.06)",
-                    },
-                  ]}
-                >
-                  <Plus size={16} color={c.text} strokeWidth={2.2} />
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={[styles.newThreadTitle, { color: c.text }]}>New thread</Text>
-                  {activeThreads.length === 0 && settledThreads.length === 0 && (
-                    <Text style={[styles.newThreadSub, { color: c.textMuted }]} numberOfLines={1}>
-                      Claude, Codex, Antigravity or OpenCode
-                    </Text>
-                  )}
-                </View>
-                <ChevronRight size={15} color={c.textMuted} />
-              </Pressable>
-
-              {/* ── #4 ARTIFACTS: what the agents made, for the same workdesks as the page it opens ── */}
-              <Pressable
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  onOpenArtifacts(activeWorkdesk.workdeskId);
-                }}
-                style={({ pressed }) => [
-                  styles.newThreadRow,
-                  squircle(15),
-                  { backgroundColor: pressed ? c.accentSoft : "transparent" },
-                ]}
-                accessibilityRole="button"
-                accessibilityLabel={artifactCount > 0 ? `Artifacts, ${artifactCount}` : "Artifacts"}
-              >
-                <View style={[styles.newThreadPlus, squircle(10), { backgroundColor: c.accentSoft }]}>
-                  <Layers size={15} color={c.text} strokeWidth={2} />
-                </View>
-                <Text style={[styles.newThreadTitle, { color: c.text, flex: 1 }]}>Artifacts</Text>
-                {artifactCount > 0 && <Text style={[styles.managerAge, { color: c.textMuted }]}>{artifactCount}</Text>}
-                <ChevronRight size={15} color={c.textMuted} />
-              </Pressable>
-
-              {/* ── #4b USAGE: unified multi-device spend, tokens & quotas over E2EE relay ── */}
-              <Pressable
-                onPress={() => {
-                  void Haptics.selectionAsync();
-                  onClose();
-                  router.push("/usage" as Href);
-                }}
-                style={({ pressed }) => [
-                  styles.newThreadRow,
-                  squircle(15),
-                  { backgroundColor: pressed ? c.accentSoft : "transparent" },
-                ]}
-                accessibilityRole="button"
-                accessibilityLabel="Usage"
-              >
-                <View style={[styles.newThreadPlus, squircle(10), { backgroundColor: c.accentSoft }]}>
-                  <BarChart3 size={15} color={c.text} strokeWidth={2} />
-                </View>
-                <Text style={[styles.newThreadTitle, { color: c.text, flex: 1 }]}>Usage</Text>
-                <ChevronRight size={15} color={c.textMuted} />
-              </Pressable>
-
-              {/* ── #5 THREADS AND SETTLED FOLD ── */}
-              {(activeThreads.length > 0 || settledThreads.length > 0) && (
-                <View style={styles.agentsBlock}>
-                  <Text style={[styles.sectionLabel, { color: c.textMuted }]}>THREADS</Text>
-
-                  {activeThreads.length > 0 && (
-                    <View style={{ gap: 2 }}>
-                      {activeThreads.map((t) => (
-                        <ThreadRow
-                          key={t.terminalId}
-                          thread={t}
-                          status={threadStatus(t, inbox)}
-                          now={now}
-                          animate={visible}
-                          macOnline={macOnline}
-                          selected={t.terminalId === currentTerminalId}
-                          onPress={() => openThread(t.terminalId)}
-                          onLongPress={() => openActions(t, false)}
-                        />
-                      ))}
-                    </View>
-                  )}
-
-                  {settledThreads.length > 0 && (
-                    <View style={{ marginTop: 2 }}>
-                      <Pressable
-                        onPress={() => {
-                          void Haptics.selectionAsync();
-                          setSettledExpanded((v) => !v);
-                        }}
-                        hitSlop={4}
-                        accessibilityRole="button"
-                        accessibilityState={{ expanded: settledExpanded }}
-                        style={({ pressed }) => [styles.settledToggle, { opacity: pressed ? 0.7 : 1 }]}
-                      >
-                        <View style={styles.settledChevron}>
-                          <ChevronRight
-                            size={13}
-                            color={c.textMuted}
-                            style={{ transform: [{ rotate: settledExpanded ? "90deg" : "0deg" }] }}
-                          />
-                        </View>
-                        <Text style={[styles.settledLabel, { color: c.textMuted }]}>
-                          Settled ({settledThreads.length})
-                        </Text>
-                      </Pressable>
-                      {settledExpanded && (
-                        <Animated.View entering={FadeIn.duration(150)} style={{ gap: 2, marginTop: 2 }}>
-                          {settledThreads.map((t) => (
-                            <ThreadRow
-                              key={t.terminalId}
-                              thread={t}
-                              status={threadStatus(t, inbox)}
-                              now={now}
-                              animate={visible}
-                              macOnline={macOnline}
-                              selected={t.terminalId === currentTerminalId}
-                              dim
-                              onPress={() => openThread(t.terminalId)}
-                              onLongPress={() => openActions(t, true)}
-                            />
-                          ))}
-                        </Animated.View>
-                      )}
-                    </View>
-                  )}
-                </View>
-              )}
-            </>
-          )}
-        </ScrollView>
-      )}
-
-      <ThreadActionsSheet target={actions} onClose={() => setActions(null)} onOpen={openThread} />
+      {searching ? <Pressable
+        style={{
+          justifyContent: "center",
+          minHeight: 48
+        }}
+        onPress={() => {
+          setSearching(false);
+          setQuery("");
+          Keyboard.dismiss();
+        }}
+        accessibilityRole="button">
+        <Text style={{
+          color: c.text,
+          fontSize: 15
+        }}>Cancel</Text>
+      </Pressable> : <Pressable
+        disabled={!activeWorkdesk}
+        onPress={() => {
+          if (activeWorkdesk) onOpenSpawn(activeWorkdesk.workdeskId);
+        }}
+        accessibilityRole="button"
+        accessibilityLabel="New thread">
+        <GlassSurface radius={24} style={nativeStyles.compose}>
+          <SquarePen size={21} color={c.text} />
+        </GlassSurface>
+      </Pressable>}
     </View>
+
+    <WorkdeskSwitcherPopover
+      visible={switcherOpen}
+      workdesks={workdesks}
+      activeWorkdeskId={activeWorkdesk?.workdeskId ?? null}
+      macOnline={macOnline}
+      macName={paired?.macName ?? "Mac"}
+      onSelect={(workdeskId) => {
+        void Haptics.selectionAsync();
+        macLink().selectWorkdesk(workdeskId);
+        setSwitcherOpen(false);
+      }}
+      onClose={() => setSwitcherOpen(false)}
+    />
+
+    <ThreadActionsSheet
+      target={actions}
+      onClose={() => setActions(null)}
+      onOpen={openThread} />
+  </KeyboardAvoidingView>;
+}
+const nativeStyles = StyleSheet.create({
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 20,
+    paddingBottom: 14,
+    gap: 8
+  },
+  iconButton: {
+    width: 44,
+    height: 44,
+    alignItems: "center",
+    justifyContent: "center"
+  },
+  body: {
+    paddingHorizontal: 14,
+    paddingBottom: 16,
+    gap: 10
+  },
+  tiles: {
+    flexDirection: "row",
+    gap: 10
+  },
+  tile: {
+    flex: 1,
+    padding: 14,
+    gap: 10,
+    borderRadius: 20,
+    borderCurve: "continuous"
+  },
+  tileTop: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center"
+  },
+  group: {
+    borderRadius: 20,
+    borderCurve: "continuous",
+    overflow: "hidden"
+  },
+  filters: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 2,
+    paddingTop: 4
+  },
+  filter: {
+    minHeight: 36,
+    paddingHorizontal: 10,
+    borderRadius: 18,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 5
+  },
+  folderHeader: {
+    minHeight: 44,
+    paddingHorizontal: 12,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10
+  },
+  thumbBar: {
+    paddingTop: 8,
+    paddingHorizontal: 14,
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10
+  },
+  searchPill: {
+    minHeight: 48,
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 16,
+    gap: 8
+  },
+  compose: {
+    width: 48,
+    height: 48,
+    justifyContent: "center",
+    alignItems: "center"
+  },
+  resultTitle: {
+    fontSize: 13,
+    fontWeight: "600",
+    padding: 12
+  }
+});
+
+/**
+ * Native iOS top-anchored workdesk switcher popover with a full-screen blurred
+ * backdrop, matching the long-press blur feel when switching workdesks.
+ */
+function WorkdeskSwitcherPopover({
+  visible,
+  workdesks,
+  activeWorkdeskId,
+  macOnline,
+  macName,
+  onSelect,
+  onClose,
+}: {
+  visible: boolean;
+  workdesks: readonly MobileWorkdesk[];
+  activeWorkdeskId: string | null;
+  macOnline: boolean;
+  macName: string;
+  onSelect: (workdeskId: string) => void;
+  onClose: () => void;
+}) {
+  if (!visible) return null;
+  return (
+    <WorkdeskSwitcherFrame
+      workdesks={workdesks}
+      activeWorkdeskId={activeWorkdeskId}
+      macOnline={macOnline}
+      macName={macName}
+      onSelect={onSelect}
+      onClose={onClose}
+    />
   );
 }
+
+function WorkdeskSwitcherFrame({
+  workdesks,
+  activeWorkdeskId,
+  macOnline,
+  macName,
+  onSelect,
+  onClose,
+}: {
+  workdesks: readonly MobileWorkdesk[];
+  activeWorkdeskId: string | null;
+  macOnline: boolean;
+  macName: string;
+  onSelect: (workdeskId: string) => void;
+  onClose: () => void;
+}) {
+  const { c, dark } = useTheme();
+  const insets = useSafeAreaInsets();
+  const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+  const shown = useSharedValue(0);
+  const closing = useRef(false);
+
+  useEffect(() => {
+    shown.value = withSpring(1, { damping: 28, stiffness: 360, mass: 0.85 });
+  }, [shown]);
+
+  const dismiss = useCallback(
+    (then?: () => void) => {
+      if (closing.current) return;
+      closing.current = true;
+      const finish = () => {
+        onClose();
+        then?.();
+      };
+      shown.value = withTiming(0, { duration: 160, easing: Easing.in(Easing.quad) }, () => runOnJS(finish)());
+    },
+    [onClose, shown],
+  );
+
+  const backdropStyle = useAnimatedStyle(() => ({
+    opacity: Math.min(1, shown.value),
+  }));
+
+  const menuStyle = useAnimatedStyle(() => ({
+    opacity: interpolate(shown.value, [0, 0.5, 1], [0, 0.9, 1], Extrapolation.CLAMP),
+    transform: [
+      { translateY: interpolate(shown.value, [0, 1], [-10, 0]) },
+      { scale: interpolate(shown.value, [0, 1], [0.95, 1]) },
+    ],
+  }));
+
+  const menuWidth = Math.min(296, windowWidth - 32);
+  const menuTop = insets.top + 68;
+  const maxListHeight = Math.max(200, Math.min(windowHeight * 0.54, windowHeight - menuTop - insets.bottom - 96));
+  const glassTint = alpha(c.surfaceElevated, dark ? 0.52 : 0.62);
+
+  return (
+    <Modal visible transparent animationType="none" statusBarTranslucent onRequestClose={() => dismiss()}>
+      <Animated.View style={[StyleSheet.absoluteFill, backdropStyle]}>
+        <BlurView intensity={dark ? 38 : 48} tint={dark ? "dark" : "light"} style={StyleSheet.absoluteFill} />
+        <View
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, { backgroundColor: dark ? "rgba(0,0,0,0.40)" : "rgba(0,0,0,0.16)" }]}
+        />
+        <Pressable
+          style={StyleSheet.absoluteFill}
+          onPress={() => dismiss()}
+          accessibilityRole="button"
+          accessibilityLabel="Close workdesk switcher"
+        />
+      </Animated.View>
+
+      <Animated.View
+        pointerEvents="box-none"
+        style={[switcherStyles.anchor, { top: menuTop, left: 16, width: menuWidth }, menuStyle]}
+        accessibilityViewIsModal
+      >
+        <GlassSurface radius={20} effect="regular" style={[switcherStyles.card, { borderColor: c.border }]}>
+          <View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: glassTint }]} />
+          <ScrollView style={{ maxHeight: maxListHeight }} showsVerticalScrollIndicator={false}>
+            {workdesks.map((wd, idx) => {
+              const selected = wd.workdeskId === activeWorkdeskId;
+              const workingCount = wd.threads.filter(isWorking).length;
+              return (
+                <Pressable
+                  key={wd.workdeskId}
+                  onPress={() => dismiss(() => onSelect(wd.workdeskId))}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  style={({ pressed }) => [
+                    switcherStyles.row,
+                    idx > 0 && { borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: c.borderSubtle },
+                    { backgroundColor: pressed ? c.accentSoft : "transparent" },
+                  ]}
+                >
+                  <View style={switcherStyles.checkSlot}>
+                    {selected && <Check size={17} color={c.text} strokeWidth={2.2} />}
+                  </View>
+                  <View style={switcherStyles.rowBody}>
+                    <Text style={[switcherStyles.rowTitle, { color: c.text }]} numberOfLines={1}>
+                      {wd.name}
+                    </Text>
+                    <Text style={[switcherStyles.rowSub, { color: c.textSecondary }]} numberOfLines={1}>
+                      {workingCount > 0 ? `${workingCount} working` : "Quiet"}
+                    </Text>
+                  </View>
+                  {wd.openAsks > 0 && (
+                    <View style={switcherStyles.waitingPill}>
+                      <Text style={[switcherStyles.waitingCount, { color: c.text }]}>{wd.openAsks}</Text>
+                      <View style={[styles.unreadDot, { backgroundColor: c.amber }]} />
+                    </View>
+                  )}
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+          <View style={[switcherStyles.footer, { borderTopColor: c.borderSubtle }]}>
+            <View style={[styles.wdStatusDot, { backgroundColor: macOnline ? c.green : c.textMuted }]} />
+            <Text style={[switcherStyles.footerText, { color: c.textSecondary }]} numberOfLines={1}>
+              {macOnline ? "Connected to" : "Away from"} {macName}
+            </Text>
+          </View>
+        </GlassSurface>
+      </Animated.View>
+    </Modal>
+  );
+}
+
+const switcherStyles = StyleSheet.create({
+  anchor: {
+    position: "absolute",
+  },
+  card: {
+    borderWidth: StyleSheet.hairlineWidth,
+    overflow: "hidden",
+  },
+  row: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 10,
+    minHeight: 54,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  checkSlot: {
+    width: 20,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  rowBody: {
+    flex: 1,
+    gap: 1.5,
+  },
+  rowTitle: {
+    fontSize: 15.5,
+    fontWeight: "600",
+    letterSpacing: -0.25,
+  },
+  rowSub: {
+    fontSize: 12.5,
+  },
+  waitingPill: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
+  },
+  waitingCount: {
+    fontSize: 13,
+    fontWeight: "600",
+    fontVariant: ["tabular-nums"],
+  },
+  footer: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 11,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  footerText: {
+    fontSize: 12.5,
+  },
+});
 
 /** The time, ticking once a minute while the sidebar is open, so ages stay true. */
 function useNow(ticking: boolean): number {
@@ -1056,7 +1093,7 @@ function ManagerCard({
   macOnline,
   selected,
   onPress,
-  onManage,
+  onManage
 }: {
   thread: MobileThread;
   status: ThreadStatus;
@@ -1067,98 +1104,92 @@ function ManagerCard({
   onPress: () => void;
   onManage?: () => void;
 }) {
-  const { c, dark } = useTheme();
-  const surface = dark ? (selected ? "#1a1a1e" : "#121215") : selected ? "#ffffff" : "rgba(255,255,255,0.74)";
+  const {
+    c
+  } = useTheme();
+  const surface = selected ? c.surfaceElevated : c.surface;
   const age = threadAge(thread.lastAt, now);
-  const cloud = describeMobileCloudExecution(thread.execution, { macOnline, now });
+  const cloud = describeMobileCloudExecution(thread.execution, {
+    macOnline,
+    now
+  });
   const reply = thread.lastReply ? stripMarkdown(thread.lastReply) : "";
-  const preview = cloud
-    ? reply
-      ? `${cloud.confirmedLabel} · ${reply}`
-      : cloud.confirmedLabel
-    : reply || (status === "need" ? "Waiting for your reply" : thread.running ? "Ready when you are" : "Tap to start this workdesk's manager");
+  const preview = cloud ? reply ? `${cloud.confirmedLabel} · ${reply}` : cloud.confirmedLabel : reply || (status === "need" ? "Waiting for your reply" : thread.running ? "Ready when you are" : "Tap to start this workdesk's manager");
   const managerWorking = cloud ? cloud.isConfirmedLiveWorking : isWorking(thread);
+  return <Pressable
+    onPress={onPress}
+    accessibilityRole="button"
+    accessibilityLabel={`Manager, ${preview}`}
+    style={({
+      pressed
+    }) => [styles.managerCard, squircle(20), {
+      backgroundColor: surface,
+      opacity: pressed ? 0.75 : 1
+    }]}>
 
-  return (
-    <Pressable
-      onPress={onPress}
-      accessibilityRole="button"
-      style={({ pressed }) => [
-        styles.managerCard,
-        squircle(20),
-        {
-          backgroundColor: surface,
-          borderWidth: StyleSheet.hairlineWidth,
-          borderColor: selected ? c.border : c.borderSubtle,
-          opacity: pressed ? 0.84 : 1,
-          transform: [{ scale: pressed ? 0.985 : 1 }],
-        },
-        !dark && styles.lightCardShadow,
-      ]}
-    >
-      <View style={styles.managerTop}>
-        <View style={styles.managerMarkWrap}>
-          {managerWorking ? (
-            <AgentOrbit agent={thread.agent} size={36} active={animate} still={status === "need"} tileColor={c.text} />
-          ) : (
-            <ManagerMark agent={thread.agent} size={32} ringColor={dark ? surface : "#ffffff"} />
-          )}
+    <View style={styles.managerTop}>
+
+      <ManagerMark
+        agent={thread.agent}
+        size={34}
+        ringColor={surface} />
+
+      <View style={{
+        flex: 1,
+        gap: 4
+      }}>
+
+        <View style={styles.managerTitleRow}>
+          <Text style={[styles.managerTitle, {
+            color: c.text
+          }]} numberOfLines={1}>Manager</Text>
+          {status === "unread" && <View style={[styles.unreadDot, {
+            backgroundColor: c.blue
+          }]} />}
+          {status === "need" && <View style={[styles.unreadDot, {
+            backgroundColor: c.amber
+          }]} />}
+          {!!age && <Text style={[styles.managerAge, {
+            color: c.textSecondary
+          }]}>{age}</Text>}
         </View>
 
-        <View style={{ flex: 1, gap: 3 }}>
-          <View style={styles.managerTitleRow}>
-            <Text style={[styles.managerTitle, { color: c.text }]} numberOfLines={1}>
-              {cleanManagerName(thread.name)}
-            </Text>
-            {status === "unread" && <View style={[styles.unreadDot, { backgroundColor: c.blue }]} />}
-            {!!age && <Text style={[styles.managerAge, { color: c.textMuted }]}>{age}</Text>}
-          </View>
-          <View style={styles.managerMetaRow}>
-            <Text style={[styles.managerSub, { color: c.textSecondary }]} numberOfLines={1}>
-              {cloud ? cloud.providerLabel : agentLabel(thread.agent)}
-            </Text>
-            <Text style={[styles.managerSub, { color: c.textMuted }]}>·</Text>
-            <ThreadPill
-              thread={thread}
-              status={status}
-              macOnline={macOnline}
-              now={now}
-              idle={<Pill label="Manager" color={c.textSecondary} background={c.accentSoft} />}
-            />
-          </View>
-        </View>
-
-        {onManage && (
-          <Pressable
-            onPress={(e) => {
-              e.stopPropagation();
-              onManage();
-            }}
-            hitSlop={10}
-            accessibilityRole="button"
-            accessibilityLabel="Manage workdesk manager"
-            style={({ pressed }) => [styles.manageMoreBtn, { opacity: pressed ? 0.5 : 1 }]}
-          >
-            <MoreHorizontal size={16} color={c.textMuted} />
-          </Pressable>
-        )}
+        <Text style={{
+          color: status === "need" ? c.amberInk : c.textSecondary,
+          fontSize: 14,
+          lineHeight: 19
+        }} numberOfLines={1}>{managerWorking ? "Working · " : ""}{preview}</Text>
       </View>
 
-      <Text style={[styles.managerSnippet, { color: c.textSecondary }]} numberOfLines={2}>
-        {preview}
-      </Text>
-    </Pressable>
-  );
+      {onManage && <Pressable
+        onPress={e => {
+          e.stopPropagation();
+          onManage();
+        }}
+        accessibilityRole="button"
+        accessibilityLabel="Manage workdesk manager"
+        style={{
+          width: 32,
+          height: 44,
+          alignItems: "center",
+          justifyContent: "center"
+        }}>
+        <MoreHorizontal size={18} color={c.textSecondary} />
+      </Pressable>}
+    </View>
+  </Pressable>;
 }
-
 const styles = StyleSheet.create({
-  shell: { flex: 1, overflow: "hidden" },
+  shell: {
+    flex: 1,
+    overflow: "hidden"
+  },
   sidebarSlot: {
     position: "absolute",
     top: 0,
     bottom: 0,
     left: 0,
-    zIndex: 1,
+    zIndex: 1
   },
   mainSlot: {
     flex: 1,
@@ -1167,7 +1198,10 @@ const styles = StyleSheet.create({
     shadowColor: "#000",
     shadowOpacity: 0.36,
     shadowRadius: 24,
-    shadowOffset: { width: -6, height: 0 },
+    shadowOffset: {
+      width: -6,
+      height: 0
+    }
   },
   chatScrim: {
     position: "absolute",
@@ -1175,126 +1209,53 @@ const styles = StyleSheet.create({
     right: 0,
     bottom: 0,
     left: 0,
-    zIndex: 40,
+    zIndex: 40
   },
-  sidebarInner: { flex: 1 },
-  header: {
-    paddingHorizontal: 20,
-    paddingBottom: 6,
-    gap: 2,
+  sidebarInner: {
+    flex: 1
   },
   headerTitleRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 6,
+    gap: 6
   },
   wdTitle: {
     fontSize: 23,
     fontWeight: "700",
     letterSpacing: -0.55,
-    flexShrink: 1,
+    flexShrink: 1
   },
-  wdSub: {
-    fontSize: 13,
-    fontWeight: "500",
+  wdStatusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3
   },
-  scrollBody: {
-    paddingHorizontal: 16,
-    paddingTop: 12,
-    gap: 14,
+  unreadDot: {
+    width: 7,
+    height: 7,
+    borderRadius: 4
   },
-  switcherBody: {
+  managerCard: {
     paddingHorizontal: 14,
-    paddingTop: 12,
-    gap: 10,
+    paddingVertical: 10
   },
-  searchBox: {
+  managerTop: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    borderWidth: StyleSheet.hairlineWidth,
+    gap: 12
   },
-  searchInput: { flex: 1, fontSize: 14, padding: 0 },
-  wdStatusDot: { width: 5.5, height: 5.5, borderRadius: 3 },
-  switcherFooter: {
+  managerTitleRow: {
     flexDirection: "row",
     alignItems: "center",
-    gap: 7,
-    paddingHorizontal: 20,
-    paddingTop: 12,
-    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: 7
   },
-  switcherFooterText: { fontSize: 12, fontWeight: "500", flex: 1 },
-  emptyBox: { padding: 18, gap: 6, borderWidth: StyleSheet.hairlineWidth },
-  emptyTitle: { fontSize: 15, fontWeight: "600" },
-  emptySub: { fontSize: 13, lineHeight: 18.5 },
-  managerCard: { padding: 14, gap: 10 },
-  lightCardShadow: {
-    shadowColor: "#000",
-    shadowOpacity: 0.06,
-    shadowRadius: 12,
-    shadowOffset: { width: 0, height: 4 },
+  managerTitle: {
+    flex: 1,
+    fontSize: 16,
+    fontWeight: "600"
   },
-  managerTop: { flexDirection: "row", alignItems: "center", gap: 12 },
-  managerMarkWrap: { width: 38, height: 36, alignItems: "center", justifyContent: "center" },
-  managerTitleRow: { flexDirection: "row", alignItems: "center", gap: 7 },
-  managerTitle: { flex: 1, fontSize: 16, fontWeight: "600", letterSpacing: -0.3 },
-  managerAge: { fontSize: 12, fontVariant: ["tabular-nums"] },
-  managerMetaRow: { flexDirection: "row", alignItems: "center", gap: 5 },
-  unreadDot: { width: 7, height: 7, borderRadius: 3.5 },
-  manageMoreBtn: { width: 22, height: 36, alignItems: "center", justifyContent: "center" },
-  assignMark: { width: 34, height: 34, alignItems: "center", justifyContent: "center" },
-  managerSub: { fontSize: 12.5, fontWeight: "500" },
-  managerSnippet: { fontSize: 13, lineHeight: 18.5 },
-  needsWrap: { gap: 6 },
-  needsStrip: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 9,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  avatarStack: { flexDirection: "row", alignItems: "center" },
-  stackChip: {
-    width: 22,
-    height: 22,
-    alignItems: "center",
-    justifyContent: "center",
-    borderWidth: 1.5,
-  },
-  needsTitle: { flex: 1, fontSize: 13, fontWeight: "600", letterSpacing: -0.15 },
-  needsList: { overflow: "hidden" },
-  needsRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 10,
-  },
-  needsRowName: { fontSize: 13.5, fontWeight: "600" },
-  needsRowSub: { fontSize: 11.5 },
-  agentsBlock: { gap: 6, marginTop: 2 },
-  sectionLabel: {
-    fontSize: 11,
-    fontWeight: "600",
-    letterSpacing: 0.7,
-    paddingHorizontal: 6,
-    marginBottom: 2,
-  },
-  settledToggle: { flexDirection: "row", alignItems: "center", paddingLeft: 8, paddingVertical: 8 },
-  settledChevron: { width: 16, marginRight: 9, alignItems: "center" },
-  settledLabel: { fontSize: 12, fontWeight: "600" },
-  newThreadRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 11,
-    paddingHorizontal: 10,
-    paddingVertical: 9,
-    marginVertical: -2,
-  },
-  newThreadPlus: { width: 28, height: 28, alignItems: "center", justifyContent: "center" },
-  newThreadTitle: { fontSize: 14.5, fontWeight: "600", letterSpacing: -0.2 },
-  newThreadSub: { fontSize: 12, marginTop: 1 },
+  managerAge: {
+    fontSize: 12,
+    fontVariant: ["tabular-nums"]
+  }
 });

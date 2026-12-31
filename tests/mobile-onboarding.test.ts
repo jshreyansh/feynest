@@ -70,7 +70,7 @@ test("the Live Tour starts at the first stop and has no Connect once a Mac is pa
   assert.match(pair, /onClose=\{isTour \? closeTour : \(\) => router\.back\(\)\}/);
   const settings = readFileSync(new URL("../mobile/app/src/app/settings.tsx", import.meta.url), "utf8");
   assert.match(settings, /router\.push\("\/pair\?tour=1" as Href\)/);
-  assert.match(settings, />Live Tour</);
+  assert.match(settings, /label="Live tour"/);
 });
 
 test("the pager only ever heads for a real stop", () => {

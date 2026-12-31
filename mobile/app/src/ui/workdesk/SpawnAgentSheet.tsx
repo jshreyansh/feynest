@@ -52,6 +52,7 @@ export function SpawnAgentSheet({
   const macSupportsV2 = useLink((s) => s.macSupportsV2);
   const macCanCloud = useLink((s) => s.macFeatures?.includes("cloud_sessions") ?? false);
   const macOnline = useLink((s) => s.macOnline);
+  const macName = useLink((s) => s.paired?.macName ?? "Mac");
   const glassTile = alpha(c.accent, dark ? 0.07 : 0.05);
 
   const [target, setTarget] = useState<"local" | "cloud">("local");
@@ -170,7 +171,7 @@ export function SpawnAgentSheet({
             {/* Where to run: only shown when the connected Mac supports Cloud sessions */}
             {macCanCloud && PROVEN_CLOUD_PROVIDERS.size > 0 && (
               <View style={{ gap: 7 }}>
-                <Text style={[styles.label, { color: c.textMuted }]}>WHERE</Text>
+                <Text style={[styles.label, { color: c.textMuted }]}>Where</Text>
                 <View style={styles.targetRow}>
                   <Pressable
                     onPress={() => {
@@ -191,7 +192,7 @@ export function SpawnAgentSheet({
                   >
                     <Laptop size={14} color={target === "local" ? c.text : c.textMuted} />
                     <Text style={[styles.targetText, { color: target === "local" ? c.text : c.textSecondary }]}>
-                      On this Mac
+                      Local · {macName}
                     </Text>
                   </Pressable>
                   <Pressable
@@ -213,7 +214,7 @@ export function SpawnAgentSheet({
                   >
                     <Cloud size={14} color={target === "cloud" ? c.text : c.textMuted} />
                     <Text style={[styles.targetText, { color: target === "cloud" ? c.text : c.textSecondary }]}>
-                      In Cloud
+                      Cloud
                     </Text>
                   </Pressable>
                 </View>
@@ -227,13 +228,16 @@ export function SpawnAgentSheet({
 
             {/* Agent 2×2 squircle grid */}
             <View style={{ gap: 7 }}>
-              <Text style={[styles.label, { color: c.textMuted }]}>AGENT</Text>
+              <Text style={[styles.label, { color: c.textMuted }]}>Agent</Text>
               <View style={styles.agentGrid}>
                 {availableAgents.map((a) => {
                   const selected = agent === a.id;
                   return (
                     <Pressable
                       key={a.id}
+                      accessibilityRole="button"
+                      accessibilityLabel={a.label}
+                      accessibilityState={{ selected }}
                       onPress={() => {
                         void Haptics.selectionAsync();
                         setAgent(a.id);
@@ -248,14 +252,10 @@ export function SpawnAgentSheet({
                         },
                       ]}
                     >
-                      <View style={styles.agentTileTop}>
-                        <AgentLogo agent={a.id} size={22} />
-                        {selected && <Check size={14} color={c.text} strokeWidth={2.6} />}
-                      </View>
-                      <Text style={[styles.agentName, { color: c.text }]}>{a.label}</Text>
-                      <Text style={[styles.agentTag, { color: c.textMuted }]} numberOfLines={1}>
-                        {a.tagline}
-                      </Text>
+                      <AgentLogo agent={a.id} size={24} />
+                      <View style={{ flex: 1, gap: 3 }}><Text style={[styles.agentName, { color: c.text }]}>{a.label}</Text><Text style={[styles.agentTag, { color: c.textSecondary }]} numberOfLines={1}>{a.tagline}</Text></View>
+                      {selected && <Check size={13} color={c.text} />}
+
                     </Pressable>
                   );
                 })}
@@ -277,13 +277,15 @@ export function SpawnAgentSheet({
             {/* Scoped Folder picker */}
             {workdesk.folders.length > 0 && (
               <View style={{ gap: 7 }}>
-                <Text style={[styles.label, { color: c.textMuted }]}>FOLDER</Text>
-                <View style={{ gap: 7 }}>
+                <Text style={[styles.label, { color: c.textMuted }]}>Folder</Text>
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 7 }}>
                   {workdesk.folders.map((f) => {
                     const selected = f.folderId === folderId;
                     return (
                       <Pressable
                         key={f.folderId}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
                         onPress={() => {
                           void Haptics.selectionAsync();
                           setFolderId(f.folderId);
@@ -316,7 +318,7 @@ export function SpawnAgentSheet({
 
             {/* Optional Role Name */}
             <View style={{ gap: 7 }}>
-              <Text style={[styles.label, { color: c.textMuted }]}>NAME (OPTIONAL)</Text>
+              <Text style={[styles.label, { color: c.textMuted }]}>Name (optional)</Text>
               <TextInput
                 value={name}
                 onChangeText={setName}
@@ -329,7 +331,7 @@ export function SpawnAgentSheet({
 
             {/* First Message */}
             <View style={{ gap: 7 }}>
-              <Text style={[styles.label, { color: c.textMuted }]}>FIRST TASK (OPTIONAL)</Text>
+              <Text style={[styles.label, { color: c.textMuted }]}>First message (optional)</Text>
               <TextInput
                 value={prompt}
                 onChangeText={setPrompt}
@@ -378,7 +380,7 @@ const styles = StyleSheet.create({
   closeBtn: { width: 34, height: 34, alignItems: "center", justifyContent: "center" },
   banner: { padding: 12, borderWidth: StyleSheet.hairlineWidth },
   bannerText: { fontSize: 12.5, lineHeight: 17, fontWeight: "600" },
-  label: { fontSize: 11, fontWeight: "700", letterSpacing: 0.7, paddingHorizontal: 2 },
+  label: { fontSize: 13, fontWeight: "500", paddingHorizontal: 2 },
   targetRow: { flexDirection: "row", gap: 8 },
   targetPill: {
     flex: 1,
@@ -393,12 +395,12 @@ const styles = StyleSheet.create({
   targetText: { fontSize: 13.5, fontWeight: "600" },
   cloudHint: { fontSize: 12, lineHeight: 17 },
   agentGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  agentTile: { width: "48.5%", padding: 12, gap: 5, borderWidth: 1 },
+  agentTile: { width: "48%", minHeight: 66, flexDirection: "row", alignItems: "center", padding: 12, gap: 9, borderWidth: StyleSheet.hairlineWidth },
   agentTileTop: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginBottom: 2 },
   agentName: { fontSize: 14.5, fontWeight: "700", letterSpacing: -0.2 },
   agentTag: { fontSize: 11.5 },
   folderRow: { flexDirection: "row", alignItems: "center", gap: 9, paddingHorizontal: 12, paddingVertical: 11, borderWidth: 1 },
-  folderText: { flex: 1, fontSize: 13.5, fontWeight: "600" },
+  folderText: { flexShrink: 1, fontSize: 13.5, fontWeight: "600" },
   input: { paddingHorizontal: 13, paddingVertical: 11, fontSize: type.small, borderWidth: StyleSheet.hairlineWidth },
   textarea: { paddingHorizontal: 13, paddingVertical: 11, fontSize: type.small, minHeight: 84, textAlignVertical: "top", borderWidth: StyleSheet.hairlineWidth },
   error: { fontSize: 12.5, fontWeight: "600", paddingHorizontal: 2 },

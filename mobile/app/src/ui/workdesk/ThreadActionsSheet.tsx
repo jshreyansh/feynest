@@ -1,3 +1,4 @@
+import { BlurView } from "expo-blur";
 import * as Haptics from "expo-haptics";
 import { ArrowUpRight, CircleCheck, Crown, Undo2 } from "lucide-react-native";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
@@ -101,7 +102,12 @@ function Actions({
 
   return (
     <Modal visible transparent animationType="none" statusBarTranslucent onRequestClose={() => close()}>
-      <Animated.View style={[StyleSheet.absoluteFill, { backgroundColor: alpha(c.bg, dark ? 0.46 : 0.24) }, backdropStyle]}>
+      <Animated.View style={[StyleSheet.absoluteFill, backdropStyle]}>
+        <BlurView intensity={dark ? 38 : 48} tint={dark ? "dark" : "light"} style={StyleSheet.absoluteFill} />
+        <View
+          pointerEvents="none"
+          style={[StyleSheet.absoluteFill, { backgroundColor: dark ? "rgba(0,0,0,0.40)" : "rgba(0,0,0,0.16)" }]}
+        />
         <Pressable style={StyleSheet.absoluteFill} onPress={() => close()} accessibilityLabel="Close thread actions" />
       </Animated.View>
       <Animated.View
@@ -131,7 +137,7 @@ function Actions({
                 <CircleCheck size={18} color={c.text} strokeWidth={1.9} />
               )
             }
-            label={settled ? "Move to active" : "Settle thread"}
+            label={settled ? "Move to active" : "Archive thread"}
             detail={
               settled
                 ? "Puts it back in your threads"
