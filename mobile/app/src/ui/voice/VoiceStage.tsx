@@ -221,7 +221,7 @@ const PHOTO_MAX_W = 220;
 const joinNames = (names: readonly string[]): string =>
   names.length <= 1 ? (names[0] ?? "") : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
 
-/** Where a photo went, in a few words: "Shown to Alina · Sent to Claude", or "Captured" before either. */
+/** Where a photo went, in a few words: "Shown to Chief of Staff · Sent to Claude", or "Captured" before either. */
 export function photoDestinations(e: Pick<PhotoTranscriptEntry, "status" | "shownTo" | "sentTo">): string {
   const parts: string[] = [];
   if (e.shownTo) parts.push(`Shown to ${e.shownTo}`);

@@ -1,6 +1,7 @@
 import type { ChatUsage } from "./chat-usage";
 import { DEFAULT_CONTEXT_POLICY, type ContextPolicy, type ContextControls, type Compaction } from "./chat-context";
 import { cutOffAll, patchJob, settleRunning, type ChatJob } from "./chat-jobs";
+import { markSubagentsUncertain, patchSubagentRun, type SubagentRun } from "./chat-subagents";
 import { EMPTY_QUEUE, type ChatQueue } from "./chat-outbox";
 import { withReaction, type ChatReactions } from "./chat-reactions";
 import { classifyFailure, type ChatFailure, type ChatFailureKind } from "./chat-failure";
@@ -234,6 +235,8 @@ export interface ChatTranscript {
   settings: ChatSettings;
   /** What the agent runs in the background (T-3), oldest first. */
   jobs: ChatJob[];
+  /** Internal provider subagent runs keyed by opaque Feynest run ID. */
+  subagentRuns: Record<string, SubagentRun>;
   /** Messages saved for this chat and not yet with the agent (T-147), next first. */
   queue: ChatQueue;
   /** Oldest messages dropped from renderer memory to stay within per-chat budget. */
@@ -282,6 +285,7 @@ export const EMPTY_TRANSCRIPT: ChatTranscript = {
   capabilities: null,
   settings: { model: null, effort: null, mode: null },
   jobs: [],
+  subagentRuns: {},
   queue: EMPTY_QUEUE,
 };
 
@@ -690,6 +694,9 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
       return { ...t, messages: [...t.messages, note] };
     }
 
+    case "subagent_run":
+      return { ...t, subagentRuns: patchSubagentRun(t.subagentRuns, event.patch, event.at) };
+
     case "job":
       return { ...t, jobs: patchJob(t.jobs, event.job, event.at) };
 
@@ -709,6 +716,7 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
         ...ended,
         contextStale: true,
         jobs: cutOffAll(ended.jobs),
+        subagentRuns: markSubagentsUncertain(ended.subagentRuns, new Date().toISOString()),
         running: false,
         approvals: [],
         questions: [],

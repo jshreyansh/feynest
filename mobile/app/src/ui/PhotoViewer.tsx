@@ -205,7 +205,7 @@ export function PhotoViewer({
   /** The photo's own size, for its first frame before it has loaded. */
   width?: number;
   height?: number;
-  /** A short line under the photo, e.g. "Shown to Alina · Sent to Claude". */
+  /** A short line under the photo, e.g. "Shown to Chief of Staff · Sent to Claude". */
   caption?: string | null;
   onRemove?: () => void;
   onClose: () => void;

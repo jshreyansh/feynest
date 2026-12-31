@@ -955,6 +955,12 @@ export interface FeynestAPI {
     jobOutput: (terminalId: string, jobId: string) => Promise<string | null>;
     /** Opens (or finds) a terminal tile on the canvas that follows one job's output; its id, or not ok. */
     openJobTile: (terminalId: string, jobId: string) => Promise<{ ok: boolean; id?: string; reason?: string }>;
+    /** Lists known internal subagent runs for a chat (optional until main handler is wired). */
+    subagentRuns?: (terminalId: string) => Promise<import("../../shared/chat-subagents").SubagentRun[]>;
+    /** Fetches a bounded trace page for one internal subagent run; main resolves files internally. */
+    subagentTrace?: (request: { terminalId: string; runId: string; cursor?: string | null; limit?: number }) => Promise<import("../../shared/chat-subagents").SubagentTracePage>;
+    /** Stops one internal subagent run when the provider supports it. */
+    stopSubagent?: (request: { terminalId: string; runId: string }) => Promise<{ ok: boolean; reason?: string }>;
     /** The manager's terminal was closed: stops its chat agent and drops the chat. */
     forget: (terminalId: string) => Promise<void>;
     /** `seq` is the latest group of `onEvents` the record holds. Show it with `loadChat`, which minds the order. */

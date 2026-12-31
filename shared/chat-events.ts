@@ -12,6 +12,7 @@ import type { ContextControls, Compaction, ContextPolicy } from "./chat-context"
 import type { ChatJobPatch } from "./chat-jobs";
 import type { ChatQueue } from "./chat-outbox";
 import type { ChatReactionEmoji } from "./chat-reactions";
+import type { SubagentRunPatch } from "./chat-subagents";
 
 export type ChatBlockKind = "text" | "thinking" | "tool";
 
@@ -44,6 +45,8 @@ export type ChatEvent =
   | { kind: "tool_result"; toolCallId: string; isError: boolean; output: string }
   /** A subagent the agent started did something; counted on its tool call. */
   | { kind: "subagent_activity"; parentToolCallId: string; toolName?: string }
+  /** Normalized lifecycle/progress update for an internal provider subagent run. */
+  | { kind: "subagent_run"; patch: SubagentRunPatch; at: string }
   /** The agent asks before using a tool; the turn waits for an answer. */
   | { kind: "approval_request"; requestId: string; toolName: string; input: unknown; toolCallId?: string; ask?: AskStamp }
   | { kind: "approval_settled"; requestId: string; outcome?: AskOutcome }
