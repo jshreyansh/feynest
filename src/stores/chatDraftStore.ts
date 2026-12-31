@@ -1,6 +1,7 @@
 import { useCallback } from "react";
 import { create } from "zustand";
 import type { ChatAttachmentInfo } from "../../shared/chat-events";
+import type { ChatReplyQuote } from "../../shared/chat-reply";
 
 /**
  * Unsent chat drafts (text + attachments) keyed by chat/composer id.
@@ -147,8 +148,10 @@ export type DraftTextUpdater = string | ((prev: string) => string);
 interface ChatDraftStore {
   texts: Record<string, string>;
   attachments: Record<string, ChatAttachmentInfo[]>;
+  replies: Record<string, ChatReplyQuote>;
   busyCounts: Record<string, number>;
   setText: (key: string, next: DraftTextUpdater) => void;
+  setReplyTo: (key: string, quote: ChatReplyQuote | null) => void;
   appendAttachments: (key: string, items: readonly ChatAttachmentInfo[], max?: number) => void;
   removeAttachment: (key: string, id: string) => void;
   clearAttachments: (key: string) => void;
@@ -161,7 +164,20 @@ interface ChatDraftStore {
 export const useChatDraftStore = create<ChatDraftStore>((set) => ({
   texts: loadStoredTexts(),
   attachments: loadStoredAttachments(),
+  replies: {},
   busyCounts: {},
+
+  setReplyTo: (key, quote) => {
+    if (!key) return;
+    set((state) => {
+      if (!quote) {
+        if (!(key in state.replies)) return state;
+        const { [key]: _removed, ...rest } = state.replies;
+        return { replies: rest };
+      }
+      return { replies: { ...state.replies, [key]: quote } };
+    });
+  },
 
   setText: (key, next) => {
     if (!key) return;
@@ -235,12 +251,14 @@ export const useChatDraftStore = create<ChatDraftStore>((set) => ({
     set((state) => {
       const hasText = key in state.texts;
       const hasAtt = key in state.attachments;
-      if (!hasText && !hasAtt) return state;
+      const hasReply = key in state.replies;
+      if (!hasText && !hasAtt && !hasReply) return state;
       textChanged = hasText;
       const { [key]: _t, ...texts } = state.texts;
       const { [key]: _a, ...attachments } = state.attachments;
+      const { [key]: _r, ...replies } = state.replies;
       if (hasAtt) writeAttachmentsNow(attachments);
-      return { texts, attachments };
+      return { texts, attachments, replies };
     });
     if (textChanged) {
       if (pendingTextSave !== null) {
@@ -277,14 +295,16 @@ export const useChatDraftStore = create<ChatDraftStore>((set) => ({
     set((state) => {
       const hasText = key in state.texts;
       const hasAtt = key in state.attachments;
+      const hasReply = key in state.replies;
       const hasBusy = key in state.busyCounts;
-      if (!hasText && !hasAtt && !hasBusy) return state;
+      if (!hasText && !hasAtt && !hasReply && !hasBusy) return state;
       textChanged = hasText;
       const { [key]: _t, ...texts } = state.texts;
       const { [key]: _a, ...attachments } = state.attachments;
+      const { [key]: _r, ...replies } = state.replies;
       const { [key]: _b, ...busyCounts } = state.busyCounts;
       if (hasAtt) writeAttachmentsNow(attachments);
-      return { texts, attachments, busyCounts };
+      return { texts, attachments, replies, busyCounts };
     });
     if (textChanged) {
       if (pendingTextSave !== null) {
@@ -317,4 +337,16 @@ export function useChatDraftAttachments(key: string | null): ChatAttachmentInfo[
 
 export function useChatDraftAttachBusy(key: string | null): boolean {
   return useChatDraftStore((s) => (key ? (s.busyCounts[key] ?? 0) > 0 : false));
+}
+
+export function useChatDraftReply(key: string | null): [ChatReplyQuote | null, (quote: ChatReplyQuote | null) => void] {
+  const quote = useChatDraftStore((s) => (key ? s.replies[key] ?? null : null));
+  const setQuote = useCallback(
+    (next: ChatReplyQuote | null) => {
+      if (!key) return;
+      useChatDraftStore.getState().setReplyTo(key, next);
+    },
+    [key],
+  );
+  return [quote, setQuote];
 }

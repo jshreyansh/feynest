@@ -667,9 +667,9 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
     {
       title: "React to the user's latest message",
       description:
-        "Puts one light reaction on the last message the user sent you in this chat, so a short acknowledgement needs no reply. thumbs_up: agreed. eyes: seen, looking at it. check: done, settled. heart: really liked it. Use it when a reply would add nothing, and never instead of an answer the user needs. A new reaction replaces your last one on that message. Only works when you run as a Feynest chat.",
+        "Puts one light reaction on the last message the user sent you in this chat, so a short acknowledgement needs no reply. thumbs_up: agreed. eyes: seen, looking at it. check: done, settled. heart: really liked it. fire: great, nailed it. thinking: unsure, worth rethinking. Use it when a reply would add nothing, and never instead of an answer the user needs. A new reaction replaces your last one on that message. Only works when you run as a Feynest chat.",
       inputSchema: {
-        reaction: z.enum(["thumbs_up", "eyes", "check", "heart"]).describe("Which reaction to put on the user's latest message."),
+        reaction: z.enum(["thumbs_up", "eyes", "check", "heart", "fire", "thinking"]).describe("Which reaction to put on the user's latest message."),
       },
     },
     async ({ reaction }) => {

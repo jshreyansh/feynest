@@ -5,7 +5,7 @@ import { isSubagentActive, markSubagentsUncertain, patchSubagentRun, type Subage
 import { EMPTY_QUEUE, type ChatQueue } from "./chat-outbox";
 import { withReaction, type ChatReactions } from "./chat-reactions";
 import { classifyFailure, type ChatFailure, type ChatFailureKind } from "./chat-failure";
-import type { AskStamp, ChatAttachment, ChatEvent, ChatModeOption, ChatModelOption, ChatQuestion, ChatSettings, PlanStep, UsageWindow } from "./chat-events";
+import type { AskStamp, ChatAttachment, ChatEvent, ChatForkCapability, ChatModeOption, ChatModelOption, ChatQuestion, ChatSettings, PlanStep, UsageWindow } from "./chat-events";
 
 /**
  * The conversation on screen, built from chat events alone (T6.2).
@@ -230,8 +230,8 @@ export interface ChatTranscript {
   } | null;
   /** Questions the agent waits on the person to answer. */
   questions: PendingQuestion[];
-  /** The models and modes this agent offers, once it has said. */
-  capabilities: { models: ChatModelOption[]; modes: ChatModeOption[] } | null;
+  /** The models, modes, and fork capability this agent offers, once it has said. */
+  capabilities: { models: ChatModelOption[]; modes: ChatModeOption[]; fork?: ChatForkCapability } | null;
   settings: ChatSettings;
   /** What the agent runs in the background (T-3), oldest first. */
   jobs: ChatJob[];
@@ -503,7 +503,14 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
       };
 
     case "capabilities":
-      return { ...t, capabilities: { models: event.models, modes: event.modes } };
+      return {
+        ...t,
+        capabilities: {
+          models: event.models,
+          modes: event.modes,
+          ...(event.fork !== undefined ? { fork: event.fork } : t.capabilities?.fork !== undefined ? { fork: t.capabilities.fork } : {}),
+        },
+      };
 
     case "settings":
       return { ...t, settings: event.settings, ...(t.settings.model && t.settings.model !== event.settings.model ? { contextStale: true } : {}) };

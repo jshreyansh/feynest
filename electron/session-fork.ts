@@ -27,6 +27,10 @@ import { extractUserPromptText } from "./session-scanner.ts";
 
 const CLAUDE_PROJECTS_ROOT = path.join(os.homedir(), ".claude", "projects");
 const CODEX_SESSIONS_ROOT = path.join(os.homedir(), ".codex", "sessions");
+const FEYNEST_ACCOUNTS_ROOTS = [
+  path.join(os.homedir(), ".feynest", "accounts"),
+  path.join(os.homedir(), ".tacit", "accounts"),
+];
 
 export interface ForkSessionResult {
   newSessionId: string;
@@ -37,16 +41,51 @@ export type ForkTargetProvider = "claude" | "codex";
 
 type SourceProvider = "claude" | "codex";
 
+function isWithin(root: string, target: string): boolean {
+  const rel = path.relative(path.resolve(root), path.resolve(target));
+  return !rel.startsWith("..") && !path.isAbsolute(rel);
+}
+
+/**
+ * Returns the authorized Claude projects root containing `resolvedSource`,
+ * supporting both `~/.claude/projects` and isolated Feynest account roots
+ * (`~/.feynest/accounts/claude/<accountId>/projects`).
+ */
+function authorizedClaudeProjectsRoot(resolvedSource: string): string | null {
+  if (isWithin(CLAUDE_PROJECTS_ROOT, resolvedSource)) return path.resolve(CLAUDE_PROJECTS_ROOT);
+  for (const accountsRoot of FEYNEST_ACCOUNTS_ROOTS) {
+    const claudeAccounts = path.join(accountsRoot, "claude");
+    if (!isWithin(claudeAccounts, resolvedSource)) continue;
+    const rel = path.relative(path.resolve(claudeAccounts), resolvedSource).split(path.sep);
+    if (rel.length >= 3 && rel[0] && rel[1] === "projects") {
+      return path.resolve(claudeAccounts, rel[0], "projects");
+    }
+  }
+  return null;
+}
+
+/**
+ * Returns the authorized Codex sessions root containing `resolvedSource`,
+ * supporting both `~/.codex/sessions` and isolated Feynest account roots
+ * (`~/.feynest/accounts/codex/<accountId>/sessions`).
+ */
+function authorizedCodexSessionsRoot(resolvedSource: string): string | null {
+  if (isWithin(CODEX_SESSIONS_ROOT, resolvedSource)) return path.resolve(CODEX_SESSIONS_ROOT);
+  for (const accountsRoot of FEYNEST_ACCOUNTS_ROOTS) {
+    const codexAccounts = path.join(accountsRoot, "codex");
+    if (!isWithin(codexAccounts, resolvedSource)) continue;
+    const rel = path.relative(path.resolve(codexAccounts), resolvedSource).split(path.sep);
+    if (rel.length >= 3 && rel[0] && rel[1] === "sessions") {
+      return path.resolve(codexAccounts, rel[0], "sessions");
+    }
+  }
+  return null;
+}
+
 function detectSourceProvider(sourceFilePath: string): SourceProvider {
   const resolved = path.resolve(sourceFilePath);
-  const claudeRel = path.relative(path.resolve(CLAUDE_PROJECTS_ROOT), resolved);
-  if (!claudeRel.startsWith("..") && !path.isAbsolute(claudeRel)) {
-    return "claude";
-  }
-  const codexRel = path.relative(path.resolve(CODEX_SESSIONS_ROOT), resolved);
-  if (!codexRel.startsWith("..") && !path.isAbsolute(codexRel)) {
-    return "codex";
-  }
+  if (authorizedClaudeProjectsRoot(resolved)) return "claude";
+  if (authorizedCodexSessionsRoot(resolved)) return "codex";
   throw new Error(
     `Source path must live under ${CLAUDE_PROJECTS_ROOT} or ${CODEX_SESSIONS_ROOT}: ${sourceFilePath}`,
   );
@@ -92,9 +131,7 @@ export async function forkClaudeSession(
   }
 
   const resolvedSource = path.resolve(sourceFilePath);
-  const resolvedRoot = path.resolve(CLAUDE_PROJECTS_ROOT);
-  const rel = path.relative(resolvedRoot, resolvedSource);
-  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+  if (!authorizedClaudeProjectsRoot(resolvedSource)) {
     throw new Error(
       `Source path must live under ${CLAUDE_PROJECTS_ROOT}: ${sourceFilePath}`,
     );
@@ -285,9 +322,8 @@ export async function forkCodexSession(
   }
 
   const resolvedSource = path.resolve(sourceFilePath);
-  const resolvedRoot = path.resolve(CODEX_SESSIONS_ROOT);
-  const rel = path.relative(resolvedRoot, resolvedSource);
-  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+  const codexRoot = authorizedCodexSessionsRoot(resolvedSource);
+  if (!codexRoot) {
     throw new Error(
       `Source path must live under ${CODEX_SESSIONS_ROOT}: ${sourceFilePath}`,
     );
@@ -344,7 +380,7 @@ export async function forkCodexSession(
   const yyyy = String(now.getFullYear()).padStart(4, "0");
   const mm = String(now.getMonth() + 1).padStart(2, "0");
   const dd = String(now.getDate()).padStart(2, "0");
-  const destDir = path.join(CODEX_SESSIONS_ROOT, yyyy, mm, dd);
+  const destDir = path.join(codexRoot, yyyy, mm, dd);
   await fsp.mkdir(destDir, { recursive: true });
 
   const newSessionId = await allocateNewCodexSessionId(destDir);
@@ -616,9 +652,7 @@ export async function forkClaudeToCodex(
   }
 
   const resolvedSource = path.resolve(sourceFilePath);
-  const resolvedRoot = path.resolve(CLAUDE_PROJECTS_ROOT);
-  const rel = path.relative(resolvedRoot, resolvedSource);
-  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+  if (!authorizedClaudeProjectsRoot(resolvedSource)) {
     throw new Error(
       `Source path must live under ${CLAUDE_PROJECTS_ROOT}: ${sourceFilePath}`,
     );
@@ -753,9 +787,8 @@ export async function forkCodexToClaude(
   }
 
   const resolvedSource = path.resolve(sourceFilePath);
-  const resolvedRoot = path.resolve(CODEX_SESSIONS_ROOT);
-  const rel = path.relative(resolvedRoot, resolvedSource);
-  if (rel.startsWith("..") || path.isAbsolute(rel)) {
+  const codexRoot = authorizedCodexSessionsRoot(resolvedSource);
+  if (!codexRoot) {
     throw new Error(
       `Source path must live under ${CODEX_SESSIONS_ROOT}: ${sourceFilePath}`,
     );

@@ -1,6 +1,6 @@
 import { brokenProcess, classifyFailure, isStaleModel, staleModelNotice, unexpectedExit, type ChatFailure } from "../../shared/chat-failure";
 import { randomUUID } from "node:crypto";
-import type { ChatAnswers, ChatAttachment, ChatEvent, ChatSettings } from "../../shared/chat-events";
+import type { ChatAnswers, ChatAttachment, ChatEvent, ChatForkCapability, ChatSettings } from "../../shared/chat-events";
 import { acpUsage } from "../../shared/chat-usage";
 import { approvalWhat } from "../../shared/chat-stream-codex";
 import {
@@ -45,6 +45,23 @@ import {
  */
 
 export type AcpRpcReply = { result?: unknown; error?: { code?: number; message?: string } };
+
+/**
+ * Reads ACP `initialize` capabilities to determine if the agent natively
+ * supports `session/fork` (v1 `agentCapabilities.sessionCapabilities.fork`
+ * or v2 `agentCapabilities.session.fork`). Returns `"latest"` when supported
+ * (honest: we fork from the current session tip without claiming turn-level
+ * slicing until cursor-anchored forks are tracked).
+ */
+export function acpForkCapability(initResult: Record<string, unknown>): ChatForkCapability | undefined {
+  const agentCaps = asObject(initResult.agentCapabilities) ?? asObject(initResult.capabilities);
+  if (!agentCaps) return undefined;
+  const sessionCaps = asObject(agentCaps.sessionCapabilities) ?? asObject(agentCaps.session);
+  if (!sessionCaps) return undefined;
+  const fork = sessionCaps.fork;
+  if (fork === true || (fork && typeof fork === "object")) return "latest";
+  return undefined;
+}
 
 /** Standard ACP stdio MCP server descriptor sent in `session/new` and `session/load`. */
 export interface AcpMcpServer {
@@ -147,6 +164,7 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
   }
   const windowIsOpen = () => options.isWindowOpen?.() ?? true;
   let running = Boolean(options.reattached && options.initialInTurn);
+  let forkCapability: ChatForkCapability | undefined;
   let replay: ChatEvent[] | null = null;
   let configOptions: unknown = null;
   let legacySession: AcpLegacySessionState | null = null;
@@ -229,7 +247,7 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
     const caps = acpCapabilities(configOptions, knownEfforts, legacySession);
     if (caps.settings.mode) appliedAgentMode = caps.settings.mode;
     const modes = flavor.offerFullAccess === false ? caps.modes : withFullAccessMode(caps.modes);
-    options.emit({ kind: "capabilities", models: caps.models, modes });
+    options.emit({ kind: "capabilities", models: caps.models, modes, ...(forkCapability ? { fork: forkCapability } : {}) });
     // If the agent itself switched into plan mode, respect it and remember Full access for exit.
     if (caps.settings.mode === "plan" && fullAccess) {
       beforePlan = ACP_FULL_ACCESS_ID;
@@ -551,6 +569,7 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
       });
       if (init.error) return fail(init.error.message ?? `${flavor.name} didn't start.`);
       const initResult = asObject(init.result) ?? {};
+      forkCapability = acpForkCapability(initResult);
       const mcpServers = flavor.mcpServers ?? [];
       let opened: AcpRpcReply;
       if (options.sessionId) {
@@ -792,6 +811,27 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
       } catch {
         // already dead
       }
+    },
+    fork: async () => {
+      if (!forkCapability || !ready || exited || !state.sessionId) {
+        return { ok: false, error: `${flavor.name} doesn't support forking this session.` };
+      }
+      const mcpServers = flavor.mcpServers ?? [];
+      const reply = await request("session/fork", { sessionId: state.sessionId, cwd: options.cwd, mcpServers });
+      if (reply.error) {
+        return { ok: false, error: reply.error.message ?? `${flavor.name} couldn't fork this session.` };
+      }
+      const res = asObject(reply.result);
+      const nested = asObject(res?.session);
+      const newId = typeof res?.sessionId === "string"
+        ? res.sessionId
+        : typeof nested?.id === "string"
+          ? nested.id
+          : null;
+      if (!newId) {
+        return { ok: false, error: `${flavor.name} returned no forked session id.` };
+      }
+      return { ok: true, sessionId: newId };
     },
     waitForExit,
     ...(flavor.stopJob ? { stopJob: flavor.stopJob } : {}),

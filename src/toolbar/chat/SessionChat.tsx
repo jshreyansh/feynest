@@ -22,7 +22,8 @@ import { useDockAsks } from "./useDockAsks";
 import type { ChatAttachmentInfo } from "../../../shared/chat-events";
 
 import { useTakeChatNote } from "../../stores/managerChatStore";
-import { useChatDraftStore, useChatDraftText } from "../../stores/chatDraftStore";
+import { useChatDraftReply, useChatDraftStore, useChatDraftText } from "../../stores/chatDraftStore";
+import { formatQuotedReply } from "../../../shared/chat-reply";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { chatFontStyle } from "./ChatTextSize";
 import { FailureCard } from "./FailureCard";
@@ -77,6 +78,7 @@ export function ChatComposer({
   onTypingChange?: (typing: boolean) => void;
 }) {
   const [draft, setDraft] = useChatDraftText(terminalId);
+  const [replyTo, setReplyTo] = useChatDraftReply(terminalId);
   useTakeChatNote(terminalId, setDraft);
   const [sending, setSending] = useState(false);
   const attachments = useAttachments(terminalId);
@@ -94,7 +96,7 @@ export function ChatComposer({
   const dispatch = async (fn: (text: string, files: ChatAttachmentInfo[]) => Promise<boolean>) => {
     if (!ready || sending) return;
     const sentTerminalId = terminalId;
-    const text = draft.trim();
+    const text = formatQuotedReply(replyTo, draft.trim());
     const files = attachments.items;
     setSending(true);
     try {
@@ -110,12 +112,15 @@ export function ChatComposer({
   return (
     <div className={compact ? "shrink-0 px-2 pb-2" : "shrink-0 px-3 pb-3"}>
       <ComposerBox
+        chatId={terminalId}
         value={draft}
         onChange={setDraft}
         onSubmit={() => void dispatch(onSend)}
         placeholder={placeholder}
         rows={compact ? 1 : 2}
         attachments={attachments}
+        replyTo={replyTo}
+        onClearReply={() => setReplyTo(null)}
         settings={settings}
         meter={meter}
         compact={compact}

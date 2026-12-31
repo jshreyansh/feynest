@@ -4,7 +4,7 @@
  * replaces it. They say something small without a reply, and never approve
  * or instruct anything.
  */
-export const CHAT_REACTIONS = ["👍", "👀", "✅", "❤️"] as const;
+export const CHAT_REACTIONS = ["👍", "👀", "✅", "❤️", "🔥", "🤔"] as const;
 export type ChatReactionEmoji = (typeof CHAT_REACTIONS)[number];
 
 export interface ChatReactions {
@@ -18,6 +18,8 @@ export const REACTION_NAMES = {
   eyes: "👀",
   check: "✅",
   heart: "❤️",
+  fire: "🔥",
+  thinking: "🤔",
 } as const satisfies Record<string, ChatReactionEmoji>;
 export type ChatReactionName = keyof typeof REACTION_NAMES;
 
@@ -26,6 +28,8 @@ export const REACTION_MEANING: Record<ChatReactionEmoji, string> = {
   "👀": "seen, looking at it",
   "✅": "done, settled",
   "❤️": "really liked it",
+  "🔥": "great, nailed it",
+  "🤔": "unsure, worth rethinking",
 };
 
 export function isReaction(value: unknown): value is ChatReactionEmoji {

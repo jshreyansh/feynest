@@ -4,11 +4,15 @@ import type { ApprovalDecision, ChatAttachResult, ChatAttachmentInfo, SettleAskR
 import type { ChatReactionEmoji } from "../../shared/chat-reactions";
 import type { ViewedImage } from "../../shared/viewed-image";
 import { getTranslations } from "../i18n/useT";
-import { loadChat, useManagerChatStore } from "../stores/managerChatStore";
+import { useManagerChatStore, loadChat } from "../stores/managerChatStore";
 import { useNotificationStore } from "../stores/notificationStore";
-import { useProjectStore } from "../stores/projectStore";
+import { createTerminal, useProjectStore } from "../stores/projectStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
 import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
+import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
+import { createTerminalInScene } from "./terminalSceneActions";
+import { flyToChatTile } from "./chatTileFocus";
+import { showTerminalInGrid } from "../utils/panToTerminal";
 import { agentSupportsStickyFullAccess } from "../../shared/agent-adapters";
 import {
   customAgentSupportsChat,
@@ -370,6 +374,61 @@ export function reactInChat(terminalId: string, messageId: string, emoji: ChatRe
     },
     () => false,
   );
+}
+
+/**
+ * Forks a live chat at a turn (or at the latest tip for ACP `session/fork`),
+ * creating and opening a new Chat tile with the branched session right away.
+ */
+export async function forkLiveChat(
+  terminalId: string,
+  options?: { turnIndex?: number; targetProvider?: "claude" | "codex" },
+): Promise<string | null> {
+  const t = getTranslations();
+  const found = findTerminal(terminalId);
+  if (!found) return null;
+  try {
+    const res = await window.feynest.chat.fork(terminalId, options);
+    if (!res.ok) {
+      useNotificationStore.getState().notify("warn", res.error || t.chat_fork_failed);
+      return null;
+    }
+    const baseTitle = found.terminal.title?.trim() || res.agent;
+    const forkTitle = `${baseTitle.replace(/\s*\(fork\)$/i, "").slice(0, 52)} (fork)`;
+    const base = createTerminal(
+      res.agent,
+      forkTitle,
+      undefined,
+      found.terminal.autoApprove,
+      "user",
+      undefined,
+      res.profileId,
+      res.customAgentId,
+      res.accountId,
+    );
+    base.sessionId = res.sessionId;
+    base.chatMode = true;
+    const created = createTerminalInScene({
+      projectId: found.project.id,
+      worktreeId: found.worktree.id,
+      terminal: base,
+      origin: "user",
+    });
+    if (useWorkdeskViewStore.getState().mode === "grid") {
+      showTerminalInGrid(created.id);
+    } else {
+      flyToChatTile(created.id);
+    }
+    const started = await startTerminalChat(created.id);
+    if (!started) {
+      useProjectStore.getState().setTerminalChatMode(found.project.id, found.worktree.id, created.id, false);
+    }
+    useNotificationStore.getState().notify("info", t.chat_forked_toast);
+    return created.id;
+  } catch (error) {
+    useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : t.chat_fork_failed);
+    return null;
+  }
 }
 
 /** Reports whether the chat composer currently has unsent text so host wakes hold until sent/cleared. */

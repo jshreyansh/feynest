@@ -6775,6 +6775,22 @@ function setupIpc() {
     isMainWindowSender(event) && chatId(terminalId) && (until === null || (typeof until === "string" && until.length <= 40 && Number.isFinite(Date.parse(until)))) && chatEngine.waitForLimit(terminalId, until));
   ipcMain.handle("chat:react", (event, terminalId: unknown, id: unknown, emoji: unknown) =>
     isMainWindowSender(event) && chatId(terminalId) && messageId(id) && (emoji === null || isReaction(emoji)) && chatEngine.react(terminalId, id, emoji));
+  ipcMain.handle("chat:fork", async (event, terminalId: unknown, options?: unknown) => {
+    if (!isMainWindowSender(event) || !chatId(terminalId)) {
+      return { ok: false, error: "chat:fork requires the app window and a valid chat id" };
+    }
+    const opts = options && typeof options === "object" ? (options as Record<string, unknown>) : {};
+    const turnIndex = opts.turnIndex !== undefined ? (typeof opts.turnIndex === "number" && Number.isInteger(opts.turnIndex) && opts.turnIndex >= 0 ? opts.turnIndex : -1) : undefined;
+    if (turnIndex === -1) return { ok: false, error: "Invalid turnIndex" };
+    const targetProvider = opts.targetProvider !== undefined
+      ? (opts.targetProvider === "claude" || opts.targetProvider === "codex" ? opts.targetProvider : null)
+      : undefined;
+    if (targetProvider === null) return { ok: false, error: "Invalid targetProvider" };
+    return chatEngine.fork(terminalId, {
+      ...(turnIndex !== undefined ? { turnIndex } : {}),
+      ...(targetProvider !== undefined ? { targetProvider } : {}),
+    });
+  });
   ipcMain.handle("chat:set-draft", (event, terminalId: unknown, hasDraft: unknown) => {
     if (!isMainWindowSender(event) || !chatId(terminalId) || typeof hasDraft !== "boolean") return;
     const had = chatDrafts.has(terminalId);

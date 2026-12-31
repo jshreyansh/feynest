@@ -107,8 +107,8 @@ export type ChatEvent =
       ask?: AskStamp;
     }
   | { kind: "question_settled"; requestId: string; outcome?: AskOutcome }
-  /** What this agent offers to choose: its models (each with its efforts) and modes. */
-  | { kind: "capabilities"; models: ChatModelOption[]; modes: ChatModeOption[] }
+  /** What this agent offers to choose: its models (each with its efforts), modes, and optional fork capability. */
+  | { kind: "capabilities"; models: ChatModelOption[]; modes: ChatModeOption[]; fork?: ChatForkCapability }
   /** The model, effort and mode now in use (null: the agent's default). */
   | { kind: "settings"; settings: ChatSettings }
   /**
@@ -298,6 +298,9 @@ export interface ChatModeOption {
   short?: string;
   description?: string;
 }
+
+/** Whether and how finely an agent session can be forked into a new chat. */
+export type ChatForkCapability = "turn" | "latest";
 
 export interface ChatSettings {
   model: string | null;

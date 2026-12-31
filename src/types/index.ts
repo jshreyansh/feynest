@@ -934,6 +934,13 @@ export interface FeynestAPI {
     waitForLimit: (terminalId: string, until: string | null) => Promise<boolean>;
     /** The person's reaction on something the agent said; null takes it away. */
     react: (terminalId: string, messageId: string, emoji: import("../../shared/chat-reactions").ChatReactionEmoji | null) => Promise<boolean>;
+    fork: (
+      terminalId: string,
+      options?: { turnIndex?: number; targetProvider?: "claude" | "codex" },
+    ) => Promise<
+      | { ok: true; sessionId: string; agent: "claude" | "codex" | "opencode" | "antigravity" | "custom"; customAgentId?: string; accountId?: string; profileId?: string }
+      | { ok: false; error: string }
+    >;
     /** Reports whether the chat composer currently holds unsent text so host wakes wait (T-108 Phase 2). */
     setDraftState: (terminalId: string, hasDraft: boolean) => Promise<void>;
     /** `note`: what the person said with a deny; keeping on planning, what they'd change. */

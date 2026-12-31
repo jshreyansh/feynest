@@ -138,6 +138,8 @@ export interface ChatDriver {
   forceKill?(): void;
   /** Resolves once the driver's underlying child process has exited (or errored). */
   waitForExit?: Promise<void>;
+  /** Forks the live session natively (ACP `session/fork`) into a new independent session id. */
+  fork?(): Promise<{ ok: true; sessionId: string } | { ok: false; error: string }>;
   /**
    * Stops one background job by the agent's id for it (T-3). Absent when the
    * agent gives no way to; the job's end arrives as a chat event, as any end does.
@@ -281,7 +283,7 @@ export function startClaudeDriver(options: DriverOptions): ChatDriver {
             const commands = (reply.response.response as { commands?: unknown; slash_commands?: unknown } | undefined);
             if (commands && (Array.isArray(commands.commands) || Array.isArray(commands.slash_commands))) options.emit({ kind: "context_controls", controls: { compact: advertisedCompact(commands.commands ?? commands.slash_commands) } });
             const caps = claudeCapabilities(reply.response.response);
-            options.emit({ kind: "capabilities", models: caps.models, modes: caps.modes });
+            options.emit({ kind: "capabilities", models: caps.models, modes: caps.modes, fork: "turn" });
             // Track actual mode active on CLI (including inherited ~/.claude/settings.json).
             if (appliedMode === null) appliedMode = caps.settings.mode;
             settings = { ...caps.settings, ...withoutNulls(settings) };
@@ -784,7 +786,7 @@ export function startCodexDriver(options: DriverOptions): ChatDriver {
       // What it offers, and what this thread is on now.
       const listed = await request("model/list", {});
       const caps = codexCapabilities(listed.result, opened.result);
-      options.emit({ kind: "capabilities", models: caps.models, modes: caps.modes });
+      options.emit({ kind: "capabilities", models: caps.models, modes: caps.modes, fork: "turn" });
       // What the thread is on now; a mode picked before it opened applies from its first turn.
       applied = caps.settings.mode;
       appliedApprovalPolicy =

@@ -43,7 +43,8 @@ import { previewLine } from "./sessionReaderModel";
 import { terminalName } from "../actions/terminalLookup";
 import { withMentions } from "../../shared/chat-attachments";
 import { useManagerChatStore } from "../stores/managerChatStore";
-import { useChatDraftStore, useChatDraftText } from "../stores/chatDraftStore";
+import { useChatDraftReply, useChatDraftStore, useChatDraftText } from "../stores/chatDraftStore";
+import { formatQuotedReply } from "../../shared/chat-reply";
 import { useCanvasGuideStore } from "../board/canvasGuide";
 import { ChatThread } from "./chat/ChatThread";
 import { ComposerSettings } from "./chat/ComposerSettings";
@@ -200,6 +201,7 @@ export function WorkspaceManagerPill() {
   const [minimizedAtReply, setMinimizedAtReply] = useState<string | null>(null);
   const managerDraftKey = managerTerminal?.id ?? null;
   const [draft, setDraft] = useChatDraftText(managerDraftKey);
+  const [replyTo, setReplyTo] = useChatDraftReply(managerDraftKey);
   // The note left after undoing the manager's turn in chat mode.
   useTakeChatNote(managerTerminal?.chatMode ? managerTerminal.id : null, setDraft);
   const attachments = useAttachments(managerDraftKey);
@@ -364,9 +366,10 @@ export function WorkspaceManagerPill() {
   }, [managerTerminal?.id, managerTerminal?.sessionId, managerSessionFile]);
 
   const send = useCallback(async () => {
-    const text = draft.trim();
+    const rawText = draft.trim();
     const files = attachments.items;
-    if ((!text && files.length === 0) || attachments.busy || sending || !managerTerminal) return;
+    if ((!rawText && files.length === 0) || attachments.busy || sending || !managerTerminal) return;
+    const text = formatQuotedReply(replyTo, rawText);
     const sentTerminalId = managerTerminal.id;
     // Never while reading an archive. The composer is replaced in that state,
     // but the guard belongs here too: `send` targets whoever holds the seat
@@ -419,7 +422,7 @@ export function WorkspaceManagerPill() {
     } finally {
       setSending(false);
     }
-  }, [draft, attachments, sending, managerTerminal, viewing, t]);
+  }, [draft, replyTo, attachments, sending, managerTerminal, viewing, t]);
 
   /** Picking someone returns you to the conversation with them. */
   const returnToChat = useCallback(() => {
@@ -625,9 +628,10 @@ export function WorkspaceManagerPill() {
   const sendTyped = useCallback(async (how: typeof sendToManagerChat) => {
     if (!chatTerminalId || sending) return;
     const sentTerminalId = chatTerminalId;
-    const text = draft.trim();
+    const rawText = draft.trim();
     const files = attachments.items;
-    if (!text && files.length === 0) return;
+    if (!rawText && files.length === 0) return;
+    const text = formatQuotedReply(replyTo, rawText);
     setSending(true);
     try {
       const ok = await how(sentTerminalId, text, files);
@@ -641,7 +645,7 @@ export function WorkspaceManagerPill() {
     } finally {
       setSending(false);
     }
-  }, [chatTerminalId, sending, draft, attachments, t]);
+  }, [chatTerminalId, sending, draft, replyTo, attachments, t]);
   const queuedCount = useQueue(chatTerminalId).length;
   const chatPlaceholder =
     transcript.running && !interruptsOnSendNow ? t.chat_placeholder_steers : transcript.running || queuedCount > 0 ? t.chat_placeholder_queued : t.project_chat_placeholder;
@@ -1501,10 +1505,13 @@ export function WorkspaceManagerPill() {
             </div>
           )}
           <ComposerBox
+            chatId={managerTerminal?.id ?? null}
             agent={managerTerminal?.type}
             inputRef={inputRef}
             value={draft}
             onChange={setDraft}
+            replyTo={replyTo}
+            onClearReply={() => setReplyTo(null)}
             onSubmit={() => void send()}
             disabled={sending}
             placeholder={

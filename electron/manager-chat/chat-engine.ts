@@ -104,6 +104,8 @@ export interface ChatEngineDeps {
   capabilities?: Pick<AgentCapabilitiesCache, "get" | "record">;
   spawn: SpawnFn;
   subagentTraceContext?: (agent: ChatAgent, sessionId: string, profileId?: string, accountId?: string) => TraceContext;
+  /** Optional session-file fork hook (defaults to `electron/session-fork.ts`). */
+  forkSession?: (sourceFilePath: string, turnIndex: number, targetProvider?: "claude" | "codex") => Promise<{ newSessionId: string; newFilePath: string }>;
   /** The command, Feynest's bridge wiring and environment for this manager. */
   prepare: (request: ChatStartRequest) => Promise<ChatLaunch>;
   onEvent: (terminalId: string, event: ChatEvent) => void;
@@ -2340,6 +2342,71 @@ export class ChatEngine {
   /** Whether a message with this id was already taken, so one sent again after a lost answer is only answered again. */
   accepted(terminalId: string, id: string): boolean {
     return this.outbox.isRecent(terminalId, id);
+  }
+
+  /**
+   * Forks a live chat session into a new independent session id:
+   * - Claude & Codex: turn-level JSONL fork via `session-fork.ts` (including cross-provider Claude ↔ Codex).
+   * - ACP agents (OpenCode, Antigravity, ACP Registry): native `session/fork` when advertised.
+   */
+  async fork(
+    terminalId: string,
+    opts?: { turnIndex?: number; targetProvider?: "claude" | "codex" },
+  ): Promise<
+    | { ok: true; sessionId: string; agent: ChatAgent; customAgentId?: string; accountId?: string; profileId?: string }
+    | { ok: false; error: string }
+  > {
+    const session = this.sessions.get(terminalId);
+    if (!session || !session.sessionId) {
+      return { ok: false, error: "No active session to fork yet." };
+    }
+    if (session.agent === "claude" || session.agent === "codex") {
+      const target = opts?.targetProvider ?? session.agent;
+      if (target !== "claude" && target !== "codex") {
+        return { ok: false, error: `Unsupported fork target: ${String(target)}` };
+      }
+      const context = this.deps.subagentTraceContext?.(session.agent, session.sessionId, session.profileId, session.accountId);
+      const sessionFile = context?.sessionFile;
+      if (!sessionFile) {
+        return { ok: false, error: "The session record isn't on disk yet. Try again once the turn settles." };
+      }
+      let turnIndex = opts?.turnIndex;
+      if (turnIndex === undefined) {
+        const messages = this.transcriptOf(terminalId)?.messages ?? [];
+        const userPrompts = messages.filter((m) => m.role === "user" || (m.role === "note" && m.kind === "briefing")).length;
+        turnIndex = Math.max(0, userPrompts - 1);
+      }
+      if (!Number.isInteger(turnIndex) || turnIndex < 0) {
+        return { ok: false, error: "Invalid turn index for fork." };
+      }
+      try {
+        const runFork = this.deps.forkSession ?? (await import("../session-fork")).forkSession;
+        const forked = await runFork(sessionFile, turnIndex, target);
+        const sameProvider = target === session.agent;
+        return {
+          ok: true,
+          sessionId: forked.newSessionId,
+          agent: target,
+          ...(sameProvider && session.accountId ? { accountId: session.accountId } : {}),
+          ...(sameProvider && session.profileId ? { profileId: session.profileId } : {}),
+        };
+      } catch (error) {
+        return { ok: false, error: error instanceof Error ? error.message : String(error) };
+      }
+    }
+    if (session.driver?.fork) {
+      const res = await session.driver.fork();
+      if (!res.ok) return res;
+      return {
+        ok: true,
+        sessionId: res.sessionId,
+        agent: session.agent,
+        ...(session.customAgentId ? { customAgentId: session.customAgentId } : {}),
+        ...(session.accountId ? { accountId: session.accountId } : {}),
+        ...(session.profileId ? { profileId: session.profileId } : {}),
+      };
+    }
+    return { ok: false, error: "This agent doesn't support forking conversations." };
   }
 
   /**

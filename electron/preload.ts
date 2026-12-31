@@ -511,6 +511,11 @@ contextBridge.exposeInMainWorld("feynest", {
       ipcRenderer.invoke("chat:queue-wait", terminalId, until) as Promise<boolean>,
     react: (terminalId: string, messageId: string, emoji: ChatReactionEmoji | null) =>
       ipcRenderer.invoke("chat:react", terminalId, messageId, emoji) as Promise<boolean>,
+    fork: (terminalId: string, options?: { turnIndex?: number; targetProvider?: "claude" | "codex" }) =>
+      ipcRenderer.invoke("chat:fork", terminalId, options) as Promise<
+        | { ok: true; sessionId: string; agent: "claude" | "codex" | "opencode" | "antigravity" | "custom"; customAgentId?: string; accountId?: string; profileId?: string }
+        | { ok: false; error: string }
+      >,
     setDraftState: (terminalId: string, hasDraft: boolean) =>
       ipcRenderer.invoke("chat:set-draft", terminalId, hasDraft) as Promise<void>,
     answer: (terminalId: string, requestId: string, decision: ApprovalDecision, note?: string) =>

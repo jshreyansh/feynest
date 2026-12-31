@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
-import { ArrowUp, ChevronDown } from "lucide-react";
+import { ArrowUp, ChevronDown, CornerUpLeft, X } from "lucide-react";
 import { useT } from "../../i18n/useT";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import type { ChatAttachResult, ChatAttachmentInfo } from "../../../shared/chat-events";
+import type { ChatReplyQuote } from "../../../shared/chat-reply";
 import { attachChatFiles, attachChatScreenshot, pickChatAttachments } from "../../actions/managerChatMode";
 import { useNotificationStore } from "../../stores/notificationStore";
 import { useChatDraftAttachBusy, useChatDraftAttachments, useChatDraftStore } from "../../stores/chatDraftStore";
@@ -156,6 +157,8 @@ export function useAttachments(terminalId: string | null, draftKey?: string | nu
 export const COMPOSER_DOWN_EVENT = "feynest:composer-down";
 /** Sent to a chat's own message box: the event's `detail` is words to add after what's typed, never instead of it. */
 export const COMPOSER_INSERT_EVENT = "feynest:composer-insert";
+/** Dispatched on window with `detail: chatId` when Reply targets a chat's composer. */
+export const COMPOSER_FOCUS_EVENT = "feynest:composer-focus";
 
 interface SendChoice {
   id: string;
@@ -197,6 +200,9 @@ export function ComposerBox({
   onSendNow,
   onSendAfter,
   agent,
+  chatId,
+  replyTo,
+  onClearReply,
 }: {
   value: string;
   onChange: (value: string) => void;
@@ -231,6 +237,11 @@ export function ComposerBox({
   onSendAfter?: () => void;
   /** Whose chat it is, for the / commands it takes. */
   agent?: string;
+  /** Chat terminal id, so Reply actions in the thread can focus this box cleanly. */
+  chatId?: string | null;
+  /** Active quoted reply attached to the next message. */
+  replyTo?: ChatReplyQuote | null;
+  onClearReply?: () => void;
 }) {
   const t = useT();
   const [dragging, setDragging] = useState(false);
@@ -353,6 +364,15 @@ export function ComposerBox({
     root?.addEventListener(COMPOSER_INSERT_EVENT, onInsert);
     return () => root?.removeEventListener(COMPOSER_INSERT_EVENT, onInsert);
   }, []);
+  useEffect(() => {
+    if (!chatId) return;
+    const onFocus = (e: Event) => {
+      if ((e as CustomEvent<string>).detail !== chatId) return;
+      requestAnimationFrame(() => textRef.current?.focus({ preventScroll: true }));
+    };
+    window.addEventListener(COMPOSER_FOCUS_EVENT, onFocus);
+    return () => window.removeEventListener(COMPOSER_FOCUS_EVENT, onFocus);
+  }, [chatId, textRef]);
   const pickCommand = (command: SlashCommand) => insertAtTrigger(`${command.command} `);
 
   const queuesByDefault = slots.midTurnMode === "queue_or_interrupt";
@@ -411,6 +431,28 @@ export function ComposerBox({
             onPickCommand={pickCommand}
           />
         )}
+        {replyTo && (
+          <div className="tc-reply-banner tc-enter-fade-up" data-reply-banner="">
+            <CornerUpLeft size={12} strokeWidth={1.9} className="mt-0.5 shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
+            <div className="min-w-0 flex-1">
+              <span className="tc-reply-banner-label">
+                {t.chat_msg_replying_to(replyTo.authorLabel || (replyTo.role === "user" ? t.chat_msg_you : agent || "Agent"))}
+              </span>
+              <span className="tc-reply-banner-excerpt">{replyTo.excerpt}</span>
+            </div>
+            {onClearReply && (
+              <button
+                type="button"
+                className="tc-reply-banner-close"
+                onClick={onClearReply}
+                title={t.chat_msg_reply_clear}
+                aria-label={t.chat_msg_reply_clear}
+              >
+                <X size={12} strokeWidth={2} />
+              </button>
+            )}
+          </div>
+        )}
         <AttachmentTray items={attachments.items} onRemove={attachments.remove} />
         <label className="min-w-0">
           <span className="sr-only">{placeholder}</span>
@@ -451,6 +493,11 @@ export function ComposerBox({
               if (suggesting && e.key === "Escape") {
                 e.preventDefault();
                 setTrigger(null);
+                return;
+              }
+              if (!suggesting && !value && replyTo && onClearReply && e.key === "Escape") {
+                e.preventDefault();
+                onClearReply();
                 return;
               }
               // ↓ with nothing typed: what sits behind the box (the job bar) may take it.

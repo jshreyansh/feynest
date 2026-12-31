@@ -51,6 +51,11 @@ import { indexKey, indexSubagents, isSubagentPart, isTopLevel, NO_SUBAGENTS, pla
 import { AgentOrbit } from "../../components/AgentOrbit";
 import { SentAttachments } from "./Attachments";
 import { AgentReaction, ReactionBar } from "./Reactions";
+import { MessageActionsContext, SelectionActionPill } from "./MessageActions";
+import { buildTurnIndexMap, effectiveForkCapability, lastFinishedAssistantId } from "./messageActionsModel";
+import { parseQuotedReply, type ChatReplyQuote } from "../../../shared/chat-reply";
+import { useChatDraftStore } from "../../stores/chatDraftStore";
+import { COMPOSER_FOCUS_EVENT } from "./Composer";
 import { QueuedBubbles } from "./QueuedBubbles";
 import { ChatIdContext, useChatId, ViewedImageCard } from "./ViewedImageCard";
 import { viewedImagePath } from "../../../shared/viewed-image";
@@ -800,10 +805,11 @@ function prettyJson(text: string): string {
   }
 }
 
-/** Each message carries its id, so a reader can jump to it. */
+/** Each message carries its id and role, so a reader can jump to it or select text cleanly. */
 function MessageAnchor({ children, className }: PropsWithChildren<{ className: string }>) {
   const lazy = useContext(LazyMessagesContext);
   const id = useAuiState((s) => s.message.id);
+  const role = useAuiState((s) => s.message.role);
   const index = useAuiState((s) => s.message.index);
   const past = useAuiState((s) => s.message.index < s.thread.messages.length - RECENT);
   const [drawn, setDrawn] = useState(() => !lazy || lazy.drawsAtOnce(index));
@@ -817,23 +823,37 @@ function MessageAnchor({ children, className }: PropsWithChildren<{ className: s
     if (lazy && box.current) return lazy.watch(id, box.current);
   }, [lazy, id]);
   return (
-    <MessagePrimitive.Root ref={box} className={className} style={style} data-msg-id={id} data-past={past || !drawn}>
+    <MessagePrimitive.Root ref={box} className={className} style={style} data-msg-id={id} data-msg-role={role} data-past={past || !drawn}>
       {drawn ? children : null}
     </MessagePrimitive.Root>
   );
 }
 
-/** What the person wrote; an answer sent from a task reads as just the answer. */
+/** What the person wrote; an answer sent from a task reads as just the answer, and a quoted reply shows a quiet reference strip. */
 const UserText: FC<{ text: string }> = ({ text }) => {
   const t = useT();
   const answer = parseAnswerMessage(text);
-  if (!answer) return <>{text}</>;
-  return (
-    <span className="flex flex-col gap-0.5">
-      <span className="text-[11px] text-[var(--text-muted)]">{answer.question ? t.chat_task_answer_to(answer.question) : t.chat_task_answer_on(answer.title)}</span>
-      <span>{answer.answer}</span>
-    </span>
-  );
+  if (answer) {
+    return (
+      <span className="flex flex-col gap-0.5">
+        <span className="text-[11px] text-[var(--text-muted)]">{answer.question ? t.chat_task_answer_to(answer.question) : t.chat_task_answer_on(answer.title)}</span>
+        <span>{answer.answer}</span>
+      </span>
+    );
+  }
+  const quoted = parseQuotedReply(text);
+  if (quoted) {
+    return (
+      <span className="flex flex-col gap-1.5">
+        <span className="tc-quoted-reply">
+          {quoted.author && <span className="tc-quoted-reply-author">{quoted.author}</span>}
+          <span className="tc-quoted-reply-text">{quoted.quote}</span>
+        </span>
+        <span>{quoted.body}</span>
+      </span>
+    );
+  }
+  return <>{text}</>;
 };
 
 /** Sent while a turn ran: said above the message, since it changed that turn. */
@@ -1649,9 +1669,37 @@ export function ChatThread({
     return lastTimes.current;
   }, [page]);
 
+  const agentName = useMemo(() => findAgentAdapter(agent)?.displayName ?? agent, [agent]);
+  const forkCapability = useMemo(
+    () => effectiveForkCapability(agent, transcript),
+    [agent, transcript.sessionId, transcript.capabilities?.fork],
+  );
+  const latestAssistantId = useMemo(() => lastFinishedAssistantId(transcript.messages), [transcript.messages]);
+  const turnIndexById = useMemo(() => buildTurnIndexMap(transcript.messages), [transcript.messages]);
+  const handleReply = useMemo(() => {
+    if (!chatId) return null;
+    return (quote: ChatReplyQuote) => {
+      useChatDraftStore.getState().setReplyTo(chatId, quote);
+      window.dispatchEvent(new CustomEvent<string>(COMPOSER_FOCUS_EVENT, { detail: chatId }));
+    };
+  }, [chatId]);
+  const messageActionsCtx = useMemo(
+    () => ({
+      chatId,
+      agent,
+      agentName,
+      forkCapability,
+      latestFinishedAssistantId: latestAssistantId,
+      turnIndexById,
+      onReply: handleReply,
+    }),
+    [chatId, agent, agentName, forkCapability, latestAssistantId, turnIndexById, handleReply],
+  );
+
   return (
     <ChatAgentContext.Provider value={agent}>
     <ChatIdContext.Provider value={chatId}>
+    <MessageActionsContext.Provider value={messageActionsCtx}>
     <InspectorKeyContext.Provider value={inspectorKey}>
     <SubagentIndexContext.Provider value={subagentIndex}>
     <SubagentRunsContext.Provider value={subagentRuns}>
@@ -1668,7 +1716,7 @@ export function ChatThread({
         <div ref={splitRef} className="tc-sub-split">
         <ThreadPrimitive.Viewport
           ref={viewportRef}
-          className="tc-conversation-scroll min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4"
+          className="tc-conversation-scroll relative min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4"
           onScroll={
             onScrolledUp
               ? (e) => {
@@ -1705,6 +1753,7 @@ export function ChatThread({
           <QueuedBubbles transcript={transcript} />
           {/* Finished work shows here at once, before the agent has a turn to say so. */}
           {chatId && <WorkerResultsInline terminalId={chatId} />}
+          <SelectionActionPill viewportRef={viewportRef} agentName={agentName} onReply={handleReply} />
         </ThreadPrimitive.Viewport>
         <SubagentInspector chatKey={inspectorKey} chatId={chatId} runs={subagentRuns} sheet={sheet} />
         </div>
@@ -1716,6 +1765,7 @@ export function ChatThread({
     </SubagentRunsContext.Provider>
     </SubagentIndexContext.Provider>
     </InspectorKeyContext.Provider>
+    </MessageActionsContext.Provider>
     </ChatIdContext.Provider>
     </ChatAgentContext.Provider>
   );
