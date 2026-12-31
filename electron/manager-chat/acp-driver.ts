@@ -76,6 +76,10 @@ export interface AcpFlavorHooks {
   name: string;
   /** Lowercase prefix for debug log lines (e.g. "antigravity", "opencode"). */
   logPrefix: string;
+  /** Provider key attributed to normalized subagent runs (defaults to "acp"). */
+  provider?: import("../../shared/chat-subagents").SubagentProvider;
+  /** Custom / ACP Registry agent id when owned by a custom ACP chat. */
+  customAgentId?: string;
   /** Extra CLI arguments ahead of `options.bridgeArgs` (defaults to `["acp"]`). */
   acpArgs?: readonly string[];
   /** MCP servers passed natively in `session/new` and `session/load` `mcpServers`. */
@@ -149,7 +153,11 @@ function asObject(value: unknown): Record<string, unknown> | null {
 }
 
 export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): ChatDriver {
-  const state = createAcpStreamState();
+  const state = createAcpStreamState({
+    provider: flavor.provider ?? "acp",
+    providerName: flavor.name,
+    customAgentId: flavor.customAgentId,
+  });
   let nextId = 0;
   let exited = false;
   let resolveExited!: () => void;

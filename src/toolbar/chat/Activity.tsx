@@ -1,18 +1,28 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from "react";
-import { ChevronDown, ChevronRight, ChevronUp, Info, X } from "lucide-react";
+import { CalendarClock, ChevronDown, ChevronRight, ChevronUp, Globe, Info, Server, Square, Terminal, X } from "lucide-react";
+import { visibleCanvasCenter } from "../../actions/dockActions";
+import { addBrowserCardToScene } from "../../actions/sceneCardActions";
+import { closeTerminalInScene } from "../../actions/terminalSceneActions";
 import { Button, Dropdown, IconButton, ListRow, SectionHeader, StatusChip, type ChipTone } from "../../components/ui/parts";
 import { useT } from "../../i18n/useT";
 import { useAskStore } from "../../stores/askStore";
 import { useDelegationsStore } from "../../stores/delegationsStore";
+import { useFolderConfigStore } from "../../stores/folderConfigStore";
+import { useProjectStore } from "../../stores/projectStore";
+import { useSchedulesStore } from "../../stores/schedulesStore";
+import { useTerminalRuntimeStateStore } from "../../stores/terminalRuntimeStateStore";
+import { useWorkdeskViewStore } from "../../stores/workdeskViewStore";
 import { loadWakes, useWakeVisibilityStore, wakeActionId } from "../../stores/wakeVisibilityStore";
 import { agentShortName } from "../../tasks/agentNames";
-import { openTask } from "../../tasks/taskActions";
+import { openBoard, openTask } from "../../tasks/taskActions";
+import { readTerminalTail } from "../../terminal/terminalRegistry";
 import { showTerminalOnCanvas } from "../../utils/panToTerminal";
 import { agentIcon } from "../agentIcons";
 import { firstRows, hasWork, shortAge, type AgentWork, type ChatWork, type DelegationResult, type WorkState } from "./chatWorkModel";
 import { COMPOSER_DOWN_EVENT } from "./Composer";
 import { activitySummary, type DockAsk } from "./dockModel";
 import { JobGroups } from "./JobBar";
+import { collectWorkdeskProcesses } from "./localServerModel";
 import { useQueue } from "./LongRunning";
 import { QueuedRow, QueuedUndoBar, useQueuedUndoStore } from "./QueuedStrip";
 import { TaskRows } from "./TaskTray";
@@ -385,11 +395,41 @@ export function Activity({
   const allError = useWakeVisibilityStore((s) => s.errors[wakeActionId(terminalId)]);
   const manager = managesWorkdesk !== null;
 
+  const projects = useProjectStore((s) => s.projects);
+  const runtimeByTerminal = useTerminalRuntimeStateStore((s) => s.terminals);
+  const folderConfigs = useFolderConfigStore((s) => s.configs);
+  const schedules = useSchedulesStore((s) => s.schedules);
+  const runningScheduleIds = useSchedulesStore((s) => s.runningIds);
+
+  const workdeskProcesses = useMemo(() => {
+    if (!manager) return { items: [], runningCount: 0, schedules: [] };
+    return collectWorkdeskProcesses({
+      projects,
+      runtimeByTerminal,
+      getFolderConfig: (repoPath) => useFolderConfigStore.getState().getCached(repoPath),
+      readTail: (id) => readTerminalTail(id, 40),
+      schedules,
+      runningScheduleIds,
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- folderConfigs & now trigger re-scan of folder actions and live port output
+  }, [manager, projects, runtimeByTerminal, folderConfigs, schedules, runningScheduleIds, now]);
+
+  const hasProcesses = workdeskProcesses.items.length > 0;
+  const hasRunningSchedules = workdeskProcesses.schedules.length > 0;
   const showQueuedInLine = queue.length > 0 && (askOpen || chosen);
   const hasTasks = tray.rows.length > 0;
   const hasSubagents = subagents.rows.length > 0;
   const hasLinked = linked.items.length > 0;
-  const hasAnything = hasTasks || hasWork(work) || !jobs.hidden || hasSubagents || hasLinked || showQueuedInLine || (chosen && hasVisibleUndo);
+  const hasAnything =
+    hasTasks ||
+    hasWork(work) ||
+    !jobs.hidden ||
+    hasSubagents ||
+    hasLinked ||
+    hasProcesses ||
+    hasRunningSchedules ||
+    showQueuedInLine ||
+    (chosen && hasVisibleUndo);
   const open = chosen && hasAnything;
 
   const signals = useMemo(
@@ -497,6 +537,24 @@ export function Activity({
   add(linked.items.length, "linked", linked.asleep > 0 ? "waiting" : "none", linked.asleep > 0 ? t.orch.linkedAsleep(linked.asleep) : t.orch.linked(linked.items.length));
   add(counts.starting, "starting", "none", t.orch.starting(counts.starting));
   add(background, "background", "none", noun && background === jobs.counts.shells ? `${background} ${noun.shells(background)}` : t.orch.background(background));
+  if (workdeskProcesses.runningCount > 0) {
+    const runningServers = workdeskProcesses.items.filter((p) => p.running);
+    const loneServer = runningServers.length === 1 ? runningServers[0].server : null;
+    add(
+      workdeskProcesses.runningCount,
+      "servers",
+      "working",
+      loneServer ? loneServer.label : t.orch.serversRunning(workdeskProcesses.runningCount),
+    );
+  }
+  if (workdeskProcesses.schedules.length > 0) {
+    add(
+      workdeskProcesses.schedules.length,
+      "schedules",
+      "working",
+      t.orch.schedulesRunning(workdeskProcesses.schedules.length),
+    );
+  }
   if (counts.working === 0) add(counts.under, "under", "working", t.orch.working(counts.under));
   add(counts.ended, "ended", "none", t.orch.ended(counts.ended));
   if (summary.task)
@@ -602,6 +660,78 @@ export function Activity({
             <section className="tc-act-section" aria-label={t.orch.sections.jobs}>
               <JobGroups view={jobs} terminalId={terminalId} agent={agent} now={Math.max(now, second)} />
             </section>
+          )}
+          {hasProcesses && (
+            <Section label={t.orch.sections.servers} count={workdeskProcesses.items.length}>
+              <ul className="tc-agent-list">
+                {workdeskProcesses.items.map((proc) => {
+                  const Icon = proc.server ? Server : Terminal;
+                  return (
+                    <li key={proc.id} className="tc-agent-item" data-state={proc.running ? "working" : "stopped"}>
+                      <ListRow
+                        className="tc-agent-row"
+                        icon={<Icon size={15} strokeWidth={1.75} aria-hidden="true" className="tc-agent-glyph" />}
+                        title={proc.title}
+                        meta={proc.subtitle}
+                        trailing={
+                          <StatusChip tone={proc.running ? "ok" : "neutral"}>
+                            {proc.running ? t.orch.serverRunning : t.orch.serverStopped}
+                          </StatusChip>
+                        }
+                        trailingActions={
+                          <>
+                            {proc.server && (
+                              <Button
+                                size="sm"
+                                tone="quiet"
+                                leading={<Globe size={12} strokeWidth={1.75} aria-hidden="true" />}
+                                title={t.orch.openPreview(proc.server.label)}
+                                onClick={() => {
+                                  const id = addBrowserCardToScene(visibleCanvasCenter(), proc.server!.url, "user");
+                                  const view = useWorkdeskViewStore.getState();
+                                  if (view.mode === "grid") view.setOpenNode({ kind: "browser", id });
+                                }}
+                              >
+                                {proc.server.label}
+                              </Button>
+                            )}
+                            <IconButton
+                              size="sm"
+                              label={t.orch.stopServer}
+                              onClick={() => closeTerminalInScene(proc.projectId, proc.worktreeId, proc.terminalId)}
+                            >
+                              <Square size={11} strokeWidth={2} aria-hidden="true" />
+                            </IconButton>
+                          </>
+                        }
+                        onClick={() => showTerminalOnCanvas(proc.terminalId)}
+                      />
+                    </li>
+                  );
+                })}
+              </ul>
+            </Section>
+          )}
+          {hasRunningSchedules && (
+            <Section label={t.orch.sections.schedules} count={workdeskProcesses.schedules.length}>
+              <ul className="tc-agent-list">
+                {workdeskProcesses.schedules.map((sched) => (
+                  <li key={sched.id} className="tc-agent-item" data-state="working">
+                    <ListRow
+                      className="tc-agent-row"
+                      icon={<CalendarClock size={15} strokeWidth={1.75} aria-hidden="true" className="tc-agent-glyph" />}
+                      title={sched.name}
+                      meta={t.orch.scheduleActiveMeta}
+                      trailing={<StatusChip tone="neutral">{t.orch.state.working}</StatusChip>}
+                      onClick={() => {
+                        useSchedulesStore.getState().openSchedule(sched.id);
+                        openBoard();
+                      }}
+                    />
+                  </li>
+                ))}
+              </ul>
+            </Section>
           )}
           {hasLinked && (
             <Section

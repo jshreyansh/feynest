@@ -158,7 +158,7 @@ export interface SubagentIndex {
 export const NO_SUBAGENTS: SubagentIndex = { byCall: new Map(), groupOf: new Map() };
 
 /** A run started by the conversation itself. One a subagent started shows in that subagent's inspector. */
-export const isTopLevel = (run: SubagentRun): boolean => !run.parent.subagentRunId;
+export const isTopLevel = (run: SubagentRun): boolean => !run.parent?.subagentRunId;
 
 /** In the order they were started. */
 export function inSpawnOrder(runs: SubagentRuns | undefined): SubagentRun[] {
@@ -183,7 +183,7 @@ export function indexSubagents(runs: SubagentRuns | undefined): SubagentIndex {
 /** Changes only when the index would. */
 export function indexKey(runs: SubagentRuns | undefined): string {
   let key = "";
-  for (const run of inSpawnOrder(runs)) if (isTopLevel(run)) key += `${run.id}|${run.parent.toolCallId ?? run.native?.spawnCallId ?? ""}|${run.groupId ?? ""}\n`;
+  for (const run of inSpawnOrder(runs)) if (isTopLevel(run)) key += `${run.id}|${run.parent?.toolCallId ?? run.native?.spawnCallId ?? ""}|${run.groupId ?? ""}\n`;
   return key;
 }
 

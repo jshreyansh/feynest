@@ -393,3 +393,29 @@ test("OpenCode prompt end reports loss of child streaming without inventing a co
   const r = Object.values(replayChat(events).subagentRuns)[0];
   assert.equal(r.state, "running"); assert.equal(r.observation.live, false); assert.match(r.observation.reason ?? "", /Parent prompt ended/);
 });
+
+test("ACP Registry / Custom ACP subagents preserve provider='acp', providerName, and customAgentId", () => {
+  const state = createAcpStreamState({ provider: "acp", providerName: "Goose", customAgentId: "acp:goose" });
+  const events: ChatEvent[] = [
+    ...parseAcpUpdate(state, {
+      sessionUpdate: "tool_call_update",
+      toolCallId: "call-del-1",
+      name: "delegate",
+      status: "in_progress",
+      rawInput: { title: "Audit API routes", prompt: "Check auth middleware" },
+      rawOutput: { childSessionId: "goose-child-1" },
+    }),
+    ...parseAcpUpdate(state, {
+      sessionUpdate: "agent_message_chunk",
+      content: { text: "Checking routes..." },
+      _meta: { "acp/child-session": { id: "goose-child-1", parentSessionId: "root", title: "Audit API routes", status: "running" } },
+    }),
+  ];
+  const runs = Object.values(replayChat(events).subagentRuns);
+  assert.equal(runs.length, 1);
+  assert.equal(runs[0].provider, "acp");
+  assert.equal(runs[0].providerName, "Goose");
+  assert.equal(runs[0].customAgentId, "acp:goose");
+  assert.equal(runs[0].title, "Audit API routes");
+  assert.equal(runs[0].result?.text, "Checking routes...");
+});

@@ -313,9 +313,9 @@ function Pane({ chatKey, chatId, run, runs, sheet, trail }: { chatKey: string; c
   const phase = phaseOf(run);
   const live = isLivePhase(phase);
   const name = nameOf(run, t);
-  const icon = agentIcon(run.provider);
+  const icon = agentIcon(run.provider, run.customAgentId);
   const known = !run.id.startsWith("call:");
-  const provider = known ? (findAgentAdapter(run.provider)?.displayName ?? run.provider) : null;
+  const provider = known ? (run.providerName ?? findAgentAdapter(run.provider)?.displayName ?? run.provider) : null;
   const meta = [run.model ?? provider, run.role, run.background === true ? w.background : null].filter(Boolean).join(" · ");
   const files = distinctFiles(trace.files ?? run.files ?? []);
   const { usage } = run;

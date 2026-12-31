@@ -1158,14 +1158,22 @@ export class ApiServer {
     if (!win)
       throw Object.assign(new Error("No active window"), { status: 503 });
 
-    // Wrap in renderer-side try-catch so the actual error message survives
-    // instead of Electron's generic "Script failed to execute" wrapper.
-    const wrapped = `(async()=>{try{return await(${code})}catch(e){return{__tcErr:true,message:e.message,stack:e.stack}}})()`;
-    const result = await win.webContents.executeJavaScript(wrapped);
-    if (result && result.__tcErr) {
-      throw Object.assign(new Error(result.message), { status: 500 });
+    // Hold background throttling off while any renderer-relayed workdesk or
+    // agent action runs (e.g. spawn_terminal, list_nodes, send_prompt_to_node)
+    // so minimized or hidden Feynest windows never stall background workdesks.
+    const release = this.deps.holdWindowActive?.();
+    try {
+      // Wrap in renderer-side try-catch so the actual error message survives
+      // instead of Electron's generic "Script failed to execute" wrapper.
+      const wrapped = `(async()=>{try{return await(${code})}catch(e){return{__tcErr:true,message:e.message,stack:e.stack}}})()`;
+      const result = await win.webContents.executeJavaScript(wrapped);
+      if (result && result.__tcErr) {
+        throw Object.assign(new Error(result.message), { status: 500 });
+      }
+      return result;
+    } finally {
+      release?.();
     }
-    return result;
   }
 
   private readBody(req: http.IncomingMessage, max = 1024 * 1024): Promise<any> {
@@ -2422,7 +2430,7 @@ export class ApiServer {
     let place: MemoryPlace = { workdeskId: null, folder: null, worktree: null };
     let manager = false;
     try {
-      const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error("renderer timeout")), 1500));
+      const timeout = new Promise<never>((_, reject) => setTimeout(() => reject(new Error("renderer timeout")), 5000));
       const terminal = await Promise.race([this.taskTerminal(terminalId), timeout]);
       if (terminal) {
         place = { workdeskId: terminal.workdesk, ...(terminal.worktree

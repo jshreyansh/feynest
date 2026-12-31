@@ -7,14 +7,15 @@ import { extractReplyExcerpt, type ChatReplyQuote } from "../../../shared/chat-r
 import { findAgentAdapter } from "../../../shared/agent-adapters";
 import { useDismissLayer } from "../../components/ui/dismissStack";
 import { useT } from "../../i18n/useT";
-import { forkLiveChat, reactInChat } from "../../actions/managerChatMode";
+import { continueInNewChat, forkLiveChat, reactInChat } from "../../actions/managerChatMode";
 import { agentIcon } from "../agentIcons";
 import {
-  canForkAtMessage,
   crossForkTarget,
   extractMessageCopyText,
+  resolveMessageForkMode,
   turnIndexForMessage,
   type MessageCopyPart,
+  type MessageForkMode,
 } from "./messageActionsModel";
 
 export interface MessageActionsContextValue {
@@ -22,6 +23,7 @@ export interface MessageActionsContextValue {
   agent: string;
   agentName: string;
   forkCapability: ChatForkCapability | null;
+  hasTranscript: boolean;
   latestFinishedAssistantId: string | null;
   turnIndexById: ReadonlyMap<string, number>;
   onReply: ((quote: ChatReplyQuote) => void) | null;
@@ -32,6 +34,7 @@ export const MessageActionsContext = createContext<MessageActionsContextValue>({
   agent: "",
   agentName: "Agent",
   forkCapability: null,
+  hasTranscript: false,
   latestFinishedAssistantId: null,
   turnIndexById: new Map(),
   onReply: null,
@@ -197,18 +200,20 @@ function ReactionPickerButton({
 
 function ForkButton({
   chatId,
+  messageId,
   agent,
   agentName,
-  forkCapability,
+  forkMode,
   turnIndex,
   align,
   open,
   onOpenChange,
 }: {
   chatId: string;
+  messageId: string;
   agent: string;
   agentName: string;
-  forkCapability: ChatForkCapability;
+  forkMode: MessageForkMode;
   turnIndex: number | null;
   align: "start" | "end";
   open: boolean;
@@ -218,7 +223,7 @@ function ForkButton({
   const [forking, setForking] = useState(false);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
-  const cross = forkCapability === "turn" ? crossForkTarget(agent) : null;
+  const cross = forkMode === "native-turn" ? crossForkTarget(agent) : null;
   const crossName = cross ? (findAgentAdapter(cross)?.displayName ?? cross) : null;
 
   useDismissLayer({
@@ -239,24 +244,35 @@ function ForkButton({
     onOpenChange(false);
     setForking(true);
     try {
-      await forkLiveChat(chatId, {
-        ...(forkCapability === "turn" && turnIndex !== null ? { turnIndex } : {}),
-        ...(targetProvider ? { targetProvider } : {}),
-      });
+      if (forkMode === "carry-over") {
+        await continueInNewChat(chatId, { messageId });
+      } else {
+        await forkLiveChat(chatId, {
+          ...(forkMode === "native-turn" && turnIndex !== null ? { turnIndex } : {}),
+          ...(targetProvider ? { targetProvider } : {}),
+        });
+      }
     } finally {
       setForking(false);
     }
   };
 
-  const label = forkCapability === "turn" ? t.chat_msg_fork : t.chat_msg_fork_latest;
+  const label =
+    forkMode === "native-turn"
+      ? t.chat_msg_fork
+      : forkMode === "native-latest"
+        ? t.chat_msg_fork_latest
+        : t.chat_msg_continue_new_chat;
+  const tooltip = forkMode === "carry-over" ? t.chat_msg_continue_new_chat_detail : label;
 
   if (!cross) {
     return (
       <button
         type="button"
         className="tc-msg-action-btn"
+        data-fork-mode={forkMode}
         disabled={forking}
-        title={label}
+        title={tooltip}
         aria-label={label}
         onClick={() => void runFork()}
       >
@@ -351,14 +367,14 @@ export function AssistantMessageFooter() {
 
   const isLatest = ctx.latestFinishedAssistantId === messageId;
   const turnIndex = turnIndexForMessage(ctx.turnIndexById, messageId);
-  const showFork = Boolean(
-    ctx.chatId &&
-      canForkAtMessage({
+  const forkMode = ctx.chatId
+    ? resolveMessageForkMode({
         forkCapability: ctx.forkCapability,
         isLatestFinishedAssistant: isLatest,
         turnIndex,
-      }),
-  );
+        hasTranscript: ctx.hasTranscript,
+      })
+    : null;
   const menuOpen = reactOpen || forkOpen;
 
   return (
@@ -396,12 +412,13 @@ export function AssistantMessageFooter() {
             }}
           />
         )}
-        {showFork && ctx.chatId && ctx.forkCapability && (
+        {forkMode && ctx.chatId && (
           <ForkButton
             chatId={ctx.chatId}
+            messageId={messageId}
             agent={ctx.agent}
             agentName={ctx.agentName}
-            forkCapability={ctx.forkCapability}
+            forkMode={forkMode}
             turnIndex={turnIndex}
             align="start"
             open={forkOpen}
@@ -431,15 +448,14 @@ export function UserMessageFooter() {
 
   const text = extractMessageCopyText("user", content);
   const turnIndex = turnIndexForMessage(ctx.turnIndexById, messageId);
-  const showFork = Boolean(
-    ctx.chatId &&
-      ctx.forkCapability === "turn" &&
-      canForkAtMessage({
+  const forkMode = ctx.chatId
+    ? resolveMessageForkMode({
         forkCapability: ctx.forkCapability,
         isLatestFinishedAssistant: false,
         turnIndex,
-      }),
-  );
+        hasTranscript: ctx.hasTranscript,
+      })
+    : null;
 
   if (!text && !agentEmoji) return null;
 
@@ -456,12 +472,13 @@ export function UserMessageFooter() {
         <div role="toolbar" aria-label={t.chat_msg_actions} className="tc-msg-actions">
           <CopyButton text={text} />
           <ReplyButton messageId={messageId} role="user" authorLabel={t.chat_msg_you} text={text} />
-          {showFork && ctx.chatId && ctx.forkCapability && (
+          {forkMode && ctx.chatId && (
             <ForkButton
               chatId={ctx.chatId}
+              messageId={messageId}
               agent={ctx.agent}
               agentName={ctx.agentName}
-              forkCapability={ctx.forkCapability}
+              forkMode={forkMode}
               turnIndex={turnIndex}
               align="end"
               open={forkOpen}

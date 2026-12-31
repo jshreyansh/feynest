@@ -1,4 +1,5 @@
 import { acpSubagents, subagentStream } from "./chat-subagent-stream";
+import type { SubagentProvider } from "./chat-subagents";
 import { advertisedCompact } from "./chat-context";
 import { attachmentKind, baseName } from "./chat-attachments";
 import { failureKindOf, type ChatFailureKind } from "./chat-failure";
@@ -69,6 +70,10 @@ export interface AcpStreamState {
   userSeq: number;
   /** Active agent-driven retry state (OpenCode `_meta["opencode/retry"]`), kept across `null` clearing to avoid flicker between attempts. */
   retrying: { attempt: number; error?: string; failureKind?: ChatFailureKind } | null;
+  /** Provider identity used to attribute normalized subagent runs (built-in or ACP Registry / Custom ACP). */
+  provider?: SubagentProvider;
+  providerName?: string;
+  customAgentId?: string;
 }
 
 export interface AcpPermissionOption {
@@ -76,7 +81,11 @@ export interface AcpPermissionOption {
   kind: string;
 }
 
-export function createAcpStreamState(): AcpStreamState {
+export function createAcpStreamState(identity?: {
+  provider?: SubagentProvider;
+  providerName?: string;
+  customAgentId?: string;
+}): AcpStreamState {
   return {
     sessionId: null,
     open: null,
@@ -91,6 +100,9 @@ export function createAcpStreamState(): AcpStreamState {
     terminals: new Map(),
     userSeq: 0,
     retrying: null,
+    ...(identity?.provider ? { provider: identity.provider } : {}),
+    ...(identity?.providerName ? { providerName: identity.providerName } : {}),
+    ...(identity?.customAgentId ? { customAgentId: identity.customAgentId } : {}),
   };
 }
 

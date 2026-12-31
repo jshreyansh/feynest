@@ -10,8 +10,10 @@ import {
   effectiveForkCapability,
   extractMessageCopyText,
   lastFinishedAssistantId,
+  resolveMessageForkMode,
   turnIndexForMessage,
 } from "../src/toolbar/chat/messageActionsModel";
+import { buildCarryOverForkBrief, sliceTranscriptThroughMessage } from "../shared/chat-handoff";
 import { acpForkCapability } from "../electron/manager-chat/acp-driver";
 import { useChatDraftStore } from "../src/stores/chatDraftStore";
 
@@ -154,5 +156,68 @@ describe("chatDraftStore reply quote lifecycle", () => {
 
     store.clearDraft("chat-reply-test");
     assert.equal(useChatDraftStore.getState().replies["chat-reply-test"], undefined);
+  });
+});
+
+describe("universal carry-over fork fallback", () => {
+  it("resolves native-turn, native-latest, and honest carry-over fallback per message", () => {
+    assert.equal(
+      resolveMessageForkMode({ forkCapability: "turn", isLatestFinishedAssistant: false, turnIndex: 1, hasTranscript: true }),
+      "native-turn",
+    );
+    assert.equal(
+      resolveMessageForkMode({ forkCapability: "latest", isLatestFinishedAssistant: true, turnIndex: 1, hasTranscript: true }),
+      "native-latest",
+    );
+    // Earlier message on an ACP tip-only agent falls back honestly to carry-over.
+    assert.equal(
+      resolveMessageForkMode({ forkCapability: "latest", isLatestFinishedAssistant: false, turnIndex: 0, hasTranscript: true }),
+      "carry-over",
+    );
+    // Any ACP / Antigravity / OpenCode / Custom ACP agent without native session/fork gets carry-over.
+    assert.equal(
+      resolveMessageForkMode({ forkCapability: null, isLatestFinishedAssistant: true, turnIndex: 0, hasTranscript: true }),
+      "carry-over",
+    );
+    assert.equal(
+      resolveMessageForkMode({ forkCapability: null, isLatestFinishedAssistant: false, turnIndex: null, hasTranscript: false }),
+      null,
+    );
+  });
+
+  it("slices transcript strictly up to the branched message without leaking later turns", () => {
+    const transcript = {
+      ...EMPTY_TRANSCRIPT,
+      messages: [
+        { role: "user" as const, id: "u-1", text: "Design the auth middleware", at: "2026-12-31T00:00:00Z" },
+        { role: "assistant" as const, id: "a-1", parts: [{ type: "text" as const, key: "k1", text: "Drafted JWT verifier in src/auth.ts" }], done: true },
+        { role: "user" as const, id: "u-2", text: "SECRET_FUTURE_TURN_SHOULD_NOT_LEAK", at: "2026-12-31T00:05:00Z" },
+        { role: "assistant" as const, id: "a-2", parts: [{ type: "text" as const, key: "k2", text: "Future reply" }], done: true },
+      ],
+    };
+
+    const slicedWake = sliceTranscriptThroughMessage(transcript, "a-1:wake-0");
+    assert.equal(slicedWake.messages.length, 2);
+
+    const brief = buildCarryOverForkBrief({
+      sourceLabel: "Antigravity",
+      sourceModel: "Gemini Neon",
+      workspacePath: "/repo",
+      transcript,
+      messageId: "a-1",
+    });
+    assert.match(brief.prompt, /Continued in new chat from Antigravity \(Gemini Neon\)/);
+    assert.match(brief.prompt, /not a native provider-state fork/i);
+    assert.match(brief.prompt, /Design the auth middleware/);
+    assert.match(brief.prompt, /Drafted JWT verifier/);
+    assert.doesNotMatch(brief.prompt, /SECRET_FUTURE_TURN_SHOULD_NOT_LEAK/);
+    assert.match(brief.prompt, /wait for the user's next direction/i);
+
+    const userBranch = buildCarryOverForkBrief({
+      sourceLabel: "Goose",
+      transcript,
+      messageId: "u-1",
+    });
+    assert.match(userBranch.prompt, /Continue from the user request above/i);
   });
 });

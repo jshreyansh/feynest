@@ -1,13 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
-import { AppWindow, ArrowUpRight, Bot, Check, Clock, Eye, Square, SquareCheck, Terminal, X, type LucideIcon } from "lucide-react";
+import { AppWindow, ArrowUpRight, Bot, Check, Clock, Eye, Globe, Square, SquareCheck, Terminal, X, type LucideIcon } from "lucide-react";
 import { useT } from "../../i18n/useT";
 import { findAgentAdapter } from "../../../shared/agent-adapters";
 import { classOfJob } from "../../../shared/agent-activity";
+import { visibleCanvasCenter } from "../../actions/dockActions";
+import { addBrowserCardToScene } from "../../actions/sceneCardActions";
 import { AgentOrbit } from "../../components/AgentOrbit";
 import { useNotificationStore } from "../../stores/notificationStore";
+import { useWorkdeskViewStore } from "../../stores/workdeskViewStore";
 import { goToTerminal, openTask } from "../../tasks/taskActions";
 import { agentIcon } from "../agentIcons";
 import { canTile, FINISHED_SHOWN, itemDuration, lastLines, type BarCounts, type BarGroup, type BarItem, type BarKind, type BarView } from "./jobBarModel";
+import { detectLocalServerUrl } from "./localServerModel";
 import { useJobBarUi, useRunningJobCount } from "./useJobBar";
 import "./jobBar.css";
 
@@ -231,6 +235,16 @@ function JobRow({ item, terminalId, agentName, now, t }: { item: BarItem; termin
     else setPeek((p) => !p);
   };
   const parts = meta(item, agentName, now, t);
+  const localServer =
+    job && running && (item.kind === "shell" || item.kind === "other")
+      ? detectLocalServerUrl([job.name, job.detail, job.summary].filter(Boolean).join(" "))
+      : null;
+  const openLocalServer = () => {
+    if (!localServer) return;
+    const id = addBrowserCardToScene(visibleCanvasCenter(), localServer.url, "user");
+    const view = useWorkdeskViewStore.getState();
+    if (view.mode === "grid") view.setOpenNode({ kind: "browser", id });
+  };
   return (
     <div
       className="tc-job"
@@ -249,6 +263,17 @@ function JobRow({ item, terminalId, agentName, now, t }: { item: BarItem; termin
         </span>
       </button>
       <span className="tc-job-acts">
+        {localServer && (
+          <button
+            type="button"
+            className="tc-job-btn"
+            title={t.orch.openPreview(localServer.label)}
+            onClick={openLocalServer}
+          >
+            <Globe size={11} strokeWidth={1.75} aria-hidden="true" />
+            <span className="tc-mono">{localServer.label}</span>
+          </button>
+        )}
         {item.awaited && <span className="tc-job-tag" data-tone="waiting">{t.jobBar.agentWaits}</span>}
         {job && running && job.stopping && <span className="tc-job-tag">{t.jobBar.stopping}</span>}
         {job && running && !job.stopping && !job.canStop && (

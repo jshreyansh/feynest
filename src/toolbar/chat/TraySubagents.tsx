@@ -47,7 +47,7 @@ function Row({ terminalId, run }: { terminalId: string; run: SubagentRun }) {
       <ListRow
         className="tc-agent-row"
         selected={selected}
-        icon={<AgentGlyph type={run.provider} />}
+        icon={<AgentGlyph type={run.provider} customAgentId={run.customAgentId} />}
         title={name}
         meta={activity}
         aria-label={`${name}: ${w.phase[phase]}, ${activity}`}

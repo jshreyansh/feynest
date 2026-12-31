@@ -1689,11 +1689,12 @@ export function ChatThread({
       agent,
       agentName,
       forkCapability,
+      hasTranscript: transcript.messages.length > 0,
       latestFinishedAssistantId: latestAssistantId,
       turnIndexById,
       onReply: handleReply,
     }),
-    [chatId, agent, agentName, forkCapability, latestAssistantId, turnIndexById, handleReply],
+    [chatId, agent, agentName, forkCapability, transcript.messages.length, latestAssistantId, turnIndexById, handleReply],
   );
 
   return (

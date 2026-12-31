@@ -143,7 +143,7 @@ export const SubagentRow = memo(function SubagentRow({ run, lone = false }: { ru
   const phase = phaseOf(run);
   const name = nameOf(run, t);
   const activity = activityOf(run, t.subagents.activity);
-  const icon = lone ? agentIcon(run.provider) : undefined;
+  const icon = lone ? agentIcon(run.provider, run.customAgentId) : undefined;
   return (
     <div className={lone ? "tc-sub-card" : "tc-sub-item"} data-sub-run={run.id} data-phase={phase} data-selected={selected || undefined}>
       <div className="tc-sub-head">
@@ -191,7 +191,7 @@ function SubagentGroup({ runs }: { runs: readonly SubagentRun[] }) {
   // Folds by itself once they're all done, unless you opened it.
   const open = chosen ?? live;
   const rows = groupRows(runs, open, all || !live);
-  const icon = agentIcon(runs[0].provider);
+  const icon = agentIcon(runs[0].provider, runs[0].customAgentId);
   const words = tallyWords(tally, t);
   const tone = tally.needsYou > 0 ? "needs_you" : tally.failed > 0 ? "failed" : live ? "working" : tally.finished === tally.total ? "done" : "stopped";
   return (

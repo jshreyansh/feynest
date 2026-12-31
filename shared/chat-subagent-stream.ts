@@ -210,13 +210,28 @@ export function codexSubagents(state: {
   }
   return { events, child: false };
 }
-export function acpSubagents(state: object, update: WireObject, at: string): {
+export function acpSubagents(state: object & { provider?: import("./chat-subagents").SubagentProvider; providerName?: string; customAgentId?: string }, update: WireObject, at: string): {
   events: ChatEvent[];
   child: boolean;
 } {
-  const s = subagentStream(state), meta = object(update._meta), childMeta = object(meta["opencode/child-session"]);
+  const s = subagentStream(state), meta = object(update._meta);
+  const opencodeChildMeta = object(meta["opencode/child-session"]);
+  const genericChildMeta = Object.keys(opencodeChildMeta).length > 0
+    ? opencodeChildMeta
+    : Object.keys(object(meta["acp/child-session"])).length > 0
+      ? object(meta["acp/child-session"])
+      : Object.keys(object(meta["child-session"])).length > 0
+        ? object(meta["child-session"])
+        : object(meta.subagent);
+  const childMeta = genericChildMeta;
+  const resolvedProvider: import("./chat-subagents").SubagentProvider =
+    state.provider ?? (Object.keys(opencodeChildMeta).length > 0 ? "opencode" : "opencode");
+  const identity = {
+    ...(state.providerName ? { providerName: state.providerName } : {}),
+    ...(state.customAgentId ? { customAgentId: state.customAgentId } : {}),
+  };
   const call = string(update.toolCallId), prefix = call?.includes(":") ? call.slice(0, call.indexOf(":")) : undefined;
-  const childId = string(childMeta.id) ?? prefix;
+  const childId = string(childMeta.id) ?? string(childMeta.sessionId) ?? prefix;
   if (childId) {
     if (["usage_update", "session_info_update", "compaction_update", "available_commands_update"].includes(String(update.sessionUpdate)))
       return { events: [], child: true };
@@ -240,25 +255,32 @@ export function acpSubagents(state: object, update: WireObject, at: string): {
     }
     const parentCall = string(childMeta.toolCallId) ?? string(childMeta.parentToolCallId);
     const usage = object(update.usage);
+    const childMetaState = runState(childMeta.status ?? childMeta.state);
     return {
       child: true, events: s.emit({
-        provider: "opencode", subagentId: childId, providerSessionId: string(childMeta.parentID), native: {
-          childSessionId: childId, parentSessionId: string(childMeta.parentID), depth: typeof childMeta.depth === "number" ? childMeta.depth : undefined, ...(parentCall ? { spawnCallId: parentCall } : {})
+        provider: resolvedProvider, ...identity, subagentId: childId, providerSessionId: string(childMeta.parentID) ?? string(childMeta.parentSessionId), native: {
+          childSessionId: childId, parentSessionId: string(childMeta.parentID) ?? string(childMeta.parentSessionId), depth: typeof childMeta.depth === "number" ? childMeta.depth : undefined, ...(parentCall ? { spawnCallId: parentCall } : {})
         }, parent: {
-          ...(parentCall ? { toolCallId: parentCall } : {}), ...(s.find(string(childMeta.parentID)) ? { subagentRunId: s.find(string(childMeta.parentID))!.id } : {})
-        }, title: string(childMeta.title) ?? old?.title ?? "Subagent", ...(s.childText.has(childId) ? { result: { text: s.childText.get(childId)!, complete: false } } : {}), state: old?.state ?? "running", headline: name ?? (kind === "agent_message_chunk" ? string(content.text)?.slice(0, 240) : old?.headline), observation: { trace: "partial", live: true, reason: "Child updates are observed only while the parent prompt streams" }, capabilities: { stop: false, fullTrace: true }, ...(typeof usage.totalTokens === "number" ? { usage: { tokens: usage.totalTokens, scope: "subagent" } } : {})
+          ...(parentCall ? { toolCallId: parentCall } : {}), ...(s.find(string(childMeta.parentID) ?? string(childMeta.parentSessionId)) ? { subagentRunId: s.find(string(childMeta.parentID) ?? string(childMeta.parentSessionId))!.id } : {})
+        }, title: string(childMeta.title) ?? string(childMeta.name) ?? old?.title ?? "Subagent", ...(s.childText.has(childId) ? { result: { text: s.childText.get(childId)!, complete: Boolean(childMetaState && isSubagentTerminal(childMetaState)) } } : {}), state: childMetaState ?? old?.state ?? "running", headline: name ?? (kind === "agent_message_chunk" ? string(content.text)?.slice(0, 240) : old?.headline), observation: { trace: "partial", live: !(childMetaState && isSubagentTerminal(childMetaState)), reason: "Child updates are observed only while the parent prompt streams" }, capabilities: { stop: false, fullTrace: true }, ...(typeof usage.totalTokens === "number" ? { usage: { tokens: usage.totalTokens, scope: "subagent" } } : {})
       }, [childId, parentCall], at, trace, { childSessionId: childId })
     };
   }
   // Parent task calls only correlate to a child when the provider names that child.
   const parentName = string(update.name) ?? string(update.title) ?? "";
   const output = object(update.rawOutput);
-  const explicitChild = string(output.childSessionId) ?? string(output.sessionId) ?? string(object(meta["opencode/child-session-ref"]).id);
-  if (call && /^(task|subagent|agent)$/i.test(parentName) && explicitChild) {
+  const explicitChild =
+    string(output.childSessionId) ??
+    string(output.sessionId) ??
+    string(output.subagentId) ??
+    string(object(meta["opencode/child-session-ref"]).id) ??
+    string(object(meta["acp/child-session-ref"]).id);
+  if (call && /^(task|subagent|agent|spawn_agent|delegate)$/i.test(parentName) && explicitChild) {
     const input = object(update.rawInput);
+    const parentProvider = state.provider ?? "opencode";
     return {
       child: false, events: s.emit({
-        provider: "opencode", subagentId: explicitChild, native: { childSessionId: explicitChild, spawnCallId: call }, parent: { toolCallId: call }, title: string(input.description) ?? parentName, brief: string(input.prompt), state: update.status === "failed" ? "failed" : "running", observation: { trace: "partial", live: true }, capabilities: { stop: false, fullTrace: true }
+        provider: parentProvider, ...identity, subagentId: explicitChild, native: { childSessionId: explicitChild, spawnCallId: call }, parent: { toolCallId: call }, title: string(input.description) ?? string(input.title) ?? string(input.role) ?? parentName, brief: string(input.prompt) ?? string(input.task), state: update.status === "failed" ? "failed" : "running", observation: { trace: "partial", live: true }, capabilities: { stop: false, fullTrace: true }
       }, [explicitChild, call], at, undefined, { childSessionId: explicitChild })
     };
   }
@@ -282,11 +304,12 @@ export function acpSubagents(state: object, update: WireObject, at: string): {
   }
   const batch = Array.isArray(input.Subagents) ? input.Subagents.map(object) : [input];
   const events: ChatEvent[] = [];
+  const agyProvider = state.provider ?? "antigravity";
   batch.forEach((agent, i) => {
     const key = `agy-call:${call}:${i}`, old = s.find(key), child = string(agent.ConversationId) ?? string(object(update.rawOutput).conversationId);
     // A successful invocation proves dispatch only; nested ACP streaming is unverified.
     events.push(...s.emit({
-      provider: "antigravity", subagentId: child ?? old?.subagentId ?? key, native: { spawnCallId: call }, parent: { toolCallId: call }, title: string(agent.Role) ?? old?.title ?? "Subagent", role: string(agent.TypeName) ?? old?.role, brief: string(agent.Prompt), ...(batch.length > 1 ? { groupId: call, groupEvidence: "provider" } : {}), state: update.status === "failed" ? "failed" : old?.state ?? "running", observation: { trace: "unavailable", live: false, reason: "Nested streaming has not been verified for this provider" }, capabilities: { stop: false, fullTrace: false }
+      provider: agyProvider, ...identity, subagentId: child ?? old?.subagentId ?? key, native: { spawnCallId: call }, parent: { toolCallId: call }, title: string(agent.Role) ?? old?.title ?? "Subagent", role: string(agent.TypeName) ?? old?.role, brief: string(agent.Prompt), ...(batch.length > 1 ? { groupId: call, groupEvidence: "provider" } : {}), state: update.status === "failed" ? "failed" : old?.state ?? "running", observation: { trace: "unavailable", live: false, reason: "Nested streaming has not been verified for this provider" }, capabilities: { stop: false, fullTrace: false }
     }, [key, child], at, [
       {
         id: `${key}:${update.status}`, at, kind: "status", text: JSON.stringify({ operation: name, Role: agent.Role, TypeName: agent.TypeName, Workspace: agent.Workspace }).slice(0, 8000)

@@ -13,7 +13,9 @@ import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import { createTerminalInScene } from "./terminalSceneActions";
 import { flyToChatTile } from "./chatTileFocus";
 import { showTerminalInGrid } from "../utils/panToTerminal";
-import { agentSupportsStickyFullAccess } from "../../shared/agent-adapters";
+import { agentSupportsStickyFullAccess, findAgentAdapter } from "../../shared/agent-adapters";
+import { buildCarryOverForkBrief } from "../../shared/chat-handoff";
+import { useHarnessProfilesStore } from "../stores/harnessProfilesStore";
 import {
   customAgentSupportsChat,
   customAgentSupportsTerminal,
@@ -428,6 +430,106 @@ export async function forkLiveChat(
   } catch (error) {
     useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : t.chat_fork_failed);
     return null;
+  }
+}
+
+/**
+ * Honest universal carry-over branch for agents or earlier messages that do not
+ * support native turn-level session forking: creates a fresh chat on the same
+ * agent/profile/custom-agent and sends a structured carry-over brief sliced
+ * strictly up through `messageId`.
+ */
+export async function continueInNewChat(
+  terminalId: string,
+  options: { messageId: string },
+): Promise<string | null> {
+  const t = getTranslations();
+  const found = findTerminal(terminalId);
+  if (!found) return null;
+  const transcript = useManagerChatStore.getState().transcripts[terminalId];
+  if (!transcript || transcript.messages.length === 0) {
+    useNotificationStore.getState().notify("warn", t.chat_carry_over_failed);
+    return null;
+  }
+
+  const profileLabel = found.terminal.profileId
+    ? useHarnessProfilesStore.getState().profiles.find((p) => p.id === found.terminal.profileId)?.label
+    : undefined;
+  const customLabel = found.terminal.customAgentId
+    ? findCustomAgent(found.terminal.customAgentId)?.name
+    : undefined;
+  const sourceLabel =
+    profileLabel ??
+    customLabel ??
+    findAgentAdapter(found.terminal.type)?.displayName ??
+    found.terminal.type;
+
+  const brief = buildCarryOverForkBrief({
+    sourceLabel,
+    sourceModel: transcript.settings.model,
+    workspacePath: found.worktree.path,
+    transcript,
+    messageId: options.messageId,
+  });
+
+  const baseTitle = found.terminal.title?.trim() || sourceLabel;
+  const branchTitle = `${baseTitle.replace(/\s*\((?:fork|branch)\)$/i, "").slice(0, 50)} (branch)`;
+  const base = createTerminal(
+    found.terminal.type,
+    branchTitle,
+    undefined,
+    found.terminal.autoApprove,
+    "user",
+    undefined,
+    found.terminal.profileId,
+    found.terminal.customAgentId,
+    found.terminal.accountId,
+  );
+  base.chatMode = true;
+
+  const created = createTerminalInScene({
+    projectId: found.project.id,
+    worktreeId: found.worktree.id,
+    terminal: base,
+    origin: "user",
+  });
+  if (useWorkdeskViewStore.getState().mode === "grid") {
+    showTerminalInGrid(created.id);
+  } else {
+    flyToChatTile(created.id);
+  }
+
+  const copyBrief = () => {
+    void navigator.clipboard?.writeText(brief.prompt).catch(() => {});
+  };
+
+  try {
+    const started = await startTerminalChat(created.id);
+    if (!started) {
+      useProjectStore.getState().setTerminalChatMode(found.project.id, found.worktree.id, created.id, false);
+      useNotificationStore.getState().notify("warn", t.chat_carry_over_failed, undefined, undefined, {
+        actions: [{ label: "Copy context", run: copyBrief }],
+      });
+      return created.id;
+    }
+    const delivered = await sendToManagerChat(created.id, brief.prompt);
+    if (!delivered) {
+      useNotificationStore.getState().notify("warn", t.chat_carry_over_failed, undefined, undefined, {
+        actions: [{ label: "Copy context", run: copyBrief }],
+      });
+      return created.id;
+    }
+    useNotificationStore.getState().notify("info", t.chat_carry_over_toast);
+    return created.id;
+  } catch (error) {
+    useNotificationStore.getState().notify(
+      "warn",
+      error instanceof Error ? error.message : t.chat_carry_over_failed,
+      undefined,
+      undefined,
+      { actions: [{ label: "Copy context", run: copyBrief }] },
+    );
+    return created.id;
   }
 }
 

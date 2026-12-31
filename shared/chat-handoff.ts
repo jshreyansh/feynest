@@ -340,6 +340,156 @@ export function buildHandoffBrief(input: HandoffBriefInput): HandoffBriefResult 
 }
 
 /**
+ * Slices a live `ChatTranscript` through `messageId` (inclusive), matching
+ * either the exact id or a wake-split synthetic id (`<base>:wake-<n>`).
+ * Prevents any later turns from leaking into a branched carry-over chat.
+ */
+export function sliceTranscriptThroughMessage(
+  transcript: ChatTranscript,
+  messageId: string,
+): ChatTranscript {
+  const baseId = messageId.replace(/:wake-\d+$/, "");
+  let cutIndex = -1;
+  for (let i = 0; i < transcript.messages.length; i += 1) {
+    const id = transcript.messages[i].id;
+    if (id === messageId || id === baseId) {
+      cutIndex = i;
+      break;
+    }
+  }
+  if (cutIndex < 0) return transcript;
+  return {
+    ...transcript,
+    messages: transcript.messages.slice(0, cutIndex + 1),
+  };
+}
+
+export interface CarryOverForkBriefInput {
+  readonly sourceLabel: string;
+  readonly sourceModel?: string | null;
+  readonly workspacePath?: string;
+  readonly transcript: ChatTranscript;
+  readonly messageId: string;
+  readonly maxChars?: number;
+}
+
+/**
+ * Builds an honest, zero-API-cost carry-over context brief up to a selected
+ * message when an agent does not support native turn-level session forking.
+ */
+export function buildCarryOverForkBrief(input: CarryOverForkBriefInput): HandoffBriefResult {
+  const maxChars = Math.max(800, input.maxChars ?? DEFAULT_MAX_CHARS);
+  const sliced = sliceTranscriptThroughMessage(input.transcript, input.messageId);
+  const dialogue = sliced.messages.filter(
+    (m): m is ChatUserMessage | ChatAssistantMessage => m.role === "user" || m.role === "assistant",
+  );
+  const userMessages = dialogue.filter((m): m is ChatUserMessage => m.role === "user" && m.text.trim().length > 0);
+  const assistantMessages = dialogue.filter((m): m is ChatAssistantMessage => m.role === "assistant");
+  const touchedFiles = extractTouchedFiles(sliced);
+  const plan = sliced.plan ?? [];
+  const lastMessage = dialogue[dialogue.length - 1];
+  const endedOnUser = lastMessage?.role === "user" && lastMessage.text.trim().length > 0;
+  const pendingPrompt = endedOnUser ? lastMessage.text.trim() : null;
+
+  const lines: string[] = [];
+  const modelNote = input.sourceModel ? ` (${input.sourceModel})` : "";
+  lines.push(`# Continued in new chat from ${input.sourceLabel}${modelNote}`);
+  lines.push("");
+  lines.push(
+    "You are starting a fresh branch carrying over context up to a selected message from an earlier conversation in this workspace (not a native provider-state fork).",
+  );
+  if (input.workspacePath) {
+    lines.push(`Workspace: \`${input.workspacePath}\``);
+  }
+
+  const firstUser = userMessages[0] ?? null;
+  if (firstUser && (userMessages.length > 1 || !pendingPrompt || firstUser.text.trim() !== pendingPrompt)) {
+    lines.push("");
+    lines.push("## Original Goal");
+    lines.push(truncate(firstUser.text, 700));
+  }
+
+  if (plan.length > 0) {
+    lines.push("");
+    lines.push("## Plan");
+    for (const step of plan.slice(0, 12)) {
+      lines.push(`- ${planMark(step.status)} ${truncate(step.text, 180)}`);
+    }
+  }
+
+  if (touchedFiles.length > 0) {
+    lines.push("");
+    lines.push("## Files Touched / Referenced Up To Here");
+    for (const file of touchedFiles) {
+      lines.push(`- \`${file}\``);
+    }
+  }
+
+  const recent = dialogue.slice(-MAX_RECENT_TURNS);
+  const recentEntries: string[] = [];
+  for (const msg of recent) {
+    if (msg.role === "user") {
+      const txt = msg.text.trim();
+      if (!txt) continue;
+      if (pendingPrompt && msg === lastMessage) continue;
+      if (firstUser && msg === firstUser && dialogue.length <= 2) continue;
+      recentEntries.push(`- **User:** ${truncate(txt, 500)}`);
+    } else {
+      const txt = assistantText(msg);
+      const toolNames = msg.parts
+        .filter((p): p is Extract<typeof p, { type: "tool" }> => p.type === "tool")
+        .map((p) => p.name);
+      if (txt) {
+        const toolSuffix = toolNames.length > 0 ? ` *(tools: ${Array.from(new Set(toolNames)).slice(0, 5).join(", ")})*` : "";
+        recentEntries.push(`- **Assistant${toolSuffix}:** ${truncate(txt, 900)}`);
+      } else if (toolNames.length > 0) {
+        recentEntries.push(`- **Assistant:** ran tools (${Array.from(new Set(toolNames)).slice(0, 6).join(", ")})`);
+      }
+    }
+  }
+
+  if (recentEntries.length > 0) {
+    lines.push("");
+    lines.push("## Context Up To Branch Point");
+    const footerReserve = (pendingPrompt ? Math.min(pendingPrompt.length, 1400) + 180 : 0) + 220;
+    let currentLen = lines.join("\n").length;
+    for (const entry of recentEntries) {
+      if (currentLen + entry.length + 2 > maxChars - footerReserve) {
+        const remaining = maxChars - footerReserve - currentLen - 2;
+        if (remaining > 120) lines.push(truncate(entry, remaining));
+        break;
+      }
+      lines.push(entry);
+      currentLen += entry.length + 1;
+    }
+  }
+
+  if (pendingPrompt) {
+    lines.push("");
+    lines.push("## User Request At Branch Point");
+    lines.push(truncate(pendingPrompt, 1400));
+  }
+
+  lines.push("");
+  lines.push(
+    pendingPrompt
+      ? "Continue from the user request above using this carried-over context."
+      : "Acknowledge in one short line that you have the context up to this point, and wait for the user's next direction.",
+  );
+
+  return {
+    prompt: truncate(lines.join("\n"), maxChars),
+    stats: {
+      userTurns: userMessages.length,
+      assistantTurns: assistantMessages.length,
+      filesCount: touchedFiles.length,
+      hasPlan: plan.length > 0,
+      hasPendingPrompt: pendingPrompt !== null,
+    },
+  };
+}
+
+/**
  * Collects all available handoff targets (saved Profiles, built-in harnesses,
  * and enabled Custom / ACP Registry agents), tagging whichever target matches
  * the current session.

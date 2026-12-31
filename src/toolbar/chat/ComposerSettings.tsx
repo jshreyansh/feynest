@@ -11,6 +11,7 @@ import { configureChat } from "../../actions/managerChatMode";
 import claudeModelIcon from "../../assets/model-icons/claude.png";
 import openaiModelIcon from "../../assets/model-icons/openai.png";
 import { useDismissLayer } from "../../components/ui/dismissStack";
+import { useCustomAgentsStore } from "../../stores/customAgentsStore";
 import { useHarnessProfilesStore } from "../../stores/harnessProfilesStore";
 import { useProjectStore } from "../../stores/projectStore";
 import { AGENT_ICON } from "../agentIcons";
@@ -56,16 +57,25 @@ const MODEL_ICON: Record<string, string> = {
 };
 
 /** Resolves the model's vendor mark when a multi-model harness runs another maker's model (T-95). */
-function modelIconSrc(agent?: string, modelId?: string | null): string | undefined {
+function modelIconSrc(agent?: string, modelId?: string | null, customIconUrl?: string | null): string | undefined {
   const id = (modelId ?? "").toLowerCase();
   if (id.includes("claude")) return claudeModelIcon;
   if (id.includes("gpt") || /\bo[134](?:[-.]|$)/.test(id)) return openaiModelIcon;
   if (id.includes("gemini")) return AGENT_ICON.antigravity;
-  return agent ? MODEL_ICON[agent] : undefined;
+  if (agent && MODEL_ICON[agent]) return MODEL_ICON[agent];
+  return customIconUrl || undefined;
 }
 
-function ModelIcon({ agent, modelId }: { agent?: string; modelId?: string | null }) {
-  const src = modelIconSrc(agent, modelId);
+function ModelIcon({
+  agent,
+  modelId,
+  customIconUrl,
+}: {
+  agent?: string;
+  modelId?: string | null;
+  customIconUrl?: string | null;
+}) {
+  const src = modelIconSrc(agent, modelId, customIconUrl);
   if (src) {
     return (
       <img
@@ -410,6 +420,7 @@ function ModelThinkingChip({
   terminalId,
   transcript,
   agent,
+  customIconUrl,
   models,
   selectedModelId,
   efforts,
@@ -419,6 +430,7 @@ function ModelThinkingChip({
   terminalId: string;
   transcript: ChatTranscript;
   agent?: string;
+  customIconUrl?: string | null;
   models: Item[];
   selectedModelId: string | null;
   efforts: readonly string[];
@@ -489,7 +501,7 @@ function ModelThinkingChip({
         }}
       >
         <span className="flex shrink-0 items-center">
-          <ModelIcon agent={agent} modelId={selectedModelId} />
+          <ModelIcon agent={agent} modelId={selectedModelId} customIconUrl={customIconUrl} />
         </span>
         <span className="min-w-0 truncate @max-[279px]:hidden">{chip.modelLabel}</span>
         {chip.effortShort && (
@@ -535,9 +547,9 @@ function ModelThinkingChip({
                         }
                       }}
                     >
-                      {modelIconSrc(agent, item.id) && (
+                      {modelIconSrc(agent, item.id, customIconUrl) && (
                         <span className="mt-[2px] flex shrink-0 items-center">
-                          <ModelIcon agent={agent} modelId={item.id} />
+                          <ModelIcon agent={agent} modelId={item.id} customIconUrl={customIconUrl} />
                         </span>
                       )}
                       <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
@@ -613,6 +625,7 @@ const MAX_COMPOSER_DISCOVERED = 100;
 function ConnectionModelChip({
   terminalId,
   agent,
+  customIconUrl,
   connectionId,
   connectionName,
   selectedModelId,
@@ -623,6 +636,7 @@ function ConnectionModelChip({
 }: {
   terminalId: string;
   agent?: string;
+  customIconUrl?: string | null;
   connectionId: string;
   connectionName: string;
   selectedModelId: string | null;
@@ -749,7 +763,7 @@ function ConnectionModelChip({
         }}
       >
         <span className="flex shrink-0 items-center">
-          <ModelIcon agent={agent} modelId={selectedModelId} />
+          <ModelIcon agent={agent} modelId={selectedModelId} customIconUrl={customIconUrl} />
         </span>
         <span className="min-w-0 truncate @max-[279px]:hidden">{matchedLabel}</span>
         {activeEffortShort && (
@@ -980,6 +994,18 @@ export function ComposerSettings({
     }
     return null;
   });
+  const customAgentId = useProjectStore((s) => {
+    for (const project of s.projects) {
+      for (const worktree of project.worktrees) {
+        const term = worktree.terminals.find((item) => item.id === terminalId);
+        if (term) return term.customAgentId ?? null;
+      }
+    }
+    return null;
+  });
+  const customIconUrl = useCustomAgentsStore((s) =>
+    customAgentId ? (s.agents.find((a) => a.id === customAgentId)?.iconUrl ?? null) : null,
+  );
   const connection = useHarnessProfilesStore((s) => {
     if (!profileId) return null;
     const profile = s.profiles.find((p) => p.id === profileId);
@@ -1021,6 +1047,7 @@ export function ComposerSettings({
         <ConnectionModelChip
           terminalId={terminalId}
           agent={agent}
+          customIconUrl={customIconUrl}
           connectionId={connection.id}
           connectionName={connection.name}
           selectedModelId={view.model?.id ?? transcript.settings.model ?? null}
@@ -1035,6 +1062,7 @@ export function ComposerSettings({
             terminalId={terminalId}
             transcript={transcript}
             agent={agent}
+            customIconUrl={customIconUrl}
             models={view.models}
             selectedModelId={view.model?.id ?? null}
             efforts={view.efforts}

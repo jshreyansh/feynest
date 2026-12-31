@@ -24,8 +24,8 @@ import "./composerDock.css";
 
 type Dict = ReturnType<typeof useT>;
 
-export function AgentGlyph({ type }: { type?: string | null }) {
-  const icon = agentIcon(type);
+export function AgentGlyph({ type, customAgentId }: { type?: string | null; customAgentId?: string | null }) {
+  const icon = agentIcon(type, customAgentId);
   return icon ? <img src={icon} alt="" className="tc-agent-glyph" /> : <Bot size={16} strokeWidth={1.75} aria-hidden="true" className="tc-agent-glyph" />;
 }
 
@@ -82,7 +82,7 @@ function WorkerResultInlineCard({
   const text = resultText(result, t);
   const head = (
     <>
-      <AgentGlyph type={agent?.type} />
+      <AgentGlyph type={agent?.type} customAgentId={agent?.customAgentId} />
       <span className="tc-result-name">{name}</span>
     </>
   );

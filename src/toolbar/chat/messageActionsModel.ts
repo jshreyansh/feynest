@@ -94,7 +94,7 @@ export function crossForkTarget(agent: string): "claude" | "codex" | null {
 }
 
 /**
- * Determines whether a specific message in the thread should show the Fork action:
+ * Determines whether a specific message in the thread should show the native Fork action:
  * - `"turn"` capability: any message belonging to a valid turn (`turnIndex >= 0`).
  * - `"latest"` capability (ACP tip-only `session/fork`): ONLY the latest finished assistant reply.
  */
@@ -106,4 +106,31 @@ export function canForkAtMessage(input: {
   if (!input.forkCapability) return false;
   if (input.forkCapability === "turn") return input.turnIndex !== null && input.turnIndex >= 0;
   return input.isLatestFinishedAssistant;
+}
+
+export type MessageForkMode = "native-turn" | "native-latest" | "carry-over";
+
+/**
+ * Resolves the honest branching mode for any message across all chat-capable agents:
+ * - `"native-turn"`: Claude & Codex JSONL turn-level fork (including Claude ↔ Codex).
+ * - `"native-latest"`: ACP agent natively advertising `session/fork` on the latest reply.
+ * - `"carry-over"`: Universal honest fallback ("Continue in new chat") for any agent or
+ *   earlier message that does not expose native turn-level forking.
+ */
+export function resolveMessageForkMode(input: {
+  forkCapability: ChatForkCapability | null;
+  isLatestFinishedAssistant: boolean;
+  turnIndex: number | null;
+  hasTranscript: boolean;
+}): MessageForkMode | null {
+  if (input.forkCapability === "turn" && input.turnIndex !== null && input.turnIndex >= 0) {
+    return "native-turn";
+  }
+  if (input.forkCapability === "latest" && input.isLatestFinishedAssistant) {
+    return "native-latest";
+  }
+  if (input.hasTranscript) {
+    return "carry-over";
+  }
+  return null;
 }

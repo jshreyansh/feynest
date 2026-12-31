@@ -1128,6 +1128,7 @@ export class ChatEngine {
       : request.agent === "custom" ? startGenericAcpDriver(driverOptions, {
           name: launch.acpName ?? request.customAgentId ?? "Custom ACP",
           logPrefix: request.customAgentId ?? "acp",
+          customAgentId: request.customAgentId,
           mcpServers: launch.acpMcpServers,
         })
       : startClaudeDriver(driverOptions);
@@ -1384,6 +1385,7 @@ export class ChatEngine {
               ? startGenericAcpDriver(driverOptions, {
                   name: pointer.customAgentId ?? "Custom ACP",
                   logPrefix: pointer.customAgentId ?? "acp",
+                  customAgentId: pointer.customAgentId,
                 })
               : startClaudeDriver(driverOptions);
 

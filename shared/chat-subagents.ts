@@ -7,7 +7,7 @@
  * (`subagentId`) so resumed or follow-up runs never collide with prior runs.
  */
 
-export type SubagentProvider = "claude" | "codex" | "antigravity" | "opencode";
+export type SubagentProvider = "claude" | "codex" | "antigravity" | "opencode" | "acp";
 
 export type SubagentRunState =
   | "queued"
@@ -33,6 +33,10 @@ export interface SubagentRun {
   /** Owning chat / terminal ID. */
   chatId: string;
   provider: SubagentProvider;
+  /** Human-readable harness name for ACP Registry / Custom ACP providers (e.g. "Goose", "Kimi"). */
+  providerName?: string;
+  /** Custom / ACP Registry agent id when owned by a custom ACP chat (e.g. "acp:goose"). */
+  customAgentId?: string;
   providerSessionId?: string;
   processGeneration?: string;
 
@@ -99,6 +103,8 @@ export interface SubagentRunPatch {
   subagentId?: string;
   chatId?: string;
   provider?: SubagentProvider;
+  providerName?: string;
+  customAgentId?: string;
   providerSessionId?: string;
   processGeneration?: string;
   native?: SubagentRun["native"];
@@ -212,6 +218,8 @@ export function patchSubagentRun(
       subagentId: patch.subagentId ?? patch.id,
       chatId: patch.chatId ?? "",
       provider: patch.provider ?? "claude",
+      ...(patch.providerName ? { providerName: patch.providerName } : {}),
+      ...(patch.customAgentId ? { customAgentId: patch.customAgentId } : {}),
       ...(patch.providerSessionId ? { providerSessionId: patch.providerSessionId } : {}),
       ...(patch.processGeneration ? { processGeneration: patch.processGeneration } : {}),
       ...(patch.native ? { native: { ...patch.native } } : {}),
@@ -267,6 +275,12 @@ export function patchSubagentRun(
     subagentId: patch.subagentId ?? existing.subagentId,
     chatId: patch.chatId || existing.chatId,
     provider: patch.provider ?? existing.provider,
+    ...(patch.providerName || existing.providerName
+      ? { providerName: patch.providerName ?? existing.providerName }
+      : {}),
+    ...(patch.customAgentId || existing.customAgentId
+      ? { customAgentId: patch.customAgentId ?? existing.customAgentId }
+      : {}),
     ...(patch.providerSessionId || existing.providerSessionId
       ? { providerSessionId: patch.providerSessionId ?? existing.providerSessionId }
       : {}),

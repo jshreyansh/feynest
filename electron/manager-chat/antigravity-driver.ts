@@ -365,6 +365,7 @@ export function startAntigravityDriver(options: DriverOptions, deps: Antigravity
   return startAcpDriver(options, {
     name: "Antigravity",
     logPrefix: "antigravity",
+    provider: "antigravity",
     clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: false, elicitation: { form: {} } },
     underlyingModeForFullAccess: ["auto", "default"],
     defaultExitPlanMode: "default",

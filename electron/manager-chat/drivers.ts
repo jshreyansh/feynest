@@ -1093,6 +1093,7 @@ export function startOpenCodeDriver(options: DriverOptions, deps: OpenCodeDriver
   return startAcpDriver(options, {
     name: "OpenCode",
     logPrefix: "opencode",
+    provider: "opencode",
     clientCapabilities: { fs: { readTextFile: false, writeTextFile: false }, terminal: true },
     underlyingModeForFullAccess: ["build", "auto", "default"],
     defaultExitPlanMode: "build",
@@ -1145,6 +1146,8 @@ export interface GenericAcpDriverConfig {
   name: string;
   /** Lowercase log prefix (defaults to "acp"). */
   logPrefix?: string;
+  /** Custom / ACP Registry agent id (e.g. "acp:goose", "custom:my-acp"). */
+  customAgentId?: string;
   /** Optional MCP servers passed in ACP `session/new` / `session/load`. */
   mcpServers?: readonly AcpMcpServer[];
   /** Injectable terminal spawn for testing `terminal/*` client requests. */
@@ -1240,6 +1243,8 @@ export function startGenericAcpDriver(
   return startAcpDriver(options, {
     name: config.name,
     logPrefix,
+    provider: "acp",
+    customAgentId: config.customAgentId,
     // Registry & custom ACP agents already carry their exact args in `bridgeArgs`.
     acpArgs: [],
     mcpServers: config.mcpServers,
