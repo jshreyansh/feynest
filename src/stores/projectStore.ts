@@ -329,7 +329,7 @@ function markDirty() {
   useWorkspaceStore.getState().markDirty();
 }
 
-function syncProjectWorktrees(
+export function syncProjectWorktrees(
   project: ProjectData,
   worktrees: ScannedWorktree[],
 ): ProjectData {

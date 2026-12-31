@@ -20,6 +20,9 @@ import { forgetManagerChat } from "./managerChatStore";
 import { buildSceneDocument } from "../canvas/sceneProjection";
 import type { SceneDocument } from "../types/scene";
 import type { WorkspaceCanvas } from "../types/workspace";
+import type { PersistedTerminalData, TerminalData } from "../types";
+import type { ConnectionData } from "./connectionStore";
+import { generateId } from "./projectStore";
 import type { BrowserApproval, BrowserLevel, SiteRule } from "../../shared/browser-permission";
 import { DEFAULT_CANVAS_NAME } from "../types/workspace";
 import { useWorkspaceStore } from "./workspaceStore";
@@ -99,6 +102,33 @@ interface CanvasRegistryActions {
   setWorkspaceManager: (id: string, terminalId: string | null) => void;
   /** Whether an agent on a canvas that isn't open starts with full access again. The open one's is in the project store. */
   setFrozenAutoApprove: (terminalId: string, autoApprove: boolean) => void;
+  /** Add a spawned terminal (and any spawn/extra connections) directly to an inactive workdesk's scene. */
+  addTerminalToBackgroundCanvas: (
+    canvasId: string,
+    projectId: string,
+    worktreeId: string,
+    terminal: TerminalData,
+    connections?: readonly ConnectionData[],
+  ) => boolean;
+  /** Apply a live state patch (sessionId, accountId, type, initialPromptSent, etc.) to a terminal on an inactive workdesk. */
+  patchBackgroundTerminal: (
+    canvasId: string,
+    projectId: string,
+    worktreeId: string,
+    terminalId: string,
+    updater: (terminal: PersistedTerminalData) => PersistedTerminalData,
+  ) => void;
+  /** Remove a terminal (and any connections touching it) from an inactive workdesk's scene. */
+  removeTerminalFromBackgroundCanvas: (
+    canvasId: string,
+    terminalId: string,
+  ) => boolean;
+  /** Sync newly created/removed git worktrees into an inactive workdesk's scene. */
+  syncBackgroundWorktrees: (
+    canvasId: string,
+    projectPath: string,
+    worktrees: { path: string; branch: string; isPrimary: boolean }[],
+  ) => void;
   /**
    * Record this canvas's answer to "which profile do agents work as here?".
    * `null` is not the same as never setting it: it records that the question
@@ -283,6 +313,158 @@ export const useCanvasRegistryStore = create<CanvasRegistryStore>(
         })),
       };
       set({ canvases: canvases.map((c) => (c === home ? { ...c, scene } : c)) });
+      markDirty();
+    },
+
+    addTerminalToBackgroundCanvas: (canvasId, projectId, worktreeId, terminal, connections) => {
+      const { canvases, activeCanvasId } = get();
+      if (canvasId === activeCanvasId) return false;
+      const home = canvases.find((c) => c.id === canvasId);
+      if (!home) return false;
+      const { ptyId: _ptyId, status: _status, ...persistedTerminal } = terminal;
+      let added = false;
+      const nextProjects = home.scene.projects.map((p) => {
+        if (p.id !== projectId) return p;
+        return {
+          ...p,
+          worktrees: p.worktrees.map((w) => {
+            if (w.id !== worktreeId) return w;
+            added = true;
+            return {
+              ...w,
+              terminals: [...w.terminals, persistedTerminal],
+            };
+          }),
+        };
+      });
+      if (!added) return false;
+      const existingConnections: Record<string, ConnectionData> = home.scene.connections ?? {};
+      const nextConnections: Record<string, ConnectionData> = { ...existingConnections };
+      if (connections && connections.length > 0) {
+        for (const conn of connections) {
+          nextConnections[conn.id] = conn;
+        }
+      }
+      const scene: SceneDocument = {
+        ...home.scene,
+        projects: nextProjects,
+        ...(Object.keys(nextConnections).length > 0 ? { connections: nextConnections } : {}),
+      };
+      set({ canvases: canvases.map((c) => (c.id === canvasId ? { ...c, scene } : c)) });
+      markDirty();
+      return true;
+    },
+
+    patchBackgroundTerminal: (canvasId, projectId, worktreeId, terminalId, updater) => {
+      const { canvases, activeCanvasId } = get();
+      if (canvasId === activeCanvasId) return;
+      const home = canvases.find((c) => c.id === canvasId);
+      if (!home) return;
+      let changed = false;
+      const nextProjects = home.scene.projects.map((p) => {
+        if (p.id !== projectId) return p;
+        return {
+          ...p,
+          worktrees: p.worktrees.map((w) => {
+            if (w.id !== worktreeId) return w;
+            return {
+              ...w,
+              terminals: w.terminals.map((t) => {
+                if (t.id !== terminalId) return t;
+                const next = updater(t);
+                if (next !== t) changed = true;
+                return next;
+              }),
+            };
+          }),
+        };
+      });
+      if (!changed) return;
+      const scene: SceneDocument = { ...home.scene, projects: nextProjects };
+      set({ canvases: canvases.map((c) => (c.id === canvasId ? { ...c, scene } : c)) });
+      markDirty();
+    },
+
+    removeTerminalFromBackgroundCanvas: (canvasId, terminalId) => {
+      const { canvases, activeCanvasId } = get();
+      if (canvasId === activeCanvasId) return false;
+      const home = canvases.find((c) => c.id === canvasId);
+      if (!home) return false;
+      let removed = false;
+      const nextProjects = home.scene.projects.map((p) => ({
+        ...p,
+        worktrees: p.worktrees.map((w) => {
+          if (!w.terminals.some((t) => t.id === terminalId)) return w;
+          removed = true;
+          return {
+            ...w,
+            terminals: w.terminals.filter((t) => t.id !== terminalId),
+          };
+        }),
+      }));
+      if (!removed) return false;
+      const existingConnections = home.scene.connections ?? {};
+      const nextConnections: Record<string, ConnectionData> = {};
+      for (const [id, conn] of Object.entries(existingConnections)) {
+        if (
+          (conn.from.kind === "terminal" && conn.from.id === terminalId) ||
+          (conn.to.kind === "terminal" && conn.to.id === terminalId)
+        ) {
+          continue;
+        }
+        nextConnections[id] = conn;
+      }
+      const scene: SceneDocument = {
+        ...home.scene,
+        projects: nextProjects,
+        connections: nextConnections,
+      };
+      set({ canvases: canvases.map((c) => (c.id === canvasId ? { ...c, scene } : c)) });
+      markDirty();
+      return true;
+    },
+
+    syncBackgroundWorktrees: (canvasId, projectPath, worktrees) => {
+      const { canvases, activeCanvasId } = get();
+      if (canvasId === activeCanvasId) return;
+      const home = canvases.find((c) => c.id === canvasId);
+      if (!home) return;
+      let changed = false;
+      const nextProjects = home.scene.projects.map((project) => {
+        if (project.path !== projectPath) return project;
+        const existingByPath = new Map(project.worktrees.map((w) => [w.path, w]));
+        const synced = worktrees.map((wt) => {
+          const existing = existingByPath.get(wt.path);
+          if (!existing) {
+            return {
+              id: generateId(),
+              name: wt.branch,
+              path: wt.path,
+              isPrimary: wt.isPrimary,
+              terminals: [],
+            };
+          }
+          if (existing.name === wt.branch && existing.isPrimary === wt.isPrimary) {
+            return existing;
+          }
+          return { ...existing, name: wt.branch, isPrimary: wt.isPrimary };
+        });
+        if (!synced.some((w) => w.path === project.path)) {
+          const existingMain = existingByPath.get(project.path);
+          if (existingMain) synced.unshift(existingMain);
+        }
+        if (
+          synced.length === project.worktrees.length &&
+          synced.every((worktree, index) => worktree === project.worktrees[index])
+        ) {
+          return project;
+        }
+        changed = true;
+        return { ...project, worktrees: synced };
+      });
+      if (!changed) return;
+      const scene: SceneDocument = { ...home.scene, projects: nextProjects };
+      set({ canvases: canvases.map((c) => (c.id === canvasId ? { ...c, scene } : c)) });
       markDirty();
     },
 

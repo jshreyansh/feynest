@@ -375,7 +375,7 @@ export class ApiServer {
   readonly browser: BrowserService;
 
   private readonly nodePrompts = new NodePromptSender({
-    findNode: (id) => this.findNode(id),
+    findNode: (id, workdeskId) => this.findNode(id, workdeskId),
     deliver: async (delivery) => {
       const result = await this.submitToTerminal({
         terminalId: delivery.terminalId,
@@ -982,14 +982,14 @@ export class ApiServer {
       return this.terminalRemember(id, body);
     }
     if (method === "GET" && pathname === "/workspace/nodes") {
-      return this.workspaceNodes(url.searchParams.get("for"), url.searchParams.get("all") === "1");
+      return this.workspaceNodes(url.searchParams.get("for") ?? caller, url.searchParams.get("all") === "1");
     }
     if (method === "GET" && pathname.match(/^\/workspace\/node\/[^/]+\/[^/]+$/)) {
       const parts = pathname.split("/");
       return this.workspaceNodeState(parts[3], parts[4], caller ?? url.searchParams.get("for"));
     }
     if (method === "GET" && pathname === "/workspace/summary") {
-      return this.workspaceSummary();
+      return this.workspaceSummary(caller ?? url.searchParams.get("for"));
     }
     if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/forget$/)) {
       return this.terminalForget(pathname.split("/")[2], body);
@@ -2486,13 +2486,18 @@ export class ApiServer {
    */
   private async workspaceNodes(forTerminalId: string | null, all: boolean) {
     // An agent sees what it is wired to; the workdesk manager, which reaches
-    // every node in its workdesk, sees everything, as does anyone who asks.
-    const everything =
-      all ||
-      !forTerminalId ||
-      ((await this.execRenderer(
-        `window.__tcApi.isWorkspaceManager(${JSON.stringify(forTerminalId)})`,
-      )) as boolean);
+    // every node in its workdesk (open or background), sees everything, as does anyone who asks.
+    let isCallerManager = false;
+    if (!all && forTerminalId) {
+      const actor = await this.taskTerminal(forTerminalId).catch(() => null);
+      isCallerManager = actor?.manager === true;
+      if (!isCallerManager && !actor) {
+        isCallerManager = Boolean(
+          await this.execRenderer(`window.__tcApi.isWorkspaceManager(${JSON.stringify(forTerminalId)})`),
+        );
+      }
+    }
+    const everything = all || !forTerminalId || isCallerManager;
     const nodes = (await this.execRenderer(
       `window.__tcApi.listWorkspaceNodes(${JSON.stringify(forTerminalId)}, ${JSON.stringify(everything)})`,
     )) as unknown;
@@ -2538,6 +2543,19 @@ export class ApiServer {
   private async requireOpenWorkdesk(terminalId: string): Promise<void> {
     const { here } = (await this.execRenderer(`window.__tcApi.workdeskManager(${JSON.stringify(terminalId)})`)) as { here: boolean };
     if (!here) throw Object.assign(new Error("Your workdesk isn't open in Feynest, so its canvas can't be reached."), { status: 403 });
+  }
+
+  /**
+   * Resolves a terminal's owning workdesk whether that workdesk is currently
+   * open in the window or running in the background. Refuses deleted/unknown
+   * terminals with 403.
+   */
+  private async requireKnownWorkdesk(terminalId: string) {
+    const caller = await this.taskTerminal(terminalId).catch(() => null);
+    if (!caller || !caller.workdesk) {
+      throw Object.assign(new Error("Your workdesk isn't open in Feynest, so its canvas can't be reached."), { status: 403 });
+    }
+    return caller;
   }
 
   /**
@@ -2628,8 +2646,12 @@ export class ApiServer {
         status: 400,
       });
     }
+    const actor = caller ? await this.taskTerminal(caller).catch(() => null) : null;
+    const workdeskId = actor?.workdesk;
     const state = (await this.execRenderer(
-      `window.__tcApi.getNodeState(${JSON.stringify(kind)}, ${JSON.stringify(id)})`,
+      workdeskId
+        ? `window.__tcApi.getNodeState(${JSON.stringify(kind)}, ${JSON.stringify(id)}, ${JSON.stringify(workdeskId)})`
+        : `window.__tcApi.getNodeState(${JSON.stringify(kind)}, ${JSON.stringify(id)})`,
     )) as { type?: string | null } | null;
     if (kind !== "terminal" || !state) return state;
     // `status` is the tile's display state, which follows screen output: a
@@ -2654,11 +2676,18 @@ export class ApiServer {
     };
   }
 
-  /** A node on the open canvas by id alone, with what the manager tools need. */
-  private findNode(id: string) {
-    return this.execRenderer(
-      `window.__tcApi.findPromptTarget(${JSON.stringify(id)})`,
-    ) as Promise<PromptTargetNode | null>;
+  /** A node on the caller's workdesk (active or background) by id alone, with what the manager tools need. */
+  private async findNode(id: string, workdeskId?: string): Promise<PromptTargetNode | null> {
+    const node = (await this.execRenderer(
+      workdeskId
+        ? `window.__tcApi.findPromptTarget(${JSON.stringify(id)}, ${JSON.stringify(workdeskId)})`
+        : `window.__tcApi.findPromptTarget(${JSON.stringify(id)})`,
+    )) as PromptTargetNode | null;
+    if (node && node.kind === "terminal" && node.ptyId == null) {
+      const livePty = this.deps.ptyManager?.findByTerminal?.(id);
+      if (livePty !== undefined) return { ...node, ptyId: livePty };
+    }
+    return node;
   }
 
   private terminalBusyState(terminalType: string | null | undefined, id: string) {
@@ -2672,9 +2701,13 @@ export class ApiServer {
    * recently written journal entries, so "pick up where the last agent
    * left off" is a real read, not aspirational.
    */
-  private async workspaceSummary() {
+  private async workspaceSummary(callerTerminalId?: string | null) {
+    const actor = callerTerminalId ? await this.taskTerminal(callerTerminalId).catch(() => null) : null;
+    const canvasId =
+      actor?.workdesk ??
+      ((await this.execRenderer("window.__tcApi.getActiveCanvasId()")) as string);
     const liveSummary = (await this.execRenderer(
-      "window.__tcApi.getWorkspaceLiveSummary()",
+      `window.__tcApi.getWorkspaceLiveSummary(${JSON.stringify(canvasId)})`,
     )) as {
       terminalCount: number;
       browserCount: number;
@@ -2684,9 +2717,6 @@ export class ApiServer {
       /** Paths of the files shown on the canvas. */
       files?: string[];
     };
-    const canvasId = (await this.execRenderer(
-      "window.__tcApi.getActiveCanvasId()",
-    )) as string;
 
     const { getMemoryDirForWorkspace, scanMemoryDir } = await import(
       "./memory-service.js"
@@ -2727,7 +2757,7 @@ export class ApiServer {
       .filter((n) => n.kind !== "event" && n.kind !== "handover" && n.status === "active")
       .map(compactNote);
     // Where a worker can be opened (spawn_terminal's folder).
-    const projects = (await this.execRenderer(`window.__tcApi.getProjects()`)) as Array<{ worktrees: Array<{ path: string }> }>;
+    const projects = (await this.execRenderer(`window.__tcApi.getProjects(${JSON.stringify(canvasId)})`)) as Array<{ worktrees: Array<{ path: string }> }>;
     const folders = [...new Set(projects.flatMap((p) => p.worktrees.map((w) => w.path)))];
     return { ...liveSummary, folders, handover, workdeskNotes, recentActivity, recentJournal, digest: this.deps.recallService.digest() };
   }
@@ -2961,22 +2991,21 @@ export class ApiServer {
     );
   }
 
-  /** Backs the send_prompt_to_node MCP tool. */
+  /** Backs the send_prompt_to_node MCP tool. Works on both active and background workdesks. */
   private async sendPromptToNode(terminalId: string, body: any) {
-    await this.requireOpenWorkdesk(terminalId);
-    const manager = Boolean(await this.execRenderer(`window.__tcApi.isWorkspaceManager(${JSON.stringify(terminalId)})`));
-    if (!manager) requireOwnedNode(terminalId, await this.findNode(typeof body?.id === "string" ? body.id : ""));
+    const actor = await this.requireKnownWorkdesk(terminalId);
+    const manager = actor.manager;
+    if (!manager) requireOwnedNode(terminalId, await this.findNode(typeof body?.id === "string" ? body.id : "", actor.workdesk));
     if (body?.watch !== undefined && typeof body.watch !== "boolean") throw new Error("watch must be a boolean");
     const before = this.turnNow(body?.id);
-    const result = await this.nodePrompts.send(terminalId, body, { isManager: manager });
+    const result = await this.nodePrompts.send(terminalId, body, { isManager: manager, workdeskId: actor.workdesk });
     if (result?.ok && typeof body?.id === "string") {
       // One sent twice went in once.
       const promptEpisode = result.duplicate ? undefined : this.deps.watches?.notePromptSent(body.id, before.busy, { seqAtPrompt: before.seq });
       if (!result.duplicate) this.deps.delegationPrompted?.(terminalId, body.id, before.seq, before.busy);
       if (body.watch !== false && this.deps.watches) {
-        const target = await this.findNode(body.id);
-        const workdesk = await this.execRenderer("window.__tcApi.getActiveCanvasId()") as string;
-        this.deps.watches.register({ subscriberId: terminalId, targetId: body.id, targetTitle: (await this.taskTerminal(body.id).catch(() => null))?.name ?? body.id, workdesk, until: "settled", includeWaiting: false, confidence: watchConfidenceFor(target?.terminalType ?? "shell", false), sinceEpisode: promptEpisode });
+        const target = await this.findNode(body.id, actor.workdesk);
+        this.deps.watches.register({ subscriberId: terminalId, targetId: body.id, targetTitle: (await this.taskTerminal(body.id).catch(() => null))?.name ?? body.id, workdesk: actor.workdesk, until: "settled", includeWaiting: false, confidence: watchConfidenceFor(target?.terminalType ?? "shell", false), sinceEpisode: promptEpisode });
       }
     }
     return result;
@@ -3497,7 +3526,7 @@ export class ApiServer {
    * workdesk; non-managers may only watch nodes they started or have a wire to ask.
    */
   private async watchNodeFor(terminalId: string, body: any) {
-    await this.requireOpenWorkdesk(terminalId);
+    const actor = await this.requireKnownWorkdesk(terminalId);
     if (!this.deps.watches) {
       throw Object.assign(new Error("Node watches are not enabled in this session."), { status: 503, code: "watches_unavailable" });
     }
@@ -3513,17 +3542,17 @@ export class ApiServer {
     if (includeWaitingRaw !== undefined && typeof includeWaitingRaw !== "boolean") {
       throw Object.assign(new Error("include_waiting must be a boolean."), { status: 400, code: "invalid_include_waiting" });
     }
-    const node = await this.findNode(targetId);
+    const node = await this.findNode(targetId, actor.workdesk);
     if (!node) {
       throw Object.assign(new Error(`No node with id "${targetId}" on this canvas.`), { status: 404, code: "not_found" });
     }
     if (node.kind !== "terminal") {
       throw Object.assign(new Error(`"${targetId}" is a ${node.kind}; only terminals can be watched.`), { status: 400, code: "not_a_terminal" });
     }
-    const isManager = Boolean(await this.execRenderer(`window.__tcApi.isWorkspaceManager(${JSON.stringify(terminalId)})`));
+    const isManager = actor.manager;
     if (!isManager) {
       const startedByCaller = node.startedBy === `terminal:${terminalId}`;
-      const wiredToAsk = startedByCaller ? true : await this.reachesAgent(terminalId, targetId);
+      const wiredToAsk = startedByCaller ? true : (actor.here ? await this.reachesAgent(terminalId, targetId) : false);
       if (!startedByCaller && !wiredToAsk) {
         throw Object.assign(
           new Error(`Only the workdesk manager, the agent that started "${targetId}", or an agent wired to ask it may watch it.`),
@@ -3531,7 +3560,7 @@ export class ApiServer {
         );
       }
     }
-    const workdesk = (await this.execRenderer("window.__tcApi.getActiveCanvasId()")) as string;
+    const workdesk = actor.workdesk;
     await this.deps.activity?.refresh(targetId);
     const inChat = this.deps.chat?.running(targetId) === true;
     const confidence = watchConfidenceFor(node.terminalType, inChat);
@@ -3549,7 +3578,7 @@ export class ApiServer {
 
   /** Backs the unwatch_node MCP tool: cancels a watch owned by the caller. */
   private async unwatchNodeFor(terminalId: string, body: any) {
-    await this.requireOpenWorkdesk(terminalId);
+    await this.requireKnownWorkdesk(terminalId);
     if (!this.deps.watches) {
       throw Object.assign(new Error("Node watches are not enabled in this session."), { status: 503, code: "watches_unavailable" });
     }
@@ -3570,7 +3599,7 @@ export class ApiServer {
    * or a long-running service (settles immediately as "left running").
    */
   private async reportBackgroundFor(terminalId: string, body: any) {
-    await this.requireOpenWorkdesk(terminalId);
+    await this.requireKnownWorkdesk(terminalId);
     const kind = body?.kind;
     if (kind !== "finite" && kind !== "service") {
       throw Object.assign(new Error('kind must be "finite" or "service".'), { status: 400, code: "invalid_kind" });
@@ -3606,15 +3635,23 @@ export class ApiServer {
 
   /** Backs the close_node MCP tool: managers can close any agent-started node; non-managers can only close nodes they started themselves. */
   private async closeNodeFor(terminalId: string, body: any) {
-    await this.requireOpenWorkdesk(terminalId);
-    const isManager = Boolean(
-      await this.execRenderer(
-        `window.__tcApi.isWorkspaceManager(${JSON.stringify(terminalId)})`,
-      ),
-    );
+    let isManager: boolean;
+    let workdeskId: string | undefined;
+    if (body?.kind === "browser") {
+      await this.requireOpenWorkdesk(terminalId);
+      isManager = Boolean(
+        await this.execRenderer(
+          `window.__tcApi.isWorkspaceManager(${JSON.stringify(terminalId)})`,
+        ),
+      );
+    } else {
+      const actor = await this.requireKnownWorkdesk(terminalId);
+      isManager = actor.manager;
+      workdeskId = actor.workdesk;
+    }
     return closeNode(
       {
-        findNode: (id) => this.findNode(id),
+        findNode: (id) => this.findNode(id, workdeskId),
         busyState: async (node) => {
           // What it left running may have ended, or begun, since the last look.
           await this.deps.activity?.refresh(node.id);
@@ -3679,8 +3716,8 @@ export class ApiServer {
   }
 
   /** Creates a clean isolated git worktree for a parallel worker and syncs it to the renderer. */
-  private async provisionIsolatedWorktree(repo: string, folder: string, labelHint: string): Promise<IsolatedWorktree> {
-    const project = await this.projectHolding(folder);
+  private async provisionIsolatedWorktree(repo: string, folder: string, labelHint: string, workdeskId?: string): Promise<IsolatedWorktree> {
+    const project = await this.projectHolding(folder, workdeskId);
     const slug = slugify(labelHint || "worker").slice(0, 24) || "worker";
     const suffix = randomUUID().slice(0, 6);
     const branch = `feynest/${slug}-${suffix}`;
@@ -3692,44 +3729,55 @@ export class ApiServer {
     await copyWorktreeFiles(repo, wtPath, [".env", ".env.local", ".env.development.local"]).catch(() => {});
     const made = { repoPath: repo, worktreePath: wtPath, branch, baseBranch, uncommitted };
     try {
-      await this.showWorktrees(project);
+      await this.showWorktrees(project, workdeskId);
     } catch (err) {
-      await this.discardIsolatedWorktree(made);
+      await this.discardIsolatedWorktree(made, workdeskId);
       throw err;
     }
     return made;
   }
 
   /** The workdesk's project a folder belongs to. Refused before anything is made in a folder that isn't one of its own. */
-  private async projectHolding(folder: string): Promise<string> {
-    const projects = (await this.execRenderer("window.__tcApi.getProjects()")) as Array<{ path?: string; worktrees: Array<{ path: string }> }>;
+  private async projectHolding(folder: string, workdeskId?: string): Promise<string> {
+    const projects = (await this.execRenderer(
+      workdeskId
+        ? `window.__tcApi.getProjects(${JSON.stringify(workdeskId)})`
+        : "window.__tcApi.getProjects()",
+    )) as Array<{ path?: string; worktrees: Array<{ path: string }> }>;
     const folders = projects.flatMap((p) => p.worktrees.map((w) => ({ projectId: p.path ?? w.path, worktreeId: w.path, path: w.path })));
     const found = pickFolder(folders, folder);
     if (!found) throw Object.assign(new Error(notAFolderHere(folder, folders)), { status: 400, code: "not_a_workdesk_folder" });
     return found.projectId;
   }
 
-  private async showWorktrees(project: string): Promise<void> {
+  private async showWorktrees(project: string, workdeskId?: string): Promise<void> {
     const worktrees = this.deps.projectScanner.listWorktrees(project);
-    await this.execRenderer(`window.__tcApi.syncWorktrees(${JSON.stringify(project)}, ${JSON.stringify(worktrees)})`);
+    await this.execRenderer(
+      workdeskId
+        ? `window.__tcApi.syncWorktrees(${JSON.stringify(project)}, ${JSON.stringify(worktrees)}, ${JSON.stringify(workdeskId)})`
+        : `window.__tcApi.syncWorktrees(${JSON.stringify(project)}, ${JSON.stringify(worktrees)})`,
+    );
   }
 
   /** Takes back a worktree made for a worker that never opened: nothing has been done in it. */
-  private async discardIsolatedWorktree({ repoPath, worktreePath, branch }: IsolatedWorktree): Promise<void> {
+  private async discardIsolatedWorktree({ repoPath, worktreePath, branch }: IsolatedWorktree, workdeskId?: string): Promise<void> {
     try {
       await changeWorktrees(repoPath, buildGitWorktreeRemoveArgs(worktreePath));
       await changeWorktrees(repoPath, ["branch", "-D", branch]);
     } catch (err) {
       console.warn(`[spawn] couldn't remove the unused worktree ${worktreePath}: ${err instanceof Error ? err.message : String(err)}`);
     }
-    await this.projectHolding(repoPath).then((project) => this.showWorktrees(project)).catch(() => undefined);
+    await this.projectHolding(repoPath, workdeskId).then((project) => this.showWorktrees(project, workdeskId)).catch(() => undefined);
   }
 
-  /** Backs the spawn_terminal MCP tool. */
+  /** Backs the spawn_terminal MCP tool. Works on both active and background workdesks. */
   private async spawnTerminal(terminalId: string, body: any) {
-    await this.requireOpenWorkdesk(terminalId);
+    const actor = await this.requireKnownWorkdesk(terminalId);
+    const workdeskId = actor.workdesk;
     const connectTo = body?.connectTo;
-    if (connectTo !== undefined && !(connectTo?.kind === "terminal" && connectTo?.id === terminalId)) await this.requireWorkspaceManager(terminalId);
+    if (connectTo !== undefined && !(connectTo?.kind === "terminal" && connectTo?.id === terminalId)) {
+      if (!actor.manager) await this.requireWorkspaceManager(terminalId);
+    }
     const type = typeof body?.type === "string" ? body.type : "shell";
     const prompt = typeof body?.prompt === "string" && body.prompt.trim() ? body.prompt : undefined;
     // Only an agent is launched with its first message; a shell or lazygit
@@ -3812,7 +3860,7 @@ export class ApiServer {
           const others = this.deps.delegations?.activeWritersInFolder(checkout, { sameCheckout: (a, b) => !checkouts.has(a) || checkouts.get(a) === b }) ?? [];
           if (isolateOpt === "worktree" || (isolateOpt === "auto" && Boolean(prompt) && others.length > 0)) {
             try {
-              const made = await this.provisionIsolatedWorktree(checkout, base, name ?? role ?? type);
+              const made = await this.provisionIsolatedWorktree(checkout, base, name ?? role ?? type, workdeskId);
               isolatedInfo = made;
               isolationMode = "worktree";
               if (made.uncommitted.length > 0) {
@@ -3843,7 +3891,7 @@ export class ApiServer {
         opened: async (opened) => {
           const rec = this.deps.delegations?.beginAttempt({
             kind: "worker",
-            workdeskId: ((await this.execRenderer("window.__tcApi.getActiveCanvasId()").catch(() => "")) as string) || "default",
+            workdeskId: workdeskId || "default",
             subscriberId: terminalId,
             targetId: opened.id,
             targetTitle: name ?? opened.name ?? opened.id,
@@ -3867,7 +3915,7 @@ export class ApiServer {
         },
         refused: async () => {
           this.deps.registerToolPack?.(newTerminalId, null);
-          if (isolatedInfo) await this.discardIsolatedWorktree(isolatedInfo);
+          if (isolatedInfo) await this.discardIsolatedWorktree(isolatedInfo, workdeskId);
         },
       },
     );
@@ -3888,7 +3936,7 @@ export class ApiServer {
     };
 
     if (watch && result?.ok && typeof result.id === "string" && this.deps.watches) {
-      const workdesk = (await this.execRenderer("window.__tcApi.getActiveCanvasId()")) as string;
+      const workdesk = workdeskId;
       const sinceEpisode = prompt ? this.deps.watches.episodeOf(result.id) : undefined;
       const confidence = watchConfidenceFor(type, false);
       const registered = this.deps.watches.register({
@@ -3923,10 +3971,14 @@ export class ApiServer {
       const delegation = await launchPolicy(caller, type ?? "shell", (id) => this.taskTerminal(id), approved, folder);
       requireRealFolderScope(caller, folder);
       await this.deps.authorizeWorkerLaunch?.(caller.id, type ?? "shell", approved);
-      if (connectTo !== undefined) await this.requireWorkspaceManager(terminalId);
+      if (connectTo !== undefined && !caller.manager) await this.requireWorkspaceManager(terminalId);
       const inheritWorkdeskTrust = async (targetDir: string | undefined) => {
         if (!caller.manager || !targetDir || !isTrustAgent(type)) return;
-        const projects = (await this.execRenderer("window.__tcApi.getProjects()").catch(() => [])) as Array<{
+        const projects = (await this.execRenderer(
+          caller.workdesk
+            ? `window.__tcApi.getProjects(${JSON.stringify(caller.workdesk)})`
+            : "window.__tcApi.getProjects()",
+        ).catch(() => [])) as Array<{
           worktrees?: Array<{ path?: string }>;
         }>;
         const candidateRepos = projects.flatMap((p) =>

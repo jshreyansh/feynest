@@ -1,5 +1,6 @@
 import { useProjectStore } from "../stores/projectStore";
 import { useTerminalRuntimeStateStore } from "../stores/terminalRuntimeStateStore";
+import { getTerminalPtyId } from "../terminal/terminalRuntimeStore";
 
 /**
  * Shared by sceneConnectionActions.ts's wire-up notice and App.tsx's
@@ -35,7 +36,8 @@ export function sessionHeldByOtherTerminal(provider: string, sessionId: string, 
  */
 export function getLivePtyId(terminalId: string): number | null {
   const patch = useTerminalRuntimeStateStore.getState().terminals[terminalId];
-  return patch && "ptyId" in patch ? (patch.ptyId ?? null) : null;
+  if (patch && "ptyId" in patch && patch.ptyId != null) return patch.ptyId;
+  return getTerminalPtyId(terminalId);
 }
 
 /** A terminal's name as the chat shows it, or null when it's gone. */

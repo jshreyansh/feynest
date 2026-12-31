@@ -1389,7 +1389,9 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
       inputSchema: {},
     },
     async () => {
-      const result = await apiRequest("GET", "/workspace/summary");
+      const terminalId = getTerminalId();
+      const suffix = terminalId ? `?for=${encodeURIComponent(terminalId)}` : "";
+      const result = await apiRequest("GET", `/workspace/summary${suffix}`);
       return textResult(JSON.stringify(result, null, 2));
     },
   );

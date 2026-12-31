@@ -101,7 +101,7 @@ import { endpointRole, isOnCanvas, nodeTitle, wireEndsOf } from "./canvas/wireEn
 import { ABILITY_WORDS } from "../shared/node-contracts";
 import { startTasks } from "./tasks/taskStore";
 import { agentNameOf, agentNames, agentsIn, cleanRoleName, nameFromPrompt } from "./tasks/agentNames";
-import { keepAgentNamesSettled } from "./tasks/stableAgentNames";
+import { keepAgentNamesSettled, withAgentName } from "./tasks/stableAgentNames";
 import { noteEnd, noteEnds, placedTasks } from "./canvas/noteEnds";
 import { noteNotOpened, refusedUnopened } from "./actions/stateGuard";
 import { addNote, noteById, notes, setNoteText } from "./board/notes";
@@ -163,7 +163,16 @@ import { startRemoteHosts, useRemoteStore } from "./remote/remoteStore";
 import { updateWindowTitle } from "./titleHelper";
 import { resolveTerminalWithRuntimeState, useTerminalRuntimeStateStore } from "./stores/terminalRuntimeStateStore";
 import { logSlowRendererPath } from "./utils/devPerf";
-import { selectAllTerminalRuntime, sleepLaunchFor } from "./terminal/terminalRuntimeStore";
+import {
+  destroyTerminalRuntimesById,
+  ensureTerminalRuntime,
+  getTerminalRuntime,
+  selectAllTerminalRuntime,
+  sleepLaunchFor,
+} from "./terminal/terminalRuntimeStore";
+import { pickPlacement } from "./canvas/terminalPlacement";
+import { defaultConnectionType } from "../shared/connection-types";
+import type { ConnectionData } from "./stores/connectionStore";
 import { performContextualSelectAll } from "./utils/contextualSelectAll";
 import { terminalStartedBy } from "../shared/worker-cap";
 import { notAFolderHere, pickFolder } from "../shared/workdesk-folders";
@@ -970,12 +979,73 @@ export function App() {
   }, []);
 
   useEffect(() => {
+    const findCanvasView = (workdeskId?: string | null) => {
+      const { canvases, activeCanvasId } = useCanvasRegistryStore.getState();
+      const targetId = workdeskId && workdeskId.trim() ? workdeskId.trim() : activeCanvasId;
+      if (targetId === activeCanvasId) {
+        return {
+          canvasId: activeCanvasId,
+          isActive: true,
+          projects: useProjectStore.getState().projects,
+          cards: useBrowserCardStore.getState().cards,
+          board: useBoardStore.getState().elements,
+          connections: Object.values(useConnectionStore.getState().connections),
+          files: Object.values(useFileTileStore.getState().tiles).map((tile) => tile.path),
+          workspaceManagerTerminalId: getWorkspaceManagerTerminalId(activeCanvasId),
+        };
+      }
+      const canvas = canvases.find((c) => c.id === targetId);
+      if (!canvas) return null;
+      return {
+        canvasId: canvas.id,
+        isActive: false,
+        projects: canvas.scene?.projects ?? [],
+        cards: canvas.scene?.browserCards ?? {},
+        board: canvas.scene?.board ?? [],
+        connections: Object.values(canvas.scene?.connections ?? {}),
+        files: Object.values(canvas.scene?.fileTiles ?? {}).map((tile) => tile.path),
+        workspaceManagerTerminalId: canvas.workspaceManagerTerminalId ?? null,
+      };
+    };
+
+    const findTerminalInAnyCanvas = (terminalId: string) => {
+      const { canvases, activeCanvasId } = useCanvasRegistryStore.getState();
+      const activeFound = findTerminal(terminalId);
+      if (activeFound) {
+        return { ...activeFound, canvasId: activeCanvasId, isActive: true };
+      }
+      for (const canvas of canvases) {
+        if (canvas.id === activeCanvasId) continue;
+        for (const project of canvas.scene?.projects ?? []) {
+          for (const worktree of project.worktrees) {
+            const terminal = worktree.terminals.find((t) => t.id === terminalId);
+            if (terminal) {
+              return { terminal, worktree, project, canvasId: canvas.id, isActive: false };
+            }
+          }
+        }
+      }
+      return null;
+    };
+
+    const resolveTerminalOnCanvas = (terminal: any, isActive: boolean) => {
+      if (isActive) return resolveTerminalWithRuntimeState(terminal);
+      const runtime = getTerminalRuntime(terminal.id);
+      const ptyId = getLivePtyId(terminal.id);
+      return {
+        ...terminal,
+        ...(runtime ? { status: runtime.currentStatus } : {}),
+        ...(ptyId != null ? { ptyId } : {}),
+      };
+    };
+
     const api = {
-      getProjects: () => {
-        const { projects } = useProjectStore.getState();
+      getProjects: (workdeskId?: string) => {
+        const view = findCanvasView(workdeskId);
+        if (!view) return [];
         return JSON.parse(
           JSON.stringify(
-            projects.map((p: any) => ({
+            view.projects.map((p: any) => ({
               id: p.id,
               name: p.name,
               path: p.path,
@@ -985,7 +1055,7 @@ export function App() {
                 name: w.name,
                 path: w.path,
                 terminals: w.terminals.map((t: any) => {
-                  const liveTerminal = resolveTerminalWithRuntimeState(t);
+                  const liveTerminal = resolveTerminalOnCanvas(t, view.isActive);
                   return {
                     id: liveTerminal.id,
                     title: liveTerminal.title,
@@ -1048,8 +1118,13 @@ export function App() {
         return await closeTerminalInScene(projectId, worktreeId, terminalId);
       },
 
-      syncWorktrees: (projectPath: string, worktrees: any[]) => {
-        useProjectStore.getState().syncWorktrees(projectPath, worktrees);
+      syncWorktrees: (projectPath: string, worktrees: any[], workdeskId?: string) => {
+        const { activeCanvasId } = useCanvasRegistryStore.getState();
+        if (!workdeskId || workdeskId === activeCanvasId) {
+          useProjectStore.getState().syncWorktrees(projectPath, worktrees);
+        } else {
+          useCanvasRegistryStore.getState().syncBackgroundWorktrees(workdeskId, projectPath, worktrees);
+        }
         return true;
       },
 
@@ -1231,17 +1306,33 @@ export function App() {
         (await import("./board/agentOps")).applyCanvasRequest(...args),
 
       listWorkspaceNodes: (forTerminalId?: string | null, everything = true) => {
-        // Seen from the asking terminal: itself, which way each node is
-        // wired to it, what the wire is for and what it may do there.
-        // Without `everything`, only those nodes: an agent's view grows with
-        // its wires, not with the canvas.
+        // Scope strictly to the calling terminal's own workdesk so a background
+        // workdesk's agent never sees another open workdesk's nodes.
+        const owner = forTerminalId ? findTerminalInAnyCanvas(forTerminalId) : null;
+        if (forTerminalId && !owner) return [];
+        const view = owner ? findCanvasView(owner.canvasId) : findCanvasView();
+        if (!view) return [];
+
         const wires = new Map<string, { wire: string; purpose?: string; can: string[] }>();
-        if (forTerminalId) {
+        if (forTerminalId && view.isActive) {
           for (const end of wireEndsOf("terminal", forTerminalId)) {
             wires.set(`${end.kind === "note" ? end.role : end.kind}:${end.id}`, {
               wire: end.plain ? "relates_only" : end.direction,
               ...(end.purpose ? { purpose: end.purpose } : {}),
               can: end.can.map((ability) => ABILITY_WORDS[ability]),
+            });
+          }
+        } else if (forTerminalId && !view.isActive) {
+          for (const conn of view.connections) {
+            const fromMe = conn.from.kind === "terminal" && conn.from.id === forTerminalId;
+            const toMe = conn.to.kind === "terminal" && conn.to.id === forTerminalId;
+            if (!fromMe && !toMe) continue;
+            const other = fromMe ? conn.to : conn.from;
+            const wire = conn.twoWay || conn.origin === "spawn" ? "both_ways" : fromMe ? "to_it" : "from_it";
+            wires.set(`${other.kind}:${other.id}`, {
+              wire,
+              ...(conn.purpose ? { purpose: conn.purpose } : {}),
+              can: [],
             });
           }
         }
@@ -1262,12 +1353,12 @@ export function App() {
           can?: string[];
         }> = [];
 
-        const { projects } = useProjectStore.getState();
-        for (const project of projects) {
+        const names = view.isActive ? null : agentNames(agentsIn(view.projects));
+        for (const project of view.projects) {
           for (const worktree of project.worktrees) {
             for (const terminal of worktree.terminals) {
               if (terminal.stashed) continue;
-              const live = resolveTerminalWithRuntimeState(terminal);
+              const live = resolveTerminalOnCanvas(terminal, view.isActive);
               nodes.push({
                 kind: "terminal",
                 id: live.id,
@@ -1277,15 +1368,14 @@ export function App() {
                 h: live.height,
                 type: live.type,
                 status: live.status,
-                title: agentNameOf(live) || null,
+                title: (view.isActive ? agentNameOf(live) : (live.customTitle?.trim() || names?.get(live.id) || agentNameOf(live))) || null,
                 startedBy: terminalStartedBy(live),
               });
             }
           }
         }
 
-        const { cards } = useBrowserCardStore.getState();
-        for (const card of Object.values(cards)) {
+        for (const card of Object.values(view.cards)) {
           nodes.push({
             kind: "browser",
             id: card.id,
@@ -1300,18 +1390,35 @@ export function App() {
           });
         }
 
-        // Where each shows: Needs you while a drawing request waits on it, as the person sees it.
-        const columns = shownColumnsNow(placedTasks().map(({ task }) => task));
-        for (const end of noteEnds()) {
-          nodes.push({
-            kind: end.role,
-            id: end.id,
-            ...end.rect,
-            type: null,
-            status: columns.get(end.id) ?? null,
-            title: end.title,
-            startedBy: null,
-          });
+        if (view.isActive) {
+          // Where each shows: Needs you while a drawing request waits on it, as the person sees it.
+          const columns = shownColumnsNow(placedTasks().map(({ task }) => task));
+          for (const end of noteEnds()) {
+            nodes.push({
+              kind: end.role,
+              id: end.id,
+              ...end.rect,
+              type: null,
+              status: columns.get(end.id) ?? null,
+              title: end.title,
+              startedBy: null,
+            });
+          }
+        } else {
+          for (const note of notes(view.board)) {
+            nodes.push({
+              kind: "note",
+              id: note.id,
+              x: note.x,
+              y: note.y,
+              w: note.w,
+              h: note.h,
+              type: null,
+              status: null,
+              title: note.title,
+              startedBy: null,
+            });
+          }
         }
 
         if (forTerminalId) {
@@ -1331,34 +1438,46 @@ export function App() {
         return JSON.parse(JSON.stringify(nodes));
       },
 
-      getNodeState: (kind: "terminal" | "browser" | "note", id: string) => {
+      getNodeState: (kind: "terminal" | "browser" | "note", id: string, workdeskId?: string) => {
+        const view = findCanvasView(workdeskId);
+        if (!view) return null;
         if (kind === "terminal") {
-          const found = findTerminal(id);
-          if (!found) return null;
-          const live = resolveTerminalWithRuntimeState(found.terminal);
-          return JSON.parse(
-            JSON.stringify({
-              kind: "terminal",
-              id: live.id,
-              type: live.type,
-              status: live.status,
-              title: agentNameOf(live) || null,
-              startedBy: terminalStartedBy(live),
-              x: live.x,
-              y: live.y,
-              w: live.width,
-              h: live.height,
-              worktreePath: found.worktree.path,
-            }),
-          );
+          for (const project of view.projects) {
+            for (const worktree of project.worktrees) {
+              const terminal = worktree.terminals.find((t) => t.id === id);
+              if (!terminal) continue;
+              const live = resolveTerminalOnCanvas(terminal, view.isActive);
+              const names = view.isActive ? null : agentNames(agentsIn(view.projects));
+              return JSON.parse(
+                JSON.stringify({
+                  kind: "terminal",
+                  id: live.id,
+                  type: live.type,
+                  status: live.status,
+                  title: (view.isActive ? agentNameOf(live) : (live.customTitle?.trim() || names?.get(live.id) || agentNameOf(live))) || null,
+                  startedBy: terminalStartedBy(live),
+                  x: live.x,
+                  y: live.y,
+                  w: live.width,
+                  h: live.height,
+                  worktreePath: worktree.path,
+                }),
+              );
+            }
+          }
+          return null;
         }
         if (kind === "browser") {
-          const card = useBrowserCardStore.getState().cards[id];
+          const card = view.cards[id];
           if (!card) return null;
           return JSON.parse(JSON.stringify(card));
         }
         if (kind === "note") {
-          const note = noteById(id);
+          if (view.isActive) {
+            const note = noteById(id);
+            return note ? { kind: "note", ...note } : null;
+          }
+          const note = notes(view.board).find((n) => n.id === id);
           return note ? { kind: "note", ...note } : null;
         }
         return null;
@@ -1394,9 +1513,20 @@ export function App() {
         const by = `terminal:${opts.requesterTerminalId}` as const;
         if (opts.kind === "terminal") {
           const found = findTerminal(opts.id);
-          if (!found) return { ok: false, reason: "not_found" };
-          const closed = await closeTerminalInScene(found.project.id, found.worktree.id, opts.id, by, opts.reason);
-          return closed ? { ok: true } : { ok: false, reason: "jobs_kept_running" };
+          if (found) {
+            const closed = await closeTerminalInScene(found.project.id, found.worktree.id, opts.id, by, opts.reason);
+            return closed ? { ok: true } : { ok: false, reason: "jobs_kept_running" };
+          }
+          const bgTarget = findTerminalInAnyCanvas(opts.id);
+          const bgRequester = findTerminalInAnyCanvas(opts.requesterTerminalId);
+          if (!bgTarget || !bgRequester || bgTarget.canvasId !== bgRequester.canvasId) {
+            return { ok: false, reason: "not_found" };
+          }
+          destroyTerminalRuntimesById([opts.id], bgTarget.canvasId);
+          void window.feynest?.terminal?.destroyByTerminal?.(opts.id)?.catch(() => {});
+          const removed = useCanvasRegistryStore.getState().removeTerminalFromBackgroundCanvas(bgTarget.canvasId, opts.id);
+          if (removed) window.feynest?.mobile?.notifyWorkdesksChanged?.();
+          return removed ? { ok: true } : { ok: false, reason: "not_found" };
         }
         if (!useBrowserCardStore.getState().cards[opts.id]) {
           return { ok: false, reason: "not_found" };
@@ -1408,59 +1538,78 @@ export function App() {
       // Backs send_prompt_to_node: which kind of node an id is, and for a
       // terminal what delivery needs. The manager addresses by id alone, so
       // the kind is looked up here rather than trusted from the caller.
-      findPromptTarget: (id: string) => {
-        const found = findTerminal(id);
-        if (found) {
-          return {
-            kind: "terminal" as const,
-            id,
-            ptyId: getLivePtyId(id),
-            terminalType: found.terminal.type,
-            worktreePath: found.worktree.path,
-            startedBy: terminalStartedBy(found.terminal),
-          };
+      findPromptTarget: (id: string, workdeskId?: string) => {
+        const view = findCanvasView(workdeskId);
+        if (!view) return null;
+        for (const project of view.projects) {
+          for (const worktree of project.worktrees) {
+            const terminal = worktree.terminals.find((t) => t.id === id);
+            if (terminal) {
+              return {
+                kind: "terminal" as const,
+                id,
+                ptyId: getLivePtyId(id),
+                terminalType: terminal.type,
+                worktreePath: worktree.path,
+                startedBy: terminalStartedBy(terminal),
+              };
+            }
+          }
         }
-        const card = useBrowserCardStore.getState().cards[id];
+        const card = view.cards[id];
         if (card) {
           return { kind: "browser" as const, id, startedBy: card.spawnedBy ?? "user" };
         }
-        const end = noteEnd(id);
-        if (end) {
-          const note = useBoardStore.getState().elements.find((e) => e.id === id);
-          const author = note && "author" in note ? note.author : undefined;
-          return { kind: end.role, id, startedBy: author && typeof author === "object" && "terminalId" in author && typeof author.terminalId === "string" ? `terminal:${author.terminalId}` : "user" };
+        if (view.isActive) {
+          const end = noteEnd(id);
+          if (end) {
+            const note = useBoardStore.getState().elements.find((e) => e.id === id);
+            const author = note && "author" in note ? note.author : undefined;
+            return { kind: end.role, id, startedBy: author && typeof author === "object" && "terminalId" in author && typeof author.terminalId === "string" ? `terminal:${author.terminalId}` : "user" };
+          }
+        } else {
+          const note = notes(view.board).find((n) => n.id === id);
+          if (note) {
+            return { kind: "note" as const, id, startedBy: "user" };
+          }
         }
         return null;
       },
 
-      getWorkspaceLiveSummary: () => {
-        const { projects } = useProjectStore.getState();
+      getWorkspaceLiveSummary: (workdeskId?: string) => {
+        const view = findCanvasView(workdeskId);
+        if (!view) {
+          return {
+            terminalCount: 0,
+            browserCount: 0,
+            noteCount: 0,
+            connectionCount: 0,
+            statusCounts: {},
+            files: [],
+          };
+        }
         let terminalCount = 0;
         const statusCounts: Record<string, number> = {};
-        for (const project of projects) {
+        for (const project of view.projects) {
           for (const worktree of project.worktrees) {
             for (const terminal of worktree.terminals) {
               if (terminal.stashed) continue;
               terminalCount++;
-              const live = resolveTerminalWithRuntimeState(terminal);
+              const live = resolveTerminalOnCanvas(terminal, view.isActive);
               statusCounts[live.status] = (statusCounts[live.status] ?? 0) + 1;
             }
           }
         }
-        const browserCount = Object.keys(
-          useBrowserCardStore.getState().cards,
-        ).length;
-        const noteCount = notes().length;
-        const connectionCount = useConnectionStore.getState().connections.length;
-        // Files shown on the canvas, so "look at hero.png" finds it.
-        const files = Object.values(useFileTileStore.getState().tiles).map((tile) => tile.path);
+        const browserCount = Object.keys(view.cards).length;
+        const noteCount = view.isActive ? notes().length : notes(view.board).length;
+        const connectionCount = view.connections.length;
         return {
           terminalCount,
           browserCount,
           noteCount,
           connectionCount,
           statusCounts,
-          files,
+          files: view.files,
         };
       },
 
@@ -1995,7 +2144,7 @@ export function App() {
             for (const worktree of project.worktrees) {
               const terminal = worktree.terminals.find((x) => x.id === id);
               if (!terminal) continue;
-              return { id, name: agentNames(agentsIn(canvas.scene.projects)).get(id) ?? terminal.title, type: terminal.type, workdesk: canvas.id, worktree: worktree.path, ptyId: null, manager: canvas.workspaceManagerTerminalId === id, here: false, origin: terminal.origin, autoApprove: terminal.autoApprove === true, delegationRootId: terminal.delegationRootId, delegationDepth: terminal.delegationDepth, openedBy: terminal.origin === "agent" ? (terminal.parentTerminalId ?? null) : null };
+              return { id, name: agentNames(agentsIn(canvas.scene.projects)).get(id) ?? terminal.title, type: terminal.type, workdesk: canvas.id, worktree: worktree.path, ptyId: getLivePtyId(id), manager: canvas.workspaceManagerTerminalId === id, here: false, origin: terminal.origin, autoApprove: terminal.autoApprove === true, delegationRootId: terminal.delegationRootId, delegationDepth: terminal.delegationDepth, openedBy: terminal.origin === "agent" ? (terminal.parentTerminalId ?? null) : null };
             }
           }
         }
@@ -2044,9 +2193,92 @@ export function App() {
         autoApprove?: boolean;
       }) => {
         const found = findTerminal(opts.requesterTerminalId);
-        if (!found) return { ok: false, reason: "requester terminal not found" };
         if (opts.type !== undefined && !isTerminalType(opts.type)) {
           return { ok: false, code: "unknown_terminal_type", reason: `"${opts.type}" is not a terminal Feynest can open.` };
+        }
+        if (!found) {
+          // Background workdesk spawn: add to that workdesk's scene and launch
+          // its live PTY runtime headlessly without switching the active canvas.
+          const bgOwner = findTerminalInAnyCanvas(opts.requesterTerminalId);
+          if (!bgOwner) return { ok: false, reason: "requester terminal not found" };
+          const bgView = findCanvasView(bgOwner.canvasId);
+          if (!bgView) return { ok: false, reason: "requester workdesk not found" };
+          let where = { projectId: bgOwner.project.id, worktreeId: bgOwner.worktree.id, path: bgOwner.worktree.path };
+          if (opts.folder) {
+            const folders = bgView.projects.flatMap((p) => p.worktrees.map((w) => ({ projectId: p.id, worktreeId: w.id, path: w.path })));
+            const picked = pickFolder(folders, opts.folder);
+            if (!picked) return { ok: false, code: "not_a_workdesk_folder", reason: notAFolderHere(opts.folder, folders) };
+            where = picked;
+          }
+          const made = createTerminal(
+            opts.type ?? "shell",
+            undefined,
+            opts.prompt,
+            opts.autoApprove === true,
+            "agent",
+            opts.requesterTerminalId,
+          );
+          const identified = opts.newTerminalId ? { ...made, id: opts.newTerminalId } : made;
+          const lineage = {
+            ...identified,
+            ...(opts.delegationRootId ? { delegationRootId: opts.delegationRootId } : {}),
+            ...(opts.delegationDepth !== undefined ? { delegationDepth: opts.delegationDepth } : {}),
+          };
+          const placement = pickPlacement({
+            projects: bgView.projects.map((p) => ({
+              ...p,
+              worktrees: p.worktrees.map((w) => ({
+                ...w,
+                terminals: w.terminals.map((t) => ({ ...t, ptyId: null, status: "idle" as const })),
+              })),
+            })),
+            projectId: where.projectId,
+            worktreeId: where.worktreeId,
+            parentTerminalId: opts.requesterTerminalId,
+            width: lineage.width,
+            height: lineage.height,
+            preferredPosition: opts.position,
+          });
+          const placed = { ...lineage, x: placement.x, y: placement.y };
+          const named = withAgentName(
+            placed,
+            cleanRoleName(opts.name) ?? undefined,
+            nameFromPrompt(opts.nameFrom) ?? nameFromPrompt(opts.prompt) ?? undefined,
+            bgOwner.canvasId,
+          );
+          const conns: ConnectionData[] = [
+            {
+              id: generateId(),
+              from: { kind: "terminal", id: opts.requesterTerminalId },
+              to: { kind: "terminal", id: named.id },
+              createdAt: Date.now(),
+              origin: "spawn",
+              type: defaultConnectionType("terminal", "terminal"),
+            },
+          ];
+          if (opts.connectTo) {
+            conns.push({
+              id: generateId(),
+              from: { kind: "terminal", id: named.id },
+              to: opts.connectTo,
+              createdAt: Date.now(),
+              origin: "manual",
+              type: defaultConnectionType("terminal", opts.connectTo.kind),
+            });
+          }
+          const added = useCanvasRegistryStore
+            .getState()
+            .addTerminalToBackgroundCanvas(bgOwner.canvasId, where.projectId, where.worktreeId, named, conns);
+          if (!added) return { ok: false, reason: "could not add terminal to background workdesk" };
+          ensureTerminalRuntime({
+            projectId: where.projectId,
+            worktreeId: where.worktreeId,
+            worktreePath: where.path,
+            terminal: named,
+            canvasId: bgOwner.canvasId,
+          });
+          window.feynest?.mobile?.notifyWorkdesksChanged?.();
+          return { ok: true, id: named.id, ...(named.agentName ? { name: named.agentName } : {}), x: named.x, y: named.y, folder: where.path };
         }
         let where = { projectId: found.project.id, worktreeId: found.worktree.id, path: found.worktree.path };
         if (opts.folder) {

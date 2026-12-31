@@ -107,6 +107,8 @@ interface TerminalRuntimeMeta {
   worktreeId: string;
   worktreePath: string;
   terminal: TerminalData;
+  /** Optional explicit owning workdesk canvas id (for terminals spawned on a background workdesk). */
+  canvasId?: string;
 }
 
 interface TerminalRuntimeSnapshot {
@@ -1113,44 +1115,86 @@ function setStatus(runtime: ManagedTerminalRuntime, status: TerminalStatus) {
   updateTerminalInStore(runtime, (terminal) => ({ ...terminal, status }));
 }
 
+function isRuntimeOnActiveCanvas(runtime: ManagedTerminalRuntime): boolean {
+  const { activeCanvasId } = useCanvasRegistryStore.getState();
+  return !runtime.canvasId || runtime.canvasId === activeCanvasId;
+}
+
+function patchRuntimeSceneTerminal(
+  runtime: ManagedTerminalRuntime,
+  updater: (terminal: import("../types").PersistedTerminalData) => import("../types").PersistedTerminalData,
+) {
+  if (!runtime.canvasId || isRuntimeOnActiveCanvas(runtime)) return;
+  useCanvasRegistryStore
+    .getState()
+    .patchBackgroundTerminal(
+      runtime.canvasId,
+      runtime.meta.projectId,
+      runtime.meta.worktreeId,
+      runtime.meta.terminal.id,
+      updater,
+    );
+}
+
 function setSessionId(
   runtime: ManagedTerminalRuntime,
   sessionId: string | undefined,
 ) {
   const prev = runtime.meta.terminal.sessionId;
+  const onActive = isRuntimeOnActiveCanvas(runtime);
   const store = useProjectStore.getState();
   if (sessionId) runtime.onSubmitCaptureSession = null;
 
-  useTerminalRuntimeStateStore
-    .getState()
-    .setSessionId(runtime.meta.terminal.id, sessionId);
+  if (onActive) {
+    useTerminalRuntimeStateStore
+      .getState()
+      .setSessionId(runtime.meta.terminal.id, sessionId);
+  }
 
   if (prev && prev !== sessionId && runtime.meta.terminal.customTitle) {
-    store.updateTerminalCustomTitle(
-      runtime.meta.projectId,
-      runtime.meta.worktreeId,
-      runtime.meta.terminal.id,
-      "",
-    );
+    if (onActive) {
+      store.updateTerminalCustomTitle(
+        runtime.meta.projectId,
+        runtime.meta.worktreeId,
+        runtime.meta.terminal.id,
+        "",
+      );
+    } else {
+      patchRuntimeSceneTerminal(runtime, (terminal) => ({
+        ...terminal,
+        sessionId,
+        customTitle: undefined,
+      }));
+    }
     updateTerminalInStore(runtime, (terminal) => ({
       ...terminal,
       sessionId,
       customTitle: undefined,
     }));
   } else {
+    if (!onActive) {
+      patchRuntimeSceneTerminal(runtime, (terminal) => ({ ...terminal, sessionId }));
+    }
     updateTerminalInStore(runtime, (terminal) => ({ ...terminal, sessionId }));
   }
 }
 
 function setAutoApprove(runtime: ManagedTerminalRuntime, autoApprove: boolean) {
-  useProjectStore
-    .getState()
-    .updateTerminalAutoApprove(
-      runtime.meta.projectId,
-      runtime.meta.worktreeId,
-      runtime.meta.terminal.id,
-      autoApprove,
-    );
+  if (isRuntimeOnActiveCanvas(runtime)) {
+    useProjectStore
+      .getState()
+      .updateTerminalAutoApprove(
+        runtime.meta.projectId,
+        runtime.meta.worktreeId,
+        runtime.meta.terminal.id,
+        autoApprove,
+      );
+  } else {
+    patchRuntimeSceneTerminal(runtime, (terminal) => ({
+      ...terminal,
+      autoApprove: autoApprove || undefined,
+    }));
+  }
   updateTerminalInStore(runtime, (terminal) => ({
     ...terminal,
     autoApprove: autoApprove || undefined,
@@ -1255,30 +1299,44 @@ function watchSession(
 }
 
 function setTerminalType(runtime: ManagedTerminalRuntime, type: TerminalType) {
-  useProjectStore
-    .getState()
-    .updateTerminalType(
-      runtime.meta.projectId,
-      runtime.meta.worktreeId,
-      runtime.meta.terminal.id,
-      type,
-    );
+  if (isRuntimeOnActiveCanvas(runtime)) {
+    useProjectStore
+      .getState()
+      .updateTerminalType(
+        runtime.meta.projectId,
+        runtime.meta.worktreeId,
+        runtime.meta.terminal.id,
+        type,
+      );
+  } else {
+    patchRuntimeSceneTerminal(runtime, (terminal) => ({ ...terminal, type }));
+  }
   updateTerminalInStore(runtime, (terminal) => ({ ...terminal, type }));
 }
 
 function lookupCurrentTerminal(runtime: ManagedTerminalRuntime) {
-  const state = useProjectStore.getState();
-  const project = state.projects.find(
-    (entry) => entry.id === runtime.meta.projectId,
-  );
-  const worktree = project?.worktrees.find(
-    (entry) => entry.id === runtime.meta.worktreeId,
-  );
-  const terminal = worktree?.terminals.find(
-    (entry) => entry.id === runtime.meta.terminal.id,
-  );
+  const { canvases, activeCanvasId } = useCanvasRegistryStore.getState();
+  if (!runtime.canvasId || runtime.canvasId === activeCanvasId) {
+    const state = useProjectStore.getState();
+    const project = state.projects.find(
+      (entry) => entry.id === runtime.meta.projectId,
+    );
+    const worktree = project?.worktrees.find(
+      (entry) => entry.id === runtime.meta.worktreeId,
+    );
+    const terminal = worktree?.terminals.find(
+      (entry) => entry.id === runtime.meta.terminal.id,
+    );
+    return terminal
+      ? resolveTerminalWithRuntimeState(terminal)
+      : resolveTerminalWithRuntimeState(runtime.meta.terminal);
+  }
+  const projects = canvases.find((c) => c.id === runtime.canvasId)?.scene?.projects ?? [];
+  const project = projects.find((entry) => entry.id === runtime.meta.projectId);
+  const worktree = project?.worktrees.find((entry) => entry.id === runtime.meta.worktreeId);
+  const terminal = worktree?.terminals.find((entry) => entry.id === runtime.meta.terminal.id);
   return terminal
-    ? resolveTerminalWithRuntimeState(terminal)
+    ? { ...terminal, ptyId: runtime.ptyId, status: runtime.currentStatus }
     : resolveTerminalWithRuntimeState(runtime.meta.terminal);
 }
 
@@ -2320,10 +2378,15 @@ function buildTerminalRuntime(
   meta: TerminalRuntimeMeta,
 ): ManagedTerminalRuntime {
   const resolvedMeta = withResolvedRuntimeMeta(meta);
-  const mode = resolveTerminalMountMode({
-    focused: resolvedMeta.terminal.focused,
-    visible: false,
-  });
+  const activeCanvasId = useCanvasRegistryStore.getState().activeCanvasId;
+  const targetCanvasId = meta.canvasId ?? activeCanvasId;
+  const isBackground = Boolean(meta.canvasId && meta.canvasId !== activeCanvasId);
+  const mode: TerminalMountMode = isBackground
+    ? "parked"
+    : resolveTerminalMountMode({
+        focused: resolvedMeta.terminal.focused,
+        visible: false,
+      });
   const runtime: ManagedTerminalRuntime = {
     activityPending: false,
     activityTimer: null,
@@ -2386,7 +2449,7 @@ function buildTerminalRuntime(
     onSubmitCaptureSession: null,
     spawnTimer: null,
     started: false,
-    canvasId: useCanvasRegistryStore.getState().activeCanvasId,
+    canvasId: targetCanvasId,
     lastTelemetryPollAt: 0,
     telemetryTimer: null,
     usesAgentRenderer: false,
@@ -2596,14 +2659,18 @@ async function spawnPty(
 
     if (boundAccountId && boundAccountId !== runtime.meta.terminal.accountId) {
       updateTerminalInStore(runtime, (terminal) => ({ ...terminal, accountId: boundAccountId }));
-      useProjectStore
-        .getState()
-        .updateTerminalAccountId(
-          runtime.meta.projectId,
-          runtime.meta.worktreeId,
-          runtime.meta.terminal.id,
-          boundAccountId,
-        );
+      if (isRuntimeOnActiveCanvas(runtime)) {
+        useProjectStore
+          .getState()
+          .updateTerminalAccountId(
+            runtime.meta.projectId,
+            runtime.meta.worktreeId,
+            runtime.meta.terminal.id,
+            boundAccountId,
+          );
+      } else {
+        patchRuntimeSceneTerminal(runtime, (terminal) => ({ ...terminal, accountId: boundAccountId }));
+      }
     }
     if (runtime.meta.terminal.folderScript) {
       // Consume one-shot folderScript from both runtime and projectStore after spawn
@@ -2612,13 +2679,15 @@ async function spawnPty(
         const { folderScript: _consumed, ...rest } = terminal;
         return rest;
       });
-      useProjectStore
-        .getState()
-        .clearTerminalFolderScript(
-          runtime.meta.projectId,
-          runtime.meta.worktreeId,
-          runtime.meta.terminal.id,
-        );
+      if (isRuntimeOnActiveCanvas(runtime)) {
+        useProjectStore
+          .getState()
+          .clearTerminalFolderScript(
+            runtime.meta.projectId,
+            runtime.meta.worktreeId,
+            runtime.meta.terminal.id,
+          );
+      }
     }
 
     setPtyId(runtime, ptyId);
@@ -2632,13 +2701,17 @@ async function spawnPty(
     }
     if (sendInitialPrompt) {
       updateTerminalInStore(runtime, (terminal) => ({ ...terminal, initialPromptSent: true }));
-      useProjectStore
-        .getState()
-        .markInitialPromptSent(
-          runtime.meta.projectId,
-          runtime.meta.worktreeId,
-          runtime.meta.terminal.id,
-        );
+      if (isRuntimeOnActiveCanvas(runtime)) {
+        useProjectStore
+          .getState()
+          .markInitialPromptSent(
+            runtime.meta.projectId,
+            runtime.meta.worktreeId,
+            runtime.meta.terminal.id,
+          );
+      } else {
+        patchRuntimeSceneTerminal(runtime, (terminal) => ({ ...terminal, initialPromptSent: true }));
+      }
     }
 
     if (
@@ -3171,30 +3244,36 @@ export function ensureTerminalRuntime(meta: TerminalRuntimeMeta) {
   }
   const resolvedMeta = withResolvedRuntimeMeta(meta);
   const existing = runtimeRegistry.get(meta.terminal.id);
+  const activeCanvasId = useCanvasRegistryStore.getState().activeCanvasId;
+  const targetCanvasId = meta.canvasId ?? activeCanvasId;
+  const onActiveCanvas = targetCanvasId === activeCanvasId;
   if (existing) {
     const wasMinimized = !!existing.meta.terminal.minimized;
-    const activeCanvasId = useCanvasRegistryStore.getState().activeCanvasId;
     existing.meta = resolvedMeta;
-    existing.canvasId = activeCanvasId;
-    const warmIdx = warmParkedWorkdesks.indexOf(activeCanvasId);
-    if (warmIdx >= 0) warmParkedWorkdesks.splice(warmIdx, 1);
+    existing.canvasId = targetCanvasId;
+    if (onActiveCanvas) {
+      const warmIdx = warmParkedWorkdesks.indexOf(activeCanvasId);
+      if (warmIdx >= 0) warmParkedWorkdesks.splice(warmIdx, 1);
+    }
     existing.cliOverride =
       usePreferencesStore.getState().cliCommands[resolvedMeta.terminal.type] ??
       undefined;
-    if (resolvedMeta.terminal.minimized && !existing.borrow) {
-      releaseWebGL(existing.meta.terminal.id);
-    } else if (wasMinimized && !resolvedMeta.terminal.minimized) {
-      syncRuntimeRenderer(existing);
+    if (onActiveCanvas) {
+      if (resolvedMeta.terminal.minimized && !existing.borrow) {
+        releaseWebGL(existing.meta.terminal.id);
+      } else if (wasMinimized && !resolvedMeta.terminal.minimized) {
+        syncRuntimeRenderer(existing);
+      }
+      // Re-hydrate overlay state in case a workdesk switch reset it while warm-parked.
+      const runtimeState = useTerminalRuntimeStateStore.getState();
+      if (existing.ptyId !== null) runtimeState.setPtyId(meta.terminal.id, existing.ptyId);
+      runtimeState.setStatus(meta.terminal.id, existing.currentStatus);
+      if (resolvedMeta.terminal.sessionId) runtimeState.setSessionId(meta.terminal.id, resolvedMeta.terminal.sessionId);
+      if (!readPreviewAnsi(existing) && resolvedMeta.terminal.scrollback) {
+        pushPreview(existing, resolvedMeta.terminal.scrollback);
+      }
+      replayPreviewIntoRenderer(existing);
     }
-    // Re-hydrate overlay state in case a workdesk switch reset it while warm-parked.
-    const runtimeState = useTerminalRuntimeStateStore.getState();
-    if (existing.ptyId !== null) runtimeState.setPtyId(meta.terminal.id, existing.ptyId);
-    runtimeState.setStatus(meta.terminal.id, existing.currentStatus);
-    if (resolvedMeta.terminal.sessionId) runtimeState.setSessionId(meta.terminal.id, resolvedMeta.terminal.sessionId);
-    if (!readPreviewAnsi(existing) && resolvedMeta.terminal.scrollback) {
-      pushPreview(existing, resolvedMeta.terminal.scrollback);
-    }
-    replayPreviewIntoRenderer(existing);
     startTerminalRuntime(existing);
     return existing;
   }

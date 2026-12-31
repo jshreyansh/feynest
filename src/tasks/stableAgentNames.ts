@@ -12,21 +12,27 @@ import { agentsIn, firstPromptNameFromMessages, nameFromPrompt, nameNewAgent, se
  * agentNames.ts; this only reads and writes the stores.
  */
 
-function activeCanvas() {
+function canvasById(canvasId?: string) {
   const { canvases, activeCanvasId } = useCanvasRegistryStore.getState();
-  return canvases.find((c) => c.id === activeCanvasId) ?? null;
+  const targetId = canvasId ?? activeCanvasId;
+  return canvases.find((c) => c.id === targetId) ?? null;
 }
 
-/** Every name given on the open workdesk: the ones it remembers and the ones its agents have now. */
-function usedNames(): string[] {
-  const live = useProjectStore.getState().projects.flatMap((p) =>
+/** Every name given on the target workdesk: the ones it remembers and the ones its agents have now. */
+function usedNames(canvasId?: string): string[] {
+  const { activeCanvasId } = useCanvasRegistryStore.getState();
+  const target = canvasById(canvasId);
+  const projects = !canvasId || canvasId === activeCanvasId
+    ? useProjectStore.getState().projects
+    : (target?.scene?.projects ?? []);
+  const live = projects.flatMap((p) =>
     p.worktrees.flatMap((w) => w.terminals.flatMap((t) => [t.agentName, t.customTitle?.trim()].filter((n): n is string => !!n))),
   );
-  return [...(activeCanvas()?.agentNamesUsed ?? []), ...live];
+  return [...(target?.agentNamesUsed ?? []), ...live];
 }
 
-function remember(names: readonly string[]) {
-  const canvas = activeCanvas();
+function remember(names: readonly string[], canvasId?: string) {
+  const canvas = canvasById(canvasId);
   if (canvas && names.length) useCanvasRegistryStore.getState().noteAgentNames(canvas.id, names);
 }
 
@@ -38,11 +44,12 @@ export function withAgentName(
   terminal: TerminalData,
   role?: string | null,
   promptName?: string | null,
+  canvasId?: string,
 ): TerminalData {
   if (terminal.agentName || !isAgentTerminalType(terminal.type)) return terminal;
   const effectiveRole = role ?? (terminal.type === "custom" && terminal.title?.trim() ? terminal.title.trim() : undefined);
-  const named = nameNewAgent({ type: terminal.type, role: effectiveRole, promptName }, usedNames());
-  remember([named.agentName]);
+  const named = nameNewAgent({ type: terminal.type, role: effectiveRole, promptName }, usedNames(canvasId));
+  remember([named.agentName], canvasId);
   return { ...terminal, ...named };
 }
 
@@ -58,7 +65,7 @@ export function settleNamesNow(): void {
   const transcripts = useManagerChatStore.getState().transcripts;
   // The manager's session is titled after Feynest's briefing, not its work:
   // it keeps the name it has.
-  const manager = activeCanvas()?.workspaceManagerTerminalId ?? null;
+  const manager = canvasById()?.workspaceManagerTerminalId ?? null;
   const titles = new Map(agents.map((a) => [a.id, a.id === manager ? undefined : runtime[a.id]?.telemetry?.session_title]));
   const promptNames = new Map(
     agents.map((a) => {

@@ -31,7 +31,17 @@ test("orphan, legacy unknown ancestry, cycles and cross-workdesk parents never b
   await assert.rejects(launchPolicy({ ...root, origin: "agent" }, "codex", lookup, true), denied("orphaned_worker"));
   await assert.rejects(launchPolicy(child, "codex", async () => child), denied("invalid_lineage"));
   await assert.rejects(launchPolicy(child, "codex", async () => ({ ...root, workdesk: "elsewhere" })), denied("orphaned_worker"));
-  await assert.rejects(launchPolicy({ ...root, here: false }, "codex", lookup), denied("workdesk_not_open"));
+  await assert.rejects(launchPolicy({ ...root, workdesk: "" }, "codex", lookup), denied("workdesk_not_open"));
+  // Background workdesk root (here: false, valid workdesk) CAN spawn workers on its own workdesk.
+  const bgGranted = await launchPolicy({ ...root, here: false }, "codex", lookup);
+  assert.deepEqual(bgGranted, { delegationRootId: "root", delegationDepth: 1, autoApprove: false });
+  // Approved child on the same background workdesk can also expand.
+  const bgNodes = new Map<string, DelegationTerminal>([
+    ["root", { ...root, here: false }],
+    ["child", { ...child, here: false }],
+  ]);
+  const bgChildGranted = await launchPolicy({ ...child, here: false }, "codex", async (id) => bgNodes.get(id) ?? null, true);
+  assert.equal(bgChildGranted.delegationDepth, 2);
 });
 
 test("folder scope is checked on approved launches too; manager keeps workdesk folder authority", async () => {

@@ -57,7 +57,7 @@ export async function launchPolicy(
   approved = false,
   folder?: string,
 ): Promise<{ delegationRootId: string; delegationDepth: number; autoApprove: boolean }> {
-  if (!caller.here) delegationDenied("workdesk_not_open", "Your workdesk isn't open.");
+  if (!caller.workdesk || !caller.workdesk.trim()) delegationDenied("workdesk_not_open", "Your workdesk isn't open.");
   if (!APPROVED_WORKERS.has(type)) delegationDenied("unsupported_worker", "That worker type cannot be delegated.");
   let node = caller;
   let traversed = 0;
@@ -66,7 +66,7 @@ export async function launchPolicy(
     if (seen.has(node.id) || seen.size >= 64) delegationDenied("invalid_lineage", "Worker ancestry is invalid.");
     seen.add(node.id);
     const parent = await lookup(node.openedBy);
-    if (!parent || parent.workdesk !== caller.workdesk || !parent.here) delegationDenied("orphaned_worker", "This worker's parent is gone. Ask the user or manager to recover it; it cannot expand its workers.");
+    if (!parent || parent.workdesk !== caller.workdesk) delegationDenied("orphaned_worker", "This worker's parent is gone. Ask the user or manager to recover it; it cannot expand its workers.");
     node = parent;
     traversed += 1;
   }

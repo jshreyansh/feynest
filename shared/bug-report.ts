@@ -8,7 +8,7 @@
  *  - No agent can publish, upload, or approve a report at any permission level.
  */
 
-import type { VisualMark } from "./mark";
+import type { VisualMark } from "./mark.js";
 
 export const BUG_REPORT_LIMITS = {
   titleMax: 120,

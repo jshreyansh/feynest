@@ -33,7 +33,7 @@ export interface PromptDelivery {
 }
 
 export interface NodePromptDeps {
-  findNode: (id: string) => Promise<PromptTargetNode | null>;
+  findNode: (id: string, workdeskId?: string) => Promise<PromptTargetNode | null>;
   deliver: (delivery: PromptDelivery) => Promise<{ ok: boolean; detail?: string }>;
   /** Writes the decision-record entry: who told which node what. */
   recordPrompt: (entry: { target: string; by: string; text: string }) => void;
@@ -81,7 +81,7 @@ export class NodePromptSender {
    * `managerId` must already have passed the workspace-manager gate; this
    * checks only the request itself.
    */
-  async send(managerId: string, body: unknown, options: { isManager: boolean } = { isManager: true }): Promise<SendPromptResult> {
+  async send(managerId: string, body: unknown, options: { isManager: boolean; workdeskId?: string } = { isManager: true }): Promise<SendPromptResult> {
     const input = (body ?? {}) as Record<string, unknown>;
     const id = input.id;
     const prompt = input.prompt;
@@ -100,7 +100,7 @@ export class NodePromptSender {
       fail(400, "self_target", "That id is you. send_prompt_to_node is for talking to another terminal.");
     }
 
-    if (typeof key !== "string") return this.deliver(managerId, id, prompt, options.isManager);
+    if (typeof key !== "string") return this.deliver(managerId, id, prompt, options.isManager, options.workdeskId);
 
     this.sweep();
     const slot = `${managerId}\0${key}`;
@@ -110,7 +110,7 @@ export class NodePromptSender {
     }
     // Stored before anything in this call awaits, so a retry that races the
     // first call joins it instead of sending a second copy.
-    const result = this.deliver(managerId, id, prompt, options.isManager);
+    const result = this.deliver(managerId, id, prompt, options.isManager, options.workdeskId);
     this.sent.set(slot, { at: this.now(), result });
     // A failed send must stay retryable under the same key.
     result.catch(() => this.sent.delete(slot));
@@ -122,8 +122,9 @@ export class NodePromptSender {
     id: string,
     prompt: string,
     isManager: boolean,
+    workdeskId?: string,
   ): Promise<SendPromptResult> {
-    const node = await this.deps.findNode(id);
+    const node = await this.deps.findNode(id, workdeskId);
     if (!node) {
       fail(404, "not_found", `No node with id "${id}" on this canvas. Call list_nodes for current ids.`);
     }
