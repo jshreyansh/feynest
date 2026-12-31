@@ -4,6 +4,25 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.69.0] - 2026-12-31
+
+### Added
+- **Usage in Ink & Share Your Week Card**: Redesigned the desktop Usage dashboard under Quiet Surface Design System v1.0 with monochrome growing-dot year heatmaps, dotted remaining-quota tracks with elapsed-time markers, stacked Timeline sheets, diagonal cache texture, Dark & Light semantic tokens, and a Fluted Glass & Light **Share Your Week** card exporting crisp 2400×1350 PNGs.
+- **Native Phone Sidebar, Settings & Blurred Workdesk Switcher (`1.0.0-ota15`)**: Rebuilt the iPhone companion drawer and Settings screen with native collapsible folder/thread grouping, live search, wallpaper picker, and a top-anchored workdesk switcher and thread action sheets over `expo-blur` backdrops.
+- **1-Click Composer Screenshot**: Promoted the screenshot capture button out of the `+` menu directly beside `+` in the chat composer for instant visual context.
+- **Opt-Out Anonymous Desktop Analytics**: Packaged builds send a minimal anonymous first-launch install ping and at most one daily active-day ping (local random UUID, version, OS, arch — never code, paths, prompts, or personal info), toggleable in **Settings → General → Privacy** or via `DO_NOT_TRACK=1` / `FEYNEST_NO_TELEMETRY=1`.
+
+### Changed
+- **Responsive Index Panel, Settle/Restore & Paginated History**: Folder tool strips now promote tools out of `More` as the panel widens, omit `Changes` and `History` completely on non-git folders, group settled threads under a folder-level **Settled** section directly below active **Chats** with hover/menu **Restore**, and load up to 250 past sessions initially with generation-fenced `Show more` pagination (`usePastSessions`).
+- **Left Rail Craft & Collapsed Notes**: Moved **Memory** to the bottom rail group above Usage/Settings, updated the dock **Add task** pebble to a checklist board with a `+` badge, refined rail indicators to soft 3px inset dots (none on open top icons), started Index Panel **Notes** collapsed by default with a header `+` button, and folded blank unpinned notes into Settled.
+- **Monochrome Plan & Account Artwork**: Refreshed Plan & Account hero and feature illustrations in crisp monochrome Dark & Light WebP assets (~60% lighter).
+
+### Fixed
+- **Multi-Provider Subagent Settling**: Fixed stale "still working" subagent counters across Antigravity (live + replay `transcript.jsonl` `SYSTEM_MESSAGE` reconciliation with partial-UTF-8/rotation-safe byte cursors), Claude Code (synchronous `Agent`/`Task` results), Codex (`shutdown`/`interrupted`/`aborted`/`finished` states), OpenCode, and Custom ACP / ACP Registry delegation updates.
+- **History Pagination Races**: Prevented stale/double/overlapping `Show more` fetches across folder switches and history revisions.
+- **Headless Runtime Shutdown Timer**: Cancelled synthetic PTY exit persistence timers after cleanup so headless shutdown exits immediately without overwriting pre-cleanup snapshots.
+- **macOS Updater & Changes Panel Reliability**: Hardened updater retry/install scripts and Changes panel diff rendering.
+
 ## [0.68.0] - 2026-12-31
 
 ### Added
