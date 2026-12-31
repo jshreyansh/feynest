@@ -1,0 +1,198 @@
+/* The index panel's lists, and the rail's "what's open" lists built from the
+   same rows (NavParts.tsx). What a thing is reads on the left, how it's doing
+   on the right. A folder's things sit inside it: each level's arrow lines up
+   under its parent's icon, 17px a step, so no guide lines are needed. */
+.tc-nl { --nl-in: 25px; display: flex; flex-direction: column; }
+.tc-nl-folder { display: flex; flex-direction: column; padding-left: 17px; padding-bottom: 4px; }
+
+/* ── A row ── */
+.tc-nl-item { position: relative; }
+.tc-nl-row {
+  display: flex;
+  width: 100%;
+  min-height: 30px;
+  align-items: center;
+  gap: 9px;
+  padding: 0 10px 0 var(--nl-in);
+  border-radius: 10px;
+  corner-shape: squircle;
+  text-align: left;
+  color: var(--text-metadata);
+  transition: background-color var(--duration-instant) ease;
+}
+.tc-nl-row[data-two] { min-height: 46px; align-items: flex-start; padding-top: 6px; padding-bottom: 6px; }
+.tc-nl-row:hover, .tc-nl-item:hover > .tc-nl-row { background: var(--fill-hover); }
+.tc-nl-row[aria-current="true"] { background: var(--fill-selected); }
+.tc-nl-row:focus-visible, .tc-nl-head:focus-visible, .tc-nl-tool:focus-visible, .tc-nl-foot:focus-visible {
+  outline: none;
+  box-shadow: inset 0 0 0 1.5px var(--focus-ring);
+}
+.tc-nl-mark {
+  display: inline-flex;
+  width: 16px;
+  height: 16px;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted);
+}
+.tc-nl-row[data-two] > .tc-nl-mark { margin-top: 1px; }
+.tc-nl-row[data-quiet] > .tc-nl-mark > img { opacity: 0.72; }
+.tc-nl-words { min-width: 0; flex: 1; }
+.tc-nl-top { display: flex; min-width: 0; align-items: center; gap: 8px; }
+.tc-nl-name { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; line-height: 18px; }
+.tc-nl-row[data-lead] .tc-nl-name { font-weight: 500; color: var(--text-primary); }
+.tc-nl-row[aria-current="true"] .tc-nl-name { color: var(--text-primary); }
+.tc-nl-row[data-dim] .tc-nl-name { color: var(--text-muted); }
+.tc-nl-line { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 12px; line-height: 16px; color: var(--text-muted); }
+.tc-nl-line[data-ask] { color: var(--status-warn-ink); }
+.tc-nl-right { display: inline-flex; height: 18px; flex: none; align-items: center; gap: 6px; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--text-muted); }
+/* Short of room, a terminal's command gives way before its name does. */
+.tc-nl-top:has(.tc-nl-cmd) > .tc-nl-name { max-width: 75%; flex: 1 0 auto; }
+.tc-nl-right:has(.tc-nl-cmd) { min-width: 0; flex: 0 1 auto; margin-left: auto; }
+.tc-nl-cmd { min-width: 0; text-overflow: ellipsis; }
+.tc-nl-dot { width: 7px; height: 7px; flex: none; border-radius: 50%; }
+.tc-nl-dot[data-mark="need"] { background: var(--status-warn); }
+.tc-nl-dot[data-mark="unread"] { background: var(--link); }
+.tc-nl-spin { width: 10px; height: 10px; flex: none; border-radius: 50%; border: 1.5px solid var(--status-ok); border-top-color: transparent; }
+
+/* What pointing at a row offers takes the place of its status. */
+.tc-nl-acts {
+  position: absolute;
+  top: 5px;
+  right: 6px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+}
+.tc-nl-item:hover > .tc-nl-acts, .tc-nl-item:focus-within > .tc-nl-acts { opacity: 1; }
+.tc-nl-item[data-acts]:hover .tc-nl-right, .tc-nl-item[data-acts]:focus-within .tc-nl-right { display: none; }
+.tc-nl-act {
+  display: inline-flex;
+  height: 20px;
+  min-width: 20px;
+  align-items: center;
+  justify-content: center;
+  padding: 0 7px;
+  border-radius: 7px;
+  corner-shape: squircle;
+  background: var(--fill-pressed);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-primary);
+}
+.tc-nl-act[data-icon] { padding: 0; background: transparent; color: var(--text-muted); }
+.tc-nl-act:hover { background: var(--fill-pressed); color: var(--text-primary); }
+.tc-nl-act:focus-visible { outline: none; box-shadow: 0 0 0 1.5px var(--focus-ring); }
+
+/* ── A list that folds ── */
+.tc-nl-group + .tc-nl-group { margin-top: 2px; }
+.tc-nl-head {
+  display: flex;
+  width: 100%;
+  height: 28px;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px 0 calc(var(--nl-in) - 17px);
+  border-radius: 10px;
+  corner-shape: squircle;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+  transition: background-color var(--duration-instant) ease;
+}
+.tc-nl-head:hover { background: var(--fill-hover); color: var(--text-primary); }
+.tc-nl-head > .tc-nl-name { font-size: 12px; }
+.tc-nl-count { display: inline-flex; flex: none; align-items: center; gap: 5px; font-size: 11px; font-weight: 400; font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.tc-nl-chevron { flex: none; color: var(--text-muted); transition: transform var(--duration-quick) ease; }
+.tc-nl-chevron[data-shut] { transform: rotate(-90deg); }
+/* A list inside a list: one step further in. */
+.tc-nl-group .tc-nl-group { --nl-in: 42px; }
+.tc-nl-group .tc-nl-group > .tc-nl-head { font-weight: 400; color: var(--text-muted); }
+
+/* ── A folder's places: each icon with its name ── */
+.tc-nl-tools {
+  position: relative;
+  display: flex;
+  gap: 4px;
+  padding: 4px 4px 6px 8px;
+}
+.tc-nl-tool, .tc-nl-tool-measured {
+  display: flex;
+  height: 46px;
+  min-width: max-content;
+  flex: 1;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 7px;
+  border-radius: 10px;
+  corner-shape: squircle;
+  background: var(--fill-hover);
+  font-size: 11px;
+  line-height: 13px;
+  color: var(--text-metadata);
+  transition: background-color var(--duration-instant) ease;
+}
+.tc-nl-tool:hover, .tc-nl-tool[data-on] { background: var(--fill-pressed); color: var(--text-primary); }
+.tc-nl-tool:disabled { opacity: var(--opacity-disabled); pointer-events: none; }
+/* Measure badges with their icon so promotion never clips a number. */
+.tc-nl-tool-top { display: flex; width: 100%; height: 18px; white-space: nowrap; align-items: center; justify-content: center; column-gap: 4px; overflow: hidden; font-size: 10.5px; line-height: 1; font-variant-numeric: tabular-nums; color: var(--text-muted); }
+.tc-nl-diff { overflow: hidden; white-space: nowrap; font-family: var(--font-mono); font-size: 10.5px; line-height: 16px; }
+.tc-nl-tool .tc-nl-diff, .tc-nl-tool-measured .tc-nl-diff { display: contents; font-size: 10px; line-height: 1; }
+.tc-nl-diff > [data-add] { color: var(--status-ok-ink); }
+.tc-nl-diff > [data-del] { color: var(--status-err-ink); }
+
+/* ── The rail's lists ── */
+.tc-nl-card { --nl-in: 10px; display: flex; flex-direction: column; }
+.tc-nl-card-head { display: flex; height: 30px; align-items: center; gap: 8px; padding: 0 10px; }
+.tc-nl-card-head > b { min-width: 0; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; font-weight: 600; color: var(--text-primary); }
+.tc-nl-card-head > span { flex: none; font-size: 11px; color: var(--text-muted); }
+.tc-nl-card-rows { display: flex; max-height: min(320px, 46vh); flex-direction: column; overflow-y: auto; overscroll-behavior: contain; }
+.tc-nl-card-rows > * { flex-shrink: 0; }
+.tc-nl-card-empty { padding: 2px 10px 8px; font-size: 12px; line-height: 17px; color: var(--text-muted); }
+.tc-nl-rule { height: 1px; margin: 5px 10px; background: var(--divider); }
+.tc-nl-foot {
+  display: flex;
+  width: 100%;
+  height: 30px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 10px;
+  border-radius: 10px;
+  corner-shape: squircle;
+  text-align: left;
+  font-size: 13px;
+  color: var(--text-primary);
+}
+.tc-nl-foot[data-quiet] { color: var(--text-secondary); }
+.tc-nl-foot:hover { background: var(--fill-hover); }
+.tc-nl-foot[aria-disabled="true"] { opacity: var(--opacity-disabled); }
+.tc-nl-foot > svg { width: 16px; flex: none; color: var(--text-muted); }
+.tc-nl-limit { display: block; width: 100%; padding: 6px 10px 8px; border-radius: 10px; corner-shape: squircle; text-align: left; font-size: 12.5px; color: var(--text-primary); }
+.tc-nl-limit:hover, .tc-nl-limit:focus-visible { outline: none; background: var(--fill-hover); }
+.tc-nl-limit > span { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.tc-nl-limit small { font-size: 11px; color: var(--text-muted); }
+.tc-nl-limit > i { display: block; height: 4px; margin-top: 6px; overflow: hidden; border-radius: 2px; background: var(--fill-pressed); }
+.tc-nl-limit > i > i { display: block; height: 100%; border-radius: 2px; background: var(--text-secondary); }
+.tc-nl-limit > i > i[data-level="high"] { background: var(--status-warn); }
+
+@media (prefers-reduced-motion: reduce) {
+  .tc-nl-row, .tc-nl-head, .tc-nl-tool, .tc-nl-chevron { transition: none; }
+}
+
+.tc-nl-tool-slot { display: flex; min-width: max-content; flex: 1; }
+.tc-nl-tools-measure { position: absolute; display: flex; width: 0; height: 0; overflow: hidden; visibility: hidden; pointer-events: none; }
+.tc-nl-tools-measure > div { flex: none; width: max-content; }
+.tc-nl-tool-measured { width: max-content; min-width: 48px; white-space: nowrap; }
+.tc-nl-tool > span:last-child { white-space: nowrap; }
+.tc-nl-thread-meta { display: flex; min-width: 0; align-items: center; gap: 6px; }
+.tc-nl-model { flex: 0 1 auto; max-width: 40%; overflow: hidden; text-overflow: ellipsis; }
+.tc-nl-snippet { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.tc-nl-done { flex: none; padding: 0 5px; border-radius: var(--radius-pill); background: var(--fill-selected); color: var(--text-secondary); font-size: 10px; }
+.tc-nl-item[data-acts]:hover .tc-nl-top, .tc-nl-item[data-acts]:focus-within .tc-nl-top { padding-right: 54px; }
+.tc-nl-acts { pointer-events: none; }
+.tc-nl-item:hover > .tc-nl-acts, .tc-nl-item:focus-within > .tc-nl-acts { pointer-events: auto; }

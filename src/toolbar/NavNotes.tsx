@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { createPortal } from "react-dom";
+import { addNote } from "../actions/dockActions";
 import { focusCanvasNode } from "../board/canvasGuide";
 import { openNote } from "../board/notes";
 import { ContextMenu } from "../components/ContextMenu";
@@ -203,7 +204,7 @@ export function NavNotes() {
   );
   const selectedNoteId = gridNoteId ?? canvasNoteId;
 
-  const [notesOpen, setNotesOpen] = useState(true);
+  const [notesOpen, setNotesOpen] = useState(false);
   const [showAll, setShowAll] = useState(false);
   const [expandedStacks, setExpandedStacks] = useState<Set<string>>(() => new Set());
   const [noteMenu, setNoteMenu] = useState<NoteContextTarget | null>(null);
@@ -231,6 +232,7 @@ export function NavNotes() {
     setPinnedIds(loadPinnedNotes(workdeskId));
     setSettled(loadSettledNotes(workdeskId));
     setTouchedAt(loadTouchedNotes(workdeskId));
+    setNotesOpen(false);
     setExpandedStacks(new Set());
     setShowAll(false);
     setNoteMenu(null);
@@ -341,6 +343,13 @@ export function NavNotes() {
     });
   }, []);
 
+  const handleAddNote = useCallback(() => {
+    const id = addNote();
+    const viewStore = useWorkdeskViewStore.getState();
+    if (viewStore.mode === "grid") viewStore.setOpenNode({ kind: "note", id });
+    setNotesOpen(true);
+  }, []);
+
   if (view.totalCount === 0) return null;
 
   const renderNoteRow = (note: NavNoteItem, opts: { dim?: boolean } = {}) => {
@@ -372,7 +381,7 @@ export function NavNotes() {
             {note.pinned ? <PinGlyph /> : <NoteGlyph />}
           </span>
           <span
-            className={`min-w-0 flex-1 truncate text-[12.5px] ${
+            className={`min-w-0 flex-1 truncate text-[13px] ${
               opts.dim
                 ? "text-[var(--text-muted)]"
                 : selected
@@ -445,7 +454,7 @@ export function NavNotes() {
             </span>
             <span className="flex min-w-0 flex-1 items-baseline gap-1 overflow-hidden">
               <span
-                className={`truncate text-[12.5px] ${
+                className={`truncate text-[13px] ${
                   opts.dim ? "text-[var(--text-muted)]" : "text-[var(--text-secondary)]"
                 }`}
               >
@@ -477,7 +486,7 @@ export function NavNotes() {
           </div>
         </div>
         {open && (
-          <div className="ml-[15px] flex flex-col gap-px border-l border-[var(--border)] pl-2">
+          <div className="flex flex-col gap-px pl-[17px]">
             {stack.notes.map((note) => renderNoteRow(note, { dim: opts.dim }))}
           </div>
         )}
@@ -490,18 +499,31 @@ export function NavNotes() {
 
   return (
     <section aria-label={t.nav_notes} className="mt-3">
-      <button
-        type="button"
-        onClick={() => setNotesOpen((v) => !v)}
-        aria-expanded={notesOpen}
-        className="flex w-full items-center gap-1.5 pb-1 pl-2 pr-1 text-left"
-      >
-        <Chevron open={notesOpen} />
-        <span className="tc-eyebrow flex-1">{t.nav_notes}</span>
-        <span className="pr-1 text-[11px] tabular-nums text-[var(--text-muted)]">
-          {view.totalCount}
-        </span>
-      </button>
+      <div className="flex items-center gap-1 pb-1 pl-2 pr-1">
+        <button
+          type="button"
+          onClick={() => setNotesOpen((v) => !v)}
+          aria-expanded={notesOpen}
+          className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+        >
+          <Chevron open={notesOpen} />
+          <span className="tc-eyebrow flex-1">{t.nav_notes}</span>
+          <span className="pr-1 text-[11px] tabular-nums text-[var(--text-muted)]">
+            {view.totalCount}
+          </span>
+        </button>
+        <button
+          type="button"
+          onClick={handleAddNote}
+          title={t.rl.newNote}
+          aria-label={t.rl.newNote}
+          className="tc-sq-sm inline-flex h-6 w-6 shrink-0 items-center justify-center text-[var(--text-muted)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)]"
+        >
+          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" aria-hidden="true">
+            <path d="M8 3v10M3 8h10" />
+          </svg>
+        </button>
+      </div>
       {notesOpen && (
         <div className="flex flex-col gap-px px-0.5">
           {view.pinned.map((note) => renderNoteRow(note))}

@@ -8,7 +8,7 @@ import {
   Send,
   Trash2,
 } from "lucide-react";
-import type { DiffSide } from "../../../shared/mark";
+import type { DiffLineMark, DiffSide } from "../../../shared/mark";
 import { useEditorItems } from "../../editors/useEditorItems";
 import { useWorktreeDiff } from "../../hooks/useWorktreeDiff";
 import { useT } from "../../i18n/useT";
@@ -192,6 +192,9 @@ function ChangeBar({
   );
 }
 
+/** One shared list: a new `[]` from a store selector on every read re-renders forever. */
+const NO_NOTES: DiffLineMark[] = [];
+
 interface PendingLineDraft {
   filePath: string;
   side: DiffSide;
@@ -224,7 +227,7 @@ export function DiffContent({ worktreePath, isGitRepo, focusFile }: Props) {
   } | null>(null);
 
   const notes = useDiffNotesStore((s) =>
-    worktreePath ? s.notesByWorktree[worktreePath] ?? [] : [],
+    worktreePath ? s.notesByWorktree[worktreePath] ?? NO_NOTES : NO_NOTES,
   );
   const lastReceipt = useDiffNotesStore((s) =>
     worktreePath ? s.lastReceiptByWorktree[worktreePath] : undefined,

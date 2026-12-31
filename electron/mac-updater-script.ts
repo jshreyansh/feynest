@@ -15,6 +15,8 @@ export interface MacInstallScriptOptions {
   logPath: string;
   relaunch: boolean;
   waitTimeoutSeconds?: number;
+  /** Only tests off macOS set this. */
+  codesignPath?: string;
 }
 
 function shellQuote(value: string): string {
@@ -35,6 +37,7 @@ export function buildMacInstallScript(options: MacInstallScriptOptions): string 
     `STAGING_DIR=${shellQuote(options.stagingDir)}`,
     `LOCK_DIR="\${STAGING_DIR}.lock"`,
     `BACKUP_APP="\${CURRENT_APP}.backup.$$"`,
+    `CODESIGN=${shellQuote(options.codesignPath ?? "/usr/bin/codesign")}`,
     `TARGET_PID=${Math.trunc(options.pid)}`,
     `MAX_TICKS=${maxTicks}`,
     "",
@@ -79,6 +82,14 @@ export function buildMacInstallScript(options: MacInstallScriptOptions): string 
     "# Preflight: verify the staged bundle is intact before touching the installed app.",
     `if [ ! -d "$NEW_APP/Contents/MacOS" ]; then`,
     `  log "failed: staged app missing or incomplete"`,
+    "  exit 1",
+    "fi",
+    "",
+    "# A broken bundle never replaces a working one. Drop it, so the next check downloads it again.",
+    `if ! "$CODESIGN" --verify --deep --strict "$NEW_APP" 2>/dev/null; then`,
+    `  log "failed: the update is damaged; kept the installed app"`,
+    `  rm -rf "$STAGING_DIR" 2>/dev/null || true`,
+    ...(options.relaunch ? [`  open "$CURRENT_APP" 2>/dev/null || true`] : []),
     "  exit 1",
     "fi",
     "",

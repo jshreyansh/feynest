@@ -15,6 +15,7 @@ export class SubagentStream {
   aliases = new Map<string, string>();
   sequence = 0;
   inputs = new Map<string, WireObject>();
+  callNames = new Map<string, string>();
   childText = new Map<string, string>();
   // One generation per parser instance; event IDs remain stable when replayed.
   generation = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
@@ -58,8 +59,38 @@ export function subagentStream(state: object): SubagentStream {
 export function runState(status: unknown): SubagentRun["state"] | undefined {
   const s = String(status).toLowerCase();
   return ({
-    completed: "completed", complete: "completed", done: "completed", failed: "failed", error: "failed", errored: "failed", killed: "cancelled", stopped: "cancelled", cancelled: "cancelled", closed: "cancelled", running: "running", in_progress: "running", pending: "queued", queued: "queued", waiting: "waiting", blocked: "blocked"
+    completed: "completed",
+    complete: "completed",
+    done: "completed",
+    finished: "completed",
+    succeeded: "completed",
+    success: "completed",
+    failed: "failed",
+    error: "failed",
+    errored: "failed",
+    timeout: "failed",
+    timed_out: "failed",
+    killed: "cancelled",
+    stopped: "cancelled",
+    cancelled: "cancelled",
+    canceled: "cancelled",
+    closed: "cancelled",
+    aborted: "cancelled",
+    interrupted: "cancelled",
+    shutdown: "cancelled",
+    running: "running",
+    in_progress: "running",
+    pending: "queued",
+    queued: "queued",
+    waiting: "waiting",
+    blocked: "blocked",
   } as Record<string, SubagentRun["state"]>)[s];
+}
+
+export function hasActiveSubagents(state: object, provider?: import("./chat-subagents").SubagentProvider): boolean {
+  const s = streams.get(state);
+  if (!s) return false;
+  return Object.values(s.runs).some((run) => !isSubagentTerminal(run.state) && (!provider || run.provider === provider));
 }
 export function publicTrace(blocks: unknown, at: string, prefix: string): SubagentTraceEntry[] {
   if (!Array.isArray(blocks))
@@ -121,8 +152,9 @@ export function claudeSubagents(state: object, msg: WireObject, at: string): Cha
       if (!old || b.type !== "tool_result" || old.background || old.native?.taskId)
         continue;
       const text = typeof b.content === "string" ? b.content : JSON.stringify(b.content ?? "");
-      // An asynchronous handoff is not a final result.
-      if (/running in background|agentId:|task_id|output_file/i.test(text))
+      // An asynchronous handoff is not a final result; synchronous completions
+      // often include agentId/output_file for resumption and must settle.
+      if (/async agent launched|running in background|launched in background/i.test(text))
         continue;
       out.push(...s.emit({ state: b.is_error ? "failed" : "completed", result: { text: text.slice(0, 16000), complete: true }, observation: { live: false } }, [call], at));
     }
@@ -266,47 +298,105 @@ export function acpSubagents(state: object & { provider?: import("./chat-subagen
       }, [childId, parentCall], at, trace, { childSessionId: childId })
     };
   }
-  // Parent task calls only correlate to a child when the provider names that child.
+  // Parent task calls only correlate to a child when the provider names that child,
+  // or when completing a previously correlated delegation call.
   const parentName = string(update.name) ?? string(update.title) ?? "";
   const output = object(update.rawOutput);
+  const outputText = extractAcpToolText(update);
   const explicitChild =
     string(output.childSessionId) ??
     string(output.sessionId) ??
     string(output.subagentId) ??
     string(object(meta["opencode/child-session-ref"]).id) ??
     string(object(meta["acp/child-session-ref"]).id);
-  if (call && /^(task|subagent|agent|spawn_agent|delegate)$/i.test(parentName) && explicitChild) {
-    const input = object(update.rawInput);
+  const isDelegationStart = Boolean(call && /^(task|subagent|agent|spawn_agent|delegate)$/i.test(parentName) && explicitChild);
+  const existingDelegation = call && s.callNames.get(call) === "delegate" ? s.find(call, explicitChild) : undefined;
+  if (call && (isDelegationStart || existingDelegation)) {
+    s.callNames.set(call, "delegate");
+    const input = update.rawInput ? object(update.rawInput) : (s.inputs.get(call) ?? {});
+    if (update.rawInput) s.inputs.set(call, input);
+    const childKey = explicitChild ?? existingDelegation?.subagentId;
     const parentProvider = state.provider ?? "opencode";
+    const isAsyncHandoff = /async agent launched|running in background|launched in background/i.test(outputText);
+    const nextState: SubagentRun["state"] =
+      update.status === "failed"
+        ? "failed"
+        : update.status === "completed" && !isAsyncHandoff
+          ? "completed"
+          : existingDelegation?.state ?? "running";
+    const settled = isSubagentTerminal(nextState);
+    const resultText = outputText || existingDelegation?.result?.text;
     return {
       child: false, events: s.emit({
-        provider: parentProvider, ...identity, subagentId: explicitChild, native: { childSessionId: explicitChild, spawnCallId: call }, parent: { toolCallId: call }, title: string(input.description) ?? string(input.title) ?? string(input.role) ?? parentName, brief: string(input.prompt) ?? string(input.task), state: update.status === "failed" ? "failed" : "running", observation: { trace: "partial", live: true }, capabilities: { stop: false, fullTrace: true }
-      }, [explicitChild, call], at, undefined, { childSessionId: explicitChild })
+        ...(existingDelegation ? { id: existingDelegation.id } : {}),
+        provider: parentProvider,
+        ...identity,
+        subagentId: childKey ?? call,
+        native: { ...(existingDelegation?.native ?? {}), ...(childKey ? { childSessionId: childKey } : {}), spawnCallId: call },
+        parent: { toolCallId: call },
+        title: existingDelegation?.title ?? string(input.description) ?? string(input.title) ?? string(input.role) ?? (parentName || "Subagent"),
+        brief: string(input.prompt) ?? string(input.task),
+        state: nextState,
+        ...(settled && resultText ? { result: { text: resultText, complete: nextState === "completed" } } : {}),
+        observation: { trace: existingDelegation?.observation.trace ?? "partial", live: !settled },
+        capabilities: { stop: false, fullTrace: true },
+      }, [childKey, call], at, undefined, childKey ? { childSessionId: childKey } : undefined)
     };
   }
   const input = update.rawInput ? object(update.rawInput) : (call ? s.inputs.get(call) ?? {} : {}), rawName = string(update.name) ?? string(update.title) ?? "";
   if (call && update.rawInput)
     s.inputs.set(call, input);
   const remembered = call && s.find(`agy-call:${call}:0`);
-  const name = /invoke_subagent|manage_subagents|send_message/.exec(rawName)?.[0] ?? (remembered ? "invoke_subagent" : "");
+  const rawToken = /invoke[_ ]subagent|manage[_ ]subagents|send[_ ]message/i.exec(rawName)?.[0]?.toLowerCase().replace(/ /g, "_");
+  const parsedName = rawToken ?? (rawName.toLowerCase().includes("subagent") && string(input.Action) ? "manage_subagents" : undefined);
+  if (call && parsedName)
+    s.callNames.set(call, parsedName);
+  const name = parsedName ?? (call ? s.callNames.get(call) : undefined) ?? (remembered ? "invoke_subagent" : "");
   if (!call || !name)
     return { child: false, events: [] };
+  const agyProvider = state.provider ?? "antigravity";
   if (name !== "invoke_subagent") {
-    const recipients = Array.isArray(input.ConversationIds) ? input.ConversationIds : [input.Recipient];
     const events: ChatEvent[] = [];
+    const action = string(input.Action)?.toLowerCase();
+    const completed = update.status === "completed";
+    if (name === "manage_subagents" && completed && action === "kill_all") {
+      for (const run of Object.values(s.runs)) {
+        if (run.provider !== agyProvider || isSubagentTerminal(run.state))
+          continue;
+        events.push(...s.emit({ id: run.id, state: "cancelled", headline: "Stopped", capabilities: { stop: false } }, [], at, [{ id: `${call}:${run.id}:kill_all`, at, kind: "status", text: JSON.stringify({ operation: name, input }).slice(0, 8000) }]));
+      }
+      return { child: false, events };
+    }
+    if (name === "manage_subagents" && completed && action === "list") {
+      for (const entry of parseListedSubagents(outputText)) {
+        const old = s.find(entry.conversationId);
+        if (!old || isSubagentTerminal(old.state))
+          continue;
+        const reported = entry.state === "idle" ? "completed" : runState(entry.state);
+        if (reported && isSubagentTerminal(reported)) {
+          events.push(...s.emit({ id: old.id, state: reported, headline: reported === "completed" ? "Finished" : "Stopped", capabilities: { stop: false } }, [], at, [{ id: `${call}:${old.id}:list:${reported}`, at, kind: "status", text: JSON.stringify({ operation: name, state: entry.state }).slice(0, 8000) }]));
+        }
+      }
+      return { child: false, events };
+    }
+    const recipients = Array.isArray(input.ConversationIds) ? input.ConversationIds : [input.Recipient];
+    const isKill = name === "manage_subagents" && completed && action === "kill";
     for (const id of recipients) {
       const old = s.find(string(id));
       if (!old)
         continue;
-      events.push(...s.emit({ id: old.id, headline: name, capabilities: { stop: false } }, [], at, [{ id: `${call}:${id}:${update.status}`, at, kind: "status", text: JSON.stringify({ operation: name, input }).slice(0, 8000) }]));
+      const patch = isKill && !isSubagentTerminal(old.state)
+        ? { id: old.id, state: "cancelled" as const, headline: "Stopped", capabilities: { stop: false } }
+        : { id: old.id, headline: name, capabilities: { stop: false } };
+      events.push(...s.emit(patch, [], at, [{ id: `${call}:${id}:${update.status}`, at, kind: "status", text: JSON.stringify({ operation: name, input }).slice(0, 8000) }]));
     }
     return { child: false, events };
   }
   const batch = Array.isArray(input.Subagents) ? input.Subagents.map(object) : [input];
   const events: ChatEvent[] = [];
-  const agyProvider = state.provider ?? "antigravity";
+  const extractedIds = extractConversationIds(update, outputText);
   batch.forEach((agent, i) => {
-    const key = `agy-call:${call}:${i}`, old = s.find(key), child = string(agent.ConversationId) ?? string(object(update.rawOutput).conversationId);
+    const key = `agy-call:${call}:${i}`, old = s.find(key), child = string(agent.ConversationId) ?? extractedIds[i] ?? (batch.length === 1 ? extractedIds[0] : undefined);
     // A successful invocation proves dispatch only; nested ACP streaming is unverified.
     events.push(...s.emit({
       provider: agyProvider, ...identity, subagentId: child ?? old?.subagentId ?? key, native: { spawnCallId: call }, parent: { toolCallId: call }, title: string(agent.Role) ?? old?.title ?? "Subagent", role: string(agent.TypeName) ?? old?.role, brief: string(agent.Prompt), ...(batch.length > 1 ? { groupId: call, groupEvidence: "provider" } : {}), state: update.status === "failed" ? "failed" : old?.state ?? "running", observation: { trace: "unavailable", live: false, reason: "Nested streaming has not been verified for this provider" }, capabilities: { stop: false, fullTrace: false }
@@ -317,4 +407,95 @@ export function acpSubagents(state: object & { provider?: import("./chat-subagen
     ], child ? { conversationId: child } : undefined));
   });
   return { events, child: false };
+}
+
+function extractAcpToolText(update: WireObject): string {
+  const content = Array.isArray(update.content) ? update.content : [];
+  const parts: string[] = [];
+  for (const item of content) {
+    const rec = object(item);
+    if (rec.type === "content") {
+      const text = string(object(rec.content).text);
+      if (text)
+        parts.push(text);
+    }
+    else if (typeof rec.text === "string" && rec.text) {
+      parts.push(rec.text);
+    }
+  }
+  if (parts.length > 0)
+    return parts.join("\n");
+  if (typeof update.rawOutput === "string")
+    return update.rawOutput;
+  const raw = object(update.rawOutput);
+  return string(raw.output) ?? string(raw.text) ?? "";
+}
+
+function extractConversationIds(update: WireObject, outputText: string): string[] {
+  const ids: string[] = [];
+  const push = (id: string | undefined) => {
+    if (id && !ids.includes(id))
+      ids.push(id);
+  };
+  const raw = object(update.rawOutput);
+  push(string(raw.conversationId));
+  if (Array.isArray(raw.subagents)) {
+    for (const item of raw.subagents)
+      push(string(object(item).conversationId));
+  }
+  if (outputText) {
+    const re = /"conversationId"\s*:\s*"([^"]+)"/g;
+    for (let m = re.exec(outputText); m; m = re.exec(outputText))
+      push(m[1]);
+  }
+  return ids;
+}
+
+function parseListedSubagents(text: string): Array<{ conversationId: string; state: string }> {
+  const start = text.indexOf("[");
+  const end = text.lastIndexOf("]");
+  if (start < 0 || end <= start)
+    return [];
+  try {
+    const parsed = JSON.parse(text.slice(start, end + 1));
+    if (!Array.isArray(parsed))
+      return [];
+    return parsed.flatMap((entry) => {
+      const rec = object(entry);
+      const conversationId = string(rec.conversationId);
+      const state = string(rec.state)?.toLowerCase();
+      return conversationId && state ? [{ conversationId, state }] : [];
+    });
+  }
+  catch {
+    return [];
+  }
+}
+
+/** Settle Antigravity subagents when the host delivers their completion `<SYSTEM_MESSAGE>` reply. */
+export function settleAcpSystemMessages(state: object, text: string, at: string): ChatEvent[] {
+  if (!text.includes("<SYSTEM_MESSAGE>") || !text.includes("sender="))
+    return [];
+  const s = subagentStream(state);
+  const events: ChatEvent[] = [];
+  const blockRe = /<SYSTEM_MESSAGE>([\s\S]*?)<\/SYSTEM_MESSAGE>/g;
+  for (let m = blockRe.exec(text); m; m = blockRe.exec(text)) {
+    const body = m[1];
+    const msg = /\[Message\][^\n]*?\bsender=([^\s\]]+)[^\n]*?\bcontent=([\s\S]*)$/.exec(body);
+    if (!msg)
+      continue;
+    const sender = msg[1].trim();
+    const content = msg[2].trim();
+    const old = s.find(sender);
+    if (!old || isSubagentTerminal(old.state))
+      continue;
+    events.push(...s.emit({
+      id: old.id,
+      state: "completed",
+      headline: "Finished",
+      ...(content ? { result: { text: content, complete: true } } : {}),
+      capabilities: { stop: false },
+    }, [], at, [{ id: `sysmsg:${old.id}:${at}`, at, kind: "message", text: content.slice(0, 16000) }]));
+  }
+  return events;
 }

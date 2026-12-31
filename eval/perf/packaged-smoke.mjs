@@ -31,7 +31,7 @@ try {
   fs.mkdirSync(path.join(h.home, "Library", "Application Support"), { recursive: true });
   const port = await freePort();
   const log = fs.openSync(path.join(h.logs, "app.log"), "a");
-  const env = { ...process.env, HOME: h.home, CFFIXED_USER_HOME: h.home, FEYNEST_SKIP_LOCK: "1", PATH: `${path.join(h.home, ".local/bin")}:${process.env.PATH}` };
+  const env = { ...process.env, HOME: h.home, CFFIXED_USER_HOME: h.home, FEYNEST_SKIP_LOCK: "1", FEYNEST_NO_TELEMETRY: "1", PATH: `${path.join(h.home, ".local/bin")}:${process.env.PATH}` };
   app = spawn(path.join(bundle, "Contents/MacOS/Feynest"), [`--user-data-dir=${h.userData}`, "--use-mock-keychain", `--remote-debugging-port=${port}`], { detached: true, stdio: ["ignore", log, log], env });
   const ui = (x) => evaluate(port, "index.html", x);
   await until("the window", () => ui("!!window.__tcApi").catch(() => false), 60_000, 500);

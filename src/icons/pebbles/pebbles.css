@@ -75,10 +75,9 @@
 @keyframes pb-turn { 45% { transform: scaleX(.22); } }
 
 /* Dock New Task card */
-.pb-tk-check { stroke-dasharray: 1; stroke-dashoffset: 0; }
-:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-tk-check { animation: pb-draw .32s var(--pb-soft-ease); }
+:is(button,a,[role="button"],[data-pb-host]):not(:disabled):hover .pb .pb-tk-plus { transform: scale(1.1); }
 .pb.pb-fire .pb-tk-card { animation: pb-hop .38s var(--pb-soft-ease); }
-@keyframes pb-draw { 0% { stroke-dashoffset: 1; } 100% { stroke-dashoffset: 0; } }
+.pb.pb-fire .pb-tk-plus { animation: pb-pop .32s var(--pb-spring); }
 @keyframes pb-hop { 40% { transform: translateY(-2.8px) scaleY(1.05); } 70% { transform: scaleY(.94); } }
 
 /* Notes */

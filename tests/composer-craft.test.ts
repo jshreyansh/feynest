@@ -405,6 +405,32 @@ describe("Track A1: Fixed Stop Slot & Honest Mid-Turn Send", () => {
     assert.doesNotMatch(host.textContent!, /Interrupt & send now/);
     assert.match(host.textContent!, /Send after this turn/);
   });
+
+  it("places a direct 1-click Screenshot button immediately right of the + button on the composer rail", async () => {
+    const { host } = await render(
+      createElement(ComposerBox, {
+        value: "",
+        onChange() {},
+        onSubmit() {},
+        placeholder: "Message…",
+        attachments: EMPTY_ATTACHMENTS,
+        canSend: false,
+        running: false,
+      }),
+    );
+
+    const addBtn = host.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]');
+    const shotBtn = host.querySelector<HTMLButtonElement>('[data-testid="chat-screenshot"]');
+    assert.ok(addBtn, "+ button must exist on the composer rail");
+    assert.ok(shotBtn, "Screenshot button must be directly on the composer rail");
+    assert.equal(addBtn.nextElementSibling, shotBtn, "Screenshot button must sit immediately right of +");
+
+    await act(async () => shotBtn.click());
+    assert.match(document.body.textContent!, new RegExp(en.chat_screenshot_pick));
+    await act(async () => {
+      window.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    });
+  });
 });
 
 describe("Track A1: Expandable Compaction Divider", () => {

@@ -5,6 +5,7 @@ import { connectionsWords } from "./connections.zh";
 import { settingsWords } from "./settings.zh";
 import { proWords } from "./pro.zh";
 import { remoteWords } from "./remote.zh";
+import { railWords } from "./rail.zh";
 import { artifactWords } from "./artifacts.zh";
 import { subagentWords } from "./subagents.zh";
 
@@ -16,18 +17,23 @@ export const zh = {
   cx: connectionsWords,
   pro: proWords,
   rh: remoteWords,
+  rl: railWords,
   art: artifactWords,
   // index panel: rows
-  nav_row_settle: "归档",
-  nav_row_settle_chat: (title: string) => `归档 ${title}`,
-  nav_row_settled: (n: number) => `已归档 · ${n}`,
-  nav_row_done: "已完成",
+  nav_row_settle: "收起",
+  nav_row_settle_chat: (title: string) => `收起 ${title}`,
+  nav_row_unsettle: "恢复",
+  nav_row_unsettle_chat: (title: string) => `恢复 ${title}`,
+  nav_archived: "已收起",
+  nav_settled_load_more: (remaining: number) => `显示更多（还有 ${remaining} 条更早对话）`,
+  nav_terminals: "终端",
   // index panel: strip
   nav_strip_artifacts_all: "作品 · 所有文件夹",
   nav_strip_tools: "文件夹工具",
   nav_strip_actions: "操作",
   nav_strip_configure_actions: "配置操作…",
-  nav_strip_inline: (tool: string) => `${tool} · 在下方展开`,
+  nav_strip_more: "更多",
+  nav_strip_folder_settings: "文件夹设置",
   nav_strip_pane: (tool: string) => `${tool} · 在面板中打开`,
   chat_compact: "压缩上下文",
   chat_compacting: "正在压缩…",
@@ -1776,6 +1782,12 @@ export const zh = {
   quit_on_last_window_closed_toggle: "关闭最后一个窗口时退出",
   quit_on_last_window_closed_toggle_desc:
     "关闭时，最后一个窗口关闭后 Feynest 仍留在 Dock 中；点击图标可打开窗口。",
+  privacy_section_title: "隐私",
+  anonymous_analytics_toggle: "匿名活跃用户统计",
+  anonymous_analytics_toggle_desc:
+    "首次启动时发送一次匿名安装统计，之后每天最多发送一次匿名活跃统计（仅包含本地随机安装 ID、版本号、操作系统、系统主版本和 CPU 架构），用于统计活跃用户数。绝不发送代码、路径、提示词或个人信息。",
+  anonymous_analytics_env_disabled:
+    "已由环境变量 DO_NOT_TRACK、FEYNEST_NO_TELEMETRY 或 CI/测试环境关闭。",
   summary_toggle: "终端自动摘要",
   summary_toggle_desc:
     "实验性功能。为 CLI 终端自动生成一行 AI 摘要，可能增加 token 用量",
@@ -2886,17 +2898,20 @@ export const zh = {
   nav_notes_untitled_section: "分区",
   nav_notes_show_all: (n: number) => `显示全部 ${n} 条`,
   nav_notes_show_fewer: "收起",
-  nav_notes_settled: (n: number) => `已沉淀 · ${n}`,
+  nav_notes_settled: (n: number) => `已收起 · ${n}`,
   nav_note_open: "打开便签",
   nav_note_show_on_canvas: "在画布上显示",
   nav_note_show_on_canvas_aria: (title: string) => `在画布上显示 ${title}`,
   nav_note_pin: "固定便签",
   nav_note_unpin: "取消固定",
-  nav_note_settle: "沉淀",
+  nav_note_settle: "收起",
   nav_note_unsettle: "恢复",
-  nav_note_settle_stack: "沉淀整组",
+  nav_note_settle_stack: "收起整组",
   nav_note_unsettle_stack: "恢复整组",
-  nav_idle_worktrees: (n: number) => `${n} 个空闲工作树`,
+  nav_worktree_open: (n: number) => `此处打开 ${n} 个`,
+  nav_worktree_start: (name: string) => `在 ${name} 中开始聊天`,
+  nav_worktree_more: (name: string) => `${name} 的更多操作`,
+  nav_action_preview: (name: string) => `在浏览器中打开 ${name}`,
   cloud_target: "运行位置",
   cloud_local: "本地",
   cloud_worktree: "工作树",

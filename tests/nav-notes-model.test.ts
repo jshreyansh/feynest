@@ -330,3 +330,21 @@ test("per-workdesk localStorage persistence isolates workdesks and survives bloc
     else g.localStorage = prev;
   }
 });
+
+test("blank unpinned notes fold out of recent into settled while pinned blank notes stay visible", () => {
+  const view = buildNavNotes({
+    notes: [
+      { id: "real", title: "Release checklist", text: "Release checklist" },
+      { id: "blank-1", title: "Empty note", text: "" },
+      { id: "blank-2", title: "Empty note", text: "   \n  " },
+      { id: "blank-pin", title: "Empty note", text: "" },
+    ],
+    sections: [],
+    pinnedIds: ["blank-pin"],
+    touchedAt: { real: 100, "blank-1": 500, "blank-2": 400 },
+  });
+  assert.deepEqual(view.pinned.map((n) => n.id), ["blank-pin"]);
+  assert.deepEqual(view.recent.map((e) => e.id), ["real"]);
+  assert.deepEqual(view.settled.map((e) => e.id), ["blank-1", "blank-2"]);
+  assert.equal(view.settledNoteCount, 2);
+});

@@ -5,8 +5,10 @@ import type { ChatDriver, DriverOptions } from "./drivers";
 import { startAcpDriver } from "./acp-driver";
 import { acpAllowKey, acpFullAccessAllows, withFullAccessMode } from "./acp-policy";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, renameSync, statSync, writeFileSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { classifyFailure } from "../../shared/chat-failure";
+import { hasActiveSubagents, settleAcpSystemMessages } from "../../shared/chat-subagent-stream";
 import {
   ACP_QUESTION_PREFIX,
   acpElicitationResponse,
@@ -104,6 +106,73 @@ export interface AntigravityDriverDeps {
   readLog?: LogReader;
   /** Bounded store of settled `ask_question` outputs for `session/load` replay hydration. */
   answers?: AntigravityAnswerStore;
+  /** Resolves the parent conversation's step log for live/replay subagent reconciliation. */
+  transcriptFile?: (sessionId: string) => string | null;
+}
+
+function defaultAntigravityTranscriptFile(sessionId: string): string | null {
+  if (!/^[A-Za-z0-9_-]{1,160}$/.test(sessionId)) return null;
+  return path.join(os.homedir(), ".gemini", "antigravity-cli", "brain", sessionId, ".system_generated", "logs", "transcript.jsonl");
+}
+
+const TRANSCRIPT_READ_LIMIT = 8 * 1024 * 1024;
+
+function readTranscriptSince(filePath: string, fromOffset: number, customReader?: LogReader): { chunk: string; size: number } {
+  if (customReader) {
+    const size = customReader.size(filePath);
+    const start = size < fromOffset ? 0 : fromOffset;
+    const chunk = customReader.since(filePath, start);
+    const end = chunk.lastIndexOf("\n") + 1;
+    // A writer may still be appending the final JSONL record. Retry its bytes.
+    const complete = chunk.slice(0, end);
+    return { chunk: complete, size: start + Buffer.byteLength(complete) };
+  }
+  const size = statSync(filePath).size;
+  const start = Math.max(size < fromOffset ? 0 : fromOffset, size - TRANSCRIPT_READ_LIMIT);
+  if (size === start) return { chunk: "", size };
+  const buffer = Buffer.alloc(size - start);
+  const fd = openSync(filePath, "r");
+  try {
+    let filled = 0;
+    while (filled < buffer.length) {
+      const count = readSync(fd, buffer, filled, buffer.length - filled, start + filled);
+      if (count === 0) break;
+      filled += count;
+    }
+    const bytes = buffer.subarray(0, filled);
+    const end = bytes.lastIndexOf(10) + 1;
+    return { chunk: bytes.subarray(0, end).toString("utf8"), size: start + end };
+  } finally {
+    closeSync(fd);
+  }
+}
+
+function settleSubagentsFromTranscript(
+  state: AcpStreamState,
+  filePath: string | null,
+  fromOffset: number,
+  customReader?: LogReader,
+): { events: ChatEvent[]; nextOffset: number } {
+  if (!filePath || !hasActiveSubagents(state, "antigravity")) return { events: [], nextOffset: fromOffset };
+  try {
+    const { chunk, size } = readTranscriptSince(filePath, fromOffset, customReader);
+    if (!chunk) return { events: [], nextOffset: size };
+    const events: ChatEvent[] = [];
+    for (const line of chunk.split("\n")) {
+      if (!line.includes("SYSTEM_MESSAGE") || !line.includes("sender=")) continue;
+      try {
+        const step = JSON.parse(line) as { type?: unknown; content?: unknown; created_at?: unknown };
+        if (step.type !== "SYSTEM_MESSAGE" || typeof step.content !== "string") continue;
+        const at = typeof step.created_at === "string" && step.created_at ? step.created_at : new Date().toISOString();
+        events.push(...settleAcpSystemMessages(state, step.content, at));
+      } catch {
+        // Ignore truncated or unreadable JSONL lines.
+      }
+    }
+    return { events, nextOffset: size };
+  } catch {
+    return { events: [], nextOffset: fromOffset };
+  }
 }
 
 /** agy's log: its size now, and what was written after a byte offset. */
@@ -324,7 +393,9 @@ export function startAntigravityDriver(options: DriverOptions, deps: Antigravity
   // agy's own log, read from where each turn began: what broke a turn it ended as a success.
   const logPath = antigravityLogFile(options.bridgeArgs);
   const readLog = deps.readLog ?? readLogFile;
+  const resolveTranscriptFile = deps.transcriptFile ?? defaultAntigravityTranscriptFile;
   let logOffset = 0;
+  let transcriptOffset = 0;
   const logSize = (): number => {
     if (!logPath) return 0;
     try {
@@ -458,15 +529,20 @@ export function startAntigravityDriver(options: DriverOptions, deps: Antigravity
     onQuestionAnswered: (sessionId, toolCallId, output, hasSecret) => {
       if (sessionId && !hasSecret) deps.answers?.set(sessionId, toolCallId, output);
     },
-    onHydrateReplay: (history, sessionId) => {
-      if (!deps.answers) return history;
-      return history.map((ev) => {
-        if (ev.kind === "tool_result" && !ev.isError && !ev.output) {
-          const saved = deps.answers!.get(sessionId, ev.toolCallId);
-          if (saved) return { ...ev, output: saved };
-        }
-        return ev;
-      });
+    onHydrateReplay: (history, sessionId, state) => {
+      let hydrated = history;
+      if (deps.answers) {
+        hydrated = hydrated.map((ev) => {
+          if (ev.kind === "tool_result" && !ev.isError && !ev.output) {
+            const saved = deps.answers!.get(sessionId, ev.toolCallId);
+            if (saved) return { ...ev, output: saved };
+          }
+          return ev;
+        });
+      }
+      const settled = settleSubagentsFromTranscript(state, resolveTranscriptFile(sessionId), 0, deps.readLog);
+      transcriptOffset = settled.nextOffset;
+      return settled.events.length > 0 ? [...hydrated, ...settled.events] : hydrated;
     },
     onSessionReady: async ({ initResult, settings }) => {
       currentModel = settings.model;
@@ -504,9 +580,14 @@ export function startAntigravityDriver(options: DriverOptions, deps: Antigravity
     onTurnStart: () => {
       logOffset = logSize();
     },
-    onTurnDone: ({ text, stop, sawCompacted, preTokens, emit }) => {
+    onTurnDone: ({ text, stop, sawCompacted, preTokens, state, emit }) => {
       if (text === "/compact" && stop.outcome === "success" && !sawCompacted) {
         emit({ kind: "compacted", ...(preTokens ? { preTokens } : {}) });
+      }
+      if (state.sessionId) {
+        const settled = settleSubagentsFromTranscript(state, resolveTranscriptFile(state.sessionId), transcriptOffset, deps.readLog);
+        transcriptOffset = settled.nextOffset;
+        for (const ev of settled.events) emit(ev);
       }
       const hidden = stop.outcome === "success" ? executorFailure() : null;
       const error = hidden ?? (stop.outcome === "error" ? stop.error : undefined);

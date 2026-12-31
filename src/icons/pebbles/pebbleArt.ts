@@ -52,7 +52,8 @@ export const PEBBLE_DEFS = [
   `<mask id="pb-m7-changes-doc" maskUnits="userSpaceOnUse" x="0" y="0" width="20" height="20"><rect width="20" height="20" fill="white"/><path d="M6.0 6.8v6.2M6.0 11.4c0-2.1 3.7-1.9 3.7-3.6" stroke="black" stroke-width="1.3" stroke-linecap="round" fill="none"/><circle cx="6.0" cy="6.6" r="1.45" fill="black"/><circle cx="6.0" cy="13.4" r="1.45" fill="black"/><circle cx="9.7" cy="7.6" r="1.45" fill="black"/><circle cx="15.0" cy="7.5" r="4.0" fill="black"/><circle cx="15.0" cy="14.3" r="4.0" fill="black"/></mask>`,
   `<mask id="pb-m7-chg-plus" maskUnits="userSpaceOnUse" x="0" y="0" width="20" height="20"><rect width="20" height="20" fill="white"/><path d="M15.0 5.9v3.2M13.4 7.5h3.2" stroke="black" stroke-width="1.4" stroke-linecap="round"/></mask>`,
   `<mask id="pb-m7-chg-minus" maskUnits="userSpaceOnUse" x="0" y="0" width="20" height="20"><rect width="20" height="20" fill="white"/><path d="M13.4 14.3h3.2" stroke="black" stroke-width="1.4" stroke-linecap="round"/></mask>`,
-  `<mask id="pb-m7-task-card" maskUnits="userSpaceOnUse" x="0" y="0" width="20" height="20"><rect width="20" height="20" fill="white"/><circle cx="6.6" cy="10" r="2.75" fill="black"/><path d="M10.8 8.7h4.6M10.8 11.4h3.2" stroke="black" stroke-width="1.45" stroke-linecap="round"/></mask>`,
+  `<mask id="pb-m7-task-add" maskUnits="userSpaceOnUse" x="0" y="0" width="20" height="20"><rect width="20" height="20" fill="white"/><path d="M4.4 7.0l1.3 1.3 2.2-2.4M4.4 12.2l1.3 1.3 2.2-2.4" stroke="black" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M9.8 7.0h4.9M9.8 12.2h2.4" stroke="black" stroke-width="1.55" stroke-linecap="round" fill="none"/><circle cx="14.8" cy="14.8" r="4.2" fill="black"/></mask>`,
+  `<mask id="pb-m7-task-plus" maskUnits="userSpaceOnUse" x="0" y="0" width="20" height="20"><rect width="20" height="20" fill="white"/><path d="M14.8 12.9v3.8M12.9 14.8h3.8" stroke="black" stroke-width="1.55" stroke-linecap="round"/></mask>`,
   `<mask id="pb-m7-clock-solid" maskUnits="userSpaceOnUse" x="0" y="0" width="20" height="20"><rect width="20" height="20" fill="white"/><path d="M10 5.7V10l2.9 2.0" stroke="black" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" fill="none"/></mask>`,
   `<mask id="pb-m7-fi-pdf-line" maskUnits="userSpaceOnUse" x="0" y="0" width="20" height="20"><rect width="20" height="20" fill="white"/><path d="M6.7 12.2h6.6" stroke="black" stroke-width="1.4" stroke-linecap="round"/></mask>`,
   `<mask id="pb-m7-away" maskUnits="userSpaceOnUse" x="0" y="0" width="20" height="20"><rect width="20" height="20" fill="white"/><path d="M10 13.8V9.2M7.7 11.3L10 9.0l2.3 2.3" stroke="black" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" fill="none"/></mask>`,
@@ -116,9 +117,10 @@ export const PEBBLE_ART = {
 
   task:
     `<g class="pb-p pb-tk-card">` +
-      `<rect x="1.9" y="3.8" width="16.2" height="12.4" rx="3.1" fill="var(--pb-ink)" mask="url(#pb-m7-task-card)"/>` +
-      `<circle cx="6.6" cy="10" r="2.25" fill="var(--pb-mid)"/>` +
-      `<path class="pb-tk-check" pathLength="1" d="M5.55 10.05l.75.75 1.45-1.6" fill="none" stroke="var(--pb-ink)" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>` +
+      `<rect x="2.0" y="2.2" width="15.0" height="15.0" rx="3.1" fill="var(--pb-ink)" mask="url(#pb-m7-task-add)"/>` +
+    `</g>` +
+    `<g class="pb-p pb-tk-plus">` +
+      `<circle cx="14.8" cy="14.8" r="3.4" fill="var(--pb-ink)" mask="url(#pb-m7-task-plus)"/>` +
     `</g>`,
 
   note:

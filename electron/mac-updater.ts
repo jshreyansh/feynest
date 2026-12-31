@@ -25,7 +25,7 @@ import type { BrowserWindow } from "electron";
 import { emitUpdaterEvent } from "./updater-state";
 import type { UpdateCheckOutcome } from "../shared/updater-types";
 import { UpdaterLog } from "./updater-log";
-import { fetchWithRetries } from "./update-fetch";
+import { fetchWithRetries, singleFlight } from "./update-fetch";
 import { endStream, orFailure, spawnDetached, watchFailure, writeChunk } from "./stream-safety";
 import { buildMacInstallScript } from "./mac-updater-script";
 
@@ -502,6 +502,16 @@ function extractZip(zipPath: string, destDir: string): Promise<void> {
   });
 }
 
+/** Whether the unpacked app is whole: every file its signature seals is there and unchanged. */
+function verifyBundle(appPath: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    execFile("/usr/bin/codesign", ["--verify", "--deep", "--strict", appPath], (err) => {
+      if (err) reject(new Error(`The update didn't unpack correctly. Check for updates to try again. (${err.message})`));
+      else resolve();
+    });
+  });
+}
+
 // ── Blockmap differential download helpers ──
 
 function getCacheDir(): string {
@@ -818,6 +828,15 @@ export class MacCustomUpdater {
       if (this.downloadingInfo) emitUpdaterEvent(this.window, "updater:update-available", this.downloadingInfo);
       return "newer";
     }
+    // Before the download starts there are seconds of network waits (more when
+    // it's slow), so a second check joins the first rather than racing it.
+    return this.runCheck();
+  }
+
+  private readonly runCheck = singleFlight(() => this.checkAndDownload());
+
+  private async checkAndDownload(): Promise<UpdateCheckOutcome> {
+    const currentVersion = app.getVersion();
 
     // Skip updates when the .app is on a read-only volume (e.g. mounted DMG)
     // or in a TCC-restricted location like ~/Downloads. Notify the UI once so
@@ -1070,6 +1089,8 @@ export class MacCustomUpdater {
       if (!appName) {
         throw new Error("No .app bundle found in update package");
       }
+
+      await verifyBundle(join(extractDir, appName));
 
       rmSync(zipPath, { force: true });
 

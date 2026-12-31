@@ -112,17 +112,21 @@
   --git-graph-amber: #e0b75b;
   --git-graph-pink: #ec7aa8;
   --git-graph-green: #82d96d;
-  --usage-primary: #d9a756;
-  --usage-secondary: #6cc4b0;
-  --usage-tertiary: #d47452;
-  --usage-cache: #b8b3aa;
-  --usage-danger: #e87272;
-  /* Warm burnished-brass thermal ramp (smoked bronze -> aged brass -> gold -> incandescent brass)
-     matching Feynest's obsidian-stone & brass editorial palette. */
-  --usage-heatmap-1: #473926;
-  --usage-heatmap-2: #785b2f;
-  --usage-heatmap-3: #b3843c;
-  --usage-heatmap-4: #e8be6b;
+  /* Monochrome 5-step ink scale (Usage in Ink — synced 1:1 with docs/design-system/tokens.json) */
+  --ink-0: #3a3835;
+  --ink-1: #625f5b;
+  --ink-2: #918e89;
+  --ink-3: #c2bfb9;
+  --ink-4: #f4f2ee;
+  --usage-primary: #f4f2ee;
+  --usage-secondary: #918e89;
+  --usage-tertiary: #c2bfb9;
+  --usage-cache: #c2bfb9;
+  --usage-danger: #d4a24e;
+  --usage-heatmap-1: #625f5b;
+  --usage-heatmap-2: #918e89;
+  --usage-heatmap-3: #c2bfb9;
+  --usage-heatmap-4: #f4f2ee;
   /* User-prompt bubble fill in the replay view. Reads as a soft
      surface lift above --bg, never as a colored "you" highlight. The
      dark value (#2a2928) matches --surface-hover by intent — same
@@ -230,16 +234,21 @@
   --git-graph-amber: #b45309;
   --git-graph-pink: #be185d;
   --git-graph-green: #15803d;
-  --usage-primary: #a66a14;
-  --usage-secondary: #0f766e;
-  --usage-tertiary: #c2593a;
-  --usage-cache: #78716c;
-  --usage-danger: #dc2626;
-  /* Light-mode warm parchment-to-bronze thermal ramp on cream stone (#f3f2ef). */
-  --usage-heatmap-1: #e4d4b7;
-  --usage-heatmap-2: #d1aa67;
-  --usage-heatmap-3: #b07a28;
-  --usage-heatmap-4: #7c4a0d;
+  /* Monochrome 5-step ink scale (Usage in Ink — synced 1:1 with docs/design-system/tokens.json) */
+  --ink-0: #d8d5cf;
+  --ink-1: #a8a39b;
+  --ink-2: #7d7871;
+  --ink-3: #4f4a45;
+  --ink-4: #1c1917;
+  --usage-primary: #1c1917;
+  --usage-secondary: #7d7871;
+  --usage-tertiary: #4f4a45;
+  --usage-cache: #4f4a45;
+  --usage-danger: #d97706;
+  --usage-heatmap-1: #a8a39b;
+  --usage-heatmap-2: #7d7871;
+  --usage-heatmap-3: #4f4a45;
+  --usage-heatmap-4: #1c1917;
   /* See dark-theme block for rationale. The exact value (#F3F3F4) was
      picked deliberately for the user-prompt bubble; it sits a touch
      cooler than --surface (#f3f2ef) and reads as "soft container" on
@@ -1002,6 +1011,81 @@ html.tc-scrolling ::-webkit-scrollbar-thumb {
 
 .heatmap-cell-enter {
   animation: heatmap-cell-in 0.3s ease-out both;
+}
+
+/* ── Usage in Ink marks (art_qtfza4tl32 artboards 1–5) ─────────────────────── */
+.tc-usage-meter {
+  position: relative;
+  height: 8px;
+  border-radius: 4px;
+  background-image: radial-gradient(circle, var(--ink-1) 0.9px, transparent 1.2px);
+  background-size: 5px 4px;
+  background-position: 0 0;
+}
+
+.tc-usage-meter-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: var(--ink-4);
+  border-radius: 4px;
+  box-shadow: 2px 0 0 var(--surface-card);
+  transition: width 0.35s var(--ease-standard);
+}
+
+.tc-usage-meter[data-warn="true"] .tc-usage-meter-fill {
+  background: var(--status-warn);
+}
+
+.tc-usage-meter-pace {
+  position: absolute;
+  top: -3px;
+  bottom: -3px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--ink-3);
+  box-shadow: 0 0 0 2px var(--surface-card);
+  pointer-events: none;
+}
+
+.tc-usage-bar {
+  height: 8px;
+  display: flex;
+  gap: 2px;
+  position: relative;
+  align-items: stretch;
+}
+
+.tc-usage-bar-seg {
+  display: block;
+  height: 100%;
+  border-radius: 0 3px 3px 0;
+}
+
+.tc-usage-ink-solid {
+  background: var(--ink-4);
+}
+
+.tc-usage-ink-mid {
+  background: var(--ink-2);
+}
+
+.tc-usage-ink-lines {
+  background: repeating-linear-gradient(
+    135deg,
+    var(--ink-3) 0 1.4px,
+    transparent 1.4px 4.2px
+  );
+}
+
+.tc-usage-ink-dots {
+  background-image: radial-gradient(circle, var(--ink-3) 1.25px, transparent 1.55px);
+  background-size: 5px 5px;
+}
+
+.tc-usage-year-cell:hover .tc-usage-dot,
+.tc-usage-year-cell:focus-visible .tc-usage-dot {
+  stroke: var(--text-primary);
+  stroke-width: 1.5;
 }
 
 @keyframes fadeIn {
@@ -1883,21 +1967,6 @@ a.tc-kbd[data-dragover="true"] {
 .tc-pane-edge:hover::after,
 .tc-pane-edge:active::after { opacity: 0.45; }
 
-/* In the navigator: a folder's name stays on top while its files or changes
-   are unfolded, and its file tree sits in a quiet well of its own. */
-.tc-nav-sticky {
-  position: sticky;
-  top: 0;
-  z-index: 2;
-  background: color-mix(in srgb, var(--surface) 97%, var(--bg));
-}
-.tc-nav-tree {
-  border-radius: 12px;
-  corner-shape: squircle;
-  background: color-mix(in srgb, var(--bg) 45%, transparent);
-  box-shadow: inset 0 0 0 1px var(--border);
-}
-
 /* A tile you just flew to: a soft ring in the accent, fading over a second. */
 @keyframes tc-node-glow {
   from { box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 65%, transparent), 0 0 40px color-mix(in srgb, var(--accent) 22%, transparent); }
@@ -2270,7 +2339,7 @@ a.tc-kbd[data-dragover="true"] {
    slides between them. A switch whose icon can't fill (the Hub's mark, All
    nodes' tiles) looks pressed while open. */
 .tc-rail-btn[data-lit] { color: var(--text-primary); }
-.tc-rail-btn[data-open] {
+.tc-rail-btn[data-open], .tc-rail-btn[data-lit]:not(.tc-rail-tab) {
   background: color-mix(in srgb, var(--text-primary) 9%, transparent);
   color: var(--text-primary);
 }
@@ -2284,9 +2353,9 @@ a.tc-kbd[data-dragover="true"] {
 .tc-rail-tab-sel {
   position: absolute;
   left: 50%;
-  width: 40px;
-  height: 40px;
-  margin-left: -20px;
+  width: 34px;
+  height: 34px;
+  margin-left: -17px;
   border-radius: 12px;
   corner-shape: squircle;
   background: color-mix(in srgb, var(--accent) 18%, transparent);
@@ -2317,8 +2386,8 @@ a.tc-kbd[data-dragover="true"] {
 .tc-rail-seg > button {
   position: relative;
   display: inline-flex;
-  width: 34px;
-  height: 34px;
+  width: 30px;
+  height: 30px;
   align-items: center;
   justify-content: center;
   border-radius: 10px;
@@ -2332,21 +2401,36 @@ a.tc-kbd[data-dragover="true"] {
   position: absolute;
   top: 3px;
   left: 3px;
-  width: 34px;
-  height: 34px;
+  width: 30px;
+  height: 30px;
   border-radius: 10px;
   corner-shape: squircle;
   background: color-mix(in srgb, var(--accent) 22%, transparent);
   transition: transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
-.tc-rail-seg-thumb[data-second] { transform: translateY(36px); }
+.tc-rail-seg-thumb[data-second] { transform: translateY(32px); }
 
 @media (prefers-reduced-motion: reduce) {
   .tc-rail-tab-sel, .tc-rail-faces > svg, .tc-rail-seg-thumb { transition: none; }
 }
 
 /* The rail's creation group scrolls when the window is too short for every
-   button, but a visible gutter inside 52px would crop the icons. */
+   button, but a visible gutter inside 44px would crop the icons. */
+/* Dock-like running and closed-attention marks: tiny, soft, inset inside the rail border. */
+.tc-rail-open, .tc-rail-waiting {
+  position: absolute;
+  left: -1px;
+  top: 50%;
+  width: 3px;
+  height: 3px;
+  margin-top: -1.5px;
+  border-radius: 50%;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--text-primary) 42%, transparent);
+}
+.tc-rail-waiting {
+  background: color-mix(in srgb, var(--text-primary) 78%, transparent);
+}
 .tc-rail-scroll { scrollbar-width: none; }
 .tc-rail-scroll::-webkit-scrollbar { display: none; }
 

@@ -113,6 +113,32 @@ test("graceful shutdown flushes state, removes the port file, and only runs once
   assert.equal(events[0].payload.signal, "SIGTERM");
 });
 
+test("graceful shutdown cancels saves scheduled by synthetic terminal exits", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-shutdown-final-state-"));
+  const statePath = path.join(tempDir, "state.json");
+  let state = { phase: "running" };
+  const persistence = createPersistenceController(statePath, () => state, 60_000);
+  const shutdown = createGracefulShutdown({
+    host: "127.0.0.1", port: 0, version: "test",
+    eventBus: new ServerEventBus(), persistence,
+    apiServer: { stop() {} },
+    ptyManager: { async destroyAll() {
+      state = { phase: "stopped" };
+      persistence.schedule();
+    } },
+    telemetryService: { dispose() {} },
+    portFile: path.join(tempDir, "port"), exit() {},
+  });
+  try {
+    await shutdown("SIGTERM");
+    t.mock.timers.tick(60_000);
+    assert.deepEqual(JSON.parse(fs.readFileSync(statePath, "utf8")), { phase: "running" });
+  } finally {
+    persistence.cancel();
+  }
+});
+
 test("graceful shutdown persists terminals without live PTY bindings", async () => {
   const tempDir = fs.mkdtempSync(
     path.join(os.tmpdir(), "feynest-headless-shutdown-state-"),

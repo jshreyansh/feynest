@@ -64,6 +64,33 @@ test("free: one upgrade button and no meters; an open checkout replaces it", () 
   assert.match(open, /Cancel checkout/);
 });
 
+test("the page ends with Free and Pro side by side, until there is a plan", () => {
+  const cards = (html: string) => html.match(/<section class="st-list pro-offer".*?<\/section>/gs) ?? [];
+  const out = cards(view(signedOut()));
+  assert.equal(out.length, 2);
+  assert.match(out[0], /aria-label="Free".*\$0.*Your own Always-on Host.*None of this needs an account/s);
+  assert.match(out[1], /aria-label="Feynest Pro".*\$5\/mo.*Everything in Free, plus.*10 GB.*60 minutes a month.*Get Pro/s);
+  assert.doesNotMatch(out[0], /Your plan|<button/);
+  const free = cards(view(signedIn(summaryOf())));
+  assert.match(free[0], /Your plan/);
+  assert.match(free[1], /Get Pro/);
+  const paying = cards(view(signedIn(summaryOf(), { checkout: { expiresAt: NOW + 1000 } })));
+  assert.doesNotMatch(paying[1], /<button/, "the open checkout has its own buttons");
+  assert.equal(cards(view(signedIn(activeSummary()))).length, 0);
+});
+
+test("page: Get Pro on the plan card signs in with the only way there is, or goes to the choice", async (t) => {
+  const { dom, see, click } = await page(t);
+  await see(/Free or Pro/);
+  await click("Get Pro");
+  assert.match(dom.window.document.activeElement?.textContent ?? "", /^Sign in with/, "several ways: the choice gets the focus");
+  await act(async () => useProStore.setState((s) => ({ state: { ...s.state!, providers: { apple: false, google: false, github: true } } })));
+  await click("Get Pro");
+  await see(/Studio Mac/);
+  await click("Get Pro");
+  await see(/Finish the checkout in your browser/);
+});
+
 test("active: renewal date, voice minutes and the store that bills it", () => {
   const html = view(signedIn(activeSummary({ renewsAt: Date.UTC(2027, 1, 3, 12) })));
   assert.match(html, /tc-chip-ok[^>]*>.*Active/);
@@ -355,7 +382,7 @@ test("page: cancelling the identity check drops what was waiting on it", async (
 });
 
 test("page: approve and remove a device, and an outage says so without clearing the page", async (t) => {
-  const { rig, dom, see, click, text } = await page(t);
+  const { rig, dom, wait, see, click, text } = await page(t);
   await click("Sign in with GitHub");
   await see(/Studio Mac/);
   rig.cloud.addDevice("iPhone");
@@ -367,7 +394,7 @@ test("page: approve and remove a device, and an outage says so without clearing 
   await click("Remove iPhone");
   assert.match(text(), /that pairing stays/);
   await click("Remove");
-  await see(/iPhone.*Trusted/, true);
+  await wait(() => !dom.window.document.querySelector('[aria-label="Remove iPhone"]'));
 
   rig.cloud.next.set("/v1/devices", (res) => res.destroy());
   await act(async () => void dom.window.dispatchEvent(new dom.window.Event("focus")));

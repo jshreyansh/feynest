@@ -8,7 +8,7 @@ import type { useT } from "../i18n/useT";
  */
 
 const buttonCls =
-  "tc-rail-btn relative inline-flex h-10 w-10 shrink-0 items-center justify-center text-[var(--text-muted)] transition-[background-color,transform,color] duration-quick active:scale-[0.94] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] motion-reduce:transition-none";
+  "tc-rail-btn relative inline-flex h-[34px] w-[34px] shrink-0 items-center justify-center text-[var(--text-muted)] transition-[background-color,transform,color] duration-quick active:scale-[0.94] focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--accent)] motion-reduce:transition-none";
 const updateButtonClass = buttonCls;
 
 const ICON_BUTTON_TRANSITION = {

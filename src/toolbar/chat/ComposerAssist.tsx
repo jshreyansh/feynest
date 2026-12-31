@@ -278,6 +278,23 @@ export function AddMenu({
           </svg>
         )}
       </button>
+      <button
+        type="button"
+        data-testid="chat-screenshot"
+        className="tc-sq-ctl flex h-8 w-8 shrink-0 items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--surface-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
+        onClick={() => {
+          setOpen(false);
+          setShooting(true);
+        }}
+        disabled={busy}
+        aria-label={t.chat_add_screenshot}
+        title={`${t.chat_add_screenshot} — ${t.chat_add_screenshot_hint}`}
+      >
+        <svg width="15" height="15" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
+          <path d="M2.5 5.5V4a1.5 1.5 0 011.5-1.5h1.5M10.5 2.5H12A1.5 1.5 0 0113.5 4v1.5M13.5 10.5V12a1.5 1.5 0 01-1.5 1.5h-1.5M5.5 13.5H4A1.5 1.5 0 012.5 12v-1.5" />
+          <circle cx="8" cy="8" r="2" />
+        </svg>
+      </button>
       {shooting && (
         <ScreenshotPicker
           onDone={(area) => {
@@ -315,26 +332,6 @@ export function AddMenu({
                   <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
                     <span className="text-[13px] text-[var(--text-primary)]">{t.chat_add_files}</span>
                     <span className="tc-menu-option-detail">{t.chat_add_files_hint}</span>
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  role="menuitem"
-                  className="tc-menu-option !items-center"
-                  onClick={() => {
-                    setOpen(false);
-                    setShooting(true);
-                  }}
-                >
-                  <span className="flex h-5 w-5 shrink-0 items-center justify-center text-[var(--text-secondary)]">
-                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" aria-hidden="true">
-                      <path d="M2.5 5.5V4a1.5 1.5 0 011.5-1.5h1.5M10.5 2.5H12A1.5 1.5 0 0113.5 4v1.5M13.5 10.5V12a1.5 1.5 0 01-1.5 1.5h-1.5M5.5 13.5H4A1.5 1.5 0 012.5 12v-1.5" />
-                      <circle cx="8" cy="8" r="2" />
-                    </svg>
-                  </span>
-                  <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
-                    <span className="text-[13px] text-[var(--text-primary)]">{t.chat_add_screenshot}</span>
-                    <span className="tc-menu-option-detail">{t.chat_add_screenshot_hint}</span>
                   </span>
                 </button>
                 <button type="button" role="menuitem" className="tc-menu-option !items-center" onClick={() => setPage("workdesk")}>

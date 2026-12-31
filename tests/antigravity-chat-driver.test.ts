@@ -625,3 +625,44 @@ test("a remembered agy model it no longer offers is not set; a notice says so", 
   assert.equal(notice?.model, "MODEL_PLACEHOLDER_M532");
   d.stop();
 });
+
+test("subagent transcript reconciliation retries partial JSONL records and reads rotated logs", async () => {
+  let transcript = "";
+  const transcriptFile = "/tmp/agy-completion-transcript.jsonl";
+  const { child, events, d } = driver(null, {
+    transcriptFile: () => transcriptFile,
+    readLog: {
+      size: file => file === transcriptFile ? Buffer.byteLength(transcript) : 0,
+      since: (file, from) => file === transcriptFile ? Buffer.from(transcript).subarray(from).toString() : "",
+    },
+  });
+  const update = (toolCallId: string, childId: string) => child.print({ jsonrpc: "2.0", method: "session/update", params: { sessionId: SESSION, update: {
+    sessionUpdate: "tool_call", toolCallId, title: "invoke_subagent", status: "completed",
+    rawInput: { Role: "Reviewer", Prompt: "Review" }, rawOutput: { conversationId: childId },
+  } } });
+  const endTurn = async () => {
+    const prompt = child.written.filter(m => m.method === "session/prompt").at(-1)!;
+    child.print({ jsonrpc: "2.0", id: prompt.id, result: { stopReason: "end_turn" } });
+    await settle();
+  };
+  const line = (id: string) => JSON.stringify({ type: "SYSTEM_MESSAGE", content: `<SYSTEM_MESSAGE>\n[Message] sender=${id} content=Résumé ready\n</SYSTEM_MESSAGE>` }) + "\n";
+  try {
+    await settle();
+    d.send("review"); await settle();
+    update("spawn-a", "child-a"); await settle();
+    const full = line("child-a");
+    transcript = full.slice(0, -5);
+    await endTurn();
+    assert.ok(!events.some(e => e.kind === "subagent_run" && e.patch.state === "completed"));
+    transcript = full;
+    d.send("check completion"); await settle(); await endTurn();
+    assert.ok(events.some(e => e.kind === "subagent_run" && e.patch.state === "completed"));
+    d.send("review again"); await settle();
+    update("spawn-b", "b"); await settle();
+    // Truncate/rotate the log, producing a shorter record than the prior cursor.
+    transcript = line("b");
+    const before = events.length;
+    await endTurn();
+    assert.ok(events.slice(before).some(e => e.kind === "subagent_run" && e.patch.state === "completed"));
+  } finally { d.stop(); }
+});

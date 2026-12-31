@@ -7,7 +7,7 @@ import { PebbleIcon } from "../icons/pebbles/PebbleIcon";
  * filled, so the rail's own highlight (data-lit) says what's showing.
  */
 
-export const RAIL_ICON_SIZE = 24;
+export const RAIL_ICON_SIZE = 20;
 
 /** The manager's crown as a path, for marks drawn in one colour (ManagerMark). */
 export const CROWN = "M7.6 13.2 7 8.4l2.9 2L12 6.9l2.1 3.5 2.9-2-.6 4.8z";
@@ -52,10 +52,10 @@ export function LeavingDeskIcon() {
 
 /** The canvas: cards laid out freely, a wire between them. */
 export function CanvasModeIcon() {
-  return <PebbleIcon name="canvas" size={22} />;
+  return <PebbleIcon name="canvas" size={RAIL_ICON_SIZE} />;
 }
 
 /** The grid: one pane stepping through the cells. */
 export function GridModeIcon() {
-  return <PebbleIcon name="grid" size={22} />;
+  return <PebbleIcon name="grid" size={RAIL_ICON_SIZE} />;
 }

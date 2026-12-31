@@ -12,6 +12,21 @@ export function isPassingNetworkError(error: unknown): boolean {
 
 const CHECK_RETRY_DELAYS_MS = [2_000, 6_000];
 
+/**
+ * One run at a time: a call made while one is under way gets that run's
+ * result instead of starting another. Two update downloads at once unpack into
+ * the same folder, and the app that comes out is broken.
+ */
+export function singleFlight<T>(run: () => Promise<T>): () => Promise<T> {
+  let current: Promise<T> | null = null;
+  return () => {
+    current ??= run().finally(() => {
+      current = null;
+    });
+    return current;
+  };
+}
+
 /** The manifest, tried again twice when the network hiccups. */
 export async function fetchWithRetries(
   url: string,

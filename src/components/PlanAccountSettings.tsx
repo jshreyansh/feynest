@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { CircleAlert, Cloud, Info, Laptop, LayoutGrid, MonitorSmartphone, Plus, Server, Smartphone, Trash2, TriangleAlert, type LucideIcon } from "lucide-react";
+import { AudioLines, CircleAlert, Cloud, HardDrive, Inbox, Info, Laptop, LayoutGrid, Link2, MonitorSmartphone, Plus, Server, Smartphone, Trash2, TriangleAlert, type LucideIcon } from "lucide-react";
 import {
   PRO_PROVIDERS,
   daysLeft,
@@ -107,10 +107,10 @@ function Meter({ label, value, detail, share, settingId }: { label: string; valu
   );
 }
 
-/** What you get for nothing, each with a picture of the thing itself. */
+/** What a plan includes, each with a picture of the thing itself. */
 function Points({ items, icons }: { items: string[]; icons: readonly LucideIcon[] }) {
   return (
-    <ul className="grid grid-cols-2 gap-x-6 gap-y-3">
+    <ul className="flex flex-col gap-3">
       {items.map((item, i) => {
         const Icon = icons[i] ?? Info;
         return (
@@ -200,6 +200,35 @@ function ChiefCard({ w, settingId }: { w: ProWords; settingId?: string }) {
   );
 }
 const FREE_ICONS = [LayoutGrid, Smartphone, Cloud, Server] as const;
+const PRO_ICONS = [Link2, HardDrive, AudioLines, Inbox] as const;
+
+/** The two plans side by side, last on the page: what's free, and what Pro adds to it. */
+function PlanCards({ w, signedIn, getPro }: { w: ProWords; signedIn: boolean; getPro?: ReactNode }) {
+  return (
+    <Block title={w.plans.title}>
+      <div className="st-grid st-grid-2">
+        <section className="st-list pro-offer" data-pro-plan="local" aria-label={w.plans.free}>
+          <div className="pro-offer-head">
+            <span className="pro-offer-name">{w.plans.free}{signedIn && <StatusChip tone="neutral">{w.plans.current}</StatusChip>}</span>
+            <span className="pro-offer-price">{w.plans.freePrice}</span>
+            <p className="tc-meta text-pretty">{w.plans.freeLead}</p>
+          </div>
+          <Points items={w.freePoints} icons={FREE_ICONS} />
+          {!signedIn && <p className="pro-offer-foot tc-meta text-pretty">{w.freeNoAccount}</p>}
+        </section>
+        <section className="st-list pro-offer" data-offer="pro" aria-label={w.proName}>
+          <div className="pro-offer-head">
+            <span className="pro-offer-name">{w.proName}</span>
+            <span className="pro-offer-price">{w.price}</span>
+            <p className="tc-meta text-pretty">{w.plans.proLead}</p>
+          </div>
+          <Points items={w.plans.proPoints} icons={PRO_ICONS} />
+          {getPro && <div className="pro-offer-foot">{getPro}</div>}
+        </section>
+      </div>
+    </Block>
+  );
+}
 const PRO_IDS = ["pro-storage", "pro-voice"] as const;
 
 // ── Plan ────────────────────────────────────────────────────────────
@@ -312,6 +341,11 @@ function PlanSection({ s, plan, w, locale }: { s: PlanAccountViewProps; plan: Pr
           </Hero>
           <p className="tc-body-sm -mb-3 text-[var(--text-secondary)]">{w.freeSignedIn}</p>
           <ProCards w={w} settingIds={voice.limitMs > 0 ? undefined : PRO_IDS} />
+          <PlanCards
+            w={w}
+            signedIn
+            getPro={canBuy && <Button size="md" tone="primary" busy={s.busy === "checkout"} disabled={busy} onClick={() => void s.startCheckout()}>{w.railGet}</Button>}
+          />
         </>
       ) : (
         <div className="st-list pro-plan" data-setting-id="pro-plan" data-pro-plan={summary.status}>
@@ -605,19 +639,23 @@ function SignInButtons({ s, plan, w }: { s: PlanAccountViewProps; plan: ProState
 }
 
 function SignedOut({ s, plan, w }: { s: PlanAccountViewProps; plan: ProState; w: ProWords }) {
+  const signIns = useRef<HTMLDivElement>(null);
+  const offered = PRO_PROVIDERS.filter((provider) => plan.providers[provider]);
+  // Pro starts with signing in. With several ways to do that, the choice is at the top of the page.
+  const getPro = () => {
+    if (offered.length === 1) return void s.signIn(offered[0]);
+    signIns.current?.scrollIntoView?.({ behavior: "smooth", block: "center" });
+    signIns.current?.querySelector("button")?.focus({ preventScroll: true });
+  };
   return (
     <>
       <Hero settingId="pro-plan" now={w.freeTitle} w={w}>
-        <div data-setting-id="pro-linked-signins" role="group" aria-label={w.signInTitle}>
+        <div ref={signIns} data-setting-id="pro-linked-signins" role="group" aria-label={w.signInTitle}>
           <SignInButtons s={s} plan={plan} w={w} />
         </div>
       </Hero>
       <ProCards w={w} settingIds={PRO_IDS} />
-      <Block title={w.freeList} hint={w.freeNoAccount}>
-        <div className="st-list p-4" data-pro-plan="local">
-          <Points items={w.freePoints} icons={FREE_ICONS} />
-        </div>
-      </Block>
+      <PlanCards w={w} signedIn={false} getPro={offered.length > 0 && <Button size="md" tone="primary" disabled={s.busy !== null} onClick={getPro}>{w.railGet}</Button>} />
     </>
   );
 }

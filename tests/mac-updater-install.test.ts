@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { buildMacInstallScript } from "../electron/mac-updater-script";
 
 function createFakeBundle(bundlePath: string, version: string): void {
@@ -11,10 +11,24 @@ function createFakeBundle(bundlePath: string, version: string): void {
   fs.mkdirSync(macosDir, { recursive: true });
   fs.writeFileSync(path.join(macosDir, "Feynest"), `#!/bin/sh\necho ${version}\n`, { mode: 0o755 });
   fs.writeFileSync(path.join(bundlePath, "Contents", "Info.plist"), `<string>${version}</string>\n`);
+  // The installer refuses a bundle whose signature doesn't hold, so sign it (ad hoc).
+  if (process.platform === "darwin") {
+    fs.writeFileSync(
+      path.join(bundlePath, "Contents", "Info.plist"),
+      `<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>Feynest</string><key>CFBundleIdentifier</key><string>test.feynest</string><key>CFBundleShortVersionString</key><string>${version}</string></dict></plist>`,
+    );
+    fs.mkdirSync(path.join(bundlePath, "Contents", "Resources"), { recursive: true });
+    fs.writeFileSync(path.join(bundlePath, "Contents", "Resources", "model.bin"), "model");
+    execFileSync("/usr/bin/codesign", ["--force", "--sign", "-", bundlePath], { stdio: "ignore" });
+  }
 }
 
+/** There's no codesign off macOS; the swap itself is still worth testing there. */
+const codesignPath = process.platform === "darwin" ? undefined : "true";
+
 function readFakeVersion(bundlePath: string): string {
-  return fs.readFileSync(path.join(bundlePath, "Contents", "Info.plist"), "utf8").trim();
+  const plist = fs.readFileSync(path.join(bundlePath, "Contents", "Info.plist"), "utf8");
+  return plist.match(/<string>\d[\d.]*<\/string>/)?.[0] ?? "";
 }
 
 function runBashScript(scriptPath: string): Promise<number> {
@@ -55,6 +69,7 @@ test("install script swaps the app bundle cleanly once the target pid exits", as
         newAppPath: newApp,
         stagingDir,
         logPath,
+        codesignPath,
         relaunch: false,
         waitTimeoutSeconds: 10,
       }),
@@ -101,6 +116,7 @@ test("two concurrent install scripts do not race or corrupt the .app bundle", as
         newAppPath: newApp,
         stagingDir,
         logPath,
+        codesignPath,
         relaunch: false,
         waitTimeoutSeconds: 10,
       }),
@@ -151,6 +167,7 @@ test("pre-existing legacy .backup directory never causes mv nesting", async () =
         newAppPath: newApp,
         stagingDir,
         logPath,
+        codesignPath,
         relaunch: false,
         waitTimeoutSeconds: 5,
       }),
@@ -189,6 +206,7 @@ test("missing staged app aborts before touching the installed bundle", async () 
         newAppPath: newApp,
         stagingDir,
         logPath,
+        codesignPath,
         relaunch: false,
         waitTimeoutSeconds: 5,
       }),
@@ -201,6 +219,35 @@ test("missing staged app aborts before touching the installed bundle", async () 
     assert.equal(fs.existsSync(`${stagingDir}.lock`), false);
     const log = fs.readFileSync(logPath, "utf8");
     assert.match(log, /staged app missing or incomplete/);
+  } finally {
+    cleanup();
+  }
+});
+
+test("a damaged update never replaces the installed app, and is dropped", async () => {
+  if (process.platform !== "darwin") return;
+  const { dir, cleanup } = scratch();
+  try {
+    const currentApp = path.join(dir, "Applications", "Feynest.app");
+    const stagingDir = path.join(dir, "Application Support", "feynest", "pending-update");
+    const newApp = path.join(stagingDir, "extracted", "Feynest.app");
+    const logPath = path.join(dir, "Application Support", "feynest", "updater.log");
+    createFakeBundle(currentApp, "0.67.0");
+    createFakeBundle(newApp, "0.68.0");
+    // What two unpacks into one folder left on 2026-12-31: Contents/MacOS is there, a sealed file isn't.
+    fs.rmSync(path.join(newApp, "Contents", "Resources", "model.bin"));
+
+    const scriptPath = path.join(stagingDir, "install.sh");
+    fs.writeFileSync(
+      scriptPath,
+      buildMacInstallScript({ pid: 999999, currentAppPath: currentApp, newAppPath: newApp, stagingDir, logPath, relaunch: false }),
+      { mode: 0o755 },
+    );
+    assert.notEqual(await runBashScript(scriptPath), 0);
+    assert.equal(readFakeVersion(currentApp), "<string>0.67.0</string>");
+    execFileSync("/usr/bin/codesign", ["--verify", "--deep", "--strict", currentApp]);
+    assert.equal(fs.existsSync(stagingDir), false);
+    assert.match(fs.readFileSync(logPath, "utf8"), /the update is damaged; kept the installed app/);
   } finally {
     cleanup();
   }
@@ -233,6 +280,7 @@ test("stale lock from a dead installer pid is recovered automatically", async ()
         newAppPath: newApp,
         stagingDir,
         logPath,
+        codesignPath,
         relaunch: false,
         waitTimeoutSeconds: 5,
       }),
@@ -257,4 +305,8 @@ test("main process and MacCustomUpdater guard quit re-entrancy and will-quit mac
   assert.match(mainSource, /app\.on\("activate",\s*\(\)\s*=>\s*\{\s*if \(isQuitting\) return;/);
   // Regression guard: repeated quitAndInstall() calls must never spawn a second install.sh.
   assert.match(updaterSource, /quitAndInstall\(\): void \{\s*if \(!this\.pendingUpdate\) return;\s*if \(this\.installing\)/);
+  // Every check goes through the one shared run, and the unpacked app is verified before it's staged.
+  assert.match(updaterSource, /return this\.runCheck\(\);/);
+  assert.equal(updaterSource.match(/this\.checkAndDownload\(\)/g)?.length, 1);
+  assert.match(updaterSource, /await verifyBundle\([\s\S]*?renameSync\(tempDir, stagingDir\)/);
 });

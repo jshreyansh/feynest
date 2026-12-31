@@ -56,7 +56,7 @@ export const CHROME_GAP = 8;
  * Folders and Settings controls. Every consumer of "left chrome width" goes
  * through `getLeftPanelInset`.
  */
-export const LEFT_RAIL_WIDTH = 52;
+export const LEFT_RAIL_WIDTH = 44;
 // PinDrawer slides out from the LeftPanel's right edge. When open,
 // every consumer of "left chrome width" (canvas tile placement, screen↔
 // canvas conversions, layered drawers) treats it as part of the left

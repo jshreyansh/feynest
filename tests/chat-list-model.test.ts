@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildChatList, formatShortModel, liveDot, matchRanges, partitionStarredLive, searchChats, threadAge, threadLastActivityAt, threadLastSnippet, threadModelLabel } from "../src/toolbar/chatListModel";
+import { buildChatList, formatShortModel, liveDot, matchRanges, searchChats, threadAge, threadLastActivityAt, threadLastSnippet, threadModelLabel } from "../src/toolbar/chatListModel";
 import { AUTO_SETTLE_DAYS, canSettleChat, isChatSettled, loadSettledChats, normalizeSettledChats, reconcileSettledChats, saveSettledChats, settleChat } from "../src/toolbar/chatSettleModel";
 import type { CanvasTerminalItem } from "../src/components/sessionPanelModel";
 import type { ChatHistoryEntry } from "../src/toolbar/chatHistoryModel";
@@ -129,21 +129,6 @@ test("matched words are found in the title, any case, overlaps merged", () => {
   assert.deepEqual(matchRanges("Hello there", "he"), [[0, 2], [7, 9]]);
   assert.deepEqual(matchRanges("Manager session", "man ager"), [[0, 7]]);
   assert.deepEqual(matchRanges("abc", "zz"), []);
-});
-
-test("starred live chats stay on top in stable order while unstarred keep state order (T-90)", () => {
-  const items = [
-    live({ terminalId: "u-idle", state: "idle", starred: false }),
-    live({ terminalId: "s-idle", state: "idle", starred: true }),
-    live({ terminalId: "u-attn", state: "attention", starred: false }),
-    live({ terminalId: "s-attn", state: "attention", starred: true }),
-    live({ terminalId: "u-run", state: "active", starred: false }),
-  ];
-  const { starred, rest } = partitionStarredLive(items);
-  // Starred keep their own stable order regardless of state changes.
-  assert.deepEqual(starred.map((i) => i.terminalId), ["s-idle", "s-attn"]);
-  // Unstarred keep today's attention -> active -> idle order.
-  assert.deepEqual(rest.map((i) => i.terminalId), ["u-attn", "u-run", "u-idle"]);
 });
 
 test("row status compares activity with the last-opened stamp while attention and working win", async () => {

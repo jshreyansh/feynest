@@ -42,11 +42,12 @@ export function Navigator() {
   const ref = useRef<HTMLElement>(null);
 
   // Over the rest: a click outside, or Escape, folds it back into the rail.
+  // Its own menus open outside it, so a click in one of those isn't outside.
   useEffect(() => {
     if (!showOverlay) return;
     const close = (e: MouseEvent) => {
       const target = e.target as HTMLElement;
-      if (ref.current?.contains(target) || target.closest("[data-nav-toggle]")) return;
+      if (ref.current?.contains(target) || target.closest("[data-nav-toggle], .tc-menu, .tc-menu-pop")) return;
       useChatDockStore.getState().setListOverlay(false);
     };
     const onKey = (e: KeyboardEvent) => {

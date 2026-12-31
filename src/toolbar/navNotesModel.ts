@@ -366,7 +366,8 @@ export function buildNavNotes(input: BuildNavNotesInput): NavNotesView {
       return;
     }
 
-    if (isNoteHandSettled(note.id, settledMap, touchedMap)) {
+    const isEmptyNote = note.text.trim().length === 0;
+    if (isEmptyNote || isNoteHandSettled(note.id, settledMap, touchedMap)) {
       const settledAt = settledMap[note.id];
       handSettledItems.push({
         order,
@@ -377,7 +378,7 @@ export function buildNavNotes(input: BuildNavNotesInput): NavNotesView {
           title: note.title,
           text: note.text,
           pinned: false,
-          settled: true,
+          settled: !isEmptyNote,
           touchedAt,
           sectionId,
           sectionTitle,

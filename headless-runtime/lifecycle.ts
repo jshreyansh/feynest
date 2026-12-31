@@ -136,6 +136,9 @@ export function createGracefulShutdown(
       recordFailure(await runCleanupStep("pty cleanup", () => deps.ptyManager.destroyAll()));
       recordFailure(await runCleanupStep("telemetry dispose", () => deps.telemetryService.dispose()));
       recordFailure(await runCleanupStep("webhook stop", () => deps.webhookService?.stop()));
+      // PTY destruction emits synthetic exits that can schedule another save.
+      // Keep the pre-cleanup snapshot and don't let that timer outlive shutdown.
+      recordFailure(await runCleanupStep("state save cancellation", () => deps.persistence.cancel()));
       recordFailure(await runCleanupStep("port file cleanup", () => {
         try {
           fs.unlinkSync(deps.portFile);

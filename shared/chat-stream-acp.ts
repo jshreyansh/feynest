@@ -1,4 +1,4 @@
-import { acpSubagents, subagentStream } from "./chat-subagent-stream";
+import { acpSubagents, settleAcpSystemMessages, subagentStream } from "./chat-subagent-stream";
 import type { SubagentProvider } from "./chat-subagents";
 import { advertisedCompact } from "./chat-context";
 import { attachmentKind, baseName } from "./chat-attachments";
@@ -491,7 +491,8 @@ function closeUser(state: AcpStreamState): ChatEvent[] {
   const user = state.user;
   if (!user) return [];
   state.user = null;
-  return [{ kind: "user_message", id: user.id, text: user.text, at: "", ...(user.attachments.length ? { attachments: user.attachments } : {}) }];
+  const settled = settleAcpSystemMessages(state, user.text, new Date().toISOString());
+  return [{ kind: "user_message", id: user.id, text: user.text, at: "", ...(user.attachments.length ? { attachments: user.attachments } : {}) }, ...settled];
 }
 
 /** A file the person linked in a message, as the chat shows one sent with it. */
@@ -513,7 +514,9 @@ export function acpTurnEnded(state: AcpStreamState, outcome: "success" | "error"
   const events = acpRootTurnEnded(state, outcome, error);
   const stream = subagentStream(state);
   for (const run of Object.values(stream.runs)) {
-    if (run.provider === "opencode" && run.observation.live) events.push(...stream.emit({ id: run.id, observation: { live: false, trace: "partial", reason: "Parent prompt ended; OpenCode no longer streams child activity" } }, [], new Date().toISOString()));
+    if ((run.provider === "opencode" || run.provider === "acp") && run.observation.live) {
+      events.push(...stream.emit({ id: run.id, observation: { live: false, trace: "partial", reason: "Parent prompt ended; child streaming ended" } }, [], new Date().toISOString()));
+    }
   }
   return events;
 }

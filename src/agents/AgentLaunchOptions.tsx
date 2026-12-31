@@ -700,7 +700,7 @@ export function AgentLaunchOptions({
   return (
     <div className="flex flex-col">
       {targetPicker}
-      <PickerHeading>Choose workspace</PickerHeading>
+      <PickerHeading>Choose folder</PickerHeading>
       <div className="tc-ap-list">
         {folders.map((folder, index) => {
           const key = workerFolderKey(folder);

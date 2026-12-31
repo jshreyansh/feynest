@@ -5,6 +5,7 @@ import { connectionsWords } from "./connections.en";
 import { settingsWords } from "./settings.en";
 import { proWords } from "./pro.en";
 import { remoteWords } from "./remote.en";
+import { railWords } from "./rail.en";
 import { artifactWords } from "./artifacts.en";
 import { subagentWords } from "./subagents.en";
 
@@ -16,18 +17,23 @@ export const en = {
   cx: connectionsWords,
   pro: proWords,
   rh: remoteWords,
+  rl: railWords,
   art: artifactWords,
   // index panel: rows
   nav_row_settle: "Settle",
   nav_row_settle_chat: (title: string) => `Settle ${title}`,
-  nav_row_settled: (n: number) => `Settled · ${n}`,
-  nav_row_done: "Done",
+  nav_row_unsettle: "Restore",
+  nav_row_unsettle_chat: (title: string) => `Restore ${title}`,
+  nav_archived: "Settled",
+  nav_settled_load_more: (remaining: number) => `Show more (${remaining} older)`,
+  nav_terminals: "Terminals",
   // index panel: strip
   nav_strip_artifacts_all: "Artifacts · all folders",
   nav_strip_tools: "Folder tools",
   nav_strip_actions: "Actions",
   nav_strip_configure_actions: "Configure actions…",
-  nav_strip_inline: (tool: string) => `${tool} · opens below`,
+  nav_strip_more: "More",
+  nav_strip_folder_settings: "Folder settings",
   nav_strip_pane: (tool: string) => `${tool} · opens in pane`,
   chat_compact: "Compact",
   chat_compacting: "Compacting…",
@@ -1793,6 +1799,12 @@ export const en = {
   quit_on_last_window_closed_toggle: "Quit when last window closes",
   quit_on_last_window_closed_toggle_desc:
     "When off, Feynest stays in the Dock after its last window closes; click its icon to open one.",
+  privacy_section_title: "Privacy",
+  anonymous_analytics_toggle: "Anonymous active-user ping",
+  anonymous_analytics_toggle_desc:
+    "Sends a one-time anonymous install ping on first launch plus at most one daily active ping (random local install ID, app version, OS, OS major version, and CPU architecture) so we know how many people use Feynest. Never sends code, paths, prompts, or personal info.",
+  anonymous_analytics_env_disabled:
+    "Turned off by DO_NOT_TRACK, FEYNEST_NO_TELEMETRY, or your CI/test environment.",
   summary_toggle: "Terminal auto-summary",
   summary_toggle_desc:
     "Experimental. AI-generated one-line summaries for CLI terminals. May increase token usage.",
@@ -2958,7 +2970,10 @@ export const en = {
   nav_note_unsettle: "Restore",
   nav_note_settle_stack: "Settle stack",
   nav_note_unsettle_stack: "Restore stack",
-  nav_idle_worktrees: (n: number) => (n === 1 ? "1 idle worktree" : `${n} idle worktrees`),
+  nav_worktree_open: (n: number) => `${n} open here`,
+  nav_worktree_start: (name: string) => `Start chat in ${name}`,
+  nav_worktree_more: (name: string) => `More for ${name}`,
+  nav_action_preview: (name: string) => `Open ${name} in a browser`,
   cloud_target: "Where it runs",
   cloud_local: "Local",
   cloud_worktree: "Worktree",

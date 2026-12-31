@@ -114,7 +114,7 @@ export function ViewedImageCard({
               alt={name}
               loading="lazy"
               decoding="async"
-              className="block h-[96px] w-auto min-w-[48px] max-w-[220px] object-cover"
+              className="block h-[96px] w-auto min-w-[24px] max-w-[280px] object-contain"
               onError={() => setBroken(true)}
               draggable={false}
             />
@@ -126,8 +126,9 @@ export function ViewedImageCard({
       </>
     );
   }
+  // items-start: the frame is the picture's own width, not stretched to a longer file name's.
   return (
-    <div className="mb-1.5 mr-1.5 mt-0.5 inline-flex w-fit max-w-full flex-col gap-1 self-start align-top">
+    <div className="mb-1.5 mr-3 mt-0.5 inline-flex w-fit max-w-full flex-col items-start gap-1 self-start align-top">
       {body}
       {!missing && <span className="tc-mono flex max-w-[220px] items-center gap-1.5 truncate text-[11px] text-[var(--text-muted)]" title={path}>
         {running && <span className="tc-live-pip inline-block h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: "var(--cyan)" }} aria-hidden="true" />}

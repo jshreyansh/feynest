@@ -1,5 +1,11 @@
 # Index panel redesign: build plan (T-119)
 
+> **Partly superseded on 2026-12-31.** The icon strip and the "Settled" list below
+> were replaced by one row of places (Files, Changes, Artifacts, More) and lists
+> that all fold, with "Archived" for finished chats. The current rules are in
+> `docs/design-system/README.md`, section 5 ("Index Panel Lists" and "Left Rail").
+> The reuse rule below still holds.
+
 Approved mockup: `docs/architecture/index-panel/mockup.html` (approved 2026-12-19).
 Starts after **T-118 (Artifacts Phase 1)** is merged, because the folder strip
 and the rail ◆ use the Artifacts tool that T-118 adds.

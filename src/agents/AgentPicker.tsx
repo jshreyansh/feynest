@@ -1,7 +1,8 @@
 import { pickerSide, pickerPlacement, type PickerSide } from "./pickerPlacement";
-import { useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useT } from "../i18n/useT";
+import { registerDismissLayer } from "../components/ui/dismissStack";
 import { agentIcon } from "../toolbar/agentIcons";
 import { DOCK_ENTRIES, DockIcon, useDockAvailability, type DockEntry } from "../toolbar/dockEntries";
 import { selectEnabledProfiles, useHarnessProfilesStore } from "../stores/harnessProfilesStore";
@@ -25,6 +26,11 @@ export function PickerPopover({ anchor, label, width = 320, align = "left", role
   const topOffset = useRef(0);
   const ref = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
+  const dismissId = useId();
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
+  const onEscapeRef = useRef(onEscape);
+  onEscapeRef.current = onEscape;
   const [place, setPlace] = useState<{ left: number; top: number; maxHeight: number } | null>(null);
   useLayoutEffect(() => {
     const put = () => {
@@ -52,19 +58,29 @@ export function PickerPopover({ anchor, label, width = 320, align = "left", role
     };
   }, [anchor, width, align, beside, sideAnchor]);
   useEffect(() => {
+    const unregister = registerDismissLayer({
+      id: `picker-popover:${dismissId}`,
+      onDismiss: () => {
+        if (!onEscapeRef.current?.()) onCloseRef.current(true);
+      },
+      contains: (target) => Boolean(ref.current?.contains(target) || anchor.contains(target)),
+      dismissOnOutsideClick: false,
+      dismissOnEscape: true,
+    });
     const away = (e: MouseEvent) => {
       const target = e.target as Node;
-      if (!ref.current?.contains(target) && !anchor.contains(target)) onClose(false);
+      if (!ref.current?.contains(target) && !anchor.contains(target)) onCloseRef.current(false);
     };
     // A press in a browser's page goes to the page, not this window; it blurs it.
-    const blur = () => onClose(false);
+    const blur = () => onCloseRef.current(false);
     window.addEventListener("mousedown", away, true);
     window.addEventListener("blur", blur);
     return () => {
+      unregister();
       window.removeEventListener("mousedown", away, true);
       window.removeEventListener("blur", blur);
     };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [anchor, dismissId]);
   // Once it's shown: what's hidden can't be focused.
   const placed = place !== null;
   useEffect(() => {
@@ -83,7 +99,7 @@ export function PickerPopover({ anchor, label, width = 320, align = "left", role
       onKeyDown={(e) => {
         e.stopPropagation();
         if (e.key === "Escape") {
-          if (!onEscape?.()) onClose(true);
+          if (!onEscapeRef.current?.()) onCloseRef.current(true);
         } else arrowKeys(e);
       }}
     >

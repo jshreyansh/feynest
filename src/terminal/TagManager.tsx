@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useProjectStore } from "../stores/projectStore";
 
+/** One shared list: a new `[]` from a store selector on every read re-renders forever. */
+const NO_TAGS: string[] = [];
+
 interface TagManagerProps {
   projectId: string;
   worktreeId: string;
@@ -33,10 +36,10 @@ export function TagManager({
       for (const worktree of project.worktrees) {
         if (worktree.id !== worktreeId) continue;
         const terminal = worktree.terminals.find((t) => t.id === terminalId);
-        return terminal?.tags ?? [];
+        return terminal?.tags ?? NO_TAGS;
       }
     }
-    return [] as string[];
+    return NO_TAGS;
   });
 
   const addTag = useProjectStore((state) => state.addTerminalTag);

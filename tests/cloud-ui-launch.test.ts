@@ -211,5 +211,8 @@ test("a name on hover stays under every open menu", () => {
 
 test("a folder's + can be seen without hovering", () => {
   const source = fs.readFileSync(path.join(SRC, "toolbar/FolderAddMenu.tsx"), "utf8");
-  assert.match(source, /opacity-55 group-hover:opacity-100/);
+  const button = source.match(/ref=\{buttonRef\}[\s\S]*?className=\{`([^\n]*)`\}/)?.[1];
+  assert.ok(button, "the + button's classes were found");
+  // Always in full view: nothing fades or hides it until the row is pointed at.
+  assert.doesNotMatch(button, /opacity-|invisible|hidden/);
 });

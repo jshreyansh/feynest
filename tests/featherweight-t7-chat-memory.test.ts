@@ -594,6 +594,11 @@ test("A2: ViewedImageCard uses loading=lazy decoding=async and optional thumbUrl
   assert.equal(inlineImg.getAttribute("decoding"), "async");
   assert.equal(inlineImg.getAttribute("src"), thumbUrl);
 
+  // The frame hugs the picture: a column stretches its children, so a long file name left blank space beside it. And the whole picture shows, uncropped.
+  const card = inlineImg.closest('[data-viewed-image="ok"]')?.parentElement;
+  assert.ok(card?.classList.contains("items-start"), "the picture's frame must not stretch to its file name");
+  assert.ok(inlineImg.classList.contains("object-contain"), "the picture must not be cropped");
+
   // Open AttachmentViewer modal: modal must receive full-res URL, not thumbUrl.
   const openBtn = host.querySelector<HTMLButtonElement>('[data-viewed-image="ok"]');
   assert.ok(openBtn);

@@ -166,6 +166,68 @@ test("Antigravity batches are provider groups with honest observation and no spe
   assert.equal(runs[0].role, "reviewer");
   assert.ok(runs.every(r => r.state === "running" && !r.capabilities.stop && r.observation.trace === "unavailable"));
 });
+test("Antigravity subagents settle on SYSTEM_MESSAGE replies and manage_subagents list/kill/kill_all", () => {
+  const state = createAcpStreamState({ provider: "antigravity" });
+  const events: ChatEvent[] = [];
+  events.push(...parseAcpUpdate(state, {
+    sessionUpdate: "tool_call", name: "invoke_subagent", toolCallId: "inv-1", status: "in_progress", rawInput: {
+      Role: "Backdrop Artist", TypeName: "image-generator", Prompt: "Draw backdrop"
+    }
+  }));
+  events.push(...parseAcpUpdate(state, {
+    sessionUpdate: "tool_call_update", toolCallId: "inv-1", status: "completed",
+    content: [{ type: "content", content: { type: "text", text: 'Created the following subagent:\n{\n  "conversationId": "conv-1"\n}' } }]
+  }));
+  events.push(...parseAcpUpdate(state, {
+    sessionUpdate: "tool_call", name: "invoke_subagent", toolCallId: "inv-2", status: "in_progress", rawInput: {
+      Role: "Paper Artist", TypeName: "image-generator", Prompt: "Draw paper"
+    }
+  }));
+  events.push(...parseAcpUpdate(state, {
+    sessionUpdate: "tool_call_update", toolCallId: "inv-2", status: "completed",
+    rawOutput: { output: 'Created the following subagent:\n{"conversationId": "conv-2"}' }
+  }));
+  events.push(...parseAcpUpdate(state, {
+    sessionUpdate: "tool_call", name: "invoke_subagent", toolCallId: "inv-3", status: "in_progress", rawInput: {
+      Role: "Glass Artist", TypeName: "image-generator", Prompt: "Draw glass"
+    }
+  }));
+  events.push(...parseAcpUpdate(state, {
+    sessionUpdate: "tool_call_update", toolCallId: "inv-3", status: "completed",
+    rawOutput: { conversationId: "conv-3" }
+  }));
+
+  // 1. Subagent 1 finishes via host SYSTEM_MESSAGE reply
+  events.push(...parseAcpUpdate(state, {
+    sessionUpdate: "user_message_chunk", messageId: "sys-1",
+    content: { type: "text", text: "<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-31T14:21:10Z sender=conv-1 priority=MESSAGE_PRIORITY_HIGH content=Saved backdrop.jpg\n</SYSTEM_MESSAGE>" }
+  }));
+  events.push(...parseAcpUpdate(state, { sessionUpdate: "agent_message_chunk", messageId: "a-1", content: { type: "text", text: "Got it" } }));
+
+  // 2. Subagent 2 reported idle by manage_subagents(list) (omitting name on tool_call_update)
+  events.push(...parseAcpUpdate(state, {
+    sessionUpdate: "tool_call", name: "manage_subagents", toolCallId: "mgr-list", status: "in_progress", rawInput: { Action: "list" }
+  }));
+  events.push(...parseAcpUpdate(state, {
+    sessionUpdate: "tool_call_update", toolCallId: "mgr-list", status: "completed",
+    content: [{ type: "content", content: { type: "text", text: 'You have 2 active subagent(s):\n[{"conversationId":"conv-2","state":"idle"},{"conversationId":"conv-3","state":"running"}]' } }]
+  }));
+
+  // 3. Subagent 3 stopped by manage_subagents(kill_all)
+  events.push(...parseAcpUpdate(state, {
+    sessionUpdate: "tool_call", name: "manage_subagents", toolCallId: "mgr-kill", status: "in_progress", rawInput: { Action: "kill_all" }
+  }));
+  events.push(...parseAcpUpdate(state, {
+    sessionUpdate: "tool_call_update", toolCallId: "mgr-kill", status: "completed"
+  }));
+
+  const runs = Object.values(replayChat(events).subagentRuns);
+  const byTitle = (t: string) => runs.find(r => r.title === t)!;
+  assert.equal(byTitle("Backdrop Artist").state, "completed");
+  assert.equal(byTitle("Backdrop Artist").result?.text, "Saved backdrop.jpg");
+  assert.equal(byTitle("Paper Artist").state, "completed");
+  assert.equal(byTitle("Glass Artist").state, "cancelled");
+});
 test("process exit loses observation without fabricating completion; history and new session preserve/reset correctly", () => {
   const start: ChatEvent = { kind: "subagent_run", at, patch: run() };
   const t = replayChat([start, { kind: "exited", code: 0 }]);
@@ -418,4 +480,145 @@ test("ACP Registry / Custom ACP subagents preserve provider='acp', providerName,
   assert.equal(runs[0].customAgentId, "acp:goose");
   assert.equal(runs[0].title, "Audit API routes");
   assert.equal(runs[0].result?.text, "Checking routes...");
+
+  // Completing the parent delegation call (even without repeating name or childSessionId) settles the custom ACP subagent.
+  const finish = parseAcpUpdate(state, {
+    sessionUpdate: "tool_call_update",
+    toolCallId: "call-del-1",
+    status: "completed",
+    content: [{ type: "content", content: { type: "text", text: "All auth routes verified." } }],
+  });
+  const settled = Object.values(replayChat([...events, ...finish]).subagentRuns);
+  assert.equal(settled[0].state, "completed");
+  assert.equal(settled[0].observation.live, false);
+  assert.equal(settled[0].result?.text, "All auth routes verified.");
+});
+
+test("Claude sync subagent with agentId in tool_result and Codex shutdown/interrupted states settle cleanly", () => {
+  // 1. Claude synchronous Agent returning agentId for resumption must still settle
+  const claude = createClaudeStreamState();
+  const cEvents = [
+    ...parseClaudeLine(claude, JSON.stringify({
+      type: "assistant",
+      message: { id: "m-sync", content: [{ type: "tool_use", id: "call-sync", name: "Agent", input: { description: "Check CSS", prompt: "Inspect CSS" } }] },
+    })),
+    ...parseClaudeLine(claude, JSON.stringify({
+      type: "user",
+      message: { content: [{ type: "tool_result", tool_use_id: "call-sync", content: "CSS looks clean.\nagentId: abc-123" }] },
+    })),
+  ];
+  const cRuns = Object.values(replayChat(cEvents).subagentRuns);
+  assert.equal(cRuns.length, 1);
+  assert.equal(cRuns[0].state, "completed");
+
+  // 2. Codex shutdown and interrupted turn outcomes settle
+  const codex = createCodexStreamState();
+  const xEvents = [
+    ...parseCodexMessage(codex, { method: "thread/started", params: { thread: { id: "root" } } }, at),
+    ...parseCodexMessage(codex, {
+      method: "item/completed",
+      params: { item: { id: "sp-1", type: "collabAgentToolCall", tool: "spawn", senderThreadId: "root", receiverThreadIds: ["c-a", "c-b"], agentsStates: {} } },
+    }, at),
+    ...parseCodexMessage(codex, {
+      method: "item/completed",
+      params: { item: { id: "wt-1", type: "collabAgentToolCall", tool: "wait", senderThreadId: "root", receiverThreadIds: ["c-a"], agentsStates: { "c-a": { status: "shutdown" } } } },
+    }, at),
+    ...parseCodexMessage(codex, { method: "turn/completed", params: { threadId: "c-b", turn: { status: "interrupted" } } }, at),
+  ];
+  const xRuns = Object.values(replayChat(xEvents).subagentRuns);
+  assert.equal(xRuns.find((r) => r.subagentId === "c-a")?.state, "cancelled");
+  assert.equal(xRuns.find((r) => r.subagentId === "c-b")?.state, "cancelled");
+});
+
+test("Antigravity driver reconciles live subagents from parent transcript.jsonl SYSTEM_MESSAGE on turn end", async () => {
+  const { startAntigravityDriver } = await import("../electron/manager-chat/antigravity-driver");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "agy-subagent-live-"));
+  const transcriptPath = path.join(dir, "transcript.jsonl");
+  await fs.writeFile(transcriptPath, "");
+  class FakeAgy extends EventEmitter {
+    stdout = new PassThrough();
+    stderr = new PassThrough();
+    stdin = new Writable({
+      write: (chunk, _enc, done) => {
+        for (const line of String(chunk).trim().split("\n")) {
+          const req = JSON.parse(line);
+          if (req.method === "initialize") this.print({ id: req.id, result: { protocolVersion: 1, agentCapabilities: {} } });
+          if (req.method === "session/new") this.print({ id: req.id, result: { sessionId: "parent-conv" } });
+          if (req.method === "session/prompt") {
+            this.print({
+              method: "session/update",
+              params: {
+                sessionId: "parent-conv",
+                update: {
+                  sessionUpdate: "tool_call",
+                  toolCallId: "inv-live",
+                  name: "invoke_subagent",
+                  status: "in_progress",
+                  rawInput: { Role: "Image Artist", TypeName: "image-generator", Prompt: "Draw" },
+                },
+              },
+            });
+            this.print({
+              method: "session/update",
+              params: {
+                sessionId: "parent-conv",
+                update: {
+                  sessionUpdate: "tool_call_update",
+                  toolCallId: "inv-live",
+                  status: "completed",
+                  content: [{ type: "content", content: { type: "text", text: 'Created the following subagent:\n{"conversationId": "sub-live-1"}' } }],
+                },
+              },
+            });
+            void fs.appendFile(
+              transcriptPath,
+              JSON.stringify({
+                step_index: 10,
+                type: "SYSTEM_MESSAGE",
+                created_at: at,
+                content: "<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-31T15:00:00Z sender=sub-live-1 priority=MESSAGE_PRIORITY_HIGH content=Generated art.webp\n</SYSTEM_MESSAGE>",
+              }) + "\n",
+            ).then(() => {
+              this.print({ id: req.id, result: { stopReason: "end_turn" } });
+            });
+          }
+        }
+        done();
+      },
+    });
+    print(message: object) {
+      this.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...message }) + "\n");
+    }
+    kill() {
+      this.emit("exit", 0);
+      return true;
+    }
+  }
+  const child = new FakeAgy();
+  const events: ChatEvent[] = [];
+  const driver = startAntigravityDriver(
+    {
+      command: "agy",
+      bridgeArgs: [],
+      cwd: "/tmp",
+      env: {},
+      sessionId: null,
+      spawn: () => child as unknown as ChildProcessWithoutNullStreams,
+      emit: (e) => events.push(e),
+    },
+    { mcpReadyTimeoutMs: 0, transcriptFile: () => transcriptPath },
+  );
+  try {
+    await new Promise((r) => setTimeout(r, 20));
+    driver.send("make art");
+    await new Promise((r) => setTimeout(r, 40));
+    const runs = Object.values(replayChat(events).subagentRuns);
+    assert.equal(runs.length, 1);
+    assert.equal(runs[0].title, "Image Artist");
+    assert.equal(runs[0].state, "completed");
+    assert.equal(runs[0].result?.text, "Generated art.webp");
+  } finally {
+    driver.stop();
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 });

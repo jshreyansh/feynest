@@ -28,6 +28,10 @@ export function settleChat(settled: readonly SettledChat[], id: string, now: num
   return normalizeSettledChats([...settled, { id, settledAt: now }]);
 }
 
+export function unsettleChat(settled: readonly SettledChat[], id: string): SettledChat[] {
+  return normalizeSettledChats(settled.filter((entry) => entry.id !== id));
+}
+
 /** New activity always wins, including a working/needs-you state without a timestamp. */
 export function isChatSettled(chat: Chat, settled: readonly SettledChat[]): boolean {
   if (!canSettleChat(chat)) return false;
@@ -40,6 +44,7 @@ export function isChatSettled(chat: Chat, settled: readonly SettledChat[]): bool
 /** Called on activity and the list's shared clock, so quiet rows settle without a reload. */
 export function reconcileSettledChats(
   settled: readonly SettledChat[], chats: readonly Chat[], now: number, idleDays = AUTO_SETTLE_DAYS,
+  restored?: ReadonlySet<string>,
 ): SettledChat[] {
   const byId = new Map(normalizeSettledChats(settled).map((entry) => [entry.id, entry]));
   for (const chat of chats) {
@@ -48,6 +53,7 @@ export function reconcileSettledChats(
       if (!isChatSettled(chat, [entry])) byId.delete(chat.terminalId);
       continue;
     }
+    if (restored?.has(chat.terminalId)) continue;
     const activity = Date.parse(chat.activityAt ?? "");
     if (canSettleChat(chat) && Number.isFinite(activity) && Number.isFinite(idleDays) && idleDays >= 0 && activity <= now - idleDays * DAY) {
       byId.set(chat.terminalId, { id: chat.terminalId, settledAt: now });

@@ -113,7 +113,7 @@ export interface AcpFlavorHooks {
   /** Called after an `ask_question` call is answered so the flavor can persist structured answers for reload replay. */
   onQuestionAnswered?: (sessionId: string | null, toolCallId: string, output: string, hasSecret: boolean) => void;
   /** Post-processes replayed `session/load` history events (e.g. hydrating persisted `ask_question` answers). */
-  onHydrateReplay?: (history: ChatEvent[], sessionId: string) => ChatEvent[];
+  onHydrateReplay?: (history: ChatEvent[], sessionId: string, state: AcpStreamState) => ChatEvent[];
   /** Called after `session/new` or `session/load` succeeds, before releasing queued prompts. */
   onSessionReady?: (ctx: {
     initResult: Record<string, unknown>;
@@ -137,6 +137,7 @@ export interface AcpFlavorHooks {
     stop: { outcome: "success" | "error" | "interrupted"; error?: string };
     sawCompacted: boolean;
     preTokens: number | null;
+    state: AcpStreamState;
     emit: (event: ChatEvent) => void;
   }) => { error: string; failure?: ChatFailure } | void;
   /** Lines of stderr that are noise, left out of what an unexpected exit says. */
@@ -395,6 +396,7 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
       stop: reported,
       sawCompacted: sawCompactedInTurn,
       preTokens,
+      state,
       emit: (event) => emitOne(event),
     });
     const hidden = found && reported.outcome === "success" ? found : null;
@@ -594,7 +596,7 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
         if (state.inTurn || state.user) history.push(...acpTurnEnded(state, "success"));
         state.replaying = false;
         state.sessionId = options.sessionId;
-        const hydrated = flavor.onHydrateReplay ? flavor.onHydrateReplay(history, options.sessionId) : history;
+        const hydrated = flavor.onHydrateReplay ? flavor.onHydrateReplay(history, options.sessionId, state) : history;
         options.emit({ kind: "history", events: hydrated });
       } else {
         const extras = flavor.sessionNewExtras?.(initResult, options);
