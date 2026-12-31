@@ -46,7 +46,7 @@ export type ChatEvent =
   /** A subagent the agent started did something; counted on its tool call. */
   | { kind: "subagent_activity"; parentToolCallId: string; toolName?: string }
   /** Normalized lifecycle/progress update for an internal provider subagent run. */
-  | { kind: "subagent_run"; patch: SubagentRunPatch; at: string }
+  | { kind: "subagent_run"; patch: SubagentRunPatch; at: string; /** Internal parser-to-main metadata, stripped before broadcast. */ source?: import("./chat-subagent-stream").SubagentSource; trace?: import("./chat-subagents").SubagentTraceEntry[] }
   /** The agent asks before using a tool; the turn waits for an answer. */
   | { kind: "approval_request"; requestId: string; toolName: string; input: unknown; toolCallId?: string; ask?: AskStamp }
   | { kind: "approval_settled"; requestId: string; outcome?: AskOutcome }

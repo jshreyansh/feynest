@@ -17,7 +17,11 @@ import { useQueue } from "./LongRunning";
 import { QueuedRow, QueuedUndoBar, useQueuedUndoStore } from "./QueuedStrip";
 import { TaskRows } from "./TaskTray";
 import type { TrayView } from "./taskTrayModel";
-import { computeTraySignals, type WhyThisDot } from "./traySignals";
+import { computeTraySignals, subagentsAskingAlone, type WhyThisDot } from "./traySignals";
+import { TraySubagentRows } from "./TraySubagents";
+import { useTraySubagents } from "./useTraySubagents";
+import { activityOf, isLivePhase, phaseOf, subagentAsking } from "./subagentModel";
+import { nameOf } from "./SubagentRow";
 import { useChatWork } from "./useChatWork";
 import { useJobBarUi } from "./useJobBar";
 import { AgentGlyph, ResultError, resultText, resultWord } from "./WorkerResultsInline";
@@ -26,7 +30,7 @@ import { WorkdeskLinkCard } from "./WorkdeskLinkCard";
 /**
  * Slot 3 of the ComposerDock, and the only place a chat's surrounding work is
  * shown: one quiet line right above the message box, opening to what needs
- * attention, tasks, agents, background jobs, linked workdesks and finished
+ * attention, tasks, workers, subagents, background jobs, linked workdesks and finished
  * work. Each agent is listed once. Expands inside the single
  * `.tc-composer-sheets` scroll owner, and folds NeedsYou so only one tall
  * section is open at a time.
@@ -372,6 +376,7 @@ export function Activity({
   const [allAgents, setAllAgents] = useState(false);
   const [showFinished, setShowFinished] = useState(false);
   const { work, jobs, linked, managesWorkdesk, now } = useChatWork(terminalId, tray);
+  const subagents = useTraySubagents(terminalId, now);
   const queue = useQueue(terminalId);
   const undoEntry = useQueuedUndoStore((s) => s.entries[terminalId]);
   const hasVisibleUndo = !!undoEntry && !queue.some((q) => q.id === undoEntry.item.id);
@@ -382,8 +387,9 @@ export function Activity({
 
   const showQueuedInLine = queue.length > 0 && (askOpen || chosen);
   const hasTasks = tray.rows.length > 0;
+  const hasSubagents = subagents.rows.length > 0;
   const hasLinked = linked.items.length > 0;
-  const hasAnything = hasTasks || hasWork(work) || !jobs.hidden || hasLinked || showQueuedInLine || (chosen && hasVisibleUndo);
+  const hasAnything = hasTasks || hasWork(work) || !jobs.hidden || hasSubagents || hasLinked || showQueuedInLine || (chosen && hasVisibleUndo);
   const open = chosen && hasAnything;
 
   const signals = useMemo(
@@ -393,6 +399,7 @@ export function Activity({
         work,
         jobs,
         tray,
+        subagents,
         queuedCount: queue.length,
         linkedCount: linked.items.length,
         linkedAsleep: linked.asleep,
@@ -401,7 +408,7 @@ export function Activity({
         chosenAskView,
         now,
       }),
-    [asks, work, jobs, tray, queue.length, linked.items.length, linked.asleep, typing, scrolledUp, chosenAskView, now],
+    [asks, work, jobs, tray, subagents, queue.length, linked.items.length, linked.asleep, typing, scrolledUp, chosenAskView, now],
   );
 
   const providerIcons = useMemo(
@@ -447,8 +454,8 @@ export function Activity({
 
   const { counts, held } = work;
   const asking = new Set(asks.map((a) => a.terminal));
-  const needsYou = asks.length + work.all.filter((w) => w.state === "needs_you" && !asking.has(w.terminalId)).length;
-  const failed = counts.failed + jobs.counts.failed;
+  const needsYou = asks.length + subagentsAskingAlone(subagents, asks).length + work.all.filter((w) => w.state === "needs_you" && !asking.has(w.terminalId)).length;
+  const failed = counts.failed + jobs.counts.failed + subagents.tally.failed;
   const finished = counts.finished + (jobs.hidden ? 0 : jobs.counts.done);
   const background = counts.background + jobs.counts.running;
   const summary = activitySummary(tray.rows, jobs.counts);
@@ -464,17 +471,32 @@ export function Activity({
   const add = (n: number, key: string, tone: Count["tone"], body: ReactNode, age?: string | null) => {
     if (n > 0) line.push({ key, tone, body, age });
   };
-  add(needsYou, "needs", "needs", t.orch.needsYou(needsYou));
+  // One ask, and it's a subagent's: say which.
+  const asker =
+    needsYou !== 1 ? null : (subagents.rows.find((r) => phaseOf(r) === "needs_you") ?? (asks[0] ? subagentAsking(Object.fromEntries(subagents.rows.map((r) => [r.id, r])), asks[0].key) : null));
+  add(needsYou, "needs", "needs", asker ? `${t.orch.needsYou(needsYou)} · ${t.subagents.who(nameOf(asker, t))}` : t.orch.needsYou(needsYou));
   // Why news waits is said once, after the count it's most about.
   const { updates } = counts;
   const whyOn = finished > 0 ? "finished" : updates > 0 ? "updates" : "failed";
   add(failed, "failed", "failed", <>{t.orch.failing(failed)}{whyOn === "failed" && why}</>, whyOn === "failed" ? heldAge : null);
-  add(counts.working, "working", "working", t.orch.working(counts.working));
+  // Beside subagents, a bare "2 working" could be either: each says what it is.
+  const noun = hasSubagents ? t.jobBar.words : null;
+  add(counts.working, "working", "working", noun ? `${counts.working} ${noun.workers(counts.working)}` : t.orch.working(counts.working));
+  const { tally } = subagents;
+  const others = tally.total - tally.failed - tally.needsYou;
+  if (subagents.settled) add(tally.finished, "subagents", "done", t.subagents.finished(tally.finished));
+  else if (tally.running === 1 && others === 1 && line.length === 0 && background === 0) {
+    const one = subagents.rows.find((r) => isLivePhase(phaseOf(r)) && phaseOf(r) !== "needs_you");
+    add(1, "subagents", "working", [t.subagents.working(1), one && nameOf(one, t), one && activityOf(one, t.subagents.activity)].filter(Boolean).join(" · "));
+  } else if (tally.running > 0) {
+    const alone = line.length === 0 && background === 0 && tray.rows.length === 0;
+    add(others, "subagents", "working", alone && tally.finished > 0 ? [t.subagents.count(others), t.subagents.n.running(tally.running), t.subagents.n.finished(tally.finished)].join(" · ") : alone ? t.subagents.working(others) : t.subagents.count(others));
+  } else add(others, "subagents", "none", t.subagents.count(others));
   add(finished, "finished", held ? "waiting" : "done", <>{t.orch.finished(finished)}{why}</>, heldAge);
   add(updates, "updates", held ? "waiting" : "none", <>{t.orch.updates(updates)}{whyOn === "updates" && why}</>, whyOn === "updates" ? heldAge : null);
   add(linked.items.length, "linked", linked.asleep > 0 ? "waiting" : "none", linked.asleep > 0 ? t.orch.linkedAsleep(linked.asleep) : t.orch.linked(linked.items.length));
   add(counts.starting, "starting", "none", t.orch.starting(counts.starting));
-  add(background, "background", "none", t.orch.background(background));
+  add(background, "background", "none", noun && background === jobs.counts.shells ? `${background} ${noun.shells(background)}` : t.orch.background(background));
   if (counts.working === 0) add(counts.under, "under", "working", t.orch.working(counts.under));
   add(counts.ended, "ended", "none", t.orch.ended(counts.ended));
   if (summary.task)
@@ -505,7 +527,7 @@ export function Activity({
   add(showQueuedInLine ? queue.length : 0, "queued", "none", `${queue.length} ${t.dock.queued}${askOpen ? ` (${t.dock.queuedWaiting})` : ""}`);
 
   // The one thing read out as it changes.
-  const spoken = [needsYou > 0 && t.orch.needsYou(needsYou), failed > 0 && t.orch.failing(failed), finished > 0 && t.orch.finished(finished)].filter(Boolean).join(", ");
+  const spoken = [needsYou > 0 && t.orch.needsYou(needsYou), failed > 0 && t.orch.failing(failed), finished > 0 && t.orch.finished(finished), subagents.settled && t.subagents.finished(tally.finished)].filter(Boolean).join(", ");
 
   const agentRows = firstRows(work.agents, allAgents);
   const foldable = work.agents.length - firstRows(work.agents, false).length;
@@ -516,6 +538,13 @@ export function Activity({
         <AgentRow key={w.key} chat={terminalId} work={w} manager={manager} now={now} />
       ))}
     </ul>
+  );
+  // One that failed or needs you comes with what needs attention; the rest with the other work.
+  const urgent = tally.failed + tally.needsYou > 0;
+  const subagentRows = hasSubagents && (
+    <Section label={t.subagents.section} count={subagents.rows.length}>
+      <TraySubagentRows terminalId={terminalId} subagents={subagents} />
+    </Section>
   );
   const Chev = open ? ChevronDown : ChevronUp;
 
@@ -540,6 +569,7 @@ export function Activity({
               {rows(work.attention)}
             </Section>
           )}
+          {urgent && subagentRows}
           {hasTasks && (
             <Section label={t.orch.sections.tasks} count={tray.rows.length} action={work.attention.length === 0 ? deliverAll : undefined}>
               <TaskRows
@@ -566,6 +596,7 @@ export function Activity({
               )}
             </Section>
           )}
+          {!urgent && subagentRows}
           {jobs.groups.length > 0 && (
             // Its groups carry their own headings ("Waiting on", "Running"), so it needs none above them.
             <section className="tc-act-section" aria-label={t.orch.sections.jobs}>

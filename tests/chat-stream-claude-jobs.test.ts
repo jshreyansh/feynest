@@ -129,10 +129,13 @@ test("a foreground subagent isn't a job until Claude moves it to the background"
     state,
     sys("task_started", { task_id: "a1", tool_use_id: "toolu_a", description: "Read the docs", task_type: "local_agent", is_backgrounded: false }),
   );
-  assert.deepEqual(fg, []);
-  assert.deepEqual(parseClaudeLine(state, sys("task_progress", { task_id: "a1", description: "x", usage: { total_tokens: 1, tool_uses: 2, duration_ms: 1 } })), []);
+  assert.deepEqual(fg.filter(e => e.kind !== "subagent_run"), []);
+  assert.ok(fg.some(e => e.kind === "subagent_run" && e.patch.background === false));
+  const progress = parseClaudeLine(state, sys("task_progress", { task_id: "a1", description: "x", usage: { total_tokens: 1, tool_uses: 2, duration_ms: 1 } }));
+  assert.deepEqual(progress.filter(e => e.kind !== "subagent_run"), []);
+  assert.ok(progress.some(e => e.kind === "subagent_run" && e.patch.usage?.toolCalls === 2));
   const moved = parseClaudeLine(state, sys("task_updated", { task_id: "a1", patch: { is_backgrounded: true } }));
-  assert.equal(moved.length, 1);
+  assert.equal(moved.filter(e => e.kind === "job").length, 1);
   assert.equal(moved[0].kind, "job");
   if (moved[0].kind === "job") {
     assert.equal(moved[0].job.kind, "agent");

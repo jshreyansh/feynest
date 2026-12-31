@@ -1,5 +1,7 @@
 import type { AgentWork, ChatWork, DelegationResult } from "./chatWorkModel";
 import { needsYouView, type DockAsk, type NeedsYouView } from "./dockModel";
+import type { SubagentRun } from "../../../shared/chat-subagents";
+import { isLivePhase, NO_TRAY_SUBAGENTS, phaseOf, type TraySubagents } from "./subagentModel";
 import type { BarView } from "./jobBarModel";
 import type { TrayView } from "./taskTrayModel";
 
@@ -42,16 +44,20 @@ export type TraySignalKind =
   | "worker_needs_you"
   | "canvas_ask"
   | "bug_report_draft"
+  | "subagent_needs_you"
   | "failed_agent"
+  | "failed_subagent"
   | "failed_job"
   | "held_result"
   | "linked_asleep"
   | "waiting_job"
   | "working_agent"
+  | "working_subagent"
   | "running_monitor"
   | "running_shell"
   | "active_task"
   | "finished_check"
+  | "finished_subagent"
   | "finished_work"
   | "queued_message";
 
@@ -78,6 +84,8 @@ export interface TraySignalsInput {
   work: ChatWork;
   jobs: BarView;
   tray: TrayView;
+  /** This conversation's own subagents, as the tray shows them. */
+  subagents?: TraySubagents;
   queuedCount: number;
   linkedCount?: number;
   linkedAsleep?: number;
@@ -107,6 +115,7 @@ export interface TraySignalsSummary {
     monitors: number;
     waitingJobs: number;
     tasks: number;
+    subagents: number;
     toCheck: number;
     queuedTasks: number;
     finished: number;
@@ -157,7 +166,7 @@ function buildWhySentence(winner: TraySignal, overruled: readonly TraySignal[]):
   return `${head} overruled ${overruled[0].label.toLowerCase()}, ${overruled[1].label.toLowerCase()}, and ${overruled.length - 2} more.`;
 }
 
-function activeProviders(work: ChatWork, jobs: BarView, tray: TrayView): string[] {
+function activeProviders(work: ChatWork, jobs: BarView, tray: TrayView, subagents: TraySubagents): string[] {
   const out: string[] = [];
   const add = (ty: string | null | undefined) => {
     if (!ty || ty === "shell" || out.includes(ty)) return;
@@ -185,7 +194,16 @@ function activeProviders(work: ChatWork, jobs: BarView, tray: TrayView): string[
     }
   }
   for (const ty of jobs.counts.workerTypes) add(ty);
+  for (const run of subagents.rows) if (isLivePhase(phaseOf(run))) add(run.provider);
   return out.slice(0, 4);
+}
+
+/** Subagents that need you and have no ask card here to say so: counting both would count one ask twice. */
+export function subagentsAskingAlone(subagents: TraySubagents, asks: readonly DockAsk[]): SubagentRun[] {
+  return subagents.rows.filter((r) => {
+    const key = r.attention?.askKey;
+    return phaseOf(r) === "needs_you" && !asks.some((a) => key !== undefined && (a.key === key || a.key.endsWith(`:${key}`)));
+  });
 }
 
 /**
@@ -198,6 +216,7 @@ export function computeTraySignals(input: TraySignalsInput): TraySignalsSummary 
     work,
     jobs,
     tray,
+    subagents = NO_TRAY_SUBAGENTS,
     queuedCount,
     linkedCount = 0,
     linkedAsleep = 0,
@@ -209,8 +228,9 @@ export function computeTraySignals(input: TraySignalsInput): TraySignalsSummary 
 
   const askingTerminals = new Set(asks.map((a) => a.terminal).filter(Boolean));
   const extraWorkerNeeds = work.all.filter((w) => w.state === "needs_you" && !askingTerminals.has(w.terminalId ?? ""));
-  const asksTotal = asks.length + extraWorkerNeeds.length;
-  const failedTotal = work.counts.failed + jobs.counts.failed;
+  const subagentNeeds = subagentsAskingAlone(subagents, asks);
+  const asksTotal = asks.length + extraWorkerNeeds.length + subagentNeeds.length;
+  const failedTotal = work.counts.failed + jobs.counts.failed + subagents.tally.failed;
   const workingAgents = work.counts.working + work.counts.under;
   const startingAgents = work.counts.starting;
   const shells = jobs.counts.shells + jobs.counts.other;
@@ -285,6 +305,15 @@ export function computeTraySignals(input: TraySignalsInput): TraySignalsSummary 
     extraWorkerNeeds.length,
   );
 
+  push(
+    "subagent_needs_you",
+    32,
+    "warn",
+    plural(subagentNeeds.length, "Subagent waiting on you", "subagents waiting on you"),
+    oldestMs(subagentNeeds.map((r) => parseMs(r.observedAt))),
+    subagentNeeds.length,
+  );
+
   const canvasAsks = asks.filter((a) => a.kind === "canvas");
   push(
     "canvas_ask",
@@ -314,6 +343,16 @@ export function computeTraySignals(input: TraySignalsInput): TraySignalsSummary 
     plural(failedAgents.length, "Failed agent", "failed agents"),
     oldestMs(failedAgents.map((w) => w.since)),
     failedAgents.length,
+  );
+
+  const failedRuns = subagents.rows.filter((r) => phaseOf(r) === "failed");
+  push(
+    "failed_subagent",
+    42,
+    "err",
+    plural(failedRuns.length, "Failed subagent", "failed subagents"),
+    oldestMs(failedRuns.map((r) => parseMs(r.endedAt ?? r.observedAt))),
+    failedRuns.length,
   );
 
   const allJobs = jobs.groups.flatMap((g) => g.items);
@@ -371,6 +410,16 @@ export function computeTraySignals(input: TraySignalsInput): TraySignalsSummary 
     totalLiveAgents,
   );
 
+  const liveRuns = subagents.rows.filter((r) => isLivePhase(phaseOf(r)) && phaseOf(r) !== "needs_you");
+  push(
+    "working_subagent",
+    72,
+    "neutral",
+    plural(liveRuns.length, "Working subagent", "working subagents"),
+    oldestMs(liveRuns.map((r) => parseMs(r.startedAt))),
+    liveRuns.length,
+  );
+
   const monitorItems = allJobs.filter((j) => j.state === "running" && j.kind === "monitor");
   push(
     "running_monitor",
@@ -412,6 +461,17 @@ export function computeTraySignals(input: TraySignalsInput): TraySignalsSummary 
     toCheck,
   );
 
+  if (subagents.settled) {
+    push(
+      "finished_subagent",
+      92,
+      "neutral",
+      plural(subagents.tally.finished, "Finished subagent", "finished subagents"),
+      oldestMs(subagents.rows.map((r) => parseMs(r.endedAt))),
+      subagents.tally.finished,
+    );
+  }
+
   const finishedRows = work.all.filter((w) => w.news && w.failure === null);
   push(
     "finished_work",
@@ -442,6 +502,7 @@ export function computeTraySignals(input: TraySignalsInput): TraySignalsSummary 
     work.counts.finished > 0 ||
     work.counts.updates > 0 ||
     work.counts.ended > 0 ||
+    subagents.rows.length > 0 ||
     linkedCount > 0;
   const hasMonitorsOrShells =
     (!jobs.hidden && (jobs.counts.running > 0 || jobs.counts.failed > 0 || jobs.counts.done > 0)) ||
@@ -483,7 +544,7 @@ export function computeTraySignals(input: TraySignalsInput): TraySignalsSummary 
     hidden: supervisionCase === "idle",
     askPresentation,
     dotTone: winner?.tone ?? "none",
-    activeWorkerTypes: activeProviders(work, jobs, tray),
+    activeWorkerTypes: activeProviders(work, jobs, tray, subagents),
     counts: {
       asks: asksTotal,
       failed: failedTotal,
@@ -493,6 +554,7 @@ export function computeTraySignals(input: TraySignalsInput): TraySignalsSummary 
       monitors,
       waitingJobs,
       tasks: tasksTotal,
+      subagents: subagents.tally.total,
       toCheck,
       queuedTasks,
       finished: finishedTotal,

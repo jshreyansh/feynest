@@ -154,6 +154,8 @@ export function useAttachments(terminalId: string | null, draftKey?: string | nu
 
 /** ↓ in an empty box, sent to what sits behind it (the job bar); handled when it's cancelled. */
 export const COMPOSER_DOWN_EVENT = "feynest:composer-down";
+/** Sent to a chat's own message box: the event's `detail` is words to add after what's typed, never instead of it. */
+export const COMPOSER_INSERT_EVENT = "feynest:composer-insert";
 
 interface SendChoice {
   id: string;
@@ -338,6 +340,19 @@ export function ComposerBox({
     onChange(before + spaced + value.slice(at));
     putCaret(at + spaced.length);
   };
+  const addWords = useRef<(words: string) => void>(() => {});
+  addWords.current = (words) => {
+    const next = value.trim() ? `${value.trimEnd()}\n\n${words}` : words;
+    if (disabled) return;
+    onChange(next);
+    putCaret(next.length);
+  };
+  useEffect(() => {
+    const root = rootRef.current;
+    const onInsert = (e: Event) => addWords.current(String((e as CustomEvent<string>).detail ?? ""));
+    root?.addEventListener(COMPOSER_INSERT_EVENT, onInsert);
+    return () => root?.removeEventListener(COMPOSER_INSERT_EVENT, onInsert);
+  }, []);
   const pickCommand = (command: SlashCommand) => insertAtTrigger(`${command.command} `);
 
   const queuesByDefault = slots.midTurnMode === "queue_or_interrupt";
@@ -361,21 +376,9 @@ export function ComposerBox({
       {behind && <div className="tc-composer-sheets">{behind}</div>}
       <div
         data-composer-box=""
-        className="@container relative z-[1] flex flex-col gap-1.5 border px-3 pb-2 pt-2.5 transition-colors"
-        style={
-          {
-            borderRadius: compact ? 20 : 24,
-            cornerShape: "squircle",
-            borderColor: dragging
-              ? "var(--status-info)"
-              : "color-mix(in srgb, var(--text-primary) 15%, transparent)",
-            background: dragging
-              ? "color-mix(in srgb, var(--status-info) 6%, var(--bg))"
-              : "color-mix(in srgb, var(--bg) 94%, var(--surface-card))",
-            boxShadow:
-              "0 0 0 4px color-mix(in srgb, var(--text-primary) 2.5%, transparent), var(--shadow-elev-1)",
-          } as React.CSSProperties
-        }
+        data-compact={compact || undefined}
+        data-dragging={dragging || undefined}
+        className="tc-composer-box @container relative z-[1] flex flex-col gap-1.5 px-3 pb-2 pt-2.5"
         onDragOver={(e) => {
           if (!takesDrop(e)) return;
           e.preventDefault();

@@ -1,3 +1,4 @@
+import { isSubagentActive } from "../../shared/chat-subagents";
 import { useEffect } from "react";
 import { create } from "zustand";
 import { shallow } from "zustand/shallow";
@@ -296,6 +297,7 @@ function evictInactiveChats(
     (activeChatRefs.get(id)?.size ?? 0) > 0 ||
     loading.has(id) ||
     transcripts[id]?.running === true ||
+    Object.values(transcripts[id]?.subagentRuns ?? {}).some(run => isSubagentActive(run.state)) ||
     id in pendingMoves;
 
   const inactive: string[] = [];

@@ -41,6 +41,8 @@ export interface SubagentRun {
     runId?: string;
     taskId?: string;
     childSessionId?: string;
+    parentSessionId?: string;
+    depth?: number;
     childThreadId?: string;
     spawnCallId?: string;
   };
@@ -67,6 +69,8 @@ export interface SubagentRun {
   observedAt: string;
   /** Latest specific observed action (e.g., "Reading auth.ts"), never fake progress. */
   headline?: string;
+  description?: string;
+  lastToolName?: string;
   result?: { text: string; complete: boolean };
   error?: string;
   usage?: {
@@ -112,6 +116,8 @@ export interface SubagentRunPatch {
   endedAt?: string;
   observedAt?: string;
   headline?: string;
+  description?: string;
+  lastToolName?: string;
   result?: { text: string; complete: boolean };
   error?: string;
   usage?: SubagentRun["usage"];
@@ -170,6 +176,10 @@ export function isSubagentAttention(run: Pick<SubagentRun, "state" | "attention"
   return run.state === "waiting" || run.state === "blocked" || Boolean(run.attention);
 }
 
+function defined<T extends object>(value: T): Partial<T> {
+  return Object.fromEntries(Object.entries(value).filter(([, item]) => item !== undefined)) as Partial<T>;
+}
+
 function mergeFiles(
   prev: readonly SubagentFileRef[] | undefined,
   next: readonly SubagentFileRef[] | undefined,
@@ -219,13 +229,15 @@ export function patchSubagentRun(
       ...(patch.endedAt ? { endedAt: patch.endedAt } : isSubagentTerminal(state) ? { endedAt: observedAt } : {}),
       observedAt,
       ...(patch.headline ? { headline: patch.headline } : {}),
+      ...(patch.description ? { description: patch.description } : {}),
+      ...(patch.lastToolName ? { lastToolName: patch.lastToolName } : {}),
       ...(patch.result ? { result: patch.result } : {}),
       ...(patch.error ? { error: patch.error } : {}),
       ...(patch.usage ? { usage: patch.usage } : {}),
       ...(patch.files?.length ? { files: patch.files } : {}),
       observation: {
         source: patch.observation?.source ?? "stream",
-        live: patch.observation?.live ?? !isSubagentTerminal(state),
+        live: !isSubagentTerminal(state) && state !== "unknown" && (patch.observation?.live ?? true),
         trace: patch.observation?.trace ?? "partial",
         ...(patch.observation?.reason ? { reason: patch.observation.reason } : {}),
       },
@@ -262,9 +274,9 @@ export function patchSubagentRun(
       ? { processGeneration: patch.processGeneration ?? existing.processGeneration }
       : {}),
     ...(existing.native || patch.native
-      ? { native: { ...existing.native, ...patch.native } }
+      ? { native: { ...existing.native, ...defined(patch.native ?? {}) } }
       : {}),
-    parent: { ...existing.parent, ...patch.parent },
+    parent: { ...existing.parent, ...defined(patch.parent ?? {}) },
     ...(patch.groupId || existing.groupId ? { groupId: patch.groupId ?? existing.groupId } : {}),
     ...(patch.groupEvidence || existing.groupEvidence
       ? { groupEvidence: patch.groupEvidence ?? existing.groupEvidence }
@@ -289,6 +301,8 @@ export function patchSubagentRun(
       : existing.headline
         ? { headline: existing.headline }
         : {}),
+    ...(patch.description !== undefined ? { description: patch.description } : {}),
+    ...(patch.lastToolName !== undefined ? { lastToolName: patch.lastToolName } : {}),
     ...(patch.result !== undefined
       ? { result: patch.result }
       : existing.result
@@ -300,7 +314,7 @@ export function patchSubagentRun(
         ? { error: existing.error }
         : {}),
     ...(patch.usage !== undefined
-      ? { usage: patch.usage }
+      ? { usage: { ...existing.usage, ...Object.fromEntries(Object.entries(patch.usage ?? {}).filter(([, v]) => v !== undefined)) } as SubagentRun["usage"] }
       : existing.usage
         ? { usage: existing.usage }
         : {}),
@@ -309,11 +323,9 @@ export function patchSubagentRun(
       : {}),
     observation: {
       source: patch.observation?.source ?? existing.observation.source,
-      live:
-        patch.observation?.live ??
-        (isSubagentTerminal(nextState) || nextState === "unknown"
-          ? false
-          : existing.observation.live),
+      live: isSubagentTerminal(nextState) || nextState === "unknown"
+        ? false
+        : patch.observation?.live ?? existing.observation.live,
       trace: patch.observation?.trace ?? existing.observation.trace,
       ...(patch.observation?.reason !== undefined
         ? { reason: patch.observation.reason }

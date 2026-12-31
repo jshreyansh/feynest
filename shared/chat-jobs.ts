@@ -27,6 +27,7 @@ export type ChatJobState = "running" | "done" | "failed" | "stopped";
 export interface ChatJob {
   /** The agent's own id for it (Claude's task_id, Codex's process id, the ACP terminal id). */
   id: string;
+  native?: { taskId?: string; runId?: string };
   kind: ChatJobKind;
   /** The command, or what the agent said the job is. */
   name: string;
@@ -102,7 +103,7 @@ export function settleRunning(jobs: readonly ChatJob[], runningIds: readonly str
   const still = new Set(runningIds);
   let changed = false;
   const next = jobs.map((j) => {
-    if (j.state !== "running" || still.has(j.id)) return j;
+    if (j.state !== "running" || still.has(j.id) || j.kind === "agent" || j.kind === "workflow") return j;
     changed = true;
     return settleEnd({ ...j, state: j.stopping ? "stopped" : "done" }, at);
   });

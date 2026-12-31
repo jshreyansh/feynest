@@ -526,6 +526,9 @@ contextBridge.exposeInMainWorld("feynest", {
     /** The terminal's agent is about to be stopped for its chat to take over: it's moving, not closing. */
     expectMove: (terminalId: string) => ipcRenderer.invoke("chat:expect-move", terminalId) as Promise<void>,
     /** Stops one of the chat agent's background jobs (T-3); false when it can't be stopped. */
+    subagentRuns: (terminalId: string) => ipcRenderer.invoke("chat:subagent-runs", terminalId) as Promise<import("../shared/chat-subagents").SubagentRun[]>,
+    subagentTrace: (request: { terminalId: string; runId: string; cursor?: string | null; limit?: number }) => ipcRenderer.invoke("chat:subagent-trace", request) as Promise<import("../shared/chat-subagents").SubagentTracePage>,
+    stopSubagent: (request: { terminalId: string; runId: string }) => ipcRenderer.invoke("chat:stop-subagent", request) as Promise<{ ok: boolean; reason?: string }>,
     stopJob: (terminalId: string, jobId: string) => ipcRenderer.invoke("chat:stop-job", terminalId, jobId) as Promise<boolean>,
     /** The latest output of one of the chat agent's background jobs, or null. */
     jobOutput: (terminalId: string, jobId: string) => ipcRenderer.invoke("chat:job-output", terminalId, jobId) as Promise<string | null>,

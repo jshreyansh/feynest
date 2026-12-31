@@ -6,6 +6,7 @@ import { settingsWords } from "./settings.en";
 import { proWords } from "./pro.en";
 import { remoteWords } from "./remote.en";
 import { artifactWords } from "./artifacts.en";
+import { subagentWords } from "./subagents.en";
 
 export const en = {
   tb: taskWords,
@@ -164,6 +165,7 @@ export const en = {
     confirmTitle: "Stop the background service?",
     confirmBody: (n: number) => (n === 0 ? "No agents are running in it." : n === 1 ? "The 1 agent running in it stops now." : `The ${n} agents running in it stop now.`),
   },
+  subagents: subagentWords,
   orch: {
     region: "Work this chat handed out",
     ended: (n: number) => `${n} ended`,
@@ -203,7 +205,7 @@ export const en = {
     sections: {
       attention: "Needs attention",
       tasks: "Tasks",
-      agents: "Agents",
+      agents: "Workers",
       jobs: "Background jobs",
       linked: "Linked workdesks",
       finished: "Finished",
@@ -369,9 +371,9 @@ export const en = {
     },
     done: (n: number) => `${n} finished`,
     failed: (n: number) => `${n} failed`,
-    groups: { waiting: "Waiting on", running: "Running", delegated: "Workers & sub-agents", finished: "Finished" },
-    delegatedKinds: { agents: "Sub-agents", workers: "Workers", tasks: "Tasks" },
-    kinds: { shell: "shell", monitor: "monitor", agent: "sub-agent", worker: "worker", task: "task", other: "job" },
+    groups: { waiting: "Waiting on", running: "Running", delegated: "Workers & subagents", finished: "Finished" },
+    delegatedKinds: { agents: "Subagents", workers: "Workers", tasks: "Tasks" },
+    kinds: { shell: "shell", monitor: "monitor", agent: "subagent", worker: "worker", task: "task", other: "job" },
     workerStates: { active: "working", attention: "needs you", done: "finished", idle: "idle" },
     agentWaits: "agent waits",
     leftRunning: "left running",

@@ -6,6 +6,7 @@ import { settingsWords } from "./settings.zh";
 import { proWords } from "./pro.zh";
 import { remoteWords } from "./remote.zh";
 import { artifactWords } from "./artifacts.zh";
+import { subagentWords } from "./subagents.zh";
 
 export const zh = {
   tb: taskWords,
@@ -164,6 +165,7 @@ export const zh = {
     confirmTitle: "停止后台服务？",
     confirmBody: (n: number) => (n === 0 ? "其中没有正在运行的 agent。" : `其中运行的 ${n} 个 agent 会立即停止。`),
   },
+  subagents: subagentWords,
   orch: {
     region: "这个对话分派的工作",
     ended: (n: number) => `${n} 项已结束`,
@@ -203,7 +205,7 @@ export const zh = {
     sections: {
       attention: "需要处理",
       tasks: "任务",
-      agents: "Agents",
+      agents: "工作代理",
       jobs: "后台任务",
       linked: "关联的工作台",
       finished: "已完成",

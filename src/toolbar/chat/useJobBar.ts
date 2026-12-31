@@ -4,6 +4,8 @@ import { onChatDropped, useManagerChatStore, useManagerTranscript } from "../../
 import { useAgentActivityStore } from "../../stores/agentActivityStore";
 import { deriveAgentRowState, type AgentRowState, type PublishedActivity } from "../../../shared/agent-activity";
 import { buildJobBar, type BarView } from "./jobBarModel";
+import { isTopLevel, jobsWithoutSubagents } from "./subagentModel";
+import { isSubagentActive } from "../../../shared/chat-subagents";
 
 /**
  * The background jobs of one chat, from its transcript, and what every agent
@@ -78,16 +80,24 @@ export function useTerminalStates(): (terminalId: string) => AgentRowState {
   );
 }
 
-/** The chat's own background jobs. Its agents and tasks have their own rows (chatWorkModel, taskTrayModel). */
+/** The chat's own background jobs. Its workers, tasks and subagents have their own rows (chatWorkModel, taskTrayModel, subagentModel). */
 export function useJobBar(terminalId: string, now: number): BarView {
-  const { jobs } = useManagerTranscript(terminalId);
+  const { jobs, subagentRuns } = useManagerTranscript(terminalId);
+  // A subagent the provider also reports as a job is counted once, as the subagent.
+  const own = useMemo(() => jobsWithoutSubagents(jobs, subagentRuns), [jobs, subagentRuns]);
   const dismissed = useJobBarUi((s) => s.dismissed[terminalId] ?? NONE);
   const showAll = useJobBarUi((s) => !!s.showAll[terminalId]);
-  return useMemo(() => buildJobBar({ jobs: jobs ?? [], dismissed: new Set(dismissed), showAll, now }), [jobs, dismissed, showAll, now]);
+  return useMemo(() => buildJobBar({ jobs: own, dismissed: new Set(dismissed), showAll, now }), [own, dismissed, showAll, now]);
 }
 
-/** How many of a chat's own jobs are running: the count on its tab. */
+/** How many of a chat's own jobs and subagents are running, each counted once: the count on its tab. */
 export function useRunningJobCount(terminalId: string | null): number {
   const transcript = useManagerTranscript(terminalId);
-  return useMemo(() => (transcript.jobs ?? []).filter((j) => j.state === "running").length, [transcript.jobs]);
+  const { jobs, subagentRuns } = transcript;
+  return useMemo(
+    () =>
+      jobsWithoutSubagents(jobs, subagentRuns).filter((j) => j.state === "running").length +
+      Object.values(subagentRuns ?? {}).filter((r) => isTopLevel(r) && isSubagentActive(r.state)).length,
+    [jobs, subagentRuns],
+  );
 }

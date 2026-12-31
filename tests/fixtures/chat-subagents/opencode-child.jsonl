@@ -1,0 +1,7 @@
+{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Parent reply"}}
+{"sessionUpdate":"plan","entries":[{"content":"Parent plan","status":"in_progress"}]}
+{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"Child reply"},"_meta":{"opencode/child-session":{"id":"ses_child","parentID":"ses_root","depth":1,"title":"Review"}}}
+{"sessionUpdate":"agent_thought_chunk","content":{"type":"text","text":"PRIVATE CHILD THINKING"},"_meta":{"opencode/child-session":{"id":"ses_child","parentID":"ses_root","depth":1,"title":"Review"}}}
+{"sessionUpdate":"tool_call","toolCallId":"ses_child:read-1","name":"read","status":"in_progress","rawInput":{"path":"example.ts"}}
+{"sessionUpdate":"tool_call_update","toolCallId":"ses_child:read-1","status":"completed","content":[{"type":"text","text":"file contents"}]}
+{"sessionUpdate":"plan","entries":[{"content":"Child plan","status":"completed"}],"_meta":{"opencode/child-session":{"id":"ses_child","parentID":"ses_root","depth":1,"title":"Review"}}}

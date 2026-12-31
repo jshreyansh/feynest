@@ -1,3 +1,4 @@
+import { acpSubagents, subagentStream } from "./chat-subagent-stream";
 import { advertisedCompact } from "./chat-context";
 import { attachmentKind, baseName } from "./chat-attachments";
 import { failureKindOf, type ChatFailureKind } from "./chat-failure";
@@ -497,6 +498,14 @@ function linkedFile(content: Json): ChatAttachment | null {
 
 /** The turn's end: open blocks close and tools still running settle. */
 export function acpTurnEnded(state: AcpStreamState, outcome: "success" | "error" | "interrupted", error?: string): ChatEvent[] {
+  const events = acpRootTurnEnded(state, outcome, error);
+  const stream = subagentStream(state);
+  for (const run of Object.values(stream.runs)) {
+    if (run.provider === "opencode" && run.observation.live) events.push(...stream.emit({ id: run.id, observation: { live: false, trace: "partial", reason: "Parent prompt ended; OpenCode no longer streams child activity" } }, [], new Date().toISOString()));
+  }
+  return events;
+}
+function acpRootTurnEnded(state: AcpStreamState, outcome: "success" | "error" | "interrupted", error?: string): ChatEvent[] {
   const out = [...closeOpen(state), ...closeUser(state)];
   for (const [id, tool] of state.tools) {
     if (!tool.inputDone) out.push({ kind: "block_done", key: tool.key, input: tool.input });
@@ -554,6 +563,11 @@ function startBlock(state: AcpStreamState, key: string, kind: "text" | "thinking
 
 /** One `session/update` as chat events. */
 export function parseAcpUpdate(state: AcpStreamState, update: Json): ChatEvent[] {
+  const normalized = acpSubagents(state, update, new Date().toISOString());
+  if (normalized.child) return normalized.events;
+  return [...parseAcpRootUpdate(state, update), ...normalized.events];
+}
+function parseAcpRootUpdate(state: AcpStreamState, update: Json): ChatEvent[] {
   const meta = isObject(update._meta) ? update._meta : {};
   if (isObject(meta["opencode/child-session"]) && ["usage_update", "session_info_update", "compaction_update", "available_commands_update"].includes(String(update.sessionUpdate))) return [];
   const marker = isObject(meta["opencode/compaction"]) ? meta["opencode/compaction"] as Json : null;

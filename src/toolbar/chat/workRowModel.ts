@@ -6,6 +6,7 @@ import { formatElapsed } from "./workingModel";
 export interface WorkPart {
   type: string;
   toolName?: string;
+  toolCallId?: string;
   args?: Record<string, unknown>;
   isError?: boolean;
   artifact?: { status?: string };

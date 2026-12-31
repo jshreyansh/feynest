@@ -25,6 +25,8 @@ import {
   type DockSource,
 } from "./dockModel";
 import { QuestionForm } from "./QuestionForm";
+import { nameOf } from "./SubagentRow";
+import { subagentAsking, type SubagentRuns } from "./subagentModel";
 
 /** Dispatched when the user clicks "Review draft" on an agent-drafted bug report ask. */
 export const OPEN_BUG_REPORT_EVENT = "feynest:open-bug-report";
@@ -65,12 +67,19 @@ function sourceLabel(
   return names.get(source.terminal) ?? source.terminal;
 }
 
+/** The chat an ask was made in. */
+const chatOf = (ask: DockAsk | null): string | null => (ask?.kind === "chat" ? ask.ask.terminalId : null);
+
 function whoOf(
   ask: DockAsk,
   names: ReadonlyMap<string, string>,
   types: ReadonlyMap<string, string>,
   fallbackAgent: string,
+  t: Dict,
+  runs: SubagentRuns | undefined,
 ): string {
+  const subagent = ask.kind === "chat" ? subagentAsking(runs, ask.key) : null;
+  if (subagent) return t.subagents.who(nameOf(subagent, t));
   if (ask.terminal) {
     const named = names.get(ask.terminal);
     if (named) return named;
@@ -126,6 +135,8 @@ export function NeedsYou({
     const asker = front?.terminal ? s.transcripts[front.terminal] : undefined;
     return !!asker && canSwitchToAuto(asker);
   });
+  // Whose ask it is can be one of the chat's own subagents. A task's part or a worker asks from a chat of its own.
+  const runs = useManagerChatStore((s) => s.transcripts[chatOf(front) ?? terminalId]?.subagentRuns);
   const [jumpOpen, setJumpOpen] = useState(false);
   const [focusCard, setFocusCard] = useState(false);
   const [jumpIdx, setJumpIdx] = useState(0);
@@ -199,7 +210,7 @@ export function NeedsYou({
   };
 
   const headline = askHeadline(front, t);
-  const who = whoOf(front, names, types, agent);
+  const who = whoOf(front, names, types, agent, t, runs);
 
   if (view === "folded") {
     return (
@@ -262,7 +273,8 @@ export function NeedsYou({
   const targetAgent = front.terminal ? (types.get(front.terminal) ?? agent) : agent;
   const providerIcon = front.kind === "report" ? null : agentIcon(targetAgent);
   const showSourceLink = front.source.kind !== "chat";
-  const showHeader = !floating || count > 1 || showSourceLink || front.kind === "report";
+  const fromSubagent = front.kind === "chat" && subagentAsking(runs, front.key) !== null;
+  const showHeader = !floating || count > 1 || showSourceLink || fromSubagent || front.kind === "report";
   const actionsLocked = sending || clickGuarded;
 
   /** Identity + click-guard gate: actions only fire if `boundKey` is still the live, unguarded front ask. */
@@ -485,7 +497,7 @@ export function NeedsYou({
                 const selected = ask.key === front.key;
                 const draft = drafts[ask.key];
                 const hasDraft = !!draft && Object.keys(draft.answers).length > 0;
-                const askWho = whoOf(ask, names, types, agent);
+                const askWho = whoOf(ask, names, types, agent, t, useManagerChatStore.getState().transcripts[chatOf(ask) ?? terminalId]?.subagentRuns);
                 return (
                   <button
                     key={ask.key}

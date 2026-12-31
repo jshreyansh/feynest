@@ -1,3 +1,4 @@
+import { codexSubagents, subagentStream } from "./chat-subagent-stream";
 import { codexUsage } from "./chat-usage";
 import { failureKindOf } from "./chat-failure";
 import type { ApprovalDecision, ChatAnswers, ChatAttachment, ChatEvent, ChatModeOption, ChatModelOption, ChatQuestion, ChatSettings, PlanStep } from "./chat-events";
@@ -274,7 +275,7 @@ function toolView(item: Json): ToolView | null {
     case "webSearch":
       return { name: "WebSearch", input: { query: item.query ?? (isObject(item.action) ? item.action.query : undefined) } };
     case "collabAgentToolCall":
-      return { name: "Agent", input: { prompt: item.prompt ?? null } };
+      return { name: "Agent", input: { operation: item.tool ?? item.operation, senderThreadId: item.senderThreadId, receiverThreadIds: item.receiverThreadIds, prompt: item.prompt ?? null, model: item.model, reasoningEffort: item.reasoningEffort, agentsStates: item.agentsStates } };
     case "imageView":
       return { name: "ViewImage", input: { path: item.path } };
     default:
@@ -345,6 +346,20 @@ function isUsageLimit(error: unknown): boolean {
  * none (the driver refuses it). `at`: when it came, ISO, for job events.
  */
 export function parseCodexMessage(state: CodexStreamState, message: unknown, at?: string): ChatEvent[] {
+  if (!isObject(message)) return [];
+  const params = isObject(message.params) ? message.params : {};
+  const item = isObject(params.item) ? params.item : null;
+  if (item?.type === "collabAgentToolCall" && typeof item.id === "string") {
+    const stream = subagentStream(state);
+    const merged = { ...stream.inputs.get(item.id), ...Object.fromEntries(Object.entries(item).filter(([, v]) => v !== undefined)) };
+    stream.inputs.set(item.id, merged);
+    message = { ...message, params: { ...params, item: merged } };
+  }
+  const normalized = codexSubagents(state, message as Record<string, unknown>, at ?? new Date().toISOString());
+  if (normalized.child) return normalized.events;
+  return [...parseCodexRootMessage(state, message, at), ...normalized.events];
+}
+function parseCodexRootMessage(state: CodexStreamState, message: unknown, at?: string): ChatEvent[] {
   if (!isObject(message)) return [];
   const method = typeof message.method === "string" ? message.method : null;
   const params = isObject(message.params) ? message.params : {};

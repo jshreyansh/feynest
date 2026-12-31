@@ -1,7 +1,7 @@
 import type { ChatUsage } from "./chat-usage";
 import { DEFAULT_CONTEXT_POLICY, type ContextPolicy, type ContextControls, type Compaction } from "./chat-context";
 import { cutOffAll, patchJob, settleRunning, type ChatJob } from "./chat-jobs";
-import { markSubagentsUncertain, patchSubagentRun, type SubagentRun } from "./chat-subagents";
+import { isSubagentActive, markSubagentsUncertain, patchSubagentRun, type SubagentRun } from "./chat-subagents";
 import { EMPTY_QUEUE, type ChatQueue } from "./chat-outbox";
 import { withReaction, type ChatReactions } from "./chat-reactions";
 import { classifyFailure, type ChatFailure, type ChatFailureKind } from "./chat-failure";
@@ -358,7 +358,7 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
     case "context_controls": return { ...t, contextControls: event.controls };
     case "compaction": return { ...t, compaction: event.compaction, contextStale: true, running: event.compaction.status === "running" ? true : t.running };
     case "session":
-      return { ...t, ...(t.sessionId && t.sessionId !== event.sessionId ? { context: null, usage: {}, compaction: null, contextControls: null, contextStale: false } : {}), sessionId: event.sessionId, model: event.model ?? t.model, failure: null, problem: null };
+      return { ...t, ...(t.sessionId && t.sessionId !== event.sessionId ? { context: null, usage: {}, subagentRuns: {}, compaction: null, contextControls: null, contextStale: false } : {}), sessionId: event.sessionId, model: event.model ?? t.model, failure: null, problem: null };
 
     case "user_message": {
       // A message sent mid-turn closes nothing: it steers the running turn.
@@ -615,7 +615,7 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
         parts: m.parts.map((p) =>
           p.type === "tool"
             ? p.status === "running"
-              ? waitingToolIds.has(p.callId)
+              ? waitingToolIds.has(p.callId) || Object.values(t.subagentRuns).some((run) => run.parent.toolCallId === p.callId && isSubagentActive(run.state))
                 ? p
                 : { ...p, status: event.outcome === "success" ? "done" : "error" }
               : p
@@ -642,6 +642,7 @@ export function reduceChat(t: ChatTranscript, event: ChatEvent): ChatTranscript 
       return {
         ...t,
         messages: h.messages,
+        subagentRuns: { ...h.subagentRuns, ...t.subagentRuns },
         running: false,
         approvals: [],
         questions: h.questions,

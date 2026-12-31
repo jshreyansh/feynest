@@ -2,6 +2,40 @@
    Popover, Fixed Stop + Split Send, and Expandable Compaction Divider.
    Strictly Tier 2 semantic tokens from src/index.css (zero hardcoded #hex). */
 
+/* ── Shared Composer Box, Chip & Popover Geometry ─────────────────── */
+.tc-composer-box {
+  border-radius: 24px;
+  corner-shape: squircle;
+  border: 1px solid color-mix(in srgb, var(--text-primary) 14%, transparent);
+  background: color-mix(in srgb, var(--bg) 94%, var(--surface-card));
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--text-primary) 2.5%, transparent),
+    var(--shadow-elev-1);
+  transition:
+    border-color var(--duration-quick) var(--ease-standard),
+    box-shadow var(--duration-quick) var(--ease-standard),
+    background-color var(--duration-quick) var(--ease-standard);
+}
+
+.tc-composer-box[data-compact] {
+  border-radius: 20px;
+}
+
+.tc-composer-box:focus-within {
+  border-color: color-mix(in srgb, var(--text-primary) 26%, transparent);
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--text-primary) 4.5%, transparent),
+    var(--shadow-elev-2);
+}
+
+.tc-composer-box[data-dragging] {
+  border-color: var(--status-info);
+  background: color-mix(in srgb, var(--status-info) 6%, var(--bg));
+  box-shadow:
+    0 0 0 4px color-mix(in srgb, var(--status-info) 12%, transparent),
+    var(--shadow-elev-1);
+}
+
 /* ── Shared Composer Chip & Popover Geometry ──────────────────────── */
 .tc-cbar-chip {
   display: inline-flex;

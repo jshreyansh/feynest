@@ -1,0 +1,8 @@
+{"method":"thread/started","params":{"thread":{"id":"root"}}}
+{"method":"turn/started","params":{"threadId":"root","turn":{"id":"root-turn"}}}
+{"method":"item/started","params":{"threadId":"root","item":{"id":"spawn-1","type":"collabAgentToolCall","tool":"spawnAgent","senderThreadId":"root","receiverThreadIds":["child-1","child-2"],"prompt":"Review changes","model":"test-model","reasoningEffort":"high","agentsStates":{}}}}
+{"method":"item/completed","params":{"threadId":"root","item":{"id":"spawn-1","type":"collabAgentToolCall","tool":"spawnAgent","senderThreadId":"root","receiverThreadIds":["child-1","child-2"],"status":"completed","agentsStates":{"child-1":{"status":"running"},"child-2":{"status":"running"}}}}}
+{"method":"turn/started","params":{"threadId":"child-1","turn":{"id":"child-turn"}}}
+{"method":"item/started","params":{"threadId":"child-1","item":{"id":"child-tool","type":"commandExecution","command":"ls"}}}
+{"method":"item/completed","params":{"threadId":"root","item":{"id":"wait-1","type":"collabAgentToolCall","tool":"wait","receiverThreadIds":["child-1"],"agentsStates":{"child-1":{"status":"completed","message":"Review passed"}}}}}
+{"method":"item/completed","params":{"threadId":"root","item":{"id":"resume-1","type":"collabAgentToolCall","tool":"resumeAgent","receiverThreadIds":["child-1"],"status":"completed"}}}

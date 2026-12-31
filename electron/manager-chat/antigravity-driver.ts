@@ -534,6 +534,10 @@ const CARD_KEYS: Record<string, string> = {
   Path: "file_path",
   AbsolutePath: "file_path",
   TargetFile: "file_path",
+  // Keep the provider keys, while exposing assignment/role on generic tool cards.
+  Prompt: "prompt",
+  Role: "description",
+  Workspace: "cwd",
   Content: "content",
 };
 

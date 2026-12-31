@@ -1,3 +1,4 @@
+import { claudeSubagents } from "./chat-subagent-stream";
 import { claudeUsage } from "./chat-usage";
 import { advertisedCompact } from "./chat-context";
 import { failureKindOf } from "./chat-failure";
@@ -171,7 +172,7 @@ export function parseClaudeLine(state: ClaudeStreamState, line: string, now = Da
   // A reply's first line opens a turn. A background subagent's lines carry its parent and open none.
   const woke = !parent && !state.inTurn && (msg.type === "stream_event" || msg.type === "assistant") ? turnBegins(state, msg) : [];
   const events = messageEvents(state, msg, parent, now);
-  return woke.length ? [...woke, ...events] : events;
+  return [...woke, ...events, ...claudeSubagents(state, msg, new Date(now).toISOString())];
 }
 
 function messageEvents(state: ClaudeStreamState, msg: Json, parent: string | null, now: number): ChatEvent[] {
@@ -598,6 +599,7 @@ function showTask(task: ClaudeTask, id: string, change: Partial<ChatJobPatch>): 
   task.shown = true;
   const job: ChatJobPatch = {
     id,
+    native: { taskId: id, ...(task.runId ? { runId: task.runId } : {}) },
     kind: task.kind,
     name: task.name,
     canStop: task.canStop,

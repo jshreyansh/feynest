@@ -1,5 +1,5 @@
 import { agentNameOf } from "../../tasks/agentNames";
-import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type FC, type PropsWithChildren } from "react";
+import { createContext, memo, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState, type FC, type PropsWithChildren } from "react";
 import { retainChat } from "../../stores/managerChatStore";
 import { useMemoryNoteStatus } from "./memoryNoteStatusStore";
 import {
@@ -43,6 +43,11 @@ import { LazyMessages, LazyMessagesContext, RECENT } from "./lazyMessages";
 import { patchHtml } from "./patchHtml";
 import { runRows, stepFailed, summarizeWork, workRowLabel, workRuns, type WorkPart } from "./workRowModel";
 import { WorkerResultsInline } from "./WorkerResultsInline";
+import { InspectorKeyContext, SubagentBatch } from "./SubagentRow";
+import { SubagentInspector } from "./SubagentInspector";
+import { useSubagentInspector } from "./subagentInspectorStore";
+import { useKeepReadingPlace } from "./useKeepReadingPlace";
+import { indexKey, indexSubagents, isSubagentPart, isTopLevel, NO_SUBAGENTS, placeSubagents, runsOfParts, tallyOf, unplacedRuns, type SubagentIndex, type SubagentRuns } from "./subagentModel";
 import { AgentOrbit } from "../../components/AgentOrbit";
 import { SentAttachments } from "./Attachments";
 import { AgentReaction, ReactionBar } from "./Reactions";
@@ -611,6 +616,12 @@ const ToolCard: FC<ToolCardProps> = memo(function ToolCard(props) {
   return <PlainToolRow props={props} t={t} />;
 }, sameToolCall);
 
+/** A call that started a subagent shows the subagent; any other shows as itself. */
+function ToolCall(props: ToolCardProps) {
+  const index = useContext(SubagentIndexContext);
+  return isSubagentPart({ ...props, type: "tool-call" }, index) ? <SubagentPlaceCard callId={props.toolCallId} /> : <ToolCard {...props} />;
+}
+
 /** Any other tool call: what it did and what it's about, opening to its input and output. */
 function PlainToolRow({ props, t }: { props: ToolCardProps; t: Dict }) {
   const [open, setOpen] = useState(false);
@@ -666,6 +677,22 @@ function PlainToolRow({ props, t }: { props: ToolCardProps; t: Dict }) {
 /** How long each finished turn took, by message id, where the agent said. */
 const TurnTimesContext = createContext<ReadonlyMap<string, number>>(new Map());
 
+/** Which calls started subagents: the same until one starts. */
+const SubagentIndexContext = createContext<SubagentIndex>(NO_SUBAGENTS);
+/** The runs themselves, for the places that draw them. */
+const SubagentRunsContext = createContext<SubagentRuns | undefined>(undefined);
+
+/** The subagents a run of calls started, in the first one's place. The other calls draw nothing. */
+function SubagentPlaceCard({ callId }: { callId: string }) {
+  const chatId = useChatId();
+  const index = useContext(SubagentIndexContext);
+  const runs = useContext(SubagentRunsContext);
+  const parts = useAuiState((s) => s.message.parts) as readonly WorkPart[];
+  const place = useMemo(() => placeSubagents(parts, index).get(parts.findIndex((p) => p.toolCallId === callId)), [parts, index, callId]);
+  if (!place?.leads) return null;
+  return <SubagentBatch runs={runsOfParts(place.parts.map((n) => parts[n]), index, runs, chatId)} />;
+}
+
 /** Whether the steps around a part are folded into their line, or there's no line to fold into. */
 const WorkFoldContext = createContext<"none" | "folded" | "open">("none");
 
@@ -675,10 +702,11 @@ const NO_GROUP: readonly [] = [];
 const groupWork = (part: { type: string }) => (part.type === "tool-call" || part.type === "reasoning" ? WORK_GROUP : NO_GROUP);
 
 /**
- * Kept in view while its run is folded: workers started, a task made, a
+ * Kept in view while its run is folded: subagents and workers started, a task made, a
  * question asked, a drawing, a memory saved, and pictures the agent looked at.
  */
-function keptInView(p: WorkPart, chatId: string | null): boolean {
+function keptInView(p: WorkPart, chatId: string | null, subagents: SubagentIndex): boolean {
+  if (isSubagentPart(p, subagents)) return true;
   if (!p.toolName) return false;
   const args = p.args ?? {};
   if (workerSpawn(p.toolName, args) !== null || isAskedTool(p.toolName)) return true;
@@ -689,7 +717,7 @@ function keptInView(p: WorkPart, chatId: string | null): boolean {
   return view?.kind === "create" || view?.kind === "ask";
 }
 
-const staysInView = (part: WorkPart, chatId: string | null) => part.type === "tool-call" && (stepFailed(part) || keptInView(part, chatId));
+const staysInView = (part: WorkPart, chatId: string | null, subagents: SubagentIndex) => part.type === "tool-call" && (stepFailed(part) || keptInView(part, chatId, subagents));
 
 /** A row of a run. It follows its own part by itself, so the rest of the reply growing doesn't draw it again. */
 const RunRow = memo(function RunRow({ children }: PropsWithChildren<{ index: number }>) {
@@ -709,12 +737,13 @@ function WorkRow({ indices, children }: PropsWithChildren<{ indices: readonly nu
   const parts = useAuiState((s) => s.message.parts) as readonly WorkPart[];
   const messageId = useAuiState((s) => s.message.id);
   const turnMs = useContext(TurnTimesContext).get(messageId);
-  const work = summarizeWork(indices.map((i) => parts[i]).filter((p) => p !== undefined), (p) => keptInView(p, chatId));
+  const subagents = useContext(SubagentIndexContext);
+  const work = summarizeWork(indices.map((i) => parts[i]).filter((p) => p !== undefined), (p) => keptInView(p, chatId, subagents));
   // Folded, only the rows that stay in view are made: a turn can hold hundreds.
   const rows = runRows(children, indices.length);
   const shown = rows?.flatMap((row, n) => {
     const part = parts[indices[n]];
-    return !work.folds || open || (part && staysInView(part, chatId)) ? [<RunRow key={row.key ?? n} index={indices[n]}>{row}</RunRow>] : [];
+    return !work.folds || open || (part && staysInView(part, chatId, subagents)) ? [<RunRow key={row.key ?? n} index={indices[n]}>{row}</RunRow>] : [];
   });
   const label = workRowLabel(t.work, {
     steps: work.steps.length,
@@ -753,7 +782,8 @@ function WorkRow({ indices, children }: PropsWithChildren<{ indices: readonly nu
 function WorkStep({ part, children }: PropsWithChildren<{ part: WorkPart }>) {
   const fold = useContext(WorkFoldContext);
   const chatId = useChatId();
-  const stays = staysInView(part, chatId);
+  const subagents = useContext(SubagentIndexContext);
+  const stays = staysInView(part, chatId, subagents);
   if (fold === "folded" && !stays) return null;
   return (
     <div className={fold === "open" && !stays ? "tc-work-step" : undefined}>
@@ -880,6 +910,8 @@ function WorkingStatus({ transcript, waiting }: { transcript: ChatTranscript; wa
     const id = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(id);
   }, []);
+  // Subagents at work say how many, steadily, rather than flicker through each one's steps.
+  const subagents = tallyOf(Object.values(transcript.subagentRuns ?? {}).filter(isTopLevel)).running;
   const phase = currentPhase(transcript);
   // How long this phase has lasted: since its key last changed.
   const key = phaseKey(phase);
@@ -888,7 +920,7 @@ function WorkingStatus({ transcript, waiting }: { transcript: ChatTranscript; wa
   const phaseMs = Math.max(0, now - since.current.at);
   const playful = isPlayful(phase, phaseMs);
   const stretch = Math.floor(Math.max(0, phaseMs - (phase.kind === "starting" ? 0 : PLAYFUL_AFTER_MS)) / PLAYFUL_EVERY_MS);
-  const label = playful ? playfulWord(`${turnSeed(transcript)}:${phase.kind}`, stretch, t.chat_working_words) : phaseWords(t, phase);
+  const label = subagents > 0 && !waiting && (phase.kind === "helper" || phase.kind === "thinking" || phase.kind === "starting") ? t.subagents.working(subagents) : playful ? playfulWord(`${turnSeed(transcript)}:${phase.kind}`, stretch, t.chat_working_words) : phaseWords(t, phase);
   const step = waiting ? null : activeStep(transcript);
   return (
     <>
@@ -1067,7 +1099,7 @@ function makeAssistantMessage(): FC {
               case "tool-call":
                 return (
                   <WorkStep part={part as unknown as WorkPart}>
-                    <ToolCard {...(part as unknown as ToolCardProps)} />
+                    <ToolCall {...(part as unknown as ToolCardProps)} />
                   </WorkStep>
                 );
               case "data":
@@ -1508,6 +1540,18 @@ export function ChatThread({
   const page = useMemo(() => (start > 0 ? visible.slice(start) : visible), [visible, start]);
   const messages = useMemo(() => toThreadMessages(page), [page]);
   const viewportRef = useRef<HTMLDivElement>(null);
+  const pastKey = useId();
+  const inspectorKey = chatId ?? pastKey;
+  // The index changes when a subagent starts, not as one works, so its progress redraws only its own row.
+  const { subagentRuns } = transcript;
+  const startedKey = indexKey(subagentRuns);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const subagentIndex = useMemo(() => indexSubagents(subagentRuns), [startedKey]);
+  const strays = useMemo(() => unplacedRuns({ messages: transcript.messages, subagentRuns }), [transcript.messages, subagentRuns]);
+  const stillWorking = useMemo(() => tallyOf(Object.values(subagentRuns ?? {}).filter(isTopLevel)).running, [subagentRuns]);
+  const splitRef = useRef<HTMLDivElement>(null);
+  const inspecting = useSubagentInspector((s) => inspectorKey in s.chats);
+  const sheet = useKeepReadingPlace(splitRef, viewportRef, inspectorKey, inspecting);
   const lazy = useMemo(() => new LazyMessages(chatId), [chatId]);
   useMemo(() => lazy.show(messages, start), [lazy, messages, start]);
   useLayoutEffect(() => (viewportRef.current ? lazy.attach(viewportRef.current) : undefined), [lazy]);
@@ -1608,6 +1652,9 @@ export function ChatThread({
   return (
     <ChatAgentContext.Provider value={agent}>
     <ChatIdContext.Provider value={chatId}>
+    <InspectorKeyContext.Provider value={inspectorKey}>
+    <SubagentIndexContext.Provider value={subagentIndex}>
+    <SubagentRunsContext.Provider value={subagentRuns}>
     <TurnTimesContext.Provider value={turnTimes}>
     <RepeatedNoteContext.Provider value={repeatedNote}>
     <LazyMessagesContext.Provider value={lazy}>
@@ -1618,9 +1665,10 @@ export function ChatThread({
         style={chatFontStyle(chatFontScale)}
       >
         <ChatTextSizeToast />
+        <div ref={splitRef} className="tc-sub-split">
         <ThreadPrimitive.Viewport
           ref={viewportRef}
-          className="tc-conversation-scroll min-h-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4"
+          className="tc-conversation-scroll min-h-0 min-w-0 flex-1 overflow-y-auto overscroll-contain px-5 py-4"
           onScroll={
             onScrolledUp
               ? (e) => {
@@ -1645,17 +1693,29 @@ export function ChatThread({
             <div hidden={transcript.queue.items.length > 0} className="py-8 text-center text-[length:var(--text-base)] text-[var(--text-muted)]">{emptyText ?? t.chat_empty}</div>
           </ThreadPrimitive.Empty>
           <ThreadPrimitive.Messages components={{ UserMessage, AssistantMessage }} />
+          {strays.length > 0 && <SubagentBatch runs={strays} />}
+          {!transcript.running && stillWorking > 0 && (
+            <div role="status" className="tc-sub-still tc-enter-fade">
+              <span className="tc-sub-dot tc-live-pip" data-phase="working" aria-hidden="true" />
+              {t.subagents.stillWorking(stillWorking)}
+            </div>
+          )}
           {transcript.running && !transcript.failure && !transcript.retry && <WorkingLine agent={agent} transcript={transcript} />}
           {/* Under the working line: said, saved, and not read yet. */}
           <QueuedBubbles transcript={transcript} />
           {/* Finished work shows here at once, before the agent has a turn to say so. */}
           {chatId && <WorkerResultsInline terminalId={chatId} />}
         </ThreadPrimitive.Viewport>
+        <SubagentInspector chatKey={inspectorKey} chatId={chatId} runs={subagentRuns} sheet={sheet} />
+        </div>
       </ThreadPrimitive.Root>
     </AssistantRuntimeProvider>
     </LazyMessagesContext.Provider>
     </RepeatedNoteContext.Provider>
     </TurnTimesContext.Provider>
+    </SubagentRunsContext.Provider>
+    </SubagentIndexContext.Provider>
+    </InspectorKeyContext.Provider>
     </ChatIdContext.Provider>
     </ChatAgentContext.Provider>
   );

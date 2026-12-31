@@ -637,18 +637,25 @@ export function Dropdown<T extends string>({
     };
     const onScroll = (e: Event) => {
       if (menuRef.current && e.target instanceof Node && menuRef.current.contains(e.target)) return;
+      // Only close when the viewport or an ancestor of the trigger scrolls —
+      // never when an unrelated sibling (e.g. a streaming chat thread) scrolls.
+      const scrolledHost =
+        e.target === document ||
+        e.target === window ||
+        (e.target instanceof Node && Boolean(buttonRef.current && e.target.contains(buttonRef.current)));
+      if (!scrolledHost) return;
       setOpen(false);
     };
     window.addEventListener("resize", onResize);
     window.addEventListener("scroll", onScroll, true);
 
-    // Focus the selected enabled option (or first enabled option).
+    // Focus the selected enabled option without scrolling the host container.
     requestAnimationFrame(() => {
       const items = [
         ...(menuRef.current?.querySelectorAll<HTMLButtonElement>("[role=menuitemradio]:not(:disabled)") ?? []),
       ];
       const chosen = items.find((el) => el.getAttribute("aria-checked") === "true");
-      (chosen ?? items[0])?.focus();
+      (chosen ?? items[0])?.focus({ preventScroll: true });
     });
 
     return () => {

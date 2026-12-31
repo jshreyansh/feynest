@@ -1,3 +1,5 @@
+import { registerSubagentIpc } from "./manager-chat/subagent-ipc";
+import { antigravitySummariesDbPath } from "./antigravity-session";
 import { flushChatStateFiles, flushChatStateFilesSync } from "./manager-chat/chat-state-file";
 import { DurableApprovalLedger } from "./manager-chat/approval-ledger";
 import { pipeChatPointerStore } from "./manager-chat/daemon-pipe-process";
@@ -1591,6 +1593,15 @@ function cloudPtyExited(terminalId: string): void {
 
 const localChatChildren = new Map<string, Set<import("node:child_process").ChildProcessWithoutNullStreams>>();
 const chatEngine = new ChatEngine({
+  subagentTraceContext: (agent, sessionId, profileId, accountId): import("./manager-chat/subagent-traces").TraceContext => {
+    if (agent === "antigravity") return { summariesDb: antigravitySummariesDbPath() };
+    if (agent === "opencode") return { sessionFile: `${getOpenCodeDbPath()}#${sessionId}` };
+    if (agent !== "claude" && agent !== "codex") return {};
+    const profile = profileId ? harnessProfileStore.getProfile(profileId) : null;
+    const boundId = accountId ?? profile?.accountId;
+    const configDir = boundId ? accountRegistry.isolatedConfigDirForAccount(agent, boundId) : profile?.homeDir;
+    return { sessionFile: findSessionFile(agent, sessionId, os.homedir(), configDir) ?? undefined };
+  },
   cloudRegistry,
   capabilities: agentCapabilitiesCache,
   pipeChats: () => readFeatherweightFlagsFromDisk({ feynestDir: FEYNEST_DIR }).flags.pipeChats,
@@ -6955,6 +6966,7 @@ function setupIpc() {
     telemetryService.unregisterTerminal(terminalId);
   });
   // One background job of the chat's agent (T-3): only a job id the chat holds, for that chat.
+  registerSubagentIpc(ipcMain, chatEngine, isMainWindowSender);
   ipcMain.handle("chat:stop-job", (event, terminalId: unknown, jobId: unknown) => {
     if (!isMainWindowSender(event) || !chatId(terminalId) || typeof jobId !== "string") return false;
     return chatEngine.stopJob(terminalId, jobId);

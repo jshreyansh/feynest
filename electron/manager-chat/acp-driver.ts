@@ -441,7 +441,7 @@ export function startAcpDriver(options: DriverOptions, flavor: AcpFlavorHooks): 
     }
     const params = asObject(message.params) ?? {};
     if (message.method === "session/update" && asObject(params.update)) {
-      const rawUpdate = params.update as Record<string, unknown>;
+      const rawUpdate: Record<string, unknown> = { ...(params.update as Record<string, unknown>), sessionId: params.sessionId ?? asObject(params.update)?.sessionId, _meta: { ...asObject(message._meta), ...asObject(params._meta), ...asObject(asObject(params.update)?._meta) } };
       if (flavor.onSessionUpdate?.(rawUpdate)) return;
       if (rawUpdate.sessionUpdate === "config_option_update" && Array.isArray(rawUpdate.configOptions)) {
         configOptions = rawUpdate.configOptions;

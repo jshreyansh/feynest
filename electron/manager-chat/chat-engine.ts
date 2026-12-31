@@ -1,3 +1,5 @@
+import { SubagentTraces, type TraceContext, type TraceRequest } from "./subagent-traces";
+import { isSubagentActive, type SubagentRun } from "../../shared/chat-subagents";
 import { startCodexCloudDriver } from "../cloud-sessions/codex-cloud-driver";
 import type { CloudRegistry } from "../cloud-sessions/cloud-registry";
 import type { AgentCapabilitiesCache } from "../agent-capabilities-cache";
@@ -101,6 +103,7 @@ export interface ChatEngineDeps {
   cloudRegistry?: Pick<CloudRegistry, "get" | "update"> & Partial<Pick<CloudRegistry, "claimCreate" | "getLaunchRequest">>;
   capabilities?: Pick<AgentCapabilitiesCache, "get" | "record">;
   spawn: SpawnFn;
+  subagentTraceContext?: (agent: ChatAgent, sessionId: string, profileId?: string, accountId?: string) => TraceContext;
   /** The command, Feynest's bridge wiring and environment for this manager. */
   prepare: (request: ChatStartRequest) => Promise<ChatLaunch>;
   onEvent: (terminalId: string, event: ChatEvent) => void;
@@ -489,7 +492,7 @@ function sameTurn(a: ChatTurn | null | undefined, b: ChatTurn): boolean {
 }
 
 /** What a replayed history doesn't replace: the agent's own state, not the conversation. */
-const KEPT_ACROSS_HISTORY: ReadonlySet<ChatEvent["kind"]> = new Set(["session", "capabilities", "settings", "rate_limit", "context", "usage", "context_controls", "context_policy"]);
+const KEPT_ACROSS_HISTORY: ReadonlySet<ChatEvent["kind"]> = new Set(["session", "capabilities", "settings", "rate_limit", "context", "usage", "context_controls", "context_policy", "subagent_run"]);
 
 export interface SendOptions {
   /** Feynest's own message (a wake, a wire): it doesn't lift the pause Stop left. */
@@ -648,7 +651,7 @@ function reduceControl(view: ChatTranscript, event: ChatEvent): ChatTranscript {
   if (view.retry && (event.kind === "text_delta" || event.kind === "thinking_delta" || event.kind === "tool_result")) {
     return { ...view, retry: null };
   }
-  if (!["session", "context", "context_controls", "context_policy", "compaction", "compacted", "settings", "user_message", "block_start", "turn_ended", "exited", "approval_request", "approval_settled", "question_request", "question_settled", "rate_limit", "started", "retry", "fallback_model", "capabilities"].includes(event.kind)) return view;
+  if (!["session", "context", "context_controls", "context_policy", "compaction", "compacted", "settings", "user_message", "block_start", "turn_ended", "exited", "approval_request", "approval_settled", "question_request", "question_settled", "rate_limit", "started", "retry", "fallback_model", "capabilities", "subagent_run"].includes(event.kind)) return view;
   const next = reduceChat(view, event);
   return { ...next, messages: [], usage: {}, jobs: [] };
 }
@@ -663,6 +666,7 @@ function saidIn(events: readonly ChatEvent[]): string[] {
 }
 
 export class ChatEngine {
+  private subagentTraces = new SubagentTraces();
   private readonly sessions = new Map<string, ChatSession>();
   private readonly starting = new Map<string, Promise<void>>();
   private readonly approvalLedger: DurableApprovalLedger;
@@ -771,6 +775,7 @@ export class ChatEngine {
   }
 
   private isProtectedEvent(session: ChatSession, event: ChatEvent): boolean {
+    if (event.kind === "subagent_run") return false;
     if (KEPT_ACROSS_HISTORY.has(event.kind)) return true;
     if (event.kind === "approval_request") {
       return session.control.approvals.some((a) => a.requestId === event.requestId);
@@ -887,6 +892,7 @@ export class ChatEngine {
     const queue = this.outbox.shown(terminalId);
     // History replacement and event trimming must not replace the folded jobs.
     return [
+      ...this.getSubagentRuns(terminalId).map((patch): ChatEvent => ({ kind: "subagent_run", patch, at: patch.observedAt })),
       ...(session?.events ?? []).filter((e) => e.kind !== "job" && e.kind !== "jobs_running"),
       ...this.jobs(terminalId).map((job): ChatEvent => ({ kind: "job", job })),
       ...(queue.items.length > 0 || queue.waitUntil ? [{ kind: "queue", queue } satisfies ChatEvent] : []),
@@ -910,6 +916,12 @@ export class ChatEngine {
     const cloudLocation = cloud?.location.kind === "vendor_cloud" ? cloud.location : null;
     if (cloudLocation && (cloudLocation.provider !== "codex" || request.agent !== "codex")) throw new Error("This cloud provider requires its PTY surface");
     const existing = this.sessions.get(request.terminalId);
+    if (existing && (existing.agent !== request.agent || (request.sessionId && existing.sessionId !== request.sessionId))) {
+      existing.control = { ...existing.control, subagentRuns: {} };
+      existing.events = existing.events.filter(event => event.kind !== "subagent_run");
+      existing.cachedTranscript = null;
+      this.subagentTraces.forget(request.terminalId);
+    }
     const session: ChatSession = existing ?? {
       agent: request.agent,
       profileId: request.profileId,
@@ -959,7 +971,7 @@ export class ChatEngine {
         if (history) {
           session.events = boundedHistory(history.map(asSaid));
           session.cachedTranscript = null;
-          session.control = session.events.reduce(reduceControl, EMPTY_TRANSCRIPT);
+          session.control = { ...session.events.reduce(reduceControl, EMPTY_TRANSCRIPT), subagentRuns: session.control.subagentRuns };
           this.enforceGlobalMemoryCap(request.terminalId);
           this.settleWithHistory(request.terminalId, session);
         }
@@ -1474,6 +1486,18 @@ export class ChatEngine {
     if (event.kind === "message_returned") {
       this.takeBack(terminalId, session, event.id);
       return;
+    }
+    if (event.kind === "session" && session.sessionId && event.sessionId !== session.sessionId) {
+      this.subagentTraces.forget(terminalId);
+      session.control = { ...session.control, subagentRuns: {} };
+    }
+    if (event.kind === "subagent_run") {
+      const { source, trace, ...publicEvent } = event;
+      const patch = { ...event.patch, chatId: terminalId, processGeneration: session.instanceId };
+      const next = reduceChat(session.control, { ...publicEvent, patch });
+      const context = session.sessionId ? this.deps.subagentTraceContext?.(session.agent, session.sessionId, session.profileId, session.accountId) : undefined;
+      this.subagentTraces.record(terminalId, next.subagentRuns[patch.id], trace, source, context);
+      event = { ...publicEvent, patch };
     }
     // Compute canonical actionHash BEFORE boundChatEvent may truncate oversized display input.
     const rawActionHash =
@@ -2367,6 +2391,28 @@ export class ChatEngine {
     return reactionNote(untold.slice(-5).map((r) => ({ emoji: r.emoji, excerpt: r.words.length > 80 ? `${r.words.slice(0, 79)}…` : r.words })));
   }
 
+  getSubagentRuns(terminalId: string): SubagentRun[] {
+    return Object.values(this.sessions.get(terminalId)?.control.subagentRuns ?? {}).map(run => structuredClone(run));
+  }
+
+  async getSubagentTrace(request: TraceRequest) {
+    const run = this.sessions.get(request.terminalId)?.control.subagentRuns[request.runId];
+    if (!run) return { ok: false, runId: request.runId, completeness: "unavailable" as const, reason: "Unknown subagent run for this chat", entries: [] };
+    const session = this.sessions.get(request.terminalId)!;
+    const context = session.sessionId ? this.deps.subagentTraceContext?.(session.agent, session.sessionId, session.profileId, session.accountId) : undefined;
+    this.subagentTraces.record(request.terminalId, run, [], {}, context);
+    return this.subagentTraces.getTracePage(request);
+  }
+
+  stopSubagent(request: { terminalId: string; runId: string }): { ok: boolean; reason?: string } {
+    const session = this.sessions.get(request.terminalId), run = session?.control.subagentRuns[request.runId];
+    if (!run || !isSubagentActive(run.state) || !run.observation.live || !run.capabilities.stop || !session?.driver?.stopJob) return { ok: false, reason: "This subagent cannot be stopped through this session" };
+    const nativeId = run.native?.taskId;
+    if (!nativeId || !JOB_ID.test(nativeId) || run.processGeneration !== session.instanceId) return { ok: false, reason: "No live scoped provider task" };
+    session.driver.stopJob(nativeId);
+    return { ok: true };
+  }
+
   /** What the chat's agent runs in the background now and ran before, oldest first. */
   jobs(terminalId: string): ChatJob[] {
     return (this.sessions.get(terminalId)?.jobs ?? this.restoredJobs(terminalId)).map((job) => ({ ...job }));
@@ -2983,6 +3029,7 @@ export class ChatEngine {
     this.deps.pipePointers?.delete(terminalId);
     this.stop(terminalId);
     this.sessions.delete(terminalId);
+    this.subagentTraces.forget(terminalId);
     this.deps.jobState?.delete(terminalId);
     clearImmediate(this.releases.get(terminalId));
     this.releases.delete(terminalId);
@@ -3076,7 +3123,7 @@ export class ChatEngine {
     if (!session.cachedTranscript) {
       session.cachedTranscript = session.events.reduce(reduceChat, EMPTY_TRANSCRIPT);
     }
-    return { ...session.cachedTranscript, queue: this.outbox.shown(terminalId) };
+    return { ...session.cachedTranscript, subagentRuns: session.control.subagentRuns, queue: this.outbox.shown(terminalId) };
   }
 
   /**

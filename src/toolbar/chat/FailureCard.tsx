@@ -1,5 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { ChevronRight } from "lucide-react";
+import { Button } from "../../components/ui/parts";
 import { useT } from "../../i18n/useT";
 import { findAgentAdapter } from "../../../shared/agent-adapters";
 import { failureDiagnostics, wantsFallback, type ChatFailure, type ChatFailureAction } from "../../../shared/chat-failure";
@@ -38,11 +39,11 @@ export function FailureCard({ terminalId, agent, transcript, stuck, compact = fa
     <div
       role="alert"
       data-failure-kind={failure.kind}
-      className={`${compact ? "mx-2 mb-1.5 px-2.5 py-2" : "mx-3 mb-2 px-3 py-2.5"} shrink-0 rounded-[var(--radius-card)] border`}
-      style={{ borderColor: "color-mix(in srgb, var(--status-err) 32%, transparent)", background: "var(--status-err-soft)" }}
+      data-compact={compact || undefined}
+      className="tc-failure-card"
     >
-      <div className="flex items-start gap-2">
-        <span aria-hidden="true" className="mt-[0.45em] h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: "var(--status-err)" }} />
+      <div className="flex items-start gap-2.5">
+        <span aria-hidden="true" className="tc-failure-dot" />
         <div className="min-w-0 flex-1">
           <div className={`${compact ? "text-[length:var(--text-sm)]" : "text-[length:var(--text-base)]"} font-medium`} style={{ color: "var(--status-err-ink)" }}>
             {failureHeadlineText(t, failure, agentName)}
@@ -57,7 +58,7 @@ export function FailureCard({ terminalId, agent, transcript, stuck, compact = fa
           <FailureRaw failure={failure} compact={compact} />
         </div>
       </div>
-      <div className="mt-2 pl-3.5">
+      <div className="mt-2.5 pl-4">
         <FailureWaysOut terminalId={terminalId} agent={agent} transcript={transcript} failure={failure} compact={compact}>
           <HandOverStuck stuck={stuck} compact={compact} />
         </FailureWaysOut>
@@ -162,33 +163,34 @@ export function FailureWaysOut({ terminalId, agent, transcript, failure, compact
   const size = compact ? "text-[length:var(--text-xs)]" : "text-[length:var(--text-sm)]";
   return (
     <>
-      <div className="flex flex-wrap gap-1.5">
+      <div className="flex flex-wrap items-center gap-1.5">
         {actions.map((action, i) => (
-          <button
+          <Button
             key={action}
-            type="button"
+            size="sm"
+            tone={lead && i === 0 ? "neutral" : "quiet"}
             disabled={busy !== null}
+            busy={busy === action && action === "restart"}
             aria-expanded={action === "pick_model" ? picking : undefined}
-            className={`tc-rail-btn ${compact ? "h-6 px-2 text-[length:var(--text-xs)]" : "h-7 px-2.5 text-[length:var(--text-sm)]"} border ${lead && i === 0 ? "border-[var(--divider-strong)] text-[var(--text-primary)]" : "border-[var(--divider)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"} disabled:opacity-[var(--opacity-disabled)]`}
             onClick={() => void run(action)}
           >
             {busy === action && action === "restart" ? t.chat_failure_restarting : t.chat_failure_action[action]}
-          </button>
+          </Button>
         ))}
         {lead && (
-          <button
-            type="button"
+          <Button
+            size="sm"
+            tone="quiet"
             disabled={busy !== null}
-            className={`tc-rail-btn ${compact ? "h-6 px-2 text-[length:var(--text-xs)]" : "h-7 px-2.5 text-[length:var(--text-sm)]"} text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-[var(--opacity-disabled)]`}
             onClick={() => openChatHandoff(terminalId, "error")}
           >
             {t.chat_failure_continue_in}
-          </button>
+          </Button>
         )}
-        <button
-          type="button"
+        <Button
+          size="sm"
+          tone="quiet"
           disabled={busy !== null}
-          className={`tc-rail-btn ${compact ? "h-6 px-2 text-[length:var(--text-xs)]" : "h-7 px-2.5 text-[length:var(--text-sm)]"} text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-[var(--opacity-disabled)]`}
           onClick={() => {
             const headline = failureHeadlineText(t, failure, agentName);
             const rawSnippet = failure.raw ? `\n\n${failure.raw.slice(0, 600)}` : "";
@@ -200,11 +202,11 @@ export function FailureWaysOut({ terminalId, agent, transcript, failure, compact
           }}
         >
           {t.settings_report_problem}
-        </button>
+        </Button>
         {children}
       </div>
       {picking && models.length > 0 && (
-        <div className="mt-2 max-h-40 overflow-auto rounded-[var(--radius-ctrl)] border border-[var(--divider)] py-1" role="listbox" aria-label={t.chat_failure_action.pick_model}>
+        <div className="mt-2 max-h-40 overflow-auto rounded-[var(--radius-ctrl)] border border-[var(--divider)] bg-[var(--surface-card)] py-1" role="listbox" aria-label={t.chat_failure_action.pick_model}>
           {models.map((m) => {
             const current = m.id === transcript.settings.model;
             return (
