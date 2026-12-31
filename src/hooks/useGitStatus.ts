@@ -41,49 +41,67 @@ export function useGitStatus(worktreePath: string | null): UseGitStatusResult {
       : EMPTY_GIT_STATUS_CACHE,
   );
   const mountedRef = useRef(true);
+  const currentPathRef = useRef(worktreePath);
+  currentPathRef.current = worktreePath;
+  const generationRef = useRef(0);
+  const statusSeqRef = useRef(0);
+  const mergeSeqRef = useRef(0);
+  const stashSeqRef = useRef(0);
   const [mergeState, setMergeState] = useState<GitMergeState>(NONE_MERGE_STATE);
   const [stashes, setStashes] = useState<GitStashEntry[]>([]);
 
   const refreshMergeState = useCallback(async () => {
-    if (!worktreePath) return;
+    if (!worktreePath || currentPathRef.current !== worktreePath) return;
+    const generation = generationRef.current;
+    const seq = ++mergeSeqRef.current;
+    const current = () => mountedRef.current && currentPathRef.current === worktreePath && generation === generationRef.current && seq === mergeSeqRef.current;
     try {
       const state = await window.feynest.git.mergeState(worktreePath);
-      if (mountedRef.current) setMergeState(state);
+      if (current()) setMergeState(state);
     } catch {
-      if (mountedRef.current) setMergeState(NONE_MERGE_STATE);
+      if (current()) setMergeState(NONE_MERGE_STATE);
     }
   }, [worktreePath]);
 
   const refreshStashes = useCallback(async () => {
-    if (!worktreePath) return;
+    if (!worktreePath || currentPathRef.current !== worktreePath) return;
+    const generation = generationRef.current;
+    const seq = ++stashSeqRef.current;
+    const current = () => mountedRef.current && currentPathRef.current === worktreePath && generation === generationRef.current && seq === stashSeqRef.current;
     try {
       const list = await window.feynest.git.stashList(worktreePath);
-      if (mountedRef.current) setStashes(list);
+      if (current()) setStashes(list);
     } catch {
-      if (mountedRef.current) setStashes([]);
+      if (current()) setStashes([]);
     }
   }, [worktreePath]);
 
   const refresh = useCallback(async () => {
-    if (!worktreePath) return;
+    if (!worktreePath || currentPathRef.current !== worktreePath) return;
+    const generation = generationRef.current;
+    const seq = ++statusSeqRef.current;
+    const current = () => mountedRef.current && currentPathRef.current === worktreePath && generation === generationRef.current && seq === statusSeqRef.current;
     useLeftPanelRepoStore.getState().beginGitStatusLoad(worktreePath);
     try {
       const entries = await window.feynest.git.status(worktreePath);
-      if (!mountedRef.current) return;
+      if (!current()) return;
       useLeftPanelRepoStore.getState().resolveGitStatusLoad(worktreePath, {
         changedFiles: entries.filter((entry) => !entry.staged),
         stagedFiles: entries.filter((entry) => entry.staged),
       });
     } catch (error) {
-      if (!mountedRef.current) return;
+      if (!current()) return;
       useLeftPanelRepoStore.getState().failGitStatusLoad(worktreePath, error);
     }
     // Also refresh merge state and stashes alongside status
-    await Promise.all([refreshMergeState(), refreshStashes()]);
+    if (current()) await Promise.all([refreshMergeState(), refreshStashes()]);
   }, [worktreePath, refreshMergeState, refreshStashes]);
 
   useEffect(() => {
     mountedRef.current = true;
+    generationRef.current += 1;
+    setMergeState(NONE_MERGE_STATE);
+    setStashes([]);
     if (!worktreePath) {
       return;
     }
@@ -98,6 +116,7 @@ export function useGitStatus(worktreePath: string | null): UseGitStatusResult {
 
     return () => {
       mountedRef.current = false;
+      generationRef.current += 1;
       unsub();
     };
   }, [worktreePath, refresh]);

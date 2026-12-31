@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from "react";
 import { ArrowUp, ChevronDown } from "lucide-react";
 import { useT } from "../../i18n/useT";
 import { usePreferencesStore } from "../../stores/preferencesStore";
@@ -8,6 +8,7 @@ import { useNotificationStore } from "../../stores/notificationStore";
 import { useChatDraftAttachBusy, useChatDraftAttachments, useChatDraftStore } from "../../stores/chatDraftStore";
 import { useAutoGrow } from "../../hooks/useAutoGrow";
 import { useDismissLayer } from "../../components/ui/dismissStack";
+import { Kbd } from "../../components/ui/parts";
 import { AttachmentTray } from "./Attachments";
 import { AddMenu, SuggestList, useWorkdeskRefs } from "./ComposerAssist";
 import { chatCommands, filterRefs, replaceTrigger, triggerAt, type WorkdeskRef } from "./composerRefs";
@@ -154,6 +155,24 @@ export function useAttachments(terminalId: string | null, draftKey?: string | nu
 /** ↓ in an empty box, sent to what sits behind it (the job bar); handled when it's cancelled. */
 export const COMPOSER_DOWN_EVENT = "feynest:composer-down";
 
+interface SendChoice {
+  id: string;
+  label: string;
+  detail: string;
+  keys: string;
+  run: () => void;
+}
+
+/** Arrow keys move through an open menu, round from the end to the start. */
+function moveInMenu(e: ReactKeyboardEvent<HTMLElement>) {
+  const step = e.key === "ArrowDown" ? 1 : e.key === "ArrowUp" ? -1 : 0;
+  if (!step) return;
+  e.preventDefault();
+  const items = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+  const at = items.indexOf(document.activeElement as HTMLElement);
+  items[(at + step + items.length) % items.length]?.focus();
+}
+
 export function ComposerBox({
   value,
   onChange,
@@ -215,6 +234,9 @@ export function ComposerBox({
   const [dragging, setDragging] = useState(false);
   const [sendMenuOpen, setSendMenuOpen] = useState(false);
   const sendMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (sendMenuOpen) sendMenuRef.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus();
+  }, [sendMenuOpen]);
   const sendMenuTriggerRef = useRef<HTMLButtonElement>(null);
   const ownRef = useRef<HTMLTextAreaElement | null>(null);
   const textRef = inputRef ?? ownRef;
@@ -318,12 +340,21 @@ export function ComposerBox({
   };
   const pickCommand = (command: SlashCommand) => insertAtTrigger(`${command.command} `);
 
-  const primarySendTitle =
-    slots.midTurnMode === "queue_or_interrupt"
-      ? t.chat_send_after_hint
-      : slots.midTurnMode === "steer_or_queue"
-        ? t.project_chat_send
-        : t.project_chat_send;
+  const queuesByDefault = slots.midTurnMode === "queue_or_interrupt";
+  const primarySendTitle = queuesByDefault ? t.chat_send_after_hint : t.project_chat_send;
+  const sendChoices: SendChoice[] = queuesByDefault
+    ? [
+        { id: "chat-send-after", label: t.cbar.sendAfter, detail: t.cbar.sendAfterDetail, keys: "↵", run: onSubmit },
+        ...(onSendNow
+          ? [{ id: "chat-send-now", label: t.cbar.interrupt, detail: t.cbar.interruptDetail, keys: "⌥↵", run: onSendNow }]
+          : []),
+      ]
+    : [
+        { id: "chat-send-steer", label: t.cbar.sendNow, detail: t.cbar.sendNowDetail, keys: "↵", run: onSubmit },
+        ...(onSendAfter
+          ? [{ id: "chat-send-after", label: t.cbar.sendAfter, detail: t.cbar.sendAfterDetail, keys: "⌥↵", run: onSendAfter }]
+          : []),
+      ];
 
   return (
     <div ref={rootRef} className="flex min-w-0 shrink-0 flex-col" data-composer="">
@@ -342,7 +373,7 @@ export function ComposerBox({
               ? "color-mix(in srgb, var(--status-info) 6%, var(--bg))"
               : "color-mix(in srgb, var(--bg) 94%, var(--surface-card))",
             boxShadow:
-              "0 0 0 4px color-mix(in srgb, var(--text-primary) 2.5%, transparent), 0 -10px 26px rgba(0, 0, 0, 0.22)",
+              "0 0 0 4px color-mix(in srgb, var(--text-primary) 2.5%, transparent), var(--shadow-elev-1)",
           } as React.CSSProperties
         }
         onDragOver={(e) => {
@@ -483,7 +514,7 @@ export function ComposerBox({
 
             {slots.showSendSlot &&
               (slots.showSplitChevron ? (
-                <div className="tc-send-split" role="group" aria-label="Send options">
+                <div className="tc-send-split" role="group" aria-label={t.cbar.sendOptions}>
                   <button
                     type="button"
                     data-testid="chat-send-primary"
@@ -504,8 +535,8 @@ export function ComposerBox({
                     className="tc-send-split-chev"
                     aria-haspopup="menu"
                     aria-expanded={sendMenuOpen}
-                    aria-label="More send options"
-                    title="More send options"
+                    aria-label={t.cbar.moreSendOptions}
+                    title={t.cbar.moreSendOptions}
                     onClick={() => setSendMenuOpen((v) => !v)}
                   >
                     <ChevronDown size={13} strokeWidth={2} aria-hidden="true" />
@@ -515,110 +546,29 @@ export function ComposerBox({
                     <div
                       ref={sendMenuRef}
                       role="menu"
-                      aria-label="Send options"
+                      aria-label={t.cbar.sendOptions}
                       className="tc-menu-pop tc-send-menu"
+                      onKeyDown={moveInMenu}
                     >
-                      {slots.midTurnMode === "queue_or_interrupt" ? (
-                        <>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            data-testid="chat-send-after"
-                            className="tc-menu-option !items-start"
-                            onClick={() => {
-                              setSendMenuOpen(false);
-                              onSubmit();
-                            }}
-                          >
-                            <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
-                              <span className="text-[12.5px] font-medium text-[var(--text-primary)]">
-                                Send after this turn
-                              </span>
-                              <span className="tc-menu-option-detail">
-                                Queues cleanly — lets current step finish
-                              </span>
-                            </span>
-                            <span className="tc-mono shrink-0 text-[11px] text-[var(--text-muted)]">
-                              ↵
-                            </span>
-                          </button>
-                          {onSendNow && (
-                            <button
-                              type="button"
-                              role="menuitem"
-                              data-testid="chat-send-now"
-                              className="tc-menu-option !items-start"
-                              onClick={() => {
-                                setSendMenuOpen(false);
-                                onSendNow();
-                              }}
-                            >
-                              <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
-                                <span
-                                  className="text-[12.5px] font-medium"
-                                  style={{ color: "var(--status-warn-ink)" }}
-                                >
-                                  Interrupt &amp; send now
-                                </span>
-                                <span className="tc-menu-option-detail">
-                                  Stops current step and sends immediately
-                                </span>
-                              </span>
-                              <span className="tc-mono shrink-0 text-[11px] text-[var(--text-muted)]">
-                                ⌥↵
-                              </span>
-                            </button>
-                          )}
-                        </>
-                      ) : (
-                        <>
-                          <button
-                            type="button"
-                            role="menuitem"
-                            className="tc-menu-option !items-start"
-                            onClick={() => {
-                              setSendMenuOpen(false);
-                              onSubmit();
-                            }}
-                          >
-                            <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
-                              <span className="text-[12.5px] font-medium text-[var(--text-primary)]">
-                                Send now
-                              </span>
-                              <span className="tc-menu-option-detail">
-                                Steers the running turn as it works
-                              </span>
-                            </span>
-                            <span className="tc-mono shrink-0 text-[11px] text-[var(--text-muted)]">
-                              ↵
-                            </span>
-                          </button>
-                          {onSendAfter && (
-                            <button
-                              type="button"
-                              role="menuitem"
-                              data-testid="chat-send-after"
-                              className="tc-menu-option !items-start"
-                              onClick={() => {
-                                setSendMenuOpen(false);
-                                onSendAfter();
-                              }}
-                            >
-                              <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
-                                <span className="text-[12.5px] font-medium text-[var(--text-primary)]">
-                                  Send after this turn
-                                </span>
-                                <span className="tc-menu-option-detail">
-                                  Queues cleanly — waits until this turn ends
-                                </span>
-                              </span>
-                              <span className="tc-mono shrink-0 text-[11px] text-[var(--text-muted)]">
-                                ⌥↵
-                              </span>
-                            </button>
-                          )}
-                        </>
-                      )}
+                      {sendChoices.map((choice) => (
+                        <button
+                          key={choice.id}
+                          type="button"
+                          role="menuitem"
+                          data-testid={choice.id}
+                          className="tc-menu-option !items-start"
+                          onClick={() => {
+                            setSendMenuOpen(false);
+                            choice.run();
+                          }}
+                        >
+                          <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
+                            <span className="text-[length:var(--text-base)] text-[var(--text-primary)]">{choice.label}</span>
+                            <span className="tc-menu-option-detail">{choice.detail}</span>
+                          </span>
+                          <Kbd>{choice.keys}</Kbd>
+                        </button>
+                      ))}
                     </div>
                   )}
                 </div>

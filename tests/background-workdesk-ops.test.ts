@@ -1,4 +1,8 @@
 import test from "node:test";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
 import assert from "node:assert/strict";
 import { ApiServer } from "../electron/api-server";
 import { useCanvasRegistryStore } from "../src/stores/canvasRegistryStore";
@@ -108,7 +112,7 @@ test("background workdesk manager can spawn, list, summarize, prompt, watch, and
 
   const server = new ApiServer({
     getWindow: () => ({ isDestroyed: () => false, webContents: { isCrashed: () => false } }),
-    wireStateFile: "/tmp/feynest-test-bg-workdesk-wire-state.json",
+    wireStatePath: "/tmp/feynest-test-bg-workdesk-wire-state.json",
     ptyManager: {
       findByTerminal: (id: string) => (id === "worker-bg" ? 777 : undefined),
       write: () => {},
@@ -356,4 +360,71 @@ test("canvasRegistryStore background canvas mutations isolate active vs backgrou
   const afterRemove = useCanvasRegistryStore.getState().canvases.find((c) => c.id === "desk-tacit")!;
   assert.equal(afterRemove.scene.projects[0].worktrees[0].terminals.length, 1);
   assert.equal(afterRemove.scene.connections?.["conn-1"], undefined);
+});
+
+test("authenticated workspace reads cannot impersonate another workdesk or read its notes/tasks", async () => {
+  const server = new ApiServer({
+    wireStatePath: "/tmp/nonexistent-bg-audit-wire-state.json",
+    taskStore: { get: (desk: string, id: string) => desk === "own" && id === "own-task" ? { id, workdesk: desk, kind: "work", status: "todo" } : null },
+  } as any) as any;
+  const reads: string[] = [];
+  server.taskTerminal = async (id: string) => id === "caller" ? { id, workdesk: "own", manager: true } : null;
+  server.agentState = () => null;
+  server.execRenderer = async (code: string) => {
+    reads.push(code);
+    if (code.startsWith("window.__tcApi.listWorkspaceNodes(")) {
+      const [caller] = JSON.parse(`[${code.slice("window.__tcApi.listWorkspaceNodes(".length, -1)}]`);
+      return [{ id: caller === "caller" ? "own-terminal" : "foreign-terminal", kind: "terminal" }];
+    }
+    if (code.startsWith("window.__tcApi.getNodeState(")) {
+      const [, id, desk] = JSON.parse(`[${code.slice("window.__tcApi.getNodeState(".length, -1)}]`);
+      return desk === "own" && id === "own-note" ? { id, kind: "note" } : null;
+    }
+    throw new Error(`Unexpected renderer call ${code}`);
+  };
+  const nodes = await server.route("GET", "/workspace/nodes", new URL("http://localhost/workspace/nodes?for=foreign&all=1"), null, "caller");
+  assert.equal(nodes[0].id, "own-terminal");
+  assert.equal(await server.workspaceNodeState("note", "foreign-note", "caller"), null);
+  assert.equal((await server.workspaceNodeState("note", "own-note", "caller")).id, "own-note");
+  assert.equal(await server.workspaceNodeState("task", "foreign-task", "caller"), null);
+  for (const kind of ["note", "task", "terminal", "browser"]) {
+    await assert.rejects(server.workspaceNodeState(kind, "anything", "deleted"), (err: any) => err.status === 403);
+  }
+  await assert.rejects(server.workspaceSummary("deleted"), (err: any) => err.status === 403);
+  assert.ok(reads.filter((r) => r.includes("getNodeState")).every((r) => r.endsWith(', "own")')));
+});
+
+
+test("isolated provisioning succeeds when a branch is literally named feynest", async () => {
+  const repo = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-branch-collision-"));
+  const git = (...args: string[]) => execFileSync("git", args, { cwd: repo, encoding: "utf8", stdio: ["pipe", "pipe", "pipe"] }).trim();
+  try {
+    git("init", "-b", "feynest");
+    const tree = git("mktree");
+    const commit = git("-c", "user.name=Audit", "-c", "user.email=audit@example.test", "commit-tree", tree, "-m", "fixture");
+    git("update-ref", "refs/heads/feynest", commit);
+    const server = new ApiServer({ wireStatePath: path.join(repo, "missing-wire-state.json") } as any) as any;
+    server.projectHolding = async () => repo;
+    server.getCurrentBranch = async () => "feynest";
+    server.showWorktrees = async () => {};
+    const result = await server.provisionIsolatedWorktree(repo, repo, "Runtime reviewer", "own");
+    assert.match(result.branch, /^feynest-worker-/);
+    assert.equal(git("-C", result.worktreePath, "branch", "--show-current"), result.branch);
+    assert.equal(git("branch", "--show-current"), "feynest");
+    git("worktree", "remove", "--force", result.worktreePath);
+  } finally { fs.rmSync(repo, { recursive: true, force: true }); }
+});
+
+test("merge verification refuses a worktree outside the caller's workdesk before running Git or commands", async () => {
+  const server = new ApiServer({ wireStatePath: "/tmp/bg-verify-scope-missing.json" } as any) as any;
+  server.requireKnownWorkdesk = async () => ({ workdesk: "own" });
+  let checked = false;
+  server.projectHolding = async (folder: string, desk: string) => {
+    assert.equal(folder, "/foreign/.worktrees/worker");
+    assert.equal(desk, "own");
+    checked = true;
+    throw Object.assign(new Error("Not a folder on your workdesk"), { status: 400 });
+  };
+  await assert.rejects(server.worktreeVerifyMerge({ repoPath: "/foreign", worktreePath: "/foreign/.worktrees/worker", verifyCommand: "exit 0" }, "caller"), (err: any) => err.status === 400);
+  assert.equal(checked, true);
 });

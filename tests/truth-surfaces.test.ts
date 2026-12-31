@@ -926,3 +926,73 @@ describe("Phase 2: CoW Warm-Cache Pilot Safety Blocklist", () => {
     }
   });
 });
+
+describe("CoW inspection must fail closed", () => {
+  it("refuses a dependency tree whose deep entries could not be inspected", async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "cow-deep-audit-"));
+    try {
+      const source = path.join(root, "source");
+      const target = path.join(root, "target");
+      const deep = path.join(source, "node_modules", ...Array(10).fill("nested"));
+      fs.mkdirSync(deep, { recursive: true });
+      fs.mkdirSync(target);
+      fs.writeFileSync(path.join(deep, ".env"), "PRIVATE=value");
+      let clones = 0;
+      const result = await warmDependencyCache({ enabled: true, platform: "darwin", sourceRepoPath: source, targetWorktreePath: target, execClone: async () => { clones++; } });
+      assert.equal(result.ok, false);
+      assert.equal(clones, 0);
+      assert.ok(result.blockedEntries.some((entry) => entry.reason.includes("inspection depth")));
+    } finally { fs.rmSync(root, { recursive: true, force: true }); }
+  });
+});
+
+describe("Git status response ordering", () => {
+  it("ignores late status, merge and stash replies after switching folders", async () => {
+    const { JSDOM } = await import("jsdom");
+    const { createRoot } = await import("react-dom/client");
+    const { createElement, act } = await import("react");
+    const { useGitStatus } = await import("../src/hooks/useGitStatus");
+    const dom = new JSDOM("<div id='root'></div>");
+    const previous = { window: globalThis.window, document: globalThis.document, act: (globalThis as any).IS_REACT_ACT_ENVIRONMENT };
+    (globalThis as any).window = dom.window;
+    (globalThis as any).document = dom.window.document;
+    (globalThis as any).IS_REACT_ACT_ENVIRONMENT = true;
+    const statusResolvers: Array<(entries: any[]) => void> = [];
+    const mergeResolvers: Array<(state: any) => void> = [];
+    const stashResolvers: Array<(state: any[]) => void> = [];
+    (dom.window as any).feynest = { git: {
+      status: () => new Promise((resolve) => statusResolvers.push(resolve)),
+      mergeState: () => new Promise((resolve) => mergeResolvers.push(resolve)),
+      stashList: () => new Promise((resolve) => stashResolvers.push(resolve)),
+      onChanged: () => () => {},
+    } };
+    let latest!: ReturnType<typeof useGitStatus>;
+    function Probe({ folder }: { folder: string }) { latest = useGitStatus(folder); return null; }
+    const root = createRoot(dom.window.document.getElementById("root")!);
+    try {
+      await act(async () => { root.render(createElement(Probe, { folder: "/audit/old" })); });
+      await act(async () => { statusResolvers[0]([]); });
+      assert.equal(mergeResolvers.length, 1);
+      await act(async () => { root.render(createElement(Probe, { folder: "/audit/new" })); });
+      await act(async () => { statusResolvers[1]([{ path: "new.txt", staged: false, status: "M" }]); });
+      await act(async () => { mergeResolvers[1]({ type: "none" }); stashResolvers[1]([]); });
+      await act(async () => { mergeResolvers[0]({ type: "merge", branch: "old" }); stashResolvers[0]([{ index: 0, message: "old" }]); });
+      assert.deepEqual(latest.mergeState, { type: "none" });
+      assert.deepEqual(latest.stashes, []);
+      assert.equal(latest.changedFiles[0].path, "new.txt");
+      // Two refreshes for the same folder may resolve in reverse order too.
+      let first!: Promise<void>, second!: Promise<void>;
+      await act(async () => { first = latest.refresh(); second = latest.refresh(); });
+      await act(async () => { statusResolvers[3]([{ path: "newest.txt", staged: false, status: "M" }]); });
+      await act(async () => { mergeResolvers[2]({ type: "none" }); stashResolvers[2]([]); await second; });
+      await act(async () => { statusResolvers[2]([{ path: "stale.txt", staged: false, status: "M" }]); await first; });
+      assert.equal(latest.changedFiles[0].path, "newest.txt");
+    } finally {
+      await act(async () => { root.unmount(); });
+      (globalThis as any).window = previous.window;
+      (globalThis as any).document = previous.document;
+      (globalThis as any).IS_REACT_ACT_ENVIRONMENT = previous.act;
+      dom.window.close();
+    }
+  });
+});

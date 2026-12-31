@@ -6,7 +6,7 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { Button, Kbd, StatusChip } from "../components/ui/parts";
+import { Button, IconButton, Kbd, StatusChip } from "../components/ui/parts";
 
 export const UNKNOWN_EFFECT_LABEL = "Effect not known";
 
@@ -128,37 +128,31 @@ export function DecisionLensOverlay({
       <div className="tc-pane overflow-hidden rounded-[var(--radius-pane)] border border-[var(--divider-strong)] bg-[var(--surface-pane)] shadow-[var(--shadow-elev-2)]">
         <div className="flex items-center justify-between gap-2 border-b border-[var(--divider)] px-4 py-3">
           <div className="flex min-w-0 items-center gap-2">
-            <StatusChip tone="info">Decision Lens</StatusChip>
+            <span className="shrink-0 text-[length:var(--text-base)] font-medium text-[var(--text-primary)]">Decision Lens</span>
             {sourceLabel && (
-              <span className="truncate text-[12px] text-[var(--text-secondary)]">
+              <span className="truncate text-[length:var(--text-sm)] text-[var(--text-secondary)]">
                 {sourceLabel}
               </span>
             )}
           </div>
           <div className="flex shrink-0 items-center gap-2">
-            <span className="flex items-center gap-1 text-[11px] text-[var(--text-muted)]">
-              Release or <Kbd>Esc</Kbd> to return
+            <span className="flex items-center gap-1 text-[length:var(--text-xs)] text-[var(--text-muted)]">
+              Let go or press <Kbd>Esc</Kbd>
             </span>
-            <Button
-              tone="quiet"
-              size="sm"
-              aria-label="Return to previous view"
-              onClick={onRelease}
-              leading={<X size={13} strokeWidth={1.75} />}
-            >
-              Return
-            </Button>
+            <IconButton label="Return to previous view" size="sm" onClick={onRelease}>
+              <X size={14} strokeWidth={1.75} aria-hidden="true" />
+            </IconButton>
           </div>
         </div>
 
         <div className="flex flex-col gap-3 p-4">
-          <div className="text-[14px] font-medium text-[var(--text-primary)]">
+          <div className="text-[length:var(--text-md)] font-medium text-[var(--text-primary)]">
             {title}
           </div>
 
           {evidenceSummary && (
             <div
-              className="rounded-[var(--radius-card)] bg-[var(--surface-inset)] px-3 py-2 text-[11px] text-[var(--text-secondary)]"
+              className="rounded-[var(--radius-card)] bg-[var(--surface-inset)] px-3 py-2 text-[length:var(--text-xs)] text-[var(--text-secondary)]"
               style={{ fontFamily: "var(--font-mono)" }}
             >
               {evidenceSummary}
@@ -179,13 +173,11 @@ export function DecisionLensOverlay({
                 >
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2">
-                      <span className="text-[13px] font-medium text-[var(--text-primary)]">
+                      <span className="text-[length:var(--text-base)] font-medium text-[var(--text-primary)]">
                         {opt.label}
                       </span>
                       {opt.requiresConfirmation && (
-                        <StatusChip tone="warn">
-                          Full confirmation required
-                        </StatusChip>
+                        <StatusChip tone="warn">Needs confirming</StatusChip>
                       )}
                     </div>
                     <Button
@@ -199,11 +191,11 @@ export function DecisionLensOverlay({
                         onAnswer(opt.id);
                       }}
                     >
-                      {opt.requiresConfirmation ? "Review & confirm" : opt.label}
+                      {opt.requiresConfirmation ? "Review and confirm" : opt.label}
                     </Button>
                   </div>
 
-                  <div className="flex flex-col gap-1 text-[11px] text-[var(--text-secondary)]">
+                  <div className="flex flex-col gap-1 text-[length:var(--text-xs)] text-[var(--text-secondary)]">
                     {unknownOnly ? (
                       <span className="text-[var(--text-muted)]">
                         {UNKNOWN_EFFECT_LABEL}
@@ -267,12 +259,12 @@ export function DecisionLensOverlay({
                     )}
                     {opt.requiresConfirmation && (
                       <div
-                        className="mt-0.5 flex items-center gap-1.5 text-[11px]"
+                        className="mt-0.5 flex items-center gap-1.5 text-[length:var(--text-xs)]"
                         style={{ color: "var(--status-warn-ink)" }}
                       >
                         <ShieldAlert size={12} strokeWidth={1.75} />
                         <span>
-                          Risky action keeps its full confirmation step.
+                          You’ll confirm this in full before it runs.
                         </span>
                       </div>
                     )}

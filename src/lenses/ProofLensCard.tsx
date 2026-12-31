@@ -70,7 +70,7 @@ export function ProofLensCard({
     promise.state === "kept" ? (
       <StatusChip tone="ok">Kept</StatusChip>
     ) : promise.state === "shown" ? (
-      <StatusChip tone="info">Shown · awaiting you</StatusChip>
+      <StatusChip tone="info">Waiting on you</StatusChip>
     ) : (
       <StatusChip tone="warn">Open</StatusChip>
     );
@@ -92,15 +92,14 @@ export function ProofLensCard({
             aria-hidden="true"
           />
           <div className="min-w-0 flex-1">
-            <div className="text-[13px] font-medium text-[var(--text-primary)]">
+            <div className="text-[length:var(--text-base)] font-medium text-[var(--text-primary)]">
               {promise.statement}
             </div>
             <div
-              className="mt-0.5 flex flex-wrap items-center gap-2 text-[11px] text-[var(--text-muted)]"
-              style={{ fontFamily: "var(--font-mono)" }}
+              className="mt-0.5 flex flex-wrap items-center gap-2 text-[length:var(--text-xs)] text-[var(--text-muted)]"
             >
               <span>{promise.surfaceLabel}</span>
-              <span>@{promise.viewportWidth}px</span>
+              <span className="tabular-nums">{promise.viewportWidth}px wide</span>
             </div>
           </div>
         </div>
@@ -109,7 +108,7 @@ export function ProofLensCard({
 
       {promise.reopenedReason && promise.state === "open" && (
         <div
-          className="mt-2 flex items-start gap-1.5 rounded-[var(--radius-ctrl)] px-2.5 py-1.5 text-[11px]"
+          className="mt-2 flex items-start gap-1.5 rounded-[var(--radius-ctrl)] px-2.5 py-1.5 text-[length:var(--text-xs)]"
           style={{
             backgroundColor: "var(--status-warn-soft)",
             color: "var(--status-warn-ink)",
@@ -121,10 +120,10 @@ export function ProofLensCard({
       )}
 
       {evidence ? (
-        <div className="mt-2.5 flex flex-col gap-2">
-          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <div className="@container mt-2.5 flex flex-col gap-2">
+          <div className="grid grid-cols-1 gap-2 @min-[420px]:grid-cols-2">
             <div className="overflow-hidden rounded-[var(--radius-ctrl)] border border-[var(--divider)] bg-[var(--surface-inset)]">
-              <div className="border-b border-[var(--divider)] px-2 py-1 text-[10px] font-medium uppercase tracking-[0.06em] text-[var(--text-muted)]">
+              <div className="border-b border-[var(--divider)] px-2 py-1 text-[length:var(--text-xs)] font-medium text-[var(--text-secondary)]">
                 Before
               </div>
               <div className="relative flex min-h-24 items-center justify-center p-2">
@@ -135,7 +134,7 @@ export function ProofLensCard({
                     className="max-h-36 w-full object-contain"
                   />
                 ) : (
-                  <span className="text-[11px] text-[var(--text-muted)]">
+                  <span className="text-[length:var(--text-xs)] text-[var(--text-muted)]">
                     No prior capture
                   </span>
                 )}
@@ -144,8 +143,8 @@ export function ProofLensCard({
             </div>
 
             <div className="overflow-hidden rounded-[var(--radius-ctrl)] border border-[var(--divider)] bg-[var(--surface-inset)]">
-              <div className="border-b border-[var(--divider)] px-2 py-1 text-[10px] font-medium uppercase tracking-[0.06em] text-[var(--text-muted)]">
-                After ({evidence.viewportWidth}px)
+              <div className="border-b border-[var(--divider)] px-2 py-1 text-[length:var(--text-xs)] font-medium text-[var(--text-secondary)]">
+                After, at {evidence.viewportWidth}px
               </div>
               <div className="relative flex min-h-24 items-center justify-center p-2">
                 {evidence.afterImageUrl ? (
@@ -155,7 +154,7 @@ export function ProofLensCard({
                     className="max-h-36 w-full object-contain"
                   />
                 ) : (
-                  <span className="text-[11px] text-[var(--text-muted)]">
+                  <span className="text-[length:var(--text-xs)] text-[var(--text-muted)]">
                     Awaiting capture
                   </span>
                 )}
@@ -165,7 +164,7 @@ export function ProofLensCard({
           </div>
 
           {evidence.machineCheck && (
-            <div className="flex items-center justify-between gap-2 rounded-[var(--radius-ctrl)] bg-[var(--surface-inset)] px-2.5 py-1.5 text-[11px]">
+            <div className="flex items-center justify-between gap-2 rounded-[var(--radius-ctrl)] bg-[var(--surface-inset)] px-2.5 py-1.5 text-[length:var(--text-xs)]">
               <div className="flex min-w-0 items-center gap-1.5">
                 <Terminal
                   size={12}
@@ -186,17 +185,17 @@ export function ProofLensCard({
           )}
         </div>
       ) : (
-        <div className="mt-2.5 flex items-center gap-2 rounded-[var(--radius-ctrl)] bg-[var(--surface-inset)] px-2.5 py-2 text-[11px] text-[var(--text-muted)]">
+        <div className="mt-2.5 flex items-center gap-2 rounded-[var(--radius-ctrl)] bg-[var(--surface-inset)] px-2.5 py-2 text-[length:var(--text-xs)] text-[var(--text-muted)]">
           <Eye size={13} strokeWidth={1.75} className="shrink-0" />
           <span>
-            Waiting for visual proof at {promise.viewportWidth}px. An agent cannot close this promise on its word alone.
+            Waiting for a picture at {promise.viewportWidth}px. An agent’s word alone doesn’t close this.
           </span>
         </div>
       )}
 
       <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--divider)] pt-2">
-        <span className="text-[11px] text-[var(--text-muted)]">
-          Only you close a visual promise.
+        <span className="text-[length:var(--text-xs)] text-[var(--text-muted)]">
+          Only you can close this.
         </span>
         <div className="flex items-center gap-1.5">
           {promise.state === "shown" && onReopen && (

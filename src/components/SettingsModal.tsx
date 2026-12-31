@@ -31,6 +31,25 @@ import { SettingsPageHeader } from "./settings/settingsShared";
 import { focusInitialDialogTarget, trapDialogTabKey } from "./ui/ConfirmDialog";
 import { isTargetInsideLayerOrAbove, useDismissLayer } from "./ui/dismissStack";
 
+/** Search entries that point at a whole section rather than a row of the same id. */
+const SECTION_OF_RESULT: Record<string, string> = {
+  "notifications-notch": "notch-island",
+  "appearance-font-family": "appearance-font",
+  "shortcuts-next-needs-me": "shortcut-nextNeedsMe",
+};
+
+/** Brings a picked search result into view and marks it for a moment. */
+function revealSetting(shell: HTMLElement | null, id: string) {
+  const target = CSS.escape(SECTION_OF_RESULT[id] ?? id);
+  const el = shell?.querySelector<HTMLElement>(`[data-setting-id="${target}"], [data-settings-section="${target}"]`);
+  if (!el) return;
+  el.scrollIntoView({ block: "center" });
+  el.animate(
+    [{ backgroundColor: "var(--fill-selected)" }, { backgroundColor: "var(--fill-selected)", offset: 0.5 }, { backgroundColor: "transparent" }],
+    { duration: 1400, easing: "ease-out" },
+  );
+}
+
 interface Props {
   onClose: () => void;
 }
@@ -124,6 +143,7 @@ export function SettingsModal({ onClose }: Props) {
     setSubpage(item.subpage);
     setSearchQuery("");
     setRecordingKey(null);
+    requestAnimationFrame(() => revealSetting(shellRef.current, item.id));
   }, []);
 
   const handleReportProblem = useCallback(() => {

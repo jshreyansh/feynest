@@ -28,7 +28,7 @@ export function SettingsPageHeader({
 }) {
   const t = useT();
   return (
-    <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--divider)] px-6 py-3.5">
+    <div className="flex shrink-0 items-center justify-between gap-3 border-b border-[var(--divider)] px-6 pb-3.5 pt-4">
       <div className="flex min-w-0 items-center gap-2.5">
         {onBack && (
           <Button
@@ -42,11 +42,11 @@ export function SettingsPageHeader({
           </Button>
         )}
         <div className="flex min-w-0 flex-col">
-          <h1 className="truncate text-[16px] font-semibold tracking-[-0.015em] text-[var(--text-primary)]">
+          <h1 className="truncate text-[length:var(--text-xl)] font-semibold leading-tight tracking-[-0.02em] text-[var(--text-primary)]">
             {title}
           </h1>
           {subtitle && (
-            <p className="tc-meta truncate">{subtitle}</p>
+            <p className="tc-meta mt-0.5 truncate">{subtitle}</p>
           )}
         </div>
       </div>
@@ -85,16 +85,16 @@ export function SettingsSection({
       data-settings-section={sectionId}
     >
       {(title || action) && (
-        <div className="flex items-center justify-between gap-3 px-0.5">
+        <div className="flex items-center justify-between gap-3 px-1">
           {title && (
-            <span className="tc-eyebrow" style={MONO_STYLE}>
+            <h2 className="text-[length:var(--text-base)] font-medium leading-snug text-[var(--text-secondary)]">
               {title}
-            </span>
+            </h2>
           )}
           {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
         </div>
       )}
-      {subtitle && <p className="tc-meta px-0.5">{subtitle}</p>}
+      {subtitle && <p className="tc-meta -mt-1 max-w-[60ch] px-1 pb-0.5">{subtitle}</p>}
       {children}
     </section>
   );
@@ -138,7 +138,7 @@ export function SettingsRow({
   return (
     <div
       data-setting-id={settingId}
-      className={`flex justify-between px-4 py-3 transition-colors duration-quick ${
+      className={`flex min-h-[48px] justify-between px-4 py-2.5 transition-colors duration-quick ${
         indent ? "pl-8" : ""
       } ${stacked ? "flex-col gap-3" : "gap-6"} ${
         stacked || align === "start" ? "items-start" : "items-center"
@@ -146,7 +146,7 @@ export function SettingsRow({
     >
       <div className="flex min-w-0 flex-col gap-0.5">
         <span className="tc-body-sm text-[var(--text-primary)]">{label}</span>
-        {description && <span className="tc-meta">{description}</span>}
+        {description && <span className="tc-meta max-w-[56ch] text-pretty">{description}</span>}
       </div>
       <div className={stacked ? "w-full" : "shrink-0"}>{children}</div>
     </div>
@@ -171,10 +171,10 @@ export function SettingsDrillInRow({
       type="button"
       data-setting-id={settingId}
       onClick={onClick}
-      className="flex w-full items-center justify-between gap-4 px-4 py-3 text-left transition-colors duration-quick hover:bg-[var(--fill-hover)] focus-visible:outline-2 focus-visible:outline-[var(--focus-ring)] focus-visible:-outline-offset-2"
+      className="flex w-full items-center justify-between gap-4 px-4 py-2.5 text-left transition-colors duration-quick hover:bg-[var(--fill-hover)] focus-visible:outline-2 focus-visible:outline-[var(--focus-ring)] focus-visible:-outline-offset-2"
     >
       <div className="flex min-w-0 flex-col gap-0.5">
-        <span className="tc-body-sm font-medium text-[var(--text-primary)]">{label}</span>
+        <span className="tc-body-sm text-[var(--text-primary)]">{label}</span>
         {description && <span className="tc-meta">{description}</span>}
       </div>
       <div className="flex shrink-0 items-center gap-2 text-[var(--text-muted)]">
@@ -240,11 +240,10 @@ export function SliderControl({
         value={value}
         aria-label={ariaLabel}
         onChange={(e) => onChange(Number(e.target.value))}
-        className="w-32 accent-[var(--accent)]"
+        className="w-36 accent-[var(--accent)]"
       />
       <span
-        className="w-12 text-right text-[12px] text-[var(--text-metadata)] tabular-nums"
-        style={MONO_STYLE}
+        className="min-w-12 whitespace-nowrap text-right text-[length:var(--text-sm)] tabular-nums text-[var(--text-secondary)]"
       >
         {format(value)}
       </span>
@@ -291,7 +290,7 @@ export function UpdateStatusLine({ appVersion }: { appVersion: string | null }) 
     statusEl = (
       <button
         type="button"
-        className="text-[11px] text-[var(--status-warn-ink)] hover:text-[var(--text-primary)] transition-colors"
+        className="text-[11px] text-[var(--status-warn-ink)] hover:text-[var(--text-primary)] transition-colors duration-quick"
         onClick={handleCheck}
         title={
           checked === "misplaced"
@@ -329,7 +328,7 @@ export function UpdateStatusLine({ appVersion }: { appVersion: string | null }) 
     statusEl = (
       <button
         type="button"
-        className="text-[11px] text-[var(--status-warn-ink)] hover:text-[var(--text-primary)] transition-colors"
+        className="text-[11px] text-[var(--status-warn-ink)] hover:text-[var(--text-primary)] transition-colors duration-quick"
         onClick={handleCheck}
         title={errorMessage ?? t.update_error}
       >

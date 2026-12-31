@@ -5375,7 +5375,11 @@ function setupIpc() {
     },
   );
 
-  ipcMain.handle("project:diff", async (_event, worktreePath: string) => {
+  ipcMain.handle("project:diff", async (event, worktreePath: string) => {
+    if (!isMainWindowSender(event) || event.senderFrame !== mainWindow?.webContents.mainFrame) throw new Error("Forbidden");
+    if (typeof worktreePath !== "string" || !path.isAbsolute(worktreePath) || worktreePath.includes("\0")) {
+      throw new Error("Invalid worktree path");
+    }
     const startedAt = Date.now();
     try {
       const result = await getProjectDiff(worktreePath);
@@ -5401,7 +5405,7 @@ function setupIpc() {
       event,
       input: { repoPath?: unknown; worktreePath?: unknown; targetBranch?: unknown; verifyCommand?: unknown; timeoutMs?: unknown } | null,
     ) => {
-      if (!isMainWindowSender(event)) throw new Error("Forbidden");
+      if (!isMainWindowSender(event) || event.senderFrame !== mainWindow?.webContents.mainFrame) throw new Error("Forbidden");
       if (!input || typeof input.repoPath !== "string" || typeof input.worktreePath !== "string") {
         throw new Error("Invalid merge rehearsal input");
       }

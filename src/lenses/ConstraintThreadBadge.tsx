@@ -106,8 +106,8 @@ export function ConstraintThreadBadge({
   const isEnforced = kind === "enforced";
   const label = isEnforced ? "Enforced" : "Reminder";
   const description = isEnforced
-    ? "Checkable path/pattern rule — changes raise an ask."
-    : "Memory reminder — not mechanically checked.";
+    ? "Feynest checks this. Changes that break it ask you first."
+    : "Agents are told this. Nothing checks it.";
 
   if (compact) {
     return (
@@ -119,9 +119,9 @@ export function ConstraintThreadBadge({
         <StatusChip tone={isEnforced ? "info" : "neutral"}>
           <span className="inline-flex items-center gap-1">
             {isEnforced ? (
-              <ShieldCheck size={11} strokeWidth={1.75} aria-hidden="true" />
+              <ShieldCheck size={12} strokeWidth={1.75} aria-hidden="true" />
             ) : (
-              <Bookmark size={11} strokeWidth={1.75} aria-hidden="true" />
+              <Bookmark size={12} strokeWidth={1.75} aria-hidden="true" />
             )}
             {label}
           </span>
@@ -140,21 +140,21 @@ export function ConstraintThreadBadge({
           <StatusChip tone={isEnforced ? "info" : "neutral"}>
             <span className="inline-flex items-center gap-1">
               {isEnforced ? (
-                <ShieldCheck size={11} strokeWidth={1.75} aria-hidden="true" />
+                <ShieldCheck size={12} strokeWidth={1.75} aria-hidden="true" />
               ) : (
-                <Bookmark size={11} strokeWidth={1.75} aria-hidden="true" />
+                <Bookmark size={12} strokeWidth={1.75} aria-hidden="true" />
               )}
               {label}
             </span>
           </StatusChip>
-          <span className="truncate text-[11px] text-[var(--text-muted)]">
+          <span className="truncate text-[length:var(--text-xs)] text-[var(--text-muted)]">
             {rule.sectionLabel}
           </span>
         </div>
-        <p className="mt-1 text-[12px] text-[var(--text-primary)]">
+        <p className="mt-1 text-[length:var(--text-sm)] text-[var(--text-primary)]">
           {rule.statement}
         </p>
-        <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+        <p className="mt-0.5 text-[length:var(--text-xs)] text-[var(--text-muted)]">
           {description}
         </p>
       </div>

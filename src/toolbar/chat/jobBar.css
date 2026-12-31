@@ -7,12 +7,12 @@
   display: flex;
   flex-direction: column;
   --job-shell: var(--text-secondary);
-  --job-monitor: var(--status-info-ink);
+  --job-monitor: var(--text-secondary);
   --job-agent: var(--text-primary);
   --job-worker: var(--text-primary);
   --job-task: var(--text-primary);
   --job-waiting: var(--status-warn-ink);
-  --job-done: var(--status-ok-ink);
+  --job-done: var(--text-secondary);
   --job-failed: var(--status-err-ink);
 }
 
@@ -65,42 +65,40 @@
   overflow-x: hidden;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 4px 8px 6px;
+  padding: 0;
   display: flex;
   flex-direction: column;
   min-width: 0;
 }
 
-.tc-jobs-group + .tc-jobs-group { margin-top: 4px; }
+.tc-jobs-group + .tc-jobs-group { margin-top: 6px; padding-top: 0; border-top: 1px solid var(--divider); }
 .tc-jobs-group-head {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 8px 3px;
+  min-height: 32px;
+  padding: 6px 14px 0;
   font-size: var(--text-xs);
   font-weight: var(--weight-medium);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  color: var(--text-muted);
+  color: var(--text-secondary);
 }
-.tc-jobs-n { font-variant-numeric: tabular-nums; color: var(--text-metadata); }
+.tc-jobs-n { font-weight: var(--weight-regular); font-variant-numeric: tabular-nums; color: var(--text-metadata); }
 .tc-jobs-link {
   margin-left: auto;
   font: inherit;
   font-size: var(--text-xs);
-  letter-spacing: 0;
-  text-transform: none;
   color: var(--text-muted);
   background: none;
   border: 0;
-  padding: 0 2px;
+  padding: 0;
   cursor: pointer;
+  transition: color var(--duration-quick) var(--ease-standard);
 }
 .tc-jobs-link:hover { color: var(--text-primary); }
 .tc-jobs-more {
   align-self: flex-start;
-  margin: 2px 0 0 38px;
-  padding: 2px 0;
+  margin: 2px 0 0 40px;
+  padding: 4px 0;
   font: inherit;
   font-size: var(--text-xs);
   color: var(--text-muted);
@@ -114,11 +112,13 @@
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  column-gap: 6px;
+  column-gap: 8px;
   min-width: 0;
-  padding: 2px 4px 2px 2px;
+  margin-inline: 4px;
+  padding: 0 6px 0 0;
   border-radius: var(--radius-ctrl);
   corner-shape: squircle;
+  transition: background var(--duration-instant) var(--ease-standard);
 }
 .tc-job:hover, .tc-job:focus-within { background: var(--fill-hover); }
 .tc-job[data-faded] .tc-job-main { opacity: 0.72; }
@@ -127,9 +127,9 @@
 .tc-job-main {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
   min-width: 0;
-  padding: 5px 6px;
+  padding: 7px 0 7px 10px;
   font: inherit;
   color: inherit;
   background: none;
@@ -143,17 +143,11 @@
   flex-shrink: 0;
   display: grid;
   place-items: center;
-  width: 22px;
-  height: 22px;
-  border-radius: 7px;
-  corner-shape: squircle;
+  width: 16px;
+  height: 16px;
   color: var(--job-tone, var(--text-secondary));
-  background: var(--fill-hover);
 }
-.tc-job-ic--agent {
-  background: transparent;
-  overflow: visible;
-}
+.tc-job-ic--agent { overflow: visible; }
 .tc-job-ic--agent img {
   width: 14px;
   height: 14px;
@@ -164,16 +158,16 @@
   margin: -1px !important;
 }
 .tc-job-ic[data-tone="shell"], .tc-job-ic[data-tone="other"] { --job-tone: var(--text-secondary); }
-.tc-job-ic[data-tone="monitor"] { --job-tone: var(--status-info-ink); background: var(--status-info-soft); }
+.tc-job-ic[data-tone="monitor"] { --job-tone: var(--text-secondary); }
 .tc-job-ic[data-tone="agent"],
 .tc-job-ic[data-tone="worker"],
 .tc-job-ic[data-tone="task"] { --job-tone: var(--text-primary); }
-.tc-job-ic[data-tone="waiting"] { --job-tone: var(--status-warn-ink); background: var(--status-warn-soft); }
-.tc-job-ic[data-tone="done"] { --job-tone: var(--status-ok-ink); background: var(--status-ok-soft); }
-.tc-job-ic[data-tone="failed"] { --job-tone: var(--status-err-ink); background: var(--status-err-soft); }
+.tc-job-ic[data-tone="waiting"] { --job-tone: var(--status-warn-ink); }
+.tc-job-ic[data-tone="done"] { --job-tone: var(--status-ok-ink); }
+.tc-job-ic[data-tone="failed"] { --job-tone: var(--status-err-ink); }
 .tc-job-ic[data-tone="stopped"] { --job-tone: var(--text-muted); }
 
-.tc-job-text { display: flex; flex-direction: column; min-width: 0; }
+.tc-job-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
 .tc-job-name {
   font-size: var(--text-sm);
   font-weight: var(--weight-medium);
@@ -204,9 +198,10 @@
   align-items: center;
   gap: 4px;
   min-height: calc(24px * var(--chat-scale, 1));
-  padding: 2px 8px;
+  padding: 0 9px;
   font: inherit;
   font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
   white-space: nowrap;
   color: var(--text-secondary);
   background: transparent;
@@ -214,10 +209,14 @@
   border-radius: var(--radius-ctrl);
   corner-shape: squircle;
   cursor: pointer;
+  transition: background var(--duration-quick) var(--ease-standard), color var(--duration-quick) var(--ease-standard), border-color var(--duration-quick) var(--ease-standard);
 }
+.tc-job-btn:focus-visible,
+.tc-job-x:focus-visible,
+.tc-job-jump:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: 1px; }
 .tc-job-btn:hover { color: var(--text-primary); background: var(--fill-hover); }
-.tc-job-btn[data-tone="stop"] { color: var(--status-err-ink); border-color: var(--status-err-soft); background: var(--status-err-soft); }
-.tc-job-btn[data-tone="stop"]:hover { filter: brightness(1.06); }
+/* Stopping healthy work isn't an alarm: red only once you're about to. */
+.tc-job-btn[data-tone="stop"]:hover { color: var(--status-err-ink); border-color: var(--status-err-soft); background: var(--status-err-soft); }
 .tc-job-x {
   display: grid;
   place-items: center;
@@ -226,7 +225,8 @@
   color: var(--text-muted);
   background: none;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-ctrl);
+  corner-shape: squircle;
   cursor: pointer;
 }
 .tc-job-x:hover { color: var(--text-primary); background: var(--fill-hover); }
@@ -238,7 +238,8 @@
   color: var(--text-muted);
   background: none;
   border: 0;
-  border-radius: 7px;
+  border-radius: var(--radius-ctrl);
+  corner-shape: squircle;
   cursor: pointer;
 }
 .tc-job-jump:hover, .tc-job:hover .tc-job-jump { color: var(--text-primary); }
@@ -247,18 +248,17 @@
   font-size: var(--text-xs);
   line-height: 1.65;
   padding: 0 6px;
-  border-radius: 6px;
+  border-radius: var(--radius-pill);
   white-space: nowrap;
   color: var(--text-secondary);
-  background: var(--surface-inset);
+  background: var(--fill-hover);
 }
-.tc-job-tag[data-tone="waiting"] { color: var(--status-warn-ink); background: var(--status-warn-soft); }
-.tc-job-tag[data-tone="cant"] { color: var(--text-muted); background: transparent; border: 1px dashed var(--divider-strong); }
+.tc-job-tag[data-tone="cant"] { color: var(--text-muted); background: transparent; padding-inline: 0; }
 
 .tc-job-peek {
   grid-column: 1 / -1;
-  margin: 2px 4px 6px 36px;
-  padding: 7px 9px;
+  margin: 0 4px 8px 36px;
+  padding: 8px 10px;
   max-height: 12.5em;
   overflow: auto;
   border-radius: var(--radius-ctrl);
@@ -282,10 +282,10 @@
   .tc-job-meta > span:nth-child(n + 4) { display: none; }
   .tc-job-tag[data-tone="waiting"] { display: none; }
   .tc-job { grid-template-columns: minmax(0, 1fr); }
-  .tc-job .tc-job-acts { flex-wrap: wrap; padding: 0 6px 6px 36px; }
+  .tc-job .tc-job-acts { flex-wrap: wrap; padding: 0 6px 8px 36px; }
   .tc-job .tc-job-name { white-space: normal; overflow-wrap: anywhere; }
   .tc-job-peek { margin-left: 6px; }
-  .tc-jobs-more { margin-left: 8px; }
+  .tc-jobs-more { margin-left: 14px; }
 }
 
 /* The count on a chat's tab and overview row (T-3). */

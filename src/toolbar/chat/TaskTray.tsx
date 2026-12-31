@@ -206,7 +206,7 @@ function Row({
           <span className="tc-tray-id">{`T-${row.task.n}`}</span>
           <span className="tc-tray-title">{row.task.title || t.tb.untitled}</span>
           {!hasAsks && <RowMeta row={row} open={open} t={t} />}
-          <Chev size={14} className="tc-tray-chev" aria-hidden="true" />
+          <Chev size={14} strokeWidth={1.75} className="tc-tray-chev" aria-hidden="true" />
         </button>
         {hasAsks && (
           <button
@@ -261,7 +261,7 @@ function Body({ row, holder, work, t }: { row: TrayRow; holder?: string; work: T
         <span className="min-w-0 truncate">{foot}</span>
         <button type="button" className="tc-tray-link" onClick={() => openTask(task.id)}>
           {w.openTask}
-          <ArrowUpRight size={12} aria-hidden="true" />
+          <ArrowUpRight size={12} strokeWidth={1.75} aria-hidden="true" />
         </button>
       </div>
     </div>
@@ -325,7 +325,7 @@ function CheckRow({ task, request, t }: { task: Task; request: TaskRequest; t: D
         </button>
         <button type="button" className="tc-tray-btn" data-tone="ghost" onClick={() => setMore(true)}>
           {w.moreActions}
-          <ChevronDown size={11} aria-hidden="true" />
+          <ChevronDown size={12} strokeWidth={1.75} aria-hidden="true" />
         </button>
       </div>
     </div>

@@ -97,7 +97,7 @@ export function BugReportReceipt({
               tone="primary"
               size="sm"
               disabled={busy}
-              leading={<ExternalLink size={13} strokeWidth={1.75} aria-hidden="true" />}
+              leading={<ExternalLink size={14} strokeWidth={1.75} aria-hidden="true" />}
               onClick={handleOpen}
             >
               Open
@@ -111,9 +111,9 @@ export function BugReportReceipt({
               disabled={busy}
               leading={
                 copied ? (
-                  <Check size={13} strokeWidth={1.75} aria-hidden="true" />
+                  <Check size={14} strokeWidth={1.75} aria-hidden="true" />
                 ) : (
-                  <Copy size={13} strokeWidth={1.75} aria-hidden="true" />
+                  <Copy size={14} strokeWidth={1.75} aria-hidden="true" />
                 )
               }
               onClick={() => void handleCopy()}
@@ -128,7 +128,7 @@ export function BugReportReceipt({
               size="sm"
               disabled={busy || removing}
               className="tc-br-danger-quiet"
-              leading={<Trash2 size={13} strokeWidth={1.75} aria-hidden="true" />}
+              leading={<Trash2 size={14} strokeWidth={1.75} aria-hidden="true" />}
               onClick={() => setConfirmRemove(true)}
             >
               Remove picture
@@ -140,7 +140,7 @@ export function BugReportReceipt({
               tone="primary"
               size="sm"
               disabled={busy}
-              leading={<RotateCcw size={13} strokeWidth={1.75} aria-hidden="true" />}
+              leading={<RotateCcw size={14} strokeWidth={1.75} aria-hidden="true" />}
               onClick={onTryAgain}
             >
               Try again
@@ -152,7 +152,7 @@ export function BugReportReceipt({
               tone="quiet"
               size="sm"
               disabled={busy}
-              leading={<ExternalLink size={13} strokeWidth={1.75} aria-hidden="true" />}
+              leading={<ExternalLink size={14} strokeWidth={1.75} aria-hidden="true" />}
               onClick={onOpenInGitHub}
             >
               Open in GitHub instead
@@ -175,7 +175,7 @@ export function BugReportReceipt({
       <ConfirmDialog
         open={confirmRemove}
         title="Remove picture?"
-        body="This removes the picture from Feynest's host so it stops loading on the GitHub issue. Copies already saved or cached by GitHub or others cannot be recalled."
+        body="This removes the picture from Feynest's host so it stops loading on the GitHub issue. Copies GitHub or anyone else already saved stay where they are."
         confirmLabel="Remove picture"
         busyLabel="Removing…"
         confirmTone="danger"

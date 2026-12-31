@@ -46,6 +46,14 @@ export function verifyPow(input: PowChallengeInput & { nonce: string }): boolean
   return hasLeadingZeroBits(digest, input.bits);
 }
 
+function boundedIterations(value: number | undefined): number {
+  const count = value ?? 20_000_000;
+  if (!Number.isSafeInteger(count) || count < 1 || count > 20_000_000) {
+    throw new Error("Invalid PoW iteration limit");
+  }
+  return count;
+}
+
 export function solvePowSync(
   input: PowChallengeInput & { maxIterations?: number },
 ): PowSolution {
@@ -53,7 +61,7 @@ export function solvePowSync(
   if (!Number.isInteger(bits) || bits < 0 || bits > 30) {
     throw new Error(`Invalid PoW difficulty: ${bits}`);
   }
-  const maxIter = input.maxIterations ?? 20_000_000;
+  const maxIter = boundedIterations(input.maxIterations);
   const prefix = `${input.salt}:${input.installId}:${input.reportId}:`;
   for (let i = 0; i < maxIter; i++) {
     const nonce = i.toString(36);
@@ -105,7 +113,8 @@ export function solvePow(
   if (input.signal?.aborted) {
     return Promise.reject(new Error("PoW solver aborted"));
   }
-  const maxIterations = input.maxIterations ?? 20_000_000;
+  let maxIterations: number;
+  try { maxIterations = boundedIterations(input.maxIterations); } catch (error) { return Promise.reject(error); }
 
   return new Promise<PowSolution>((resolve, reject) => {
     const worker = new Worker(WORKER_SCRIPT, {
@@ -120,7 +129,15 @@ export function solvePow(
     });
 
     let settled = false;
+    const timer = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      void worker.terminate();
+      reject(new Error("PoW solver timed out"));
+    }, 30_000);
     const cleanup = () => {
+      clearTimeout(timer);
       input.signal?.removeEventListener("abort", onAbort);
     };
     const onAbort = () => {

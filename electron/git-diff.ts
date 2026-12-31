@@ -6,6 +6,7 @@ import { parseNulSeparatedGitPaths } from "./git-paths";
 
 const execFileAsync = promisify(execFile);
 const MAX_FILE_CONCURRENCY = 5;
+const EMPTY_TREE_HASH = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const IMAGE_EXTS = new Set([
   ".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".bmp", ".ico",
 ]);
@@ -129,11 +130,28 @@ async function detectBinaryByNullBytes(filePath: string): Promise<boolean> {
   }
 }
 
+async function resolveDiffBase(worktreePath: string): Promise<string> {
+  try {
+    await execGitText(worktreePath, ["rev-parse", "--verify", "--quiet", "HEAD"]);
+    return "HEAD";
+  } catch {
+    try {
+      const emptyTree = (
+        await execGitText(worktreePath, ["hash-object", "-t", "tree", "/dev/null"])
+      ).trim();
+      return emptyTree || EMPTY_TREE_HASH;
+    } catch {
+      return EMPTY_TREE_HASH;
+    }
+  }
+}
+
 async function buildTrackedProjectDiffFile(
   worktreePath: string,
   name: string,
   add: string,
   del: string,
+  hasHead: boolean,
 ): Promise<ProjectDiffFile> {
   const binary = add === "-";
   const ext = path.extname(name).toLowerCase();
@@ -143,14 +161,16 @@ async function buildTrackedProjectDiffFile(
 
   if (isImage) {
     const mime = MIME_MAP[ext] ?? "image/png";
-    try {
-      const oldBuf = await execGitBuffer(
-        worktreePath,
-        ["show", `HEAD:${name}`],
-        5 * 1024 * 1024,
-      );
-      imageOld = toDataUrl(mime, oldBuf);
-    } catch {}
+    if (hasHead) {
+      try {
+        const oldBuf = await execGitBuffer(
+          worktreePath,
+          ["show", `HEAD:${name}`],
+          5 * 1024 * 1024,
+        );
+        imageOld = toDataUrl(mime, oldBuf);
+      } catch {}
+    }
     try {
       const newBuf = await readFile(path.join(worktreePath, name));
       imageNew = toDataUrl(mime, newBuf);
@@ -261,9 +281,11 @@ async function buildApiUntrackedDiff(
 export async function getProjectDiff(
   worktreePath: string,
 ): Promise<{ diff: string; files: ProjectDiffFile[] }> {
+  const diffBase = await resolveDiffBase(worktreePath);
+  const hasHead = diffBase === "HEAD";
   const [diff, numstat, untrackedRaw] = await Promise.all([
-    execGitText(worktreePath, ["diff", "HEAD"], 10 * 1024 * 1024),
-    execGitText(worktreePath, ["diff", "HEAD", "--numstat"]),
+    execGitText(worktreePath, ["diff", diffBase], 10 * 1024 * 1024),
+    execGitText(worktreePath, ["diff", diffBase, "--numstat"]),
     execGitText(worktreePath, ["ls-files", "-z", "--others", "--exclude-standard"]),
   ]);
 
@@ -272,7 +294,7 @@ export async function getProjectDiff(
     MAX_FILE_CONCURRENCY,
     async (line) => {
       const [add, del, name] = line.split("\t");
-      return buildTrackedProjectDiffFile(worktreePath, name, add, del);
+      return buildTrackedProjectDiffFile(worktreePath, name, add, del, hasHead);
     },
   );
 
@@ -306,14 +328,17 @@ export async function getApiDiff(
   worktree: string;
   diff: string;
 }> {
-  const untrackedRaw = await execGitText(
-    worktreePath,
-    ["ls-files", "-z", "--others", "--exclude-standard"],
-  );
+  const [diffBase, untrackedRaw] = await Promise.all([
+    resolveDiffBase(worktreePath),
+    execGitText(
+      worktreePath,
+      ["ls-files", "-z", "--others", "--exclude-standard"],
+    ),
+  ]);
   const untrackedNames = parseNulSeparatedGitPaths(untrackedRaw);
 
   if (summary) {
-    const numstat = await execGitText(worktreePath, ["diff", "HEAD", "--numstat"]);
+    const numstat = await execGitText(worktreePath, ["diff", diffBase, "--numstat"]);
     const trackedFiles = listLines(numstat).map((line) => {
       const [add, del, name] = line.split("\t");
       const binary = add === "-";
@@ -339,7 +364,7 @@ export async function getApiDiff(
 
   const diff = await execGitText(
     worktreePath,
-    ["diff", "HEAD"],
+    ["diff", diffBase],
     10 * 1024 * 1024,
   );
   const untrackedDiffs = await mapWithConcurrency(

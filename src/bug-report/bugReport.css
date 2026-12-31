@@ -26,10 +26,6 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  padding: var(--space-2) var(--space-3);
-  border-radius: var(--radius-card);
-  background: var(--surface-card);
-  border: 1px solid var(--divider);
 }
 
 .tc-br-disclosure-meta {
@@ -70,8 +66,10 @@
   gap: var(--space-2);
 }
 
-.tc-br-section-head {
-  padding: 0;
+.tc-br-section-title {
+  font-size: var(--text-base);
+  font-weight: var(--weight-medium);
+  color: var(--text-primary);
 }
 
 .tc-br-field-row {
@@ -95,7 +93,6 @@
 }
 
 .tc-br-counter {
-  font-family: var(--font-mono);
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
   color: var(--text-muted);
@@ -130,7 +127,7 @@
   padding: var(--space-3);
   border-radius: var(--radius-card);
   background: var(--surface-inset);
-  border: 1px dashed var(--control-border);
+  border: 1px solid var(--divider);
 }
 
 .tc-br-picture-empty-copy {
@@ -196,7 +193,7 @@
   align-items: center;
   justify-content: center;
   padding: 4px;
-  border-radius: 6px;
+  border-radius: calc(var(--radius-card) - 6px);
   background: var(--surface-inset);
   border: 1px solid var(--divider-strong);
   color: var(--text-secondary);
@@ -268,7 +265,7 @@
 .tc-br-drag-preview {
   position: absolute;
   z-index: 5;
-  border-radius: 6px;
+  border-radius: calc(var(--radius-card) - 6px);
   border: 1.5px dashed var(--accent);
   background: var(--accent-soft);
   pointer-events: none;
@@ -338,6 +335,25 @@
   border: 1px solid var(--divider);
 }
 
+.tc-br-group {
+  display: flex;
+  flex-direction: column;
+  border-radius: var(--radius-card);
+  background: var(--surface-card);
+  border: 1px solid var(--divider);
+}
+
+.tc-br-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: 10px var(--space-3);
+}
+
+.tc-br-row + .tc-br-row {
+  border-top: 1px solid var(--divider);
+}
+
 .tc-br-toggle-row {
   display: flex;
   align-items: center;
@@ -387,7 +403,6 @@
 }
 
 .tc-br-fact-val {
-  font-family: var(--font-mono);
   color: var(--text-primary);
 }
 
@@ -476,6 +491,10 @@
   gap: 6px;
 }
 
+.tc-br-review-labels > .tc-chip {
+  background: var(--surface-inset);
+}
+
 .tc-br-review-body {
   max-height: 220px;
   overflow-y: auto;
@@ -513,7 +532,7 @@
 
 .tc-br-scroll-hint {
   font-size: var(--text-xs);
-  color: var(--status-warn-ink);
+  color: var(--text-muted);
 }
 
 /* Footer layout */
@@ -572,7 +591,7 @@
   min-width: 0;
   flex: 1 1 0;
   font-size: var(--text-base);
-  font-weight: var(--weight-semibold);
+  font-weight: var(--weight-medium);
   line-height: var(--leading-snug);
   color: var(--text-primary);
   overflow-wrap: anywhere;

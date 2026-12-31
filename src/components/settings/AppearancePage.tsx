@@ -1,4 +1,5 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
+import { Check, LoaderCircle } from "lucide-react";
 import { WALLPAPER_LIMITS, type WallpaperLook } from "../../canvas/wallpaper";
 import { WallpaperLayers } from "../../canvas/WallpaperLayers";
 import { useT } from "../../i18n/useT";
@@ -22,7 +23,7 @@ function ThemeMiniPreview({ mode }: { mode: ThemePreference }) {
     return (
       <div
         aria-hidden="true"
-        className="grid h-12 w-full grid-cols-2 overflow-hidden rounded-[7px] border border-[var(--divider-strong)]"
+        className="grid h-12 w-full grid-cols-2 overflow-hidden rounded-[var(--radius-ctrl)] border border-[var(--divider-strong)]"
       >
         <div
           data-theme="light"
@@ -46,7 +47,7 @@ function ThemeMiniPreview({ mode }: { mode: ThemePreference }) {
     <div
       aria-hidden="true"
       data-theme={mode}
-      className="flex h-12 w-full gap-1.5 overflow-hidden rounded-[7px] border border-[var(--divider-strong)] bg-[var(--bg)] p-1.5"
+      className="flex h-12 w-full gap-1.5 overflow-hidden rounded-[var(--radius-ctrl)] border border-[var(--divider-strong)] bg-[var(--bg)] p-1.5"
     >
       <div className="w-[26%] rounded-[4px] bg-[var(--surface-inset)]" />
       <div className="flex-1 rounded-[4px] bg-[var(--surface-card)] border border-[var(--divider)]" />
@@ -64,12 +65,12 @@ function WallpaperControls({
   onChange: (change: Partial<WallpaperLook>) => void;
 }) {
   const t = useT();
-  const previewWidth = 220;
+  const previewWidth = 200;
   const percent = (v: number) => `${Math.round(v)}%`;
 
   return (
-    <>
-      <div className="px-4 py-3">
+    <div className="flex items-start">
+      <div className="sticky top-0 shrink-0 py-4 pl-4">
         <div
           className="relative isolate overflow-hidden rounded-[var(--radius-ctrl)] border border-[var(--divider-strong)] bg-[var(--bg)]"
           style={{ width: previewWidth, aspectRatio: "16 / 10" }}
@@ -95,6 +96,7 @@ function WallpaperControls({
         </div>
       </div>
 
+      <div className="min-w-0 flex-1 divide-y divide-[var(--divider)]">
       <SettingsRow label={t.wallpaper_dim} description={t.wallpaper_dim_desc}>
         <SliderControl
           min={WALLPAPER_LIMITS.dim.min}
@@ -156,7 +158,8 @@ function WallpaperControls({
           onChange={(showGrid) => onChange({ showGrid })}
         />
       </SettingsRow>
-    </>
+      </div>
+    </div>
   );
 }
 
@@ -228,9 +231,9 @@ export function AppearancePage({ onClose }: { onClose: () => void }) {
                 >
                   <ThemeMiniPreview mode={opt.value} />
                   <span
-                    className={`text-[12px] ${
+                    className={`text-[length:var(--text-sm)] ${
                       selected
-                        ? "font-semibold text-[var(--text-primary)]"
+                        ? "font-medium text-[var(--text-primary)]"
                         : "text-[var(--text-secondary)]"
                     }`}
                   >
@@ -249,18 +252,10 @@ export function AppearancePage({ onClose }: { onClose: () => void }) {
         >
           <SettingsGroup>
             <SettingsRow
-              label={t.canvas_background_image}
+              label={t.wallpaper_picture}
               description={t.canvas_background_image_desc}
-              align="start"
             >
               <div className="flex items-center gap-2">
-                {canvasBackgroundImage && (
-                  <img
-                    src={canvasBackgroundImage}
-                    alt=""
-                    className="h-8 w-8 rounded-[var(--radius-ctrl)] border border-[var(--divider)] object-cover"
-                  />
-                )}
                 <Button
                   size="sm"
                   tone="neutral"
@@ -317,7 +312,7 @@ export function AppearancePage({ onClose }: { onClose: () => void }) {
               />
             </SettingsRow>
 
-            <div className="max-h-[280px] overflow-y-auto divide-y divide-[var(--divider)]">
+            <div role="radiogroup" aria-label={t.terminal_font_family} className="max-h-[280px] overflow-y-auto divide-y divide-[var(--divider)]">
               {FONT_REGISTRY.map((font) => {
                 const isBuiltin = font.source === "builtin";
                 const isDownloaded = downloadedFonts.has(font.fileName);
@@ -328,7 +323,20 @@ export function AppearancePage({ onClose }: { onClose: () => void }) {
                 return (
                   <div
                     key={font.id}
-                    className={`flex items-center justify-between gap-3 px-4 py-2.5 text-left transition-colors duration-quick ${
+                    {...(isAvailable
+                      ? {
+                          role: "radio",
+                          tabIndex: 0,
+                          "aria-checked": isSelected,
+                          "aria-label": font.name,
+                          onKeyDown: (e: KeyboardEvent) => {
+                            if (e.key !== "Enter" && e.key !== " ") return;
+                            e.preventDefault();
+                            setTerminalFontFamily(font.id);
+                          },
+                        }
+                      : {})}
+                    className={`flex min-h-[48px] items-center justify-between gap-3 px-4 py-2 text-left transition-colors duration-quick focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--focus-ring)] ${
                       isSelected
                         ? "bg-[var(--fill-selected)] text-[var(--text-primary)]"
                         : isAvailable
@@ -340,12 +348,12 @@ export function AppearancePage({ onClose }: { onClose: () => void }) {
                     }}
                   >
                     <div className="flex min-w-0 flex-col gap-0.5">
-                      <span className="text-[13px] font-medium text-[var(--text-primary)]">
+                      <span className="text-[length:var(--text-base)] text-[var(--text-primary)]">
                         {font.name}
                       </span>
                       {isAvailable && (
                         <span
-                          className="truncate text-[12px] text-[var(--text-muted)]"
+                          className="truncate text-[length:var(--text-sm)] text-[var(--text-muted)]"
                           style={{ fontFamily: `${font.cssFamily}, monospace` }}
                         >
                           {"AaBbCc 0123 →→ {}"}
@@ -353,14 +361,15 @@ export function AppearancePage({ onClose }: { onClose: () => void }) {
                       )}
                     </div>
                     <div className="ml-2 flex shrink-0 items-center gap-1.5">
-                      {isBuiltin && (
-                        <span className="rounded-full bg-[var(--surface-inset)] px-2.5 py-0.5 text-[11px] text-[var(--text-muted)]">
-                          {t.font_builtin}
+                      {isAvailable && !isSelected && (
+                        <span className="text-[length:var(--text-xs)] text-[var(--text-muted)]">
+                          {isBuiltin ? t.font_builtin : t.font_downloaded}
                         </span>
                       )}
-                      {!isBuiltin && isDownloaded && (
-                        <span className="rounded-full bg-[var(--surface-inset)] px-2.5 py-0.5 text-[11px] text-[var(--text-muted)]">
-                          {t.font_downloaded}
+                      {isSelected && (
+                        <span className="flex items-center gap-1.5 text-[length:var(--text-xs)] text-[var(--text-primary)]">
+                          <Check size={14} strokeWidth={1.75} aria-hidden="true" />
+                          {t.font_in_use}
                         </span>
                       )}
                       {!isBuiltin && !isDownloaded && !isDownloading && (
@@ -402,29 +411,10 @@ export function AppearancePage({ onClose }: { onClose: () => void }) {
                       )}
                       {isDownloading && (
                         <span
-                          className="flex items-center gap-1.5 rounded-full bg-[var(--surface-inset)] px-2.5 py-0.5 text-[11px] text-[var(--text-muted)]"
+                          className="flex items-center gap-1.5 text-[length:var(--text-xs)] text-[var(--text-muted)]"
                           aria-live="polite"
                         >
-                          <svg
-                            className="h-3 w-3 animate-spin"
-                            viewBox="0 0 16 16"
-                            fill="none"
-                          >
-                            <circle
-                              cx="8"
-                              cy="8"
-                              r="6"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                              opacity="0.3"
-                            />
-                            <path
-                              d="M14 8a6 6 0 0 0-6-6"
-                              stroke="currentColor"
-                              strokeWidth="2"
-                              strokeLinecap="round"
-                            />
-                          </svg>
+                          <LoaderCircle size={12} strokeWidth={1.75} className="motion-safe:animate-spin" aria-hidden="true" />
                           {t.font_downloading}
                         </span>
                       )}

@@ -92,7 +92,7 @@ function ContextRing({
  *   `context.window`, quiet `Summarise now` button (primary only when near full),
  *   and drill-in rows to `Plan ›` and `More ›`.
  * - Plan: active chat provider's 5h / 7d / monthly quota bars & reset countdown.
- * - More: token breakdown + `Start fresh` + `Continue elsewhere…`.
+ * - More: token breakdown + `Start fresh` + `{t.cbar.elsewhere}`.
  */
 export function ContextUsage({
   transcript,
@@ -164,18 +164,18 @@ export function ContextUsage({
 
   const windowTitle = (w: (typeof windows)[number]): string => {
     if (w.label) return w.label;
-    if (w.kind === "monthly") return "Monthly limit";
+    if (w.kind === "monthly") return t.cbar.monthlyLimit;
     const mins = limitWindowMinutes(w.window);
     return mins ? t.chat_limit_window_title(t.chat_limit_window(mins)) : t.chat_usage_limit;
   };
 
   const windowShortName = (w: (typeof windows)[number]): string => {
     if (w.label) return w.label;
-    if (w.kind === "monthly") return "monthly";
+    if (w.kind === "monthly") return t.cbar.monthly;
     const mins = limitWindowMinutes(w.window);
     if (mins === 300) return "5h";
     if (mins === 7 * 1440) return "7d";
-    return mins ? t.chat_limit_window(mins) : "plan";
+    return mins ? t.chat_limit_window(mins) : t.cbar.plan;
   };
 
   const compactNow = async () => {
@@ -233,7 +233,7 @@ export function ContextUsage({
       ? `${formatTokens(context.used)} / ${formatTokens(windowTokens)}`
       : context
         ? formatTokens(context.used)
-        : "Pending";
+        : t.cbar.pending;
 
   const ariaSummary = isPending
     ? t.chat_context_pending
@@ -245,13 +245,14 @@ export function ContextUsage({
           ? `${agentName ?? t.chat_usage_limit}: ${Math.round(primaryPlanPercent)}%`
           : t.chat_context;
 
+  const planName = agentName ? t.cbar.agentPlan(agentName) : t.cbar.plan;
   const planSummary = primaryWindow
     ? primaryWindow.usedPercent !== undefined
-      ? `${agentName ?? "Plan"} · ${Math.round(primaryWindow.usedPercent)}% of ${windowShortName(primaryWindow)}`
+      ? `${agentName ?? t.cbar.plan} · ${t.cbar.usedOf(Math.round(primaryWindow.usedPercent), windowShortName(primaryWindow))}`
       : primaryWindow.spend
-        ? `${agentName ?? "Plan"} · ${formatSpend(primaryWindow.spend)}`
-        : `${agentName ?? "Plan"} plan`
-    : `${agentName ?? "Plan"} plan`;
+        ? `${agentName ?? t.cbar.plan} · ${formatSpend(primaryWindow.spend)}`
+        : planName
+    : planName;
 
   const freshHint =
     terminalId && currentManagerId() === terminalId
@@ -304,10 +305,10 @@ export function ContextUsage({
             <>
               <div className="flex flex-col gap-1.5">
                 <div className="flex items-baseline justify-between gap-2">
-                  <span className="text-[13px] font-medium text-[var(--text-primary)]">
-                    Chat context
+                  <span className="text-[length:var(--text-base)] font-medium text-[var(--text-primary)]">
+                    {t.cbar.context}
                   </span>
-                  <span className="tc-mono text-[12px] tabular-nums text-[var(--text-secondary)]">
+                  <span className="text-[length:var(--text-sm)] tabular-nums text-[var(--text-secondary)]">
                     {capacityText}
                   </span>
                 </div>
@@ -324,19 +325,19 @@ export function ContextUsage({
                     <span
                       className="tc-ctx-tick"
                       style={{ left: `${tickPercent}%` }}
-                      title={`Auto-summarise mark at ${formatTokens(policy.threshold)}`}
+                      title={t.cbar.autoAt(formatTokens(policy.threshold))}
                       aria-hidden="true"
                     />
                   )}
                 </div>
 
                 {compacting ? (
-                  <span className="text-[11px] leading-snug text-[var(--text-secondary)]" role="status">
+                  <span className="text-[length:var(--text-xs)] leading-snug text-[var(--text-secondary)]" role="status">
                     {t.chat_compacting}
                   </span>
                 ) : compaction?.status === "failed" ? (
                   <span
-                    className="text-[11px] leading-snug"
+                    className="text-[length:var(--text-xs)] leading-snug"
                     style={{ color: "var(--status-err-ink)" }}
                     role="status"
                   >
@@ -344,7 +345,7 @@ export function ContextUsage({
                   </span>
                 ) : compaction?.status === "interrupted" ? (
                   <span
-                    className="text-[11px] leading-snug"
+                    className="text-[length:var(--text-xs)] leading-snug"
                     style={{ color: "var(--status-warn-ink)" }}
                     role="status"
                   >
@@ -352,24 +353,19 @@ export function ContextUsage({
                   </span>
                 ) : thresholdList.savedExceedsWindow && windowTokens ? (
                   <span
-                    className="text-[11px] leading-snug"
+                    className="text-[length:var(--text-xs)] leading-snug"
                     style={{ color: "var(--status-warn-ink)" }}
                     role="status"
                   >
-                    Saved threshold ({formatTokens(policy.threshold)}) exceeds this{" "}
-                    {formatTokens(windowTokens)} model window. Pick a lower limit for auto-summarise
-                    to trigger.
+                    {t.cbar.tooHigh(formatTokens(policy.threshold), formatTokens(windowTokens))}
                   </span>
                 ) : policy.mode === "auto" ? (
-                  <span className="text-[11px] leading-snug text-[var(--text-secondary)]">
-                    Auto-summarises at{" "}
-                    <strong className="font-medium text-[var(--text-primary)]">
-                      {formatTokens(policy.threshold)}
-                    </strong>
+                  <span className="text-[length:var(--text-xs)] leading-snug text-[var(--text-secondary)]">
+                    {t.cbar.autoAt(formatTokens(policy.threshold))}
                   </span>
                 ) : (
-                  <span className="text-[11px] leading-snug text-[var(--text-secondary)]">
-                    Auto-summarise is off ({t.chat_context_suggest_only.toLowerCase()})
+                  <span className="text-[length:var(--text-xs)] leading-snug text-[var(--text-secondary)]">
+                    {t.cbar.autoOff}
                   </span>
                 )}
               </div>
@@ -377,9 +373,9 @@ export function ContextUsage({
               {canCompact && (
                 <div className="tc-ctx-section">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-[12px] text-[var(--text-primary)]">Auto-summarise at</span>
+                    <span className="text-[length:var(--text-sm)] text-[var(--text-primary)]">{t.cbar.autoAtLabel}</span>
                     <Dropdown
-                      label="Auto-summarise threshold"
+                      label={t.cbar.autoAtLabel}
                       size="sm"
                       value={policy.mode === "suggest" ? "suggest" : String(policy.threshold)}
                       options={thresholdList.options}
@@ -387,9 +383,8 @@ export function ContextUsage({
                     />
                   </div>
                   {thresholdList.hasDisabledThresholds && windowTokens && (
-                    <span className="text-[11px] leading-snug text-[var(--text-muted)]">
-                      Thresholds above {formatTokens(windowTokens)} are disabled on this{" "}
-                      {formatTokens(windowTokens)} model.
+                    <span className="text-[length:var(--text-xs)] leading-snug text-[var(--text-muted)]">
+                      {t.cbar.disabledAbove(formatTokens(windowTokens))}
                     </span>
                   )}
                 </div>
@@ -423,16 +418,16 @@ export function ContextUsage({
                   onClick={() => setSubview("more")}
                 >
                   <span className="truncate text-[var(--text-primary)]">
-                    More · Breakdown &amp; actions
+                    {t.cbar.more}
                   </span>
                   <ChevronRight size={13} strokeWidth={1.75} className="shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
                 </button>
               </div>
 
               {canCompact && (
-                <div className="tc-ctx-section flex-row items-center justify-between gap-2 !flex-row">
-                  <span className="min-w-0 truncate text-[11px] text-[var(--text-muted)]" title={blocked ? t.chat_compact_wait : t.chat_compact_hint}>
-                    {compacting ? t.chat_compacting : blocked ? "Waits for turn" : nearFull ? "Near full" : "Quiet until full"}
+                <div className="tc-ctx-section !flex-row items-center justify-between gap-2">
+                  <span className="min-w-0 truncate text-[length:var(--text-xs)] text-[var(--text-muted)]" title={blocked ? t.chat_compact_wait : t.chat_compact_hint}>
+                    {compacting ? t.chat_compacting : blocked ? t.cbar.waitsForTurn : nearFull ? t.cbar.nearFull : t.cbar.room}
                   </span>
                   <Button
                     size="sm"
@@ -442,7 +437,7 @@ export function ContextUsage({
                     title={compacting ? t.chat_compacting : blocked ? t.chat_compact_wait : t.chat_compact_hint}
                     onClick={() => void compactNow()}
                   >
-                    {compacting ? t.chat_compacting : "Summarise now"}
+                    {compacting ? t.chat_compacting : t.cbar.summariseNow}
                   </Button>
                 </div>
               )}
@@ -460,7 +455,7 @@ export function ContextUsage({
                   <ChevronLeft size={13} strokeWidth={1.75} aria-hidden="true" />
                   <span>{t.back}</span>
                 </button>
-                <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[12px] font-medium text-[var(--text-primary)]">
+                <span className="flex min-w-0 flex-1 items-center gap-1.5 text-[length:var(--text-sm)] font-medium text-[var(--text-primary)]">
                   {icon && (
                     <img src={icon} alt="" className="tc-cbar-prov-icon" draggable={false} />
                   )}
@@ -482,9 +477,9 @@ export function ContextUsage({
                     const barTone = lTone === "red" ? "err" : lTone === "amber" ? "warn" : "neutral";
                     return (
                       <div key={`${w.kind}-${w.window ?? idx}`} className="flex flex-col gap-1">
-                        <div className="flex items-baseline justify-between gap-2 text-[12px]">
+                        <div className="flex items-baseline justify-between gap-2 text-[length:var(--text-sm)]">
                           <span className="truncate text-[var(--text-primary)]">{title}</span>
-                          <span className="tc-mono shrink-0 text-[11px] tabular-nums text-[var(--text-secondary)]">
+                          <span className="shrink-0 text-[length:var(--text-xs)] tabular-nums text-[var(--text-secondary)]">
                             {pct !== undefined && (
                               <span style={{ color: LIMIT_INK[lTone] }}>{Math.round(pct)}%</span>
                             )}
@@ -514,8 +509,8 @@ export function ContextUsage({
                   })}
                 </div>
               ) : (
-                <span className="text-[12px] leading-snug text-[var(--text-secondary)]">
-                  No active plan usage limits reported for this chat yet.
+                <span className="text-[length:var(--text-sm)] leading-snug text-[var(--text-secondary)]">
+                  {t.cbar.noLimits}
                 </span>
               )}
             </>
@@ -532,8 +527,8 @@ export function ContextUsage({
                   <ChevronLeft size={13} strokeWidth={1.75} aria-hidden="true" />
                   <span>{t.back}</span>
                 </button>
-                <span className="truncate text-[12px] font-medium text-[var(--text-primary)]">
-                  Context breakdown
+                <span className="truncate text-[length:var(--text-sm)] font-medium text-[var(--text-primary)]">
+                  {t.cbar.breakdown}
                 </span>
               </div>
 
@@ -542,32 +537,32 @@ export function ContextUsage({
                   <>
                     <div className="tc-ctx-breakdown-row">
                       <span className="text-[var(--text-secondary)]">{t.usage_input}</span>
-                      <span className="tc-mono tabular-nums text-[var(--text-primary)]">
+                      <span className="tabular-nums text-[var(--text-primary)]">
                         {formatTokens(consumption.input)}
                       </span>
                     </div>
                     <div className="tc-ctx-breakdown-row">
                       <span className="text-[var(--text-secondary)]">{t.usage_output}</span>
-                      <span className="tc-mono tabular-nums text-[var(--text-primary)]">
+                      <span className="tabular-nums text-[var(--text-primary)]">
                         {formatTokens(consumption.output)}
                       </span>
                     </div>
                     <div className="tc-ctx-breakdown-row">
                       <span className="text-[var(--text-secondary)]">{t.chat_tokens_cached}</span>
-                      <span className="tc-mono tabular-nums text-[var(--text-primary)]">
+                      <span className="tabular-nums text-[var(--text-primary)]">
                         {consumption.cacheKnown ? formatTokens(consumption.cacheRead) : "-"}
                       </span>
                     </div>
                   </>
                 )}
                 <div className="tc-ctx-breakdown-row border-t border-[var(--divider)] pt-1.5">
-                  <span className="font-medium text-[var(--text-primary)]">Total in window</span>
-                  <span className="tc-mono font-medium tabular-nums text-[var(--text-primary)]">
+                  <span className="font-medium text-[var(--text-primary)]">{t.cbar.total}</span>
+                  <span className="font-medium tabular-nums text-[var(--text-primary)]">
                     {capacityText}
                   </span>
                 </div>
                 {consumption && (
-                  <span className="text-[11px] leading-snug text-[var(--text-muted)]">
+                  <span className="text-[length:var(--text-xs)] leading-snug text-[var(--text-muted)]">
                     {t.chat_tokens_scope}
                   </span>
                 )}
@@ -584,7 +579,7 @@ export function ContextUsage({
                   >
                     {t.context_start_fresh}
                   </Button>
-                  <span className="text-[11px] leading-snug text-[var(--text-muted)]">
+                  <span className="text-[length:var(--text-xs)] leading-snug text-[var(--text-muted)]">
                     {freshHint}
                   </span>
                   <Button
@@ -594,7 +589,7 @@ export function ContextUsage({
                     className="w-full justify-start"
                     onClick={handleContinueElsewhere}
                   >
-                    Continue elsewhere…
+                    {t.cbar.elsewhere}
                   </Button>
                 </div>
               )}

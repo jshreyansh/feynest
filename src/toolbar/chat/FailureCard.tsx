@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from "react";
+import { ChevronRight } from "lucide-react";
 import { useT } from "../../i18n/useT";
 import { findAgentAdapter } from "../../../shared/agent-adapters";
 import { failureDiagnostics, wantsFallback, type ChatFailure, type ChatFailureAction } from "../../../shared/chat-failure";
@@ -32,18 +33,18 @@ export function FailureCard({ terminalId, agent, transcript, stuck, compact = fa
   const failure = shownFailure(transcript);
   if (!failure) return null;
   const agentName = findAgentAdapter(agent)?.displayName ?? agent;
-  const size = compact ? "text-[11.5px]" : "text-[12px]";
+  const size = compact ? "text-[length:var(--text-xs)]" : "text-[length:var(--text-sm)]";
   return (
     <div
       role="alert"
       data-failure-kind={failure.kind}
-      className={`${compact ? "mx-2 mb-1.5 px-2.5 py-2" : "mx-3 mb-2 px-3 py-2.5"} shrink-0 rounded-xl border`}
-      style={{ borderColor: "color-mix(in srgb, var(--red) 45%, transparent)", background: "color-mix(in srgb, var(--red) 6%, transparent)" }}
+      className={`${compact ? "mx-2 mb-1.5 px-2.5 py-2" : "mx-3 mb-2 px-3 py-2.5"} shrink-0 rounded-[var(--radius-card)] border`}
+      style={{ borderColor: "color-mix(in srgb, var(--status-err) 32%, transparent)", background: "var(--status-err-soft)" }}
     >
       <div className="flex items-start gap-2">
-        <span aria-hidden="true" className="mt-[0.45em] h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: "var(--red)" }} />
+        <span aria-hidden="true" className="mt-[0.45em] h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: "var(--status-err)" }} />
         <div className="min-w-0 flex-1">
-          <div className={`${compact ? "text-[12.5px]" : "text-[13px]"} font-medium`} style={{ color: "var(--red)" }}>
+          <div className={`${compact ? "text-[length:var(--text-sm)]" : "text-[length:var(--text-base)]"} font-medium`} style={{ color: "var(--status-err-ink)" }}>
             {failureHeadlineText(t, failure, agentName)}
           </div>
           {transcript.retry?.status === "waiting" ? (
@@ -71,13 +72,11 @@ export function FailureRaw({ failure, compact = false }: { failure: ChatFailure;
   if (!failure.raw) return null;
   return (
     <details className="group mt-1">
-      <summary className={`flex cursor-pointer list-none items-center gap-1 ${compact ? "text-[11.5px]" : "text-[12px]"} text-[var(--text-muted)] hover:text-[var(--text-secondary)]`}>
-        <svg width="8" height="8" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2.4" className="transition-transform group-open:rotate-90" aria-hidden="true">
-          <path d="M6 3l5 5-5 5" />
-        </svg>
+      <summary className={`flex cursor-pointer list-none items-center gap-1 ${compact ? "text-[length:var(--text-xs)]" : "text-[length:var(--text-sm)]"} text-[var(--text-muted)] hover:text-[var(--text-secondary)]`}>
+        <ChevronRight size={12} strokeWidth={1.75} className="transition-transform duration-quick group-open:rotate-90" aria-hidden="true" />
         {t.chat_failure_details}
       </summary>
-      <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-md bg-[color-mix(in_srgb,var(--text-primary)_5%,transparent)] px-2 py-1.5 font-mono text-[11px] text-[var(--text-secondary)] select-text">
+      <pre className="mt-1 max-h-32 overflow-auto whitespace-pre-wrap break-words rounded-[var(--radius-ctrl)] bg-[var(--surface-inset)] px-2 py-1.5 tc-mono text-[length:var(--text-xs)] text-[var(--text-secondary)] select-text">
         {failure.raw}
       </pre>
     </details>
@@ -95,7 +94,7 @@ export function HandOverStuck({ stuck = [], compact = false }: { stuck?: readonl
           task={task}
           part={part}
           label={`T-${task.n} · ${t.tb.startOver}`}
-          className={`tc-rail-btn ${compact ? "h-6 px-2 text-[11.5px]" : "h-7 px-2.5 text-[12px]"} border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]`}
+          className={`tc-rail-btn ${compact ? "h-6 px-2 text-[length:var(--text-xs)]" : "h-7 px-2.5 text-[length:var(--text-sm)]"} border border-[var(--divider)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]`}
         />
       ))}
     </>
@@ -160,7 +159,7 @@ export function FailureWaysOut({ terminalId, agent, transcript, failure, compact
     }
   };
 
-  const size = compact ? "text-[11.5px]" : "text-[12px]";
+  const size = compact ? "text-[length:var(--text-xs)]" : "text-[length:var(--text-sm)]";
   return (
     <>
       <div className="flex flex-wrap gap-1.5">
@@ -170,7 +169,7 @@ export function FailureWaysOut({ terminalId, agent, transcript, failure, compact
             type="button"
             disabled={busy !== null}
             aria-expanded={action === "pick_model" ? picking : undefined}
-            className={`tc-rail-btn ${compact ? "h-6 px-2 text-[11.5px]" : "h-7 px-2.5 text-[12px]"} border ${lead && i === 0 ? "border-[var(--border-hover)] text-[var(--text-primary)]" : "border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"} disabled:opacity-60`}
+            className={`tc-rail-btn ${compact ? "h-6 px-2 text-[length:var(--text-xs)]" : "h-7 px-2.5 text-[length:var(--text-sm)]"} border ${lead && i === 0 ? "border-[var(--divider-strong)] text-[var(--text-primary)]" : "border-[var(--divider)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]"} disabled:opacity-[var(--opacity-disabled)]`}
             onClick={() => void run(action)}
           >
             {busy === action && action === "restart" ? t.chat_failure_restarting : t.chat_failure_action[action]}
@@ -180,7 +179,7 @@ export function FailureWaysOut({ terminalId, agent, transcript, failure, compact
           <button
             type="button"
             disabled={busy !== null}
-            className={`tc-rail-btn ${compact ? "h-6 px-2 text-[11.5px]" : "h-7 px-2.5 text-[12px]"} text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-60`}
+            className={`tc-rail-btn ${compact ? "h-6 px-2 text-[length:var(--text-xs)]" : "h-7 px-2.5 text-[length:var(--text-sm)]"} text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-[var(--opacity-disabled)]`}
             onClick={() => openChatHandoff(terminalId, "error")}
           >
             {t.chat_failure_continue_in}
@@ -189,7 +188,7 @@ export function FailureWaysOut({ terminalId, agent, transcript, failure, compact
         <button
           type="button"
           disabled={busy !== null}
-          className={`tc-rail-btn ${compact ? "h-6 px-2 text-[11.5px]" : "h-7 px-2.5 text-[12px]"} text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-60`}
+          className={`tc-rail-btn ${compact ? "h-6 px-2 text-[length:var(--text-xs)]" : "h-7 px-2.5 text-[length:var(--text-sm)]"} text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-[var(--opacity-disabled)]`}
           onClick={() => {
             const headline = failureHeadlineText(t, failure, agentName);
             const rawSnippet = failure.raw ? `\n\n${failure.raw.slice(0, 600)}` : "";
@@ -200,12 +199,12 @@ export function FailureWaysOut({ terminalId, agent, transcript, failure, compact
             );
           }}
         >
-          Report a problem
+          {t.settings_report_problem}
         </button>
         {children}
       </div>
       {picking && models.length > 0 && (
-        <div className="mt-2 max-h-40 overflow-auto rounded-lg border border-[var(--border)] py-1" role="listbox" aria-label={t.chat_failure_action.pick_model}>
+        <div className="mt-2 max-h-40 overflow-auto rounded-[var(--radius-ctrl)] border border-[var(--divider)] py-1" role="listbox" aria-label={t.chat_failure_action.pick_model}>
           {models.map((m) => {
             const current = m.id === transcript.settings.model;
             return (
@@ -215,11 +214,11 @@ export function FailureWaysOut({ terminalId, agent, transcript, failure, compact
                 role="option"
                 aria-selected={current}
                 title={m.description ?? t.chat_failure_pick_model}
-                className={`flex w-full items-center gap-2 px-2.5 py-1 text-left ${size} hover:bg-[color-mix(in_srgb,var(--text-primary)_6%,transparent)] ${current ? "text-[var(--text-muted)]" : "text-[var(--text-primary)]"}`}
+                className={`flex w-full items-center gap-2 px-2.5 py-1 text-left ${size} hover:bg-[var(--fill-hover)] ${current ? "text-[var(--text-muted)]" : "text-[var(--text-primary)]"}`}
                 onClick={() => void pick(m.id)}
               >
                 <span className="min-w-0 flex-1 truncate">{m.label}</span>
-                {current && <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: "var(--amber)" }} />}
+                {current && <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: "var(--text-primary)" }} />}
               </button>
             );
           })}

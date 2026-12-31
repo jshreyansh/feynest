@@ -1,5 +1,5 @@
-import { useEffect, useState } from "react";
-import { ChevronDown, ChevronUp, RotateCcw } from "lucide-react";
+import { useState } from "react";
+import { ArrowUp, ChevronDown, ChevronUp, Pencil, RotateCcw, X } from "lucide-react";
 import { create } from "zustand";
 import type { ChatQueuedMessage } from "../../../shared/chat-outbox";
 import { editQueuedMessage, removeQueuedMessage } from "../../actions/managerChatMode";
@@ -61,13 +61,15 @@ export const useQueuedUndoStore = create<QueuedUndoStore>((set) => ({
   },
 }));
 
-/** Quiet 5-second Undo bar shown after a queued message is removed. */
+/**
+ * Quiet 5-second Undo bar shown after a queued message is removed. The store's
+ * timer ends it, not this: it moves between the strip and the open drawer.
+ */
 export function QueuedUndoBar({ terminalId }: { terminalId: string }) {
   const entry = useQueuedUndoStore((s) => s.entries[terminalId]);
+  const t = useT();
   const queue = useQueue(terminalId);
   const [restoring, setRestoring] = useState(false);
-
-  useEffect(() => () => clearUndoTimer(terminalId), [terminalId]);
 
   // Only show Undo once the main process actually removed the item from the queue.
   if (!entry || queue.some((q) => q.id === entry.item.id)) return null;
@@ -88,7 +90,7 @@ export function QueuedUndoBar({ terminalId }: { terminalId: string }) {
 
   return (
     <div className="tc-dock-undo" role="status" aria-live="polite" title={entry.item.text}>
-      <span className="tc-dock-undo-label">Removed queued message</span>
+      <span className="tc-dock-undo-label">{t.dock.removedQueued}</span>
       <button
         type="button"
         className="tc-dock-undo-btn"
@@ -96,7 +98,7 @@ export function QueuedUndoBar({ terminalId }: { terminalId: string }) {
         onClick={() => void restore()}
       >
         <RotateCcw size={11} strokeWidth={1.75} aria-hidden="true" />
-        <span>Undo</span>
+        <span>{t.dock.undo}</span>
       </button>
     </div>
   );
@@ -123,7 +125,7 @@ export function QueuedRow({
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState(item.text);
   const icon =
-    "tc-sq-ctl inline-flex h-6 w-6 shrink-0 items-center justify-center text-[var(--text-muted)] hover:bg-[var(--fill-hover)] hover:text-[var(--text-primary)]";
+    "tc-sq-ctl inline-flex h-6 w-6 shrink-0 items-center justify-center text-[var(--text-muted)] transition-colors duration-quick hover:bg-[var(--fill-hover)] hover:text-[var(--text-primary)]";
   const sendNowTitle = interruptsOnSendNow ? t.chat_queued_interrupt_send_now : t.chat_queued_send_now;
 
   const receipt = useReceipt(terminalId, item);
@@ -178,9 +180,7 @@ export function QueuedRow({
           style={interruptsOnSendNow ? { color: "var(--status-warn-ink)" } : undefined}
           onClick={() => onSendNow(item.id)}
         >
-          <svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M3 8h10M9 4l4 4-4 4" />
-          </svg>
+          <ArrowUp size={14} strokeWidth={1.75} aria-hidden="true" />
         </button>
         <button
           type="button"
@@ -192,9 +192,7 @@ export function QueuedRow({
             setEditing(true);
           }}
         >
-          <svg width="11" height="11" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M3 13h3l7-7-3-3-7 7z" />
-          </svg>
+          <Pencil size={13} strokeWidth={1.75} aria-hidden="true" />
         </button>
         <button
           type="button"
@@ -203,9 +201,7 @@ export function QueuedRow({
           aria-label={t.chat_queued_remove}
           onClick={() => void onRemove()}
         >
-          <svg width="10" height="10" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" aria-hidden="true">
-            <path d="M4 4l8 8M12 4l-8 8" />
-          </svg>
+          <X size={14} strokeWidth={1.75} aria-hidden="true" />
         </button>
       </span>
     </div>
@@ -257,7 +253,7 @@ export function QueuedStrip({
               onClick={() => setExpanded((v) => !v)}
             >
               <span>{t.dock.moreQueued(rest)}</span>
-              <Chev size={12} aria-hidden="true" />
+              <Chev size={12} strokeWidth={1.75} aria-hidden="true" />
             </button>
           )}
         </div>

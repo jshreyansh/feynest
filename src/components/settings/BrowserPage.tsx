@@ -121,7 +121,7 @@ export function BrowserPage({ onClose }: { onClose: () => void }) {
         subtitle={t.settings_browser_subtitle}
         onClose={onClose}
       />
-      <div className="flex flex-1 flex-col gap-6 overflow-y-auto px-6 py-5">
+      <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">
         <SettingsSection sectionId="browser-controls">
           <SettingsGroup>
             <SettingsRow
@@ -144,7 +144,7 @@ export function BrowserPage({ onClose }: { onClose: () => void }) {
             >
               <Button
                 size="sm"
-                tone="quiet"
+                tone="neutral"
                 onClick={() => {
                   // Settings closes first so two dialogs never stack.
                   onClose();

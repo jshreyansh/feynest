@@ -96,14 +96,14 @@ function ShortcutChip({
   return (
     <div className="flex items-center gap-2">
       {conflict && (
-        <span className="text-[11px] text-[var(--status-err-ink)]">
+        <span className="text-[length:var(--text-xs)] text-[var(--status-err-ink)]">
           {t.shortcuts_conflict}
         </span>
       )}
       {onClear && formatted && !isRecording && (
         <button
           type="button"
-          className="text-[11px] text-[var(--text-muted)] transition-colors duration-quick hover:text-[var(--text-primary)]"
+          className="text-[length:var(--text-xs)] text-[var(--text-muted)] transition-colors duration-quick hover:text-[var(--text-primary)]"
           onClick={onClear}
         >
           {t.shortcuts_clear}

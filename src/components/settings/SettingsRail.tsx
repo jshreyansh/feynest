@@ -83,7 +83,7 @@ export function SettingsRail({
 
   const accountTitle = account
     ? currentDevice?.name || providerDisplayName(account.identities[0]?.provider)
-    : t.pro.signInTitle.replace(/^Sign in.*/, "Sign in");
+    : t.settings_account_signed_out;
 
   const isProActive = summary?.status === "active" || summary?.status === "cancelled_active";
   const accountSubtitle = !account
@@ -110,7 +110,7 @@ export function SettingsRail({
 
   return (
     <aside
-      aria-label="Settings sections"
+      aria-label={t.settings_sections}
       className="flex w-[224px] shrink-0 flex-col justify-between border-r border-[var(--divider)] bg-[var(--surface-inset)] p-2.5"
     >
       <div className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto">
@@ -138,22 +138,23 @@ export function SettingsRail({
         >
           <span
             aria-hidden="true"
-            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--surface-card)] border border-[var(--divider-strong)] text-[12px] font-semibold text-[var(--text-primary)]"
+            className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--surface-card)] border border-[var(--divider-strong)] text-[length:var(--text-sm)] font-semibold text-[var(--text-primary)]"
           >
             {avatarChar ? avatarChar : <User size={13} strokeWidth={1.75} />}
           </span>
           <span className="flex min-w-0 flex-1 flex-col">
-            <span className="truncate text-[12.5px] font-medium leading-tight text-[var(--text-primary)]">
+            <span className="truncate text-[length:var(--text-base)] font-medium leading-snug text-[var(--text-primary)]">
               {accountTitle}
             </span>
-            <span className="truncate text-[11px] leading-tight text-[var(--text-muted)]">
+            <span className="truncate text-[length:var(--text-xs)] leading-snug text-[var(--text-muted)]">
               {accountSubtitle}
             </span>
           </span>
           {accountNeedsAttention && (
             <span
               className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--status-warn)]"
-              aria-label="Action needed"
+              role="img"
+              aria-label={t.settings_action_needed}
             />
           )}
         </button>
@@ -191,7 +192,8 @@ export function SettingsRail({
                   {showDot && (
                     <span
                       className="h-1.5 w-1.5 shrink-0 rounded-full bg-[var(--status-warn)]"
-                      aria-label="Sign-in needs attention"
+                      role="img"
+                      aria-label={t.settings_action_needed}
                     />
                   )}
                 </button>
@@ -208,7 +210,7 @@ export function SettingsRail({
           className="tc-settings-rail-item justify-start gap-2.5 !pl-2.5 !pr-2.5"
           onClick={onReportProblem}
         >
-          <Flag size={14} strokeWidth={1.75} className="shrink-0 opacity-80" aria-hidden="true" />
+          <Flag size={15} strokeWidth={1.75} className="shrink-0 opacity-80" aria-hidden="true" />
           <span className="truncate text-left">{t.settings_report_problem}</span>
         </button>
         <UpdateStatusLine appVersion={appVersion} />

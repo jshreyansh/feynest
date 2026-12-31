@@ -34,7 +34,7 @@ export function AgentsPage({ onClose }: { onClose: () => void }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <SettingsPageHeader title={t.settings_agents} onClose={onClose} />
-      <div className="flex flex-1 flex-col gap-6 overflow-y-auto px-6 py-5">
+      <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">
         {/* Core Launch & Lifecycle */}
         <SettingsSection sectionId="agents-behaviour">
           <SettingsGroup>
@@ -60,9 +60,9 @@ export function AgentsPage({ onClose }: { onClose: () => void }) {
               settingId="agents-auto-compact"
               label={t.settings_auto_compact}
               description={t.settings_auto_compact_desc}
-              stacked
             >
               <Dropdown
+                size="md"
                 label={t.settings_auto_compact}
                 value={
                   agentAutoCompactAt === null ? "off" : String(agentAutoCompactAt)
@@ -84,9 +84,9 @@ export function AgentsPage({ onClose }: { onClose: () => void }) {
               settingId="agents-sleep"
               label={t.settings_agent_sleep}
               description={t.settings_agent_sleep_desc}
-              stacked
             >
               <Dropdown
+                size="md"
                 label={t.settings_agent_sleep}
                 value={agentSleep === null ? "off" : String(agentSleep)}
                 options={[

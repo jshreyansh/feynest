@@ -186,7 +186,7 @@ function apiRig(t: TestContext) {
   } as never);
   const inside = api as any;
   inside.requireOpenWorkdesk = async () => {};
-  inside.taskTerminal = async (id: string) => ({ id, name: "Checkout tests" });
+  inside.taskTerminal = async (id: string) => ({ id, name: "Checkout tests", workdesk: "d", manager: true, here: true });
   inside.findNode = async (id: string) => ({ id, kind: "terminal", startedBy: "terminal:m", terminalType: "claude", worktreePath: "/r", ptyId: 1 });
   inside.submitToTerminal = async () => ({ ok: true });
   inside.execRenderer = async (script: string) => {

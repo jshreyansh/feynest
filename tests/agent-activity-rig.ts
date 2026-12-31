@@ -120,11 +120,13 @@ export function rig(t: TestContext, options: { windowMs?: number; engine?: Parti
     wireAsks: { deps: { answer: (ask: { id: string }, text: string) => Promise<void>; wait: () => Promise<void> }; register: (ask: object) => void; active: Map<string, { id: string }> };
     execRenderer: (script: string) => Promise<unknown>;
     requireOpenWorkdesk: () => Promise<void>;
+    taskTerminal: (id: string) => Promise<{ id: string; name: string; workdesk: string; manager: boolean; here: boolean }>;
     closeNodeFor: (terminalId: string, body: object) => Promise<unknown>;
     workspaceNodeState: (kind: string, id: string) => Promise<{ busy: string; background_jobs?: unknown[] }>;
   };
   inner.windowReady = true;
   inner.requireOpenWorkdesk = async () => {};
+  inner.taskTerminal = async (id: string) => ({ id, name: id, workdesk: "d", manager: id === "mgr", here: true });
   inner.wireAsks.deps.wait = async () => {};
   inner.wireAsks.deps.answer = async (ask, text) => {
     answers.push({ id: ask.id, text });
@@ -132,13 +134,18 @@ export function rig(t: TestContext, options: { windowMs?: number; engine?: Parti
   // The window, which holds the tiles.
   inner.execRenderer = async (script) => {
     if (script.includes("isWorkspaceManager")) return true;
+    if (script.includes("getActiveCanvasId")) return "d";
     if (script.includes(".closeNode(")) {
       const closing = JSON.parse(/closeNode\((.*)\)$/.exec(script)![1]) as { id: string };
       closed.push(closing.id);
       return { ok: true };
     }
-    const id = /"([^"]+)"\)$/.exec(script)?.[1] ?? "";
-    return script.includes("getNodeState") ? { type: nodes.get(id)?.terminalType } : (nodes.get(id) ?? null);
+    if (script.includes("getNodeState")) {
+      const targetId = /getNodeState\("[^"]+",\s*"([^"]+)"/.exec(script)?.[1] ?? "";
+      return { type: nodes.get(targetId)?.terminalType };
+    }
+    const targetId = /findPromptTarget\("([^"]+)"/.exec(script)?.[1] ?? /"([^"]+)"\)$/.exec(script)?.[1] ?? "";
+    return nodes.get(targetId) ?? null;
   };
 
   const id = "agent";

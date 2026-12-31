@@ -49,7 +49,7 @@ export function ContextSizeChip({
   if (!level || level === "normal" || typeof used !== "number") return null;
   const strong = level === "very_large";
   const size = formatContextTokens(used);
-  const color = strong ? "var(--amber)" : "var(--text-muted)";
+  const color = strong ? "var(--status-warn-ink)" : "var(--text-muted)";
   const compact = async () => {
     if (!onCompact) return;
     setBusy(true);
@@ -74,19 +74,18 @@ export function ContextSizeChip({
       <button
         ref={triggerRef}
         type="button"
-        className="flex h-6 items-center gap-1 rounded-md px-1.5 text-[11px] whitespace-nowrap transition-colors duration-quick hover:bg-[var(--border)]"
+        className="flex h-6 items-center gap-1 rounded-[var(--radius-ctrl)] px-1.5 text-[length:var(--text-xs)] tabular-nums whitespace-nowrap transition-colors duration-quick hover:bg-[var(--fill-hover)]"
         style={{
           color,
-          fontFamily: '"Geist Mono", monospace',
-          border: strong ? "1px solid color-mix(in srgb, var(--amber) 45%, transparent)" : "1px solid transparent",
-          background: strong ? "color-mix(in srgb, var(--amber) 10%, transparent)" : undefined,
+          border: strong ? "1px solid color-mix(in srgb, var(--status-warn-ink) 45%, transparent)" : "1px solid transparent",
+          background: strong ? "var(--status-warn-soft)" : undefined,
         }}
         aria-expanded={open}
         aria-label={`${t.context_size_title(size)}. ${t.context_size_why}`}
         title={`${t.context_size_title(size)}\n${t.context_size_why}`}
         onClick={(e) => { e.stopPropagation(); setNote(null); setOpen((v) => !v); }}
       >
-        <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: strong ? "var(--amber)" : "var(--text-muted)", opacity: strong ? 1 : 0.7 }} />
+        <span aria-hidden="true" className="h-1.5 w-1.5 shrink-0 rounded-full" style={{ background: strong ? "var(--status-warn-ink)" : "var(--text-muted)", opacity: strong ? 1 : 0.7 }} />
         {responsive === "composer" ? (
           <>
             <span className="@max-[560px]:hidden">{t.context_size_label(size)}</span>
@@ -106,16 +105,16 @@ export function ContextSizeChip({
           ref={containerRef}
           role="dialog"
           aria-label={t.context_size_title(size)}
-          className={`tc-float absolute right-0 z-50 flex w-[260px] flex-col gap-2 p-3 text-left ${placement === "above" ? "bottom-full mb-2" : "top-full mt-2"}`}
+          className={`tc-float absolute right-0 z-[var(--z-menu)] flex w-[260px] flex-col gap-2 p-3 text-left ${placement === "above" ? "bottom-full mb-2" : "top-full mt-2"}`}
           onClick={(e) => e.stopPropagation()}
         >
-          <span className="text-[12px] font-medium text-[var(--text-primary)]">{t.context_size_title(size)}</span>
-          <span className="text-[11px] leading-snug text-[var(--text-secondary)]">{t.context_size_why}</span>
-          {strong && <span className="text-[11px] leading-snug" style={{ color: "var(--amber)" }}>{t.context_size_strong}</span>}
+          <span className="text-[length:var(--text-sm)] font-medium text-[var(--text-primary)]">{t.context_size_title(size)}</span>
+          <span className="text-[length:var(--text-xs)] leading-snug text-[var(--text-secondary)]">{t.context_size_why}</span>
+          {strong && <span className="text-[length:var(--text-xs)] leading-snug" style={{ color: "var(--status-warn-ink)" }}>{t.context_size_strong}</span>}
           {onCompact && (
             <button
               type="button"
-              className="tc-rail-btn h-7 px-1.5 text-[12px] text-[var(--text-primary)]"
+              className="tc-rail-btn h-7 px-1.5 text-[length:var(--text-sm)] text-[var(--text-primary)]"
               disabled={busy || compactBlocked !== null}
               title={compactBlocked ?? undefined}
               onClick={() => void compact()}
@@ -123,29 +122,29 @@ export function ContextSizeChip({
               {t.context_compact_now}
             </button>
           )}
-          {onCompact && compactBlocked && <span className="text-[11px] leading-snug text-[var(--text-muted)]">{compactBlocked}</span>}
+          {onCompact && compactBlocked && <span className="text-[length:var(--text-xs)] leading-snug text-[var(--text-muted)]">{compactBlocked}</span>}
           {onStartFresh && (
             <>
               <button
                 type="button"
-                className="tc-rail-btn h-7 px-1.5 text-[12px] text-[var(--text-primary)]"
+                className="tc-rail-btn h-7 px-1.5 text-[length:var(--text-sm)] text-[var(--text-primary)]"
                 onClick={() => { setOpen(false); onStartFresh(); }}
               >
                 {t.context_start_fresh}
               </button>
-              <span className="text-[11px] leading-snug text-[var(--text-muted)]">{freshHint}</span>
+              <span className="text-[length:var(--text-xs)] leading-snug text-[var(--text-muted)]">{freshHint}</span>
             </>
           )}
           {onContinueElsewhere && (
             <button
               type="button"
-              className="tc-rail-btn h-7 px-1.5 text-[12px] text-[var(--text-primary)]"
+              className="tc-rail-btn h-7 px-1.5 text-[length:var(--text-sm)] text-[var(--text-primary)]"
               onClick={() => { setOpen(false); onContinueElsewhere(); }}
             >
-              Continue in another harness…
+              {t.cbar.elsewhere}
             </button>
           )}
-          {note && <span className="text-[11px] leading-snug text-[var(--text-secondary)]" role="status">{note}</span>}
+          {note && <span className="text-[length:var(--text-xs)] leading-snug text-[var(--text-secondary)]" role="status">{note}</span>}
         </div>
       )}
     </span>

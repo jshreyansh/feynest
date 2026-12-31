@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from "react";
-import { ChevronLeft, ChevronRight, Cpu, RefreshCw, Search } from "lucide-react";
+import { Check, ChevronLeft, ChevronRight, Cpu, RefreshCw, Search } from "lucide-react";
 import { useT } from "../../i18n/useT";
 import type { ChatTranscript } from "../../../shared/chat-transcript";
 import {
@@ -211,7 +211,7 @@ function ModeChip({
           <span
             aria-hidden="true"
             className="hidden h-1.5 w-1.5 shrink-0 rounded-full @max-[559px]:inline-block"
-            style={{ background: "var(--status-info)" }}
+            style={{ background: "var(--text-secondary)" }}
           />
         )}
       </button>
@@ -224,7 +224,7 @@ function ModeChip({
           className="tc-menu-pop tc-cbar-pop"
           style={{ left: place.left, width: place.width, maxWidth: "none" }}
         >
-          <div className="tc-eyebrow px-2.5 pb-1 pt-0.5">{title}</div>
+          <div className="tc-cbar-pop-title">{title}</div>
           {items.map((item) => {
             const itemWarns = modeWarns(item.id);
             return (
@@ -247,7 +247,7 @@ function ModeChip({
                 </span>
                 <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
                   <span
-                    className="text-[13px]"
+                    className="text-[length:var(--text-base)]"
                     style={{ color: itemWarns ? "var(--status-err-ink)" : "var(--text-primary)" }}
                   >
                     {item.label}
@@ -256,20 +256,7 @@ function ModeChip({
                     <span className="tc-menu-option-detail">{item.description}</span>
                   )}
                 </span>
-                <svg
-                  width="12"
-                  height="12"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                  className="tc-menu-check mt-1"
-                >
-                  <path d="M3.5 8.5l3 3 6-7" />
-                </svg>
+                <Check size={14} strokeWidth={1.75} aria-hidden="true" className="tc-menu-check mt-0.5" />
               </button>
             );
           })}
@@ -472,7 +459,7 @@ function ModelThinkingChip({
   const fallbackValue = fallbackSummary(
     transcript.fallbackModel,
     transcript.capabilities?.models ?? [],
-    { auto: t.chat_settings_effort_default, never: "Off" },
+    { auto: t.chat_settings_effort_default, never: t.cbar.off },
   );
 
   return (
@@ -523,7 +510,7 @@ function ModelThinkingChip({
         >
           {subview === "main" ? (
             <>
-              <div className="tc-eyebrow px-2.5 pb-1 pt-0.5">{title}</div>
+              <div className="tc-cbar-pop-title">{title}</div>
               <div className="flex min-h-0 flex-col overflow-y-auto">
                 {models.map((item) => {
                   const isCurrent = item.id === selectedModelId;
@@ -552,25 +539,12 @@ function ModelThinkingChip({
                         </span>
                       )}
                       <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
-                        <span className="text-[13px] text-[var(--text-primary)]">{item.label}</span>
+                        <span className="text-[length:var(--text-base)] text-[var(--text-primary)]">{item.label}</span>
                         {item.description && (
                           <span className="tc-menu-option-detail">{item.description}</span>
                         )}
                       </span>
-                      <svg
-                        width="12"
-                        height="12"
-                        viewBox="0 0 16 16"
-                        fill="none"
-                        stroke="currentColor"
-                        strokeWidth="2"
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        aria-hidden="true"
-                        className="tc-menu-check mt-1"
-                      >
-                        <path d="M3.5 8.5l3 3 6-7" />
-                      </svg>
+                      <Check size={14} strokeWidth={1.75} aria-hidden="true" className="tc-menu-check mt-0.5" />
                     </button>
                   );
                 })}
@@ -595,7 +569,7 @@ function ModelThinkingChip({
                     className="tc-cbar-drill"
                     onClick={() => setSubview("fallback")}
                   >
-                    <span>If unavailable</span>
+                    <span>{t.cbar.ifUnavailable}</span>
                     <span className="tc-cbar-drill-val">
                       <span className="truncate">{fallbackValue}</span>
                       <ChevronRight size={13} strokeWidth={1.75} className="shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
@@ -615,8 +589,8 @@ function ModelThinkingChip({
                   <ChevronLeft size={13} strokeWidth={1.75} aria-hidden="true" />
                   <span>{t.back}</span>
                 </button>
-                <span className="truncate text-[12px] font-medium text-[var(--text-primary)]">
-                  If unavailable
+                <span className="truncate text-[length:var(--text-sm)] font-medium text-[var(--text-primary)]">
+                  {t.cbar.ifUnavailable}
                 </span>
               </div>
               <div className="px-1.5">
@@ -788,18 +762,18 @@ function ConnectionModelChip({
         <div
           ref={menuRef}
           role="menu"
-          aria-label={`${connectionName} models`}
+          aria-label={t.cbar.modelsOf(connectionName)}
           className="tc-menu-pop tc-cbar-pop flex !max-h-[min(390px,64vh)] flex-col !overflow-hidden !p-0"
           style={{ left: place.left, width: place.width, maxWidth: "none" }}
         >
           <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[var(--divider)] px-2.5 pb-1.5 pt-2">
-            <span className="tc-eyebrow truncate">{connectionName}</span>
+            <span className="truncate text-[length:var(--text-xs)] font-medium text-[var(--text-secondary)]">{connectionName}</span>
             <div className="flex shrink-0 items-center gap-1">
               {showFreeToggle && (
                 <button
                   type="button"
                   aria-pressed={freeOnly}
-                  className="rounded px-1.5 py-0.5 text-[10px] font-medium transition-colors duration-quick"
+                  className="rounded-full px-2 py-0.5 text-[length:var(--text-tiny)] font-medium transition-colors duration-quick"
                   style={
                     freeOnly
                       ? {
@@ -813,30 +787,30 @@ function ConnectionModelChip({
                   }
                   onClick={() => setFreeOnly((v) => !v)}
                 >
-                  Free ({freeCount})
+                  {t.cbar.free(freeCount)}
                 </button>
               )}
               <button
                 type="button"
-                aria-label="Refresh connection models"
-                title="Refresh models"
+                aria-label={t.cbar.refreshModels}
+                title={t.cbar.refreshModels}
                 disabled={loading}
-                className="flex h-5 w-5 items-center justify-center rounded text-[var(--text-metadata)] hover:bg-[var(--fill-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
+                className="flex h-6 w-6 items-center justify-center rounded-[var(--radius-ctrl)] text-[var(--text-metadata)] hover:bg-[var(--fill-hover)] hover:text-[var(--text-primary)] disabled:opacity-40"
                 onClick={() => void loadCatalog(true)}
               >
-                <RefreshCw size={11} className={loading ? "animate-spin" : ""} aria-hidden="true" />
+                <RefreshCw size={12} strokeWidth={1.75} className={loading ? "animate-spin" : ""} aria-hidden="true" />
               </button>
             </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-1.5 border-b border-[var(--divider)] px-2.5 py-1.5">
-            <Search size={12} className="shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
+            <Search size={14} strokeWidth={1.75} className="shrink-0 text-[var(--text-muted)]" aria-hidden="true" />
             <input
               ref={searchRef}
               type="text"
-              aria-label={`Search ${connectionName} models`}
-              placeholder="Search or enter model ID…"
-              className="min-w-0 flex-1 bg-transparent text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
+              aria-label={t.cbar.searchModels}
+              placeholder={t.cbar.searchModels}
+              className="min-w-0 flex-1 bg-transparent text-[length:var(--text-sm)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] outline-none"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
@@ -851,14 +825,14 @@ function ConnectionModelChip({
 
           <div className="min-h-0 flex-1 overflow-y-auto p-1">
             {loading && discovered.length === 0 && (
-              <div className="px-2.5 py-3 text-center text-[12px] text-[var(--text-metadata)]">
-                Loading models…
+              <div className="px-2.5 py-3 text-center text-[length:var(--text-sm)] text-[var(--text-metadata)]">
+                {t.cbar.loadingModels}
               </div>
             )}
 
             {error && (
               <div
-                className="mx-1 mb-1 rounded border border-[var(--divider)] px-2 py-1.5 text-[11px]"
+                className="mx-1 mb-1 rounded-[var(--radius-ctrl)] border border-[var(--divider)] px-2 py-1.5 text-[length:var(--text-xs)]"
                 style={{ color: "var(--status-err-ink)" }}
               >
                 {error}
@@ -881,12 +855,12 @@ function ConnectionModelChip({
                 )}
                 <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
                   <span className="flex w-full items-center gap-1.5">
-                    <span className="truncate text-[13px] text-[var(--text-primary)]">
+                    <span className="truncate text-[length:var(--text-base)] text-[var(--text-primary)]">
                       {item.label}
                     </span>
                     {item.priceLabel && (
                       <span
-                        className="shrink-0 rounded px-1 text-[10px] font-medium"
+                        className="shrink-0 rounded-full px-1.5 text-[length:var(--text-tiny)] font-medium"
                         style={
                           item.isFree
                             ? {
@@ -903,31 +877,18 @@ function ConnectionModelChip({
                       </span>
                     )}
                     {item.contextLabel && (
-                      <span className="tc-mono shrink-0 text-[10px] text-[var(--text-muted)]">
+                      <span className="tc-mono shrink-0 text-[length:var(--text-tiny)] text-[var(--text-muted)]">
                         {item.contextLabel}
                       </span>
                     )}
                   </span>
                   {item.description && (
-                    <span className="tc-menu-option-detail tc-mono w-full truncate text-[11px]">
+                    <span className="tc-menu-option-detail tc-mono w-full truncate text-[length:var(--text-xs)]">
                       {item.description}
                     </span>
                   )}
                 </span>
-                <svg
-                  width="12"
-                  height="12"
-                  viewBox="0 0 16 16"
-                  fill="none"
-                  stroke="currentColor"
-                  strokeWidth="2"
-                  strokeLinecap="round"
-                  strokeLinejoin="round"
-                  aria-hidden="true"
-                  className="tc-menu-check mt-1"
-                >
-                  <path d="M3.5 8.5l3 3 6-7" />
-                </svg>
+                <Check size={14} strokeWidth={1.75} aria-hidden="true" className="tc-menu-check mt-0.5" />
               </button>
             ))}
 
@@ -943,25 +904,12 @@ function ConnectionModelChip({
                     onClick={() => pickModel(item.id)}
                   >
                     <span className="flex min-w-0 flex-1 flex-col items-start gap-0.5">
-                      <span className="text-[13px] text-[var(--text-primary)]">{item.label}</span>
+                      <span className="text-[length:var(--text-base)] text-[var(--text-primary)]">{item.label}</span>
                       {item.description && (
                         <span className="tc-menu-option-detail">{item.description}</span>
                       )}
                     </span>
-                    <svg
-                      width="12"
-                      height="12"
-                      viewBox="0 0 16 16"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth="2"
-                      strokeLinecap="round"
-                      strokeLinejoin="round"
-                      aria-hidden="true"
-                      className="tc-menu-check mt-1"
-                    >
-                      <path d="M3.5 8.5l3 3 6-7" />
-                    </svg>
+                    <Check size={14} strokeWidth={1.75} aria-hidden="true" className="tc-menu-check mt-0.5" />
                   </button>
                 ))}
               </>
@@ -974,22 +922,22 @@ function ConnectionModelChip({
                 className="tc-menu-option !items-center"
                 onClick={() => pickModel(trimmedQuery)}
               >
-                <span className="truncate text-[12px] text-[var(--text-secondary)]">
-                  Use custom model{" "}
+                <span className="truncate text-[length:var(--text-sm)] text-[var(--text-secondary)]">
+                  {t.cbar.useModel}{" "}
                   <span className="tc-mono text-[var(--text-primary)]">{trimmedQuery}</span>
                 </span>
               </button>
             )}
 
             {!loading && discovered.length > 0 && visibleItems.length === 0 && !canPickCustomQuery && (
-              <div className="px-2.5 py-2.5 text-center text-[12px] text-[var(--text-metadata)]">
-                No matching models.
+              <div className="px-2.5 py-2.5 text-center text-[length:var(--text-sm)] text-[var(--text-metadata)]">
+                {t.cbar.noModels}
               </div>
             )}
 
             {mergedItems.length > MAX_COMPOSER_DISCOVERED && (
-              <div className="px-2 py-1 text-center text-[10px] text-[var(--text-muted)]">
-                Showing {MAX_COMPOSER_DISCOVERED} of {mergedItems.length} — type to filter
+              <div className="px-2 py-1 text-center text-[length:var(--text-tiny)] text-[var(--text-muted)]">
+                {t.cbar.showing(MAX_COMPOSER_DISCOVERED, mergedItems.length)}
               </div>
             )}
           </div>
@@ -1059,7 +1007,7 @@ export function ComposerSettings({
       )}
       {view.stillIn && (
         <span
-          className="ml-0.5 shrink-0 whitespace-nowrap text-[11px] text-[var(--text-muted)] @max-[559px]:hidden"
+          className="ml-0.5 shrink-0 whitespace-nowrap text-[length:var(--text-xs)] text-[var(--text-muted)] @max-[559px]:hidden"
           title={t.chat_mode_next_turn_title(view.stillIn.label)}
         >
           {t.chat_mode_next_turn}

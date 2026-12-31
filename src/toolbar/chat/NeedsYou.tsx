@@ -49,7 +49,7 @@ function askHeadline(ask: DockAsk, t: Dict): string {
     return ask.ask.what || t.dock.needsYou;
   }
   if (ask.kind === "report") {
-    return ask.report.title || "Bug report draft";
+    return ask.report.title || t.dock.report.source;
   }
   const first = ask.requests[0];
   return first?.text || t.dock.needsYou;
@@ -338,15 +338,15 @@ export function NeedsYou({
     if (front.kind === "report") {
       const report = front.report;
       const metaBits = [
-        "Drafted from diagnostics",
-        report.asset ? "1 covered screenshot attached" : null,
-        "Review exact bytes before posting.",
+        t.dock.report.drafted,
+        report.asset ? t.dock.report.screenshot : null,
+        t.dock.report.reviewFirst,
       ].filter(Boolean);
       return (
         <div key={front.key} className="tc-dock-report" data-report-id={report.id}>
           <div className="tc-dock-report-head">
-            <strong className="tc-dock-report-title">{report.title || "Untitled bug report"}</strong>
-            <StatusChip tone="warn">Public on jshreyansh/feynest</StatusChip>
+            <strong className="tc-dock-report-title">{report.title || t.dock.report.untitled}</strong>
+            <StatusChip tone="warn">{t.dock.report.publicOn}</StatusChip>
           </div>
           <p className="tc-dock-report-meta">{metaBits.join(" · ")}</p>
           {report.body.trim() && <p className="tc-dock-report-body">{report.body.trim()}</p>}
@@ -360,7 +360,7 @@ export function NeedsYou({
                 window.dispatchEvent(new CustomEvent(OPEN_BUG_REPORT_EVENT, { detail: { id: report.id } }));
               }}
             >
-              Review draft
+              {t.dock.report.review}
             </Button>
             <Button
               size="sm"
@@ -371,7 +371,7 @@ export function NeedsYou({
                 onDismissReport?.(report.id);
               }}
             >
-              Not now
+              {t.dock.report.notNow}
             </Button>
           </div>
         </div>
@@ -385,7 +385,7 @@ export function NeedsYou({
   })();
 
   const frameClass = floating
-    ? `tc-dock-needs tc-dock-needs--floating w-[min(34rem,calc(100vw-2rem))] overflow-hidden rounded-[16px] ${glass}`
+    ? `tc-dock-needs tc-dock-needs--floating w-[min(34rem,calc(100vw-2rem))] overflow-hidden ${glass}`
     : "tc-behind tc-dock-needs";
 
   return (
@@ -396,7 +396,7 @@ export function NeedsYou({
             <span className="tc-dock-dot" data-blocking={front.blocking || undefined} aria-hidden="true" />
             {providerIcon && <img src={providerIcon} alt="" className="tc-dock-prov-ic" />}
             {front.kind === "report" ? (
-              <span className="tc-dock-source-label">Bug Report Draft</span>
+              <span className="tc-dock-source-label">{t.dock.report.source}</span>
             ) : front.source.kind === "task" ? (
               <button
                 type="button"
@@ -415,7 +415,7 @@ export function NeedsYou({
                 onClick={() => goToTerminal(front.source.kind === "agent" ? front.source.terminal : "")}
               >
                 <span className="min-w-0 truncate">{who}</span>
-                <ArrowUpRight size={11} className="shrink-0 opacity-70" aria-hidden="true" />
+                <ArrowUpRight size={12} strokeWidth={1.75} className="shrink-0 opacity-70" aria-hidden="true" />
               </button>
             ) : (
               <span className="tc-dock-source-label">{t.dock.thisChat}</span>
@@ -428,7 +428,7 @@ export function NeedsYou({
                 onClick={() => goToTerminal(front.terminal!)}
               >
                 <span className="min-w-0 truncate">{who}</span>
-                <ArrowUpRight size={10} className="shrink-0 opacity-70" aria-hidden="true" />
+                <ArrowUpRight size={12} strokeWidth={1.75} className="shrink-0 opacity-70" aria-hidden="true" />
               </button>
             )}
           </div>
@@ -436,8 +436,8 @@ export function NeedsYou({
           <div className="tc-dock-controls">
             {count > 1 && (
               <div className="tc-dock-pager">
-                <button type="button" className="tc-dock-icon-btn" aria-label={t.chat_plan_back} onClick={() => step(-1)}>
-                  <ChevronLeft size={13} aria-hidden="true" />
+                <button type="button" className="tc-dock-icon-btn" aria-label={t.dock.previousAsk} title={t.dock.previousAsk} onClick={() => step(-1)}>
+                  <ChevronLeft size={14} strokeWidth={1.75} aria-hidden="true" />
                 </button>
                 <button
                   type="button"
@@ -450,10 +450,10 @@ export function NeedsYou({
                   }}
                 >
                   <span className="tabular-nums">{t.dock.position(frontIndex + 1, count)}</span>
-                  <ChevronDown size={11} className={jumpOpen ? "rotate-180 transition-transform" : "transition-transform"} aria-hidden="true" />
+                  <ChevronDown size={12} strokeWidth={1.75} className={`transition-transform duration-quick ${jumpOpen ? "rotate-180" : ""}`} aria-hidden="true" />
                 </button>
-                <button type="button" className="tc-dock-icon-btn" aria-label={t.chat_question_next} onClick={() => step(1)}>
-                  <ChevronRight size={13} aria-hidden="true" />
+                <button type="button" className="tc-dock-icon-btn" aria-label={t.dock.nextAsk} title={t.dock.nextAsk} onClick={() => step(1)}>
+                  <ChevronRight size={14} strokeWidth={1.75} aria-hidden="true" />
                 </button>
               </div>
             )}
@@ -468,7 +468,7 @@ export function NeedsYou({
                   useAskStore.getState().setView(terminalId, "folded");
                 }}
               >
-                <Minus size={13} aria-hidden="true" />
+                <Minus size={14} strokeWidth={1.75} aria-hidden="true" />
               </button>
             )}
           </div>

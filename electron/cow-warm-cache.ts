@@ -111,11 +111,15 @@ export function scanDirectoryForBlockedEntries(
   const realRepoRoot = fs.realpathSync(repoRoot);
 
   const visit = (currentDir: string, depth: number) => {
-    if (depth > maxDepth) return;
+    if (depth > maxDepth) {
+      blocked.push({ entry: path.relative(repoRoot, currentDir), reason: "Directory exceeds inspection depth; refusing uninspected content." });
+      return;
+    }
     let entries: fs.Dirent[];
     try {
       entries = fs.readdirSync(currentDir, { withFileTypes: true });
     } catch {
+      blocked.push({ entry: path.relative(repoRoot, currentDir), reason: "Directory could not be inspected." });
       return;
     }
 
@@ -142,6 +146,7 @@ export function scanDirectoryForBlockedEntries(
       try {
         lstat = fs.lstatSync(fullPath);
       } catch {
+        blocked.push({ entry: relPath, reason: "Entry could not be inspected." });
         continue;
       }
 
@@ -156,7 +161,10 @@ export function scanDirectoryForBlockedEntries(
       if (lstat.isSymbolicLink()) {
         try {
           const resolvedTarget = fs.realpathSync(fullPath);
-          if (!isInsideRoot(resolvedTarget, realRepoRoot)) {
+          const targetSegments = path.relative(realRepoRoot, resolvedTarget).split(path.sep);
+          if (targetSegments.some((segment) => segment === ".git" || isEnvSegment(segment))) {
+            blocked.push({ entry: relPath, reason: "Symlink targets environment secrets or Git metadata." });
+          } else if (!isInsideRoot(resolvedTarget, realRepoRoot)) {
             blocked.push({
               entry: relPath,
               reason: "Symlink resolves outside the repository root.",

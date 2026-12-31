@@ -87,7 +87,7 @@ export function JobCounts({ counts, t }: { counts: BarCounts; t: Dict }) {
   const seg = (key: string, Icon: LucideIcon, n: number, word: string, tone: string) =>
     n > 0 ? (
       <span key={key} className="tc-jobs-seg" data-tone={tone}>
-        <Icon size={12} strokeWidth={1.8} aria-hidden="true" />
+        <Icon size={12} strokeWidth={1.75} aria-hidden="true" />
         <b>{n}</b>
         <span className="tc-jobs-word">{word}</span>
       </span>
@@ -104,7 +104,7 @@ export function JobCounts({ counts, t }: { counts: BarCounts; t: Dict }) {
             ))}
           </span>
         ) : (
-          <AppWindow size={12} strokeWidth={1.8} aria-hidden="true" />
+          <AppWindow size={12} strokeWidth={1.75} aria-hidden="true" />
         )}
         <b>{counts.workers}</b>
         <span className="tc-jobs-word">{w.workers(counts.workers)}</span>
@@ -122,7 +122,7 @@ export function JobCounts({ counts, t }: { counts: BarCounts; t: Dict }) {
     <span className="tc-jobs-counts">
       {counts.waiting > 0 && (
         <span className="tc-jobs-seg" data-tone="waiting">
-          <Clock size={12} strokeWidth={1.8} aria-hidden="true" />
+          <Clock size={12} strokeWidth={1.75} aria-hidden="true" />
           <span className="tc-jobs-word">{t.jobBar.waitingOn}</span>
           <b>{counts.waiting}</b>
         </span>
@@ -177,7 +177,7 @@ function ItemIcon({ item }: { item: BarItem }) {
   const Icon = tone === "failed" ? X : tone === "done" ? Check : tone === "stopped" ? Square : KIND_ICON[item.kind];
   return (
     <span className="tc-job-ic" data-tone={tone}>
-      <Icon size={12} strokeWidth={1.9} aria-hidden="true" />
+      <Icon size={14} strokeWidth={1.75} aria-hidden="true" />
     </span>
   );
 }
@@ -263,7 +263,7 @@ function JobRow({ item, terminalId, agentName, now, t }: { item: BarItem; termin
         )}
         {job && running && !job.stopping && job.canStop && (
           <button type="button" className="tc-job-btn" data-tone="stop" title={t.jobBar.stopHint} onClick={() => void stop()}>
-            <Square size={9} strokeWidth={2.4} aria-hidden="true" />
+            <Square size={8} fill="currentColor" strokeWidth={0} aria-hidden="true" />
             {t.jobBar.stop}
           </button>
         )}
@@ -275,7 +275,7 @@ function JobRow({ item, terminalId, agentName, now, t }: { item: BarItem; termin
             aria-label={t.jobBar.goToTile}
             onClick={activate}
           >
-            <ArrowUpRight size={13} aria-hidden="true" />
+            <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" />
           </button>
         )}
         {item.source === "task" && (
@@ -286,7 +286,7 @@ function JobRow({ item, terminalId, agentName, now, t }: { item: BarItem; termin
             aria-label={t.jobBar.openTask}
             onClick={activate}
           >
-            <ArrowUpRight size={13} aria-hidden="true" />
+            <ArrowUpRight size={13} strokeWidth={1.75} aria-hidden="true" />
           </button>
         )}
         {item.source === "job" && item.failed && (
@@ -297,7 +297,7 @@ function JobRow({ item, terminalId, agentName, now, t }: { item: BarItem; termin
             aria-label={t.jobBar.dismiss}
             onClick={() => useJobBarUi.getState().dismiss(terminalId, [item.key])}
           >
-            <X size={12} aria-hidden="true" />
+            <X size={13} strokeWidth={1.75} aria-hidden="true" />
           </button>
         )}
       </span>

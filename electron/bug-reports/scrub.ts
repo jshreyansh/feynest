@@ -169,7 +169,7 @@ function replaceNamedTerms(text: string, terms: readonly string[] | undefined, p
 }
 
 const KNOWN_KEY_TOKEN_RE =
-  /\b(?:fs_[A-Za-z0-9_-]{12,}|adm_[A-Za-z0-9_-]{12,}|(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{16,}|npm_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{20,})\b/g;
+  /\b(?:pdl_(?:live|sdbx)_apikey_[A-Za-z0-9_-]{12,}|fs_[A-Za-z0-9_-]{12,}|adm_[A-Za-z0-9_-]{12,}|(?:sk|pk|rk)_(?:live|test)_[A-Za-z0-9]{16,}|whsec_[A-Za-z0-9]{16,}|npm_[A-Za-z0-9]{20,}|hf_[A-Za-z0-9]{20,})\b/g;
 
 const ENV_SECRET_RE =
   /(\b[A-Z0-9_]*(?:SECRET|TOKEN|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|AUTH_?KEY|CREDENTIAL|COOKIE|SESSION_?ID|SIGNING_?KEY|CLIENT_SECRET|WEBHOOK_SECRET|DATABASE_URL|CONN(?:ECTION)?_STR(?:ING)?)[A-Z0-9_]*\s*[:=]\s*["']?)(\[[a-z:_-]+\]|[^\s"'`,;)\]}]+)(["']?)/gi;
@@ -205,6 +205,10 @@ export function scrubText(input: string, context?: ScrubContext): ScrubResult {
 
   // 3. URL credentials, queries, and fragments (before general path scrubbing so URL paths aren't mangled).
   out = scrubUrls(out);
+
+  // Quoted JSON and shell values may contain spaces; redact the entire value.
+  out = out.replace(/(\b[A-Z0-9_]*(?:SECRET|TOKEN|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|CREDENTIAL|COOKIE|SESSION_?ID|DATABASE_URL)[A-Z0-9_]*["']?\s*[:=]\s*)("[^"\r\n]*"|'[^'\r\n]*')/gi,
+    (_full, prefix: string) => `${prefix}[secret]`);
 
   // 4. KEY=value secret assignments.
   out = out.replace(ENV_SECRET_RE, (full, prefix: string, value: string, suffix: string) => {
@@ -292,7 +296,8 @@ export function extractScrubNamesFromSnapshot(
       if (typeof canvas.name === "string" && canvas.name.trim().length >= 3) {
         workdesks.add(canvas.name.trim());
       }
-      const projects = Array.isArray(canvas.projects) ? canvas.projects : [];
+      const scene = canvas.scene && typeof canvas.scene === "object" ? canvas.scene as Record<string, unknown> : canvas;
+      const projects = Array.isArray(scene.projects) ? scene.projects : [];
       for (const p of projects) {
         if (!p || typeof p !== "object") continue;
         const proj = p as Record<string, unknown>;
@@ -306,6 +311,8 @@ export function extractScrubNamesFromSnapshot(
           if (!wt || typeof wt !== "object") continue;
           const w = wt as Record<string, unknown>;
           if (typeof w.branch === "string" && w.branch.trim().length >= 3) branches.add(w.branch.trim());
+          // SceneDocument worktrees persist their branch label as `name`.
+          if (typeof w.name === "string" && w.name.trim().length >= 3) branches.add(w.name.trim());
           if (typeof w.name === "string" && w.name.trim().length >= 3) repos.add(w.name.trim());
         }
       }

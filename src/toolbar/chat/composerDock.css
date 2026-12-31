@@ -19,7 +19,8 @@
   backdrop-filter: var(--glass-filter);
   -webkit-backdrop-filter: var(--glass-filter);
   border: 1px solid var(--chrome-edge);
-  box-shadow: var(--chrome-highlight), var(--shadow-elev-1);
+  /* No outer shadow: the sheets scroll, so they'd cut it into a square. */
+  box-shadow: var(--chrome-highlight);
   overflow: clip;
 }
 
@@ -78,13 +79,12 @@
   min-height: calc(36px * var(--chat-scale, 1));
   padding: 6px 10px 6px 14px;
   border-bottom: 1px solid var(--divider);
-  background: var(--status-warn-soft);
 }
 
 .tc-dock-source {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
   flex: 1;
   font-size: var(--text-sm);
@@ -101,8 +101,8 @@
 
 .tc-dock-dot {
   flex-shrink: 0;
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: var(--radius-pill);
   background: var(--status-warn);
 }
@@ -177,9 +177,10 @@
 .tc-dock-pager {
   display: inline-flex;
   align-items: center;
-  gap: 1px;
-  padding: 1px;
+  gap: 0;
+  padding: 2px;
   border-radius: var(--radius-ctrl);
+  corner-shape: squircle;
   background: var(--fill-hover);
 }
 
@@ -193,9 +194,12 @@
   color: var(--text-muted);
   background: none;
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-ctrl);
+  corner-shape: squircle;
   cursor: pointer;
+  transition: background var(--duration-quick) var(--ease-standard), color var(--duration-quick) var(--ease-standard);
 }
+.tc-dock-pager > .tc-dock-icon-btn { width: 24px; height: 24px; border-radius: calc(var(--radius-ctrl) - 2px); }
 .tc-dock-icon-btn:hover {
   color: var(--text-primary);
   background: var(--fill-hover);
@@ -212,17 +216,19 @@
   display: inline-flex;
   align-items: center;
   gap: 3px;
-  height: var(--control-sm);
+  height: 24px;
   padding: 0 6px;
   font: inherit;
-  font-size: var(--text-sm);
+  font-size: var(--text-xs);
   font-weight: var(--weight-medium);
   color: var(--text-primary);
   background: none;
   border: 0;
-  border-radius: 6px;
+  border-radius: calc(var(--radius-ctrl) - 2px);
+  corner-shape: squircle;
   white-space: nowrap;
   cursor: pointer;
+  transition: background var(--duration-quick) var(--ease-standard);
 }
 .tc-dock-pos-btn:hover {
   background: var(--fill-hover);
@@ -232,8 +238,8 @@
 .tc-dock-jump {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 6px 8px 8px;
+  gap: 6px;
+  padding: 6px 4px 8px;
   border-bottom: 1px solid var(--divider);
   background: var(--surface-inset);
   outline: none;
@@ -244,11 +250,9 @@
   gap: 1px;
 }
 .tc-dock-jump-head {
-  padding: 4px 6px 2px;
+  padding: 4px 10px 2px;
   font-size: var(--text-xs);
   font-weight: var(--weight-medium);
-  letter-spacing: 0.03em;
-  text-transform: uppercase;
   color: var(--text-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -257,10 +261,11 @@
 .tc-dock-jump-row {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   width: 100%;
   min-width: 0;
-  padding: 5px 7px;
+  min-height: calc(28px * var(--chat-scale, 1));
+  padding: 4px 10px;
   font: inherit;
   font-size: var(--text-sm);
   color: var(--text-secondary);
@@ -270,6 +275,7 @@
   corner-shape: squircle;
   text-align: left;
   cursor: pointer;
+  transition: background var(--duration-instant) var(--ease-standard);
 }
 .tc-dock-jump-row:hover,
 .tc-dock-jump-row[data-active] {
@@ -301,8 +307,8 @@
   padding: 1px 6px;
   border-radius: var(--radius-pill);
   font-size: var(--text-xs);
-  color: var(--status-info-ink);
-  background: var(--status-info-soft);
+  color: var(--text-secondary);
+  background: var(--fill-selected);
 }
 
 .tc-dock-body {
@@ -382,7 +388,6 @@
   gap: 8px;
   min-height: calc(36px * var(--chat-scale, 1));
   padding: 4px 10px 4px 14px;
-  background: var(--status-warn-soft);
 }
 .tc-dock-folded-main {
   display: flex;
@@ -438,9 +443,10 @@
   corner-shape: squircle;
   white-space: nowrap;
   cursor: pointer;
+  transition: background var(--duration-quick) var(--ease-standard);
 }
 .tc-dock-answer-btn:hover {
-  opacity: 0.9;
+  background: color-mix(in srgb, var(--accent) 88%, var(--text-primary));
 }
 
 /* ── Slot 2: QueuedStrip + 5-second Undo bar ──────────────────────── */
@@ -462,14 +468,14 @@
   align-items: center;
   gap: 8px;
   min-width: 0;
-  min-height: calc(34px * var(--chat-scale, 1));
-  padding: 5px 10px 5px 14px;
+  min-height: calc(36px * var(--chat-scale, 1));
+  padding: 4px 10px 4px 14px;
   font-size: var(--text-sm);
 }
 .tc-dock-qtag {
   flex-shrink: 0;
-  font-family: var(--font-mono);
   font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
   color: var(--text-muted);
   white-space: nowrap;
 }
@@ -479,16 +485,18 @@
   gap: 2px;
   flex-shrink: 0;
   height: calc(24px * var(--chat-scale, 1));
-  margin-right: 8px;
-  padding: 0 6px;
+  margin-right: 10px;
+  padding: 0 7px;
   font: inherit;
   font-size: var(--text-xs);
   font-variant-numeric: tabular-nums;
-  color: var(--text-muted);
+  color: var(--text-secondary);
   background: var(--fill-hover);
   border: 0;
-  border-radius: 6px;
+  border-radius: var(--radius-ctrl);
+  corner-shape: squircle;
   cursor: pointer;
+  transition: background var(--duration-quick) var(--ease-standard), color var(--duration-quick) var(--ease-standard);
 }
 .tc-dock-qmore:hover {
   color: var(--text-primary);
@@ -505,7 +513,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  min-height: calc(32px * var(--chat-scale, 1));
+  min-height: calc(36px * var(--chat-scale, 1));
   padding: 4px 10px 4px 14px;
   border-top: 1px solid var(--divider);
   background: var(--surface-inset);
@@ -554,23 +562,53 @@
 .tc-dock-act-body {
   display: flex;
   flex-direction: column;
-  border-bottom: 1px solid var(--divider);
 }
-.tc-dock-act-queue {
-  padding: 4px 6px 6px;
+/* A long drawer scrolls between its top and its own line, so the tray keeps its
+   shape and the way to close it is never scrolled out of reach. Beside another
+   sheet the sheets scroll as one instead (index.css). */
+.tc-composer-sheets > .tc-dock-unified:only-child:has(> .tc-dock-activity[data-open]) {
+  flex-shrink: 1;
+  min-height: 0;
+}
+.tc-dock-unified:only-child > .tc-behind { flex-shrink: 0; }
+.tc-dock-unified:only-child > .tc-dock-activity[data-open] {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 1;
+  min-height: 0;
+}
+.tc-dock-unified:only-child > .tc-dock-activity[data-open] > .tc-dock-act-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  /* More below fades out, so a row cut by the edge never reads as a stray line.
+     Nothing to scroll means no timeline, so a short drawer has no fade. */
+  mask-image: linear-gradient(to bottom, black calc(100% - var(--tc-dock-fade)), transparent);
+  animation: tc-dock-fade linear both;
+  animation-timeline: scroll(self);
+  animation-range: calc(100% - 28px) 100%;
+}
+@property --tc-dock-fade {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes tc-dock-fade {
+  from { --tc-dock-fade: 28px; }
+  to { --tc-dock-fade: 0px; }
+}
+.tc-dock-activity[data-open] > .tc-dock-act-line {
+  flex-shrink: 0;
   border-top: 1px solid var(--divider);
 }
 .tc-dock-act-linked-list {
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 0 8px 8px;
+  padding: 2px 10px 10px;
 }
 .tc-dock-act-qnote {
-  margin-left: auto;
   font-size: var(--text-xs);
-  letter-spacing: 0;
-  text-transform: none;
   color: var(--status-warn-ink);
 }
 
@@ -618,7 +656,7 @@
 .tc-dock-act-summary {
   display: flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
   flex: 1;
   overflow: hidden;
@@ -668,6 +706,14 @@
 .tc-act-count[data-count="failed"],
 .tc-act-count[data-count="updates"],
 .tc-act-count[data-count="task"] { flex: 0 1 auto; }
+/* One line, whole counts only: what doesn't fit wraps out of sight (the drawer
+   still has it), so counts never run over each other. */
+.tc-dock-act-summary {
+  flex-wrap: wrap;
+  height: calc(20px * var(--chat-scale, 1));
+  overflow: hidden;
+}
+.tc-dock-act-summary > .tc-act-count { height: 100%; max-width: 100%; }
 .tc-act-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tc-act-age { flex: none; font-variant-numeric: tabular-nums; }
 .tc-act-count[data-tone="needs"] { color: var(--status-warn-ink); font-weight: var(--weight-medium); }
@@ -682,13 +728,9 @@
 }
 .tc-act-count[data-tone="needs"] .tc-act-dot,
 .tc-act-count[data-tone="waiting"] .tc-act-dot {
-  width: 7px;
-  height: 7px;
   background: var(--status-warn);
 }
 .tc-act-count[data-tone="failed"] .tc-act-dot {
-  width: 7px;
-  height: 7px;
   background: var(--status-err);
 }
 /* Healthy working uses neutral pulse dot — NEVER green! */
@@ -713,7 +755,8 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 10px 6px 14px;
+  min-height: calc(36px * var(--chat-scale, 1));
+  padding: 4px 10px 4px 14px;
   font-size: var(--text-sm);
   color: var(--text-secondary);
 }
@@ -727,11 +770,11 @@
 .tc-dock-why-toggle {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   width: 100%;
   min-width: 0;
-  min-height: calc(30px * var(--chat-scale, 1));
-  padding: 4px 12px;
+  min-height: calc(32px * var(--chat-scale, 1));
+  padding: 4px 14px;
   font: inherit;
   font-size: var(--text-xs);
   color: var(--text-muted);
@@ -739,6 +782,7 @@
   border: 0;
   text-align: left;
   cursor: pointer;
+  transition: background var(--duration-quick) var(--ease-standard), color var(--duration-quick) var(--ease-standard);
 }
 .tc-dock-why-toggle:hover {
   background: var(--fill-hover);
@@ -779,8 +823,7 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding: 6px 12px 10px 28px;
-  background: var(--surface-inset);
+  padding: 2px 14px 12px 34px;
   font-size: var(--text-xs);
   color: var(--text-secondary);
 }
@@ -809,15 +852,46 @@
 }
 .tc-dock-why-age {
   margin-left: auto;
-  font-family: var(--font-mono);
   color: var(--text-muted);
 }
 
 /* Drawer sections and their agents */
 .tc-act-section + .tc-act-section { border-top: 1px solid var(--divider); }
-.tc-act-section > .tc-section-head { min-height: 34px; padding: 5px 10px 3px 14px; }
-.tc-act-more { margin: 0 10px 6px; }
-.tc-agent-list { margin: 0; padding: 0 0 4px; list-style: none; }
+/* Every row of the drawer starts at 14px and its hover fill sits 4px in from
+   the edge; what a row says starts at 40px, past a 16px mark. */
+.tc-act-section { padding-bottom: 6px; }
+.tc-act-section > .tc-section-head { min-height: 32px; padding: 6px 10px 0 14px; }
+.tc-act-section > .tc-section-head .tc-eyebrow {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  letter-spacing: 0;
+  text-transform: none;
+  color: var(--text-secondary);
+}
+.tc-act-section > .tc-section-head .tc-count {
+  font-size: var(--text-xs);
+  font-weight: var(--weight-regular);
+  color: var(--text-muted);
+}
+.tc-act-more { margin: 2px 4px 0; }
+.tc-agent-list { margin: 0; padding: 0; list-style: none; }
+.tc-agent-list .tc-agent-row { margin-inline: 4px; }
+.tc-agent-list .tc-row-actions { padding-right: 6px; }
+/* One size of button in the drawer, its More menu too. */
+.tc-agent-narrow .tc-dropdown {
+  height: calc(24px * var(--chat-scale, 1));
+  min-height: 0;
+  padding-inline: 9px;
+  border-color: var(--divider-strong);
+  border-radius: var(--radius-ctrl);
+  corner-shape: squircle;
+  font-size: var(--text-xs);
+}
+.tc-act-section .tc-btn {
+  height: calc(24px * var(--chat-scale, 1));
+  padding-inline: 9px;
+  font-size: var(--text-xs);
+}
 .tc-agent-glyph { width: 16px; height: 16px; flex: none; object-fit: contain; color: var(--text-muted); }
 /* An agent that's gone can't be opened, but its line is still read. A row
    without buttons is itself the .tc-row. */
@@ -827,20 +901,20 @@
 .tc-agent-narrow { display: none; }
 .tc-agent-error {
   margin: 0;
-  padding: 0 12px 8px;
+  padding: 0 14px 8px;
   font-size: var(--text-xs);
   color: var(--status-err-ink);
 }
-.tc-agent-list .tc-agent-error { padding-left: 42px; }
+.tc-agent-list .tc-agent-error { padding-left: 40px; }
 .tc-agent-extra {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 6px 8px;
   min-width: 0;
-  padding: 0 8px 4px 42px;
+  padding: 0 10px 4px 40px;
 }
-.tc-agent-on-task .tc-agent-extra { padding-left: 28px; }
+.tc-agent-on-task .tc-agent-extra { padding: 0 0 4px 14px; }
 .tc-agent-extra-text {
   flex: 1 1 140px;
   min-width: 0;
@@ -967,8 +1041,8 @@ button.tc-result-who:hover .tc-result-name { text-decoration: underline; text-un
 .tc-finish-list {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding-left: 20px;
+  gap: 1px;
+  padding-left: 12px;
   min-width: 0;
 }
 .tc-finish-item {
@@ -981,11 +1055,13 @@ button.tc-result-who:hover .tc-result-name { text-decoration: underline; text-un
   align-items: center;
   flex-wrap: wrap;
   gap: 4px 10px;
-  padding: 5px 8px;
+  min-height: 28px;
+  padding: 4px 10px;
   border-radius: var(--radius-ctrl);
   corner-shape: squircle;
   font-size: var(--text-sm);
   min-width: 0;
+  transition: background var(--duration-instant) var(--ease-standard);
 }
 .tc-finish-row:hover {
   background: var(--fill-hover);
@@ -1067,9 +1143,10 @@ button.tc-finish-who:hover .tc-finish-name {
   border-radius: var(--radius-pill);
   white-space: nowrap;
   cursor: pointer;
+  transition: background var(--duration-quick) var(--ease-standard);
 }
 .tc-tray-ask-pill:hover {
-  filter: brightness(1.06);
+  background: color-mix(in srgb, var(--status-warn) 24%, transparent);
 }
 
 /* ── Responsive @container rules: Small (400-520px) & Shrunk (280-360px) ── */
@@ -1081,6 +1158,10 @@ button.tc-finish-who:hover .tc-finish-name {
 
 @container (max-width: 420px) {
   .tc-act-count:nth-child(n + 3) { display: none; }
+  /* A finish or a failure shortens here; it never drops off the line. */
+  .tc-act-count[data-count="finished"],
+  .tc-act-count[data-count="failed"],
+  .tc-act-count[data-count="updates"] { flex: 1 1 104px; }
   .tc-agent-row.tc-row,
   .tc-agent-row > .tc-row { align-items: flex-start; }
   .tc-agent-wide { display: none; }
@@ -1102,7 +1183,7 @@ button.tc-finish-who:hover .tc-finish-name {
     row-gap: 4px;
   }
   .tc-dock-source {
-    flex: 1 1 160px;
+    flex: 1 1 88px;
   }
   .tc-dock-controls {
     margin-left: auto;
@@ -1124,7 +1205,7 @@ button.tc-finish-who:hover .tc-finish-name {
     padding: 6px 10px;
   }
   .tc-dock-qtext {
-    flex: 1 1 160px;
+    flex: 1 1 88px;
   }
   .tc-dock-qacts {
     margin-left: auto;

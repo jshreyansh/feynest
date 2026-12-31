@@ -21,7 +21,7 @@ export function NotificationsPage({ onClose }: { onClose: () => void }) {
       <div className="flex flex-1 flex-col gap-5 overflow-y-auto px-6 py-5">
         {/* All 5 Attention Switches */}
         <SettingsSection
-          title={t["attention.settingsGroup"]}
+          title={t.settings_alerts}
           subtitle={t["attention.settingsHint"]}
           sectionId="notifications-attention"
         >
@@ -79,30 +79,18 @@ export function NotificationsPage({ onClose }: { onClose: () => void }) {
         {/* Notch Island (macOS) with ALL 5 Sub-Controls */}
         {isMac && (
           <SettingsSection
-            title="Notch Island · ⌃⌥Space"
-            subtitle="Shows your agents at the top of the screen while you're in other apps."
+            title={t.notch_settings.title}
+            subtitle={t.notch_settings.subtitle}
             sectionId="notch-island"
-            action={
-              notchPrefs.enabled ? (
-                <Button
-                  size="sm"
-                  tone="quiet"
-                  data-notch-preview-btn=""
-                  onClick={() => void window.feynest?.notch?.preview()}
-                >
-                  Toggle preview
-                </Button>
-              ) : undefined
-            }
           >
             <SettingsGroup>
               <SettingsRow
-                label="Enable Notch Island"
-                description="Monitor agents, chat with Manager, approve tools, and answer questions from any app or Space."
+                label={t.notch_settings.enable}
+                description={t.notch_settings.enableDesc}
               >
                 <OnOffSwitch
                   value={notchPrefs.enabled}
-                  label="Enable Notch Island"
+                  label={t.notch_settings.enable}
                   onChange={(enabled) => setNotchPrefs({ enabled })}
                 />
               </SettingsRow>
@@ -110,35 +98,35 @@ export function NotificationsPage({ onClose }: { onClose: () => void }) {
               {notchPrefs.enabled && (
                 <>
                   <SettingsRow
-                    label="Show on"
-                    description="Choose which display hosts the Notch Island in multi-monitor setups."
+                    label={t.notch_settings.showOn}
+                    description={t.notch_settings.showOnDesc}
                   >
                     <Segmented
                       as="radio"
-                      label="Show Notch Island on display"
+                      label={t.notch_settings.showOnAria}
                       value={notchPrefs.displayMode}
                       options={[
-                        { value: "auto", label: "Auto (notch)" },
-                        { value: "primary", label: "Main" },
-                        { value: "builtin", label: "Built-in" },
-                        { value: "cursor", label: "Follow mouse" },
+                        { value: "auto", label: t.notch_settings.auto },
+                        { value: "primary", label: t.notch_settings.main },
+                        { value: "builtin", label: t.notch_settings.builtin },
+                        { value: "cursor", label: t.notch_settings.mouse },
                       ]}
                       onChange={(displayMode) => setNotchPrefs({ displayMode })}
                     />
                   </SettingsRow>
 
                   <SettingsRow
-                    label="When Feynest is active"
-                    description="Auto-silent hides the island completely while you are working inside Feynest."
+                    label={t.notch_settings.active}
+                    description={t.notch_settings.activeDesc}
                   >
                     <Segmented
                       as="radio"
-                      label="Notch Island visibility when Feynest is active"
+                      label={t.notch_settings.activeAria}
                       value={notchPrefs.presenceMode}
                       options={[
-                        { value: "auto-silent", label: "Silent in Feynest" },
-                        { value: "urgent-only", label: "Urgent only" },
-                        { value: "always", label: "Always show" },
+                        { value: "auto-silent", label: t.notch_settings.silent },
+                        { value: "urgent-only", label: t.notch_settings.urgent },
+                        { value: "always", label: t.notch_settings.always },
                       ]}
                       onChange={(presenceMode) =>
                         setNotchPrefs({ presenceMode })
@@ -148,17 +136,17 @@ export function NotificationsPage({ onClose }: { onClose: () => void }) {
 
                   {notchPrefs.presenceMode === "auto-silent" && (
                     <SettingsRow
-                      label="When away & idle"
-                      description="Keep the small bar at the top of the screen while you're away, or show it only while agents are working."
+                      label={t.notch_settings.idle}
+                      description={t.notch_settings.idleDesc}
                       indent
                     >
                       <Segmented
                         as="radio"
-                        label="Notch Island behavior when away and idle"
+                        label={t.notch_settings.idleAria}
                         value={notchPrefs.idleBehavior}
                         options={[
-                          { value: "always-bar", label: "Always rest" },
-                          { value: "running-only", label: "Active only" },
+                          { value: "always-bar", label: t.notch_settings.rest },
+                          { value: "running-only", label: t.notch_settings.running },
                         ]}
                         onChange={(idleBehavior) =>
                           setNotchPrefs({ idleBehavior })
@@ -168,26 +156,27 @@ export function NotificationsPage({ onClose }: { onClose: () => void }) {
                   )}
 
                   <SettingsRow
-                    label="Auto-peek urgent approvals"
-                    description="Briefly unfold a non-focus-stealing action card when an agent needs permission while you are in another app."
+                    label={t.notch_settings.peek}
+                    description={t.notch_settings.peekDesc}
                   >
                     <OnOffSwitch
                       value={notchPrefs.urgentPeek}
-                      label="Auto-peek urgent approvals"
+                      label={t.notch_settings.peek}
                       onChange={(urgentPeek) => setNotchPrefs({ urgentPeek })}
                     />
                   </SettingsRow>
 
                   <SettingsRow
-                    label="Preview Notch Island"
-                    description="Open the drawer right now to check Manager chat, approvals, and usage."
+                    label={t.notch_settings.preview}
+                    description={t.notch_settings.previewDesc}
                   >
                     <Button
                       size="sm"
                       tone="neutral"
+                      data-notch-preview-btn=""
                       onClick={() => void window.feynest?.notch?.preview()}
                     >
-                      Toggle preview
+                      {t.notch_settings.toggle}
                     </Button>
                   </SettingsRow>
                 </>

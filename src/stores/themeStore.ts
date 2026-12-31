@@ -107,8 +107,10 @@ try {
     };
     if (typeof mq.addEventListener === "function") {
       mq.addEventListener("change", onChange);
+      import.meta.hot?.dispose(() => mq.removeEventListener("change", onChange));
     } else if (typeof mq.addListener === "function") {
       mq.addListener(onChange);
+      import.meta.hot?.dispose(() => mq.removeListener(onChange));
     }
   }
 } catch {}

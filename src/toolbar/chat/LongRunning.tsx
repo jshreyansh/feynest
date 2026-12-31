@@ -1,5 +1,6 @@
-import { useMemo, useState } from "react";
-import { ChevronDown } from "lucide-react";
+import { useId, useMemo, useState } from "react";
+import { Check, ChevronDown, ChevronRight, Circle, type LucideIcon } from "lucide-react";
+import { Button } from "../../components/ui/parts";
 import { useT } from "../../i18n/useT";
 import type { ChatTranscript } from "../../../shared/chat-transcript";
 import type { PlanStep } from "../../../shared/chat-events";
@@ -50,25 +51,27 @@ export function UsageMeter({
   return <ContextUsage transcript={transcript} agent={agent} terminalId={terminalId} />;
 }
 
-const STEP_MARK: Record<PlanStep["status"], { mark: string; color: string }> = {
-  done: { mark: "✓", color: "var(--status-ok-ink)" },
-  active: { mark: "▸", color: "var(--accent)" },
-  pending: { mark: "○", color: "var(--text-muted)" },
+const STEP_ICON: Record<PlanStep["status"], { icon: LucideIcon; color: string }> = {
+  done: { icon: Check, color: "var(--text-muted)" },
+  active: { icon: ChevronRight, color: "var(--text-primary)" },
+  pending: { icon: Circle, color: "var(--text-muted)" },
 };
 
 /** The agent's plan, as a checklist. */
 export function PlanSteps({ steps }: { steps: readonly PlanStep[] }) {
   return (
     <div className="flex flex-col gap-1 text-[length:var(--text-base)]">
-      {steps.map((step, i) => (
+      {steps.map((step, i) => {
+        const { icon: Icon, color } = STEP_ICON[step.status];
+        return (
         <div key={i} className="flex gap-2">
-          <span className="shrink-0" style={{ color: STEP_MARK[step.status].color }} aria-hidden="true">
-            {STEP_MARK[step.status].mark}
+          <span className="flex h-[1.5em] w-3.5 shrink-0 items-center justify-center" style={{ color }} aria-hidden="true">
+            <Icon size={step.status === "pending" ? 8 : 14} strokeWidth={1.75} />
           </span>
           <span
             className={
               step.status === "done"
-                ? "text-[var(--text-muted)] line-through"
+                ? "text-[var(--text-muted)]"
                 : step.status === "active"
                   ? "text-[var(--text-primary)]"
                   : "text-[var(--text-secondary)]"
@@ -77,7 +80,8 @@ export function PlanSteps({ steps }: { steps: readonly PlanStep[] }) {
             {step.text}
           </span>
         </div>
-      ))}
+        );
+      })}
     </div>
   );
 }
@@ -91,25 +95,22 @@ export function PlanCard({ transcript }: { transcript: ChatTranscript }) {
   const done = steps.filter((s) => s.status === "done").length;
   const current = steps.find((s) => s.status === "active") ?? steps.find((s) => s.status === "pending");
   return (
-    <div className="mx-3 mb-2 tc-sq-card border border-[var(--border)] px-3 py-2">
-      <button
-        type="button"
-        className="flex w-full items-center gap-2 text-left text-[length:var(--text-sm)] text-[var(--text-muted)]"
-        onClick={() => setOpen((v) => !v)}
-        aria-expanded={open}
-      >
-        <span className="uppercase tracking-[0.06em]">{t.chat_plan}</span>
+    <div className="tc-plan-card">
+      <button type="button" className="tc-plan-head" onClick={() => setOpen((v) => !v)} aria-expanded={open}>
+        <span className="font-medium text-[var(--text-secondary)]">{t.chat_plan}</span>
         <span className="tabular-nums">
           {done}/{steps.length}
         </span>
-        {!open && current && (
-          <span className="min-w-0 flex-1 truncate text-[length:var(--text-sm)] text-[var(--text-secondary)]">
-            {current.text}
-          </span>
-        )}
+        <span className="min-w-0 flex-1 truncate text-[var(--text-primary)]">{!open && current?.text}</span>
+        <ChevronDown
+          size={14}
+          strokeWidth={1.75}
+          aria-hidden="true"
+          className={`shrink-0 transition-transform duration-quick ${open ? "" : "rotate-180"}`}
+        />
       </button>
       {open && (
-        <div className="mt-1.5">
+        <div className="px-3 pb-2.5 pt-0.5">
           <PlanSteps steps={steps} />
         </div>
       )}
@@ -153,15 +154,11 @@ export function LimitCard({
   const resets = resetLabel(transcript.limit.resetsAt);
   if (waitUntil) {
     return (
-      <div className="mx-3 mb-2 flex items-center gap-2 tc-sq-card border border-[var(--border)] px-3 py-2 text-[length:var(--text-sm)] text-[var(--text-muted)]">
+      <div className="mx-3 mb-2 flex items-center gap-2 tc-sq-card border border-[var(--divider)] px-3 py-2 text-[length:var(--text-sm)] text-[var(--text-muted)]">
         <span className="min-w-0 flex-1">{t.chat_limit_waiting(resetLabel(waitUntil) ?? "", queued)}</span>
-        <button
-          type="button"
-          className="tc-rail-btn min-h-7 px-2 py-1 text-[length:var(--text-sm)] text-[var(--text-secondary)]"
-          onClick={() => void waitForChatLimit(terminalId, null)}
-        >
+        <Button size="sm" tone="quiet" onClick={() => void waitForChatLimit(terminalId, null)}>
           {t.cancel}
-        </button>
+        </Button>
       </div>
     );
   }
@@ -193,32 +190,20 @@ export function LimitCard({
       </div>
       {failure && <FailureRaw failure={failure} />}
       <div className="flex flex-wrap gap-1.5">
-        <button
-          type="button"
-          className="tc-rail-btn min-h-8 border border-[var(--border-hover)] px-3 py-1 text-[length:var(--text-sm)] font-medium text-[var(--text-primary)]"
-          onClick={() => openChatHandoff(terminalId, "limit")}
-        >
+        <Button size="sm" tone="neutral" onClick={() => openChatHandoff(terminalId, "limit")}>
           {bestAlternateAccount
-            ? `Continue in new chat on ${bestAlternateAccount.label} (handoff)…`
-            : "Continue in another harness…"}
-        </button>
+            ? t.cbar.continueOn(bestAlternateAccount.label)
+            : t.cbar.continueInAnother}
+        </Button>
         {handOver && (
-          <button
-            type="button"
-            className="tc-rail-btn min-h-8 border border-[var(--border)] px-3 py-1 text-[length:var(--text-sm)] text-[var(--text-secondary)]"
-            onClick={handOver.run}
-          >
+          <Button size="sm" tone="neutral" onClick={handOver.run}>
             {handOver.label}
-          </button>
+          </Button>
         )}
         {resets && (
-          <button
-            type="button"
-            className="tc-rail-btn min-h-8 border border-[var(--border)] px-3 py-1 text-[length:var(--text-sm)] text-[var(--text-secondary)]"
-            onClick={wait}
-          >
+          <Button size="sm" tone="neutral" onClick={wait}>
             {t.chat_limit_wait(resets)}
-          </button>
+          </Button>
         )}
         <HandOverStuck stuck={stuck} />
       </div>
@@ -254,6 +239,7 @@ export function CompactedDivider({
   noteId?: string;
 }) {
   const [open, setOpen] = useState(false);
+  const bodyId = useId();
   const chatId = useChatId();
   const transcriptMessages = useManagerChatStore((s) =>
     chatId ? s.transcripts[chatId]?.messages : undefined,
@@ -275,17 +261,18 @@ export function CompactedDivider({
     : t.chat_compacted;
 
   return (
-    <div className="tc-compact-divider" role="separator">
+    <div className="tc-compact-divider">
       <button
         type="button"
         className="tc-compact-divider-btn"
         aria-expanded={open}
+        aria-controls={open ? bodyId : undefined}
         onClick={() => setOpen((v) => !v)}
       >
         <span className="tc-compact-divider-line" aria-hidden="true" />
         <span className="tc-compact-divider-label">
           <span>{headline}</span>
-          {when && <span className="tc-mono text-[var(--text-muted)]">· {when}</span>}
+          {when && <span className="tabular-nums text-[var(--text-muted)]">· {when}</span>}
           <ChevronDown
             size={12}
             strokeWidth={1.75}
@@ -297,11 +284,8 @@ export function CompactedDivider({
       </button>
 
       {open && (
-        <div className="tc-compact-divider-body">
-          <div className="flex items-baseline justify-between gap-2">
-            <span className="tc-compact-divider-heading">Feynest added these back</span>
-            {when && <span className="tc-mono text-[var(--text-muted)]">{when}</span>}
-          </div>
+        <div id={bodyId} className="tc-compact-divider-body">
+          <span className="tc-compact-divider-heading">{t.cbar.addedBack}</span>
           {extracted.items.length > 0 ? (
             <ul className="tc-compact-divider-list">
               {extracted.items.map((item, idx) => (
@@ -310,10 +294,7 @@ export function CompactedDivider({
             </ul>
           ) : (
             <span>
-              No separate active delegations or tasks were re-attached after this summary.
-              {preTokens
-                ? ` Earlier turns were summarised by the agent from ${formatTokens(preTokens)} tokens.`
-                : " Earlier turns were summarised by the agent to stay within the context window."}
+              {t.cbar.nothingAddedBack}
             </span>
           )}
         </div>

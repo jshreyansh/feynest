@@ -789,7 +789,7 @@ export class ApiServer {
     if (method === "POST" && pathname === "/worktree/verify-merge") {
       // It runs a command: only for the manager, who has to prove it (checked above).
       if (!caller) throw Object.assign(new Error("Only the workdesk's manager can verify a merge, with its own terminal's credentials."), { status: 403, code: "not_workspace_manager" });
-      return this.worktreeVerifyMerge(body);
+      return this.worktreeVerifyMerge(body, caller);
     }
     if (method === "DELETE" && pathname === "/worktree") {
       return this.worktreeRemove(url);
@@ -982,7 +982,7 @@ export class ApiServer {
       return this.terminalRemember(id, body);
     }
     if (method === "GET" && pathname === "/workspace/nodes") {
-      return this.workspaceNodes(url.searchParams.get("for") ?? caller, url.searchParams.get("all") === "1");
+      return this.workspaceNodes(caller ?? url.searchParams.get("for"), url.searchParams.get("all") === "1");
     }
     if (method === "GET" && pathname.match(/^\/workspace\/node\/[^/]+\/[^/]+$/)) {
       const parts = pathname.split("/");
@@ -2636,18 +2636,18 @@ export class ApiServer {
 
   /** Backs the get_node_state MCP tool — open to any terminal, no gating. */
   private async workspaceNodeState(kind: string, id: string, caller?: string | null) {
+    const actor = caller ? await this.requireKnownWorkdesk(caller) : null;
+    const workdeskId = actor?.workdesk ?? ((await this.execRenderer("window.__tcApi.getActiveCanvasId()")) as string);
     if (kind === "pin" || kind === "task" || kind === "note") {
-      const task = kind === "note" ? null : this.deps.taskStore.all().find((t) => t.id === id);
+      const task = kind === "note" ? null : this.deps.taskStore.get(workdeskId, id);
       if (task) return { ...task, kind: "task", work: task.kind, column: columnOf(task) };
-      return this.execRenderer(`window.__tcApi.getNodeState("note", ${JSON.stringify(id)})`);
+      return this.execRenderer(`window.__tcApi.getNodeState("note", ${JSON.stringify(id)}, ${JSON.stringify(workdeskId)})`);
     }
     if (kind !== "terminal" && kind !== "browser") {
       throw Object.assign(new Error(`Unsupported node kind: ${kind}`), {
         status: 400,
       });
     }
-    const actor = caller ? await this.taskTerminal(caller).catch(() => null) : null;
-    const workdeskId = actor?.workdesk;
     const state = (await this.execRenderer(
       workdeskId
         ? `window.__tcApi.getNodeState(${JSON.stringify(kind)}, ${JSON.stringify(id)}, ${JSON.stringify(workdeskId)})`
@@ -2702,7 +2702,7 @@ export class ApiServer {
    * left off" is a real read, not aspirational.
    */
   private async workspaceSummary(callerTerminalId?: string | null) {
-    const actor = callerTerminalId ? await this.taskTerminal(callerTerminalId).catch(() => null) : null;
+    const actor = callerTerminalId ? await this.requireKnownWorkdesk(callerTerminalId) : null;
     const canvasId =
       actor?.workdesk ??
       ((await this.execRenderer("window.__tcApi.getActiveCanvasId()")) as string);
@@ -3703,12 +3703,14 @@ export class ApiServer {
     throw Object.assign(new Error("That isn't a delegation you can cancel. Only whoever delegated it, or its workdesk's manager, can."), { status: 403, code: "not_delegation_owner" });
   }
 
-  private async worktreeVerifyMerge(body: any) {
+  private async worktreeVerifyMerge(body: any, caller: string) {
     const repoPath = typeof body?.repoPath === "string" ? body.repoPath.trim() : "";
     const worktreePath = typeof body?.worktreePath === "string" ? body.worktreePath.trim() : "";
     if (!repoPath || !worktreePath) {
       throw Object.assign(new Error("repoPath and worktreePath are required"), { status: 400 });
     }
+    const actor = await this.requireKnownWorkdesk(caller);
+    await this.projectHolding(worktreePath, actor.workdesk);
     const targetBranch = typeof body?.targetBranch === "string" && body.targetBranch.trim() ? body.targetBranch.trim() : undefined;
     const verifyCommand = typeof body?.verifyCommand === "string" && body.verifyCommand.trim() ? body.verifyCommand.trim() : undefined;
     const timeoutMs = typeof body?.timeoutMs === "number" && Number.isFinite(body.timeoutMs) ? body.timeoutMs : undefined;
@@ -3720,7 +3722,8 @@ export class ApiServer {
     const project = await this.projectHolding(folder, workdeskId);
     const slug = slugify(labelHint || "worker").slice(0, 24) || "worker";
     const suffix = randomUUID().slice(0, 6);
-    const branch = `feynest/${slug}-${suffix}`;
+    // A flat name cannot collide with an existing `feynest` ref namespace.
+    const branch = `feynest-worker-${slug}-${randomUUID()}`;
     const wtPath = validateWorktreePath(repo, path.join(repo, ".worktrees", `${slug}-${suffix}`));
     const baseBranch = await this.getCurrentBranch(repo);
     const uncommitted = (await listUncommittedFiles(repo)).filter((file) => !file.startsWith(".worktrees/"));

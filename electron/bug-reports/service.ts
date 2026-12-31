@@ -125,6 +125,7 @@ export class BugReportService {
   private readonly repository: string;
   private readonly assetPublicBaseUrl: string;
   private readonly now: () => number;
+  private readonly inFlightCapture = new Set<string>();
   private readonly inFlightPublish = new Set<string>();
   private readonly inFlightReconcile = new Set<string>();
   private stopped = false;
@@ -242,8 +243,15 @@ export class BugReportService {
       return fail("unknown", `Cannot attach a picture in "${cur.state}" state.`);
     }
 
+    if (this.inFlightCapture.has(id)) return fail("unknown", "A picture is already being captured.");
+    this.inFlightCapture.add(id);
     try {
       const rendered = await this.deps.capture.capture(id, area, covers);
+      const latest = this.deps.store.get(id)?.report;
+      if (!latest || latest.rev !== cur.rev || latest.state !== cur.state) {
+        this.deps.capture.dropSession(id);
+        return fail("approval_stale", "Draft changed during capture. Capture again.");
+      }
       const assetId = newAssetId();
       if (cur.asset) {
         this.deps.store.deleteAssetPng(cur.asset.id);
@@ -274,6 +282,8 @@ export class BugReportService {
         return fail(err.code, err.message);
       }
       return fail("unknown", err instanceof Error ? err.message : "Failed to capture screenshot.");
+    } finally {
+      this.inFlightCapture.delete(id);
     }
   }
 
@@ -434,6 +444,11 @@ export class BugReportService {
       assetSha256: asset?.sha256 ?? null,
     });
 
+    const latest = this.deps.store.get(id)?.report;
+    if (!latest || latest.rev !== cur.rev || latest.state !== cur.state) {
+      return fail("approval_stale", "Draft changed during review. Review again.");
+    }
+
     const next: BugReport = {
       ...candidate,
       state: "reviewed",
@@ -516,6 +531,12 @@ export class BugReportService {
       return fail("approval_stale", "Report contents changed since review. Review again.");
     }
 
+    const latest = this.deps.store.get(id)?.report;
+    if (this.inFlightPublish.has(id) || !latest || latest.state !== "reviewed" ||
+        latest.rev !== cur.rev || latest.approval?.hash !== approvalHash) {
+      return fail("approval_stale", "Draft changed before posting. Review again.");
+    }
+
     // CRITICAL INVARIANT: Persist `publishing` to disk BEFORE making ANY network call!
     const publishingReport = this.deps.store.put({
       report: {
@@ -546,12 +567,18 @@ export class BugReportService {
           const failed = this.markFailed(publishingReport, stored.reportKey, ch.code, ch.message, ch.retryAt);
           return ok(failed);
         }
-        const solution = await solvePow({
-          salt: ch.data.salt,
-          installId,
-          reportId: publishingReport.id,
-          bits: ch.data.bits,
-        });
+        let solution: Awaited<ReturnType<typeof solvePow>>;
+        try {
+          solution = await solvePow({
+            salt: ch.data.salt,
+            installId,
+            reportId: publishingReport.id,
+            bits: ch.data.bits,
+          });
+        } catch (error) {
+          return ok(this.markFailed(publishingReport, stored.reportKey, "network_error",
+            error instanceof Error ? error.message : "Could not prepare report submission."));
+        }
         install = {
           id: installId,
           challengeId: ch.data.challengeId,
@@ -610,6 +637,17 @@ export class BugReportService {
           url: reserved.data.existing.issueUrl,
         });
         return ok(filed);
+      }
+
+      if (reserved.data.existing) {
+        return ok(this.markFailed(publishingReport, stored.reportKey, "unknown",
+          "An earlier report with this content is still pending. Check that report before posting again."));
+      }
+      if (reserved.data.reportId !== publishingReport.id) {
+        return ok(this.markUncertain(publishingReport, stored.reportKey, "The server returned a different report ID."));
+      }
+      if (publishingReport.asset && !reserved.data.uploadTicket) {
+        return ok(this.markFailed(publishingReport, stored.reportKey, "unknown", "The server did not provide a picture upload ticket."));
       }
 
       // 2. Upload redacted PNG if attached.
@@ -756,6 +794,11 @@ export class BugReportService {
     });
     if (recomputedHash !== approvalHash) {
       return fail("approval_stale", "Report changed since review.");
+    }
+
+    const latest = this.deps.store.get(id)?.report;
+    if (!latest || latest.rev !== cur.rev || latest.approval?.hash !== approvalHash) {
+      return fail("approval_stale", "Draft changed since review.");
     }
 
     const { url, bodyIncludedInUrl } = buildManualGitHubIssueUrl({

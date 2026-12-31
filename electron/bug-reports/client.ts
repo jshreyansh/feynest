@@ -356,8 +356,9 @@ export class BugReportClient {
       body: payload as unknown as Record<string, unknown>,
       parse: (b) => {
         const reportId = typeof b.reportId === "string" ? b.reportId : payload.reportId;
-        const uploadTicket = typeof b.uploadTicket === "string" ? b.uploadTicket : undefined;
-        const uploadUrl = typeof b.uploadUrl === "string" ? b.uploadUrl : undefined;
+        const upload = isRecord(b.upload) ? b.upload : null;
+        const uploadTicket = typeof upload?.ticket === "string" ? upload.ticket : (typeof b.uploadTicket === "string" ? b.uploadTicket : undefined);
+        const uploadUrl = typeof upload?.url === "string" ? upload.url : (typeof b.uploadUrl === "string" ? b.uploadUrl : undefined);
         let existing: ReserveResponse["existing"];
         if (isRecord(b.existing) && typeof b.existing.state === "string") {
           const st = b.existing.state;
@@ -368,6 +369,15 @@ export class BugReportClient {
               issueUrl: typeof b.existing.issueUrl === "string" ? b.existing.issueUrl : undefined,
             };
           }
+        }
+        if (b.duplicate === true && typeof b.state === "string") {
+          const st = b.state;
+          if (st !== "reserved" && st !== "filing" && st !== "filed" && st !== "uncertain" && st !== "rejected") return null;
+          existing = {
+            state: st,
+            issueNumber: typeof b.issueNumber === "number" ? b.issueNumber : undefined,
+            issueUrl: typeof b.issueUrl === "string" ? b.issueUrl : undefined,
+          };
         }
         return { reportId, uploadTicket, uploadUrl, existing };
       },

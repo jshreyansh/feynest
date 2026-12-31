@@ -91,6 +91,12 @@ export function isRehearsalStale(
   return false;
 }
 
+function formatDuration(ms: number): string {
+  if (ms < 1000) return "under 1s";
+  const seconds = Math.round(ms / 1000);
+  return seconds < 60 ? `${seconds}s` : `${Math.floor(seconds / 60)}m ${seconds % 60}s`;
+}
+
 function shortHash(hash: string): string {
   return hash ? hash.slice(0, 7) : "unknown";
 }
@@ -161,7 +167,7 @@ export function MergeRehearsalCard({
     if (running) return;
     if (!runner) {
       setRunError(
-        "Merge rehearsal bridge is not available in this window. Run verify_worktree_merge from an agent or connect the desktop bridge.",
+        "Trying a merge isn’t available in this window. You can ask an agent to try it instead.",
       );
       return;
     }
@@ -237,21 +243,20 @@ export function MergeRehearsalCard({
             className="shrink-0 text-[var(--text-secondary)]"
             aria-hidden="true"
           />
-          <span className="truncate text-[12px] font-medium text-[var(--text-primary)]">
+          <span className="shrink-0 text-[length:var(--text-sm)] font-medium text-[var(--text-primary)]">
             Try merging
           </span>
           <span
-            className="truncate text-[11px] text-[var(--text-muted)]"
+            className="truncate text-[length:var(--text-xs)] text-[var(--text-muted)]"
             style={{ fontFamily: "var(--font-mono)" }}
           >
             {sourceBranch} → {targetBranch}
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1.5">
-          {stale && <StatusChip tone="warn">Stale</StatusChip>}
-          {statusChip}
+          {stale ? <StatusChip tone="warn">Out of date</StatusChip> : statusChip}
           <Button
-            tone={snapshot ? "neutral" : "primary"}
+            tone="neutral"
             size="sm"
             busy={running}
             onClick={() => void handleRehearse()}
@@ -264,10 +269,10 @@ export function MergeRehearsalCard({
             }
           >
             {running
-              ? "Rehearsing…"
+              ? "Trying…"
               : snapshot
-                ? "Re-run rehearsal"
-                : "Try merging"}
+                ? "Try again"
+                : "Try it"}
           </Button>
         </div>
       </div>
@@ -277,21 +282,21 @@ export function MergeRehearsalCard({
           size="sm"
           value={verifyCommand}
           onChange={(e) => setVerifyCommand(e.target.value)}
-          placeholder="Optional check command (e.g. pnpm typecheck)"
+          placeholder="Also run a check, e.g. pnpm typecheck"
           aria-label="Optional check command"
           className="min-w-0 flex-1"
           style={{ fontFamily: "var(--font-mono)" }}
         />
       </div>
 
-      <p className="mt-1.5 text-[11px] text-[var(--text-muted)]">
-        Dry run in a temporary worktree. Never modifies your checkout or merges automatically.
+      <p className="mt-1.5 text-[length:var(--text-xs)] text-[var(--text-muted)]">
+        Runs in a temporary copy. Your files and branches stay as they are.
       </p>
 
       {runError && (
         <div
           role="alert"
-          className="mt-2 flex items-start gap-2 rounded-[var(--radius-ctrl)] px-2.5 py-2 text-[11px]"
+          className="mt-2 flex items-start gap-2 rounded-[var(--radius-ctrl)] px-2.5 py-2 text-[length:var(--text-xs)]"
           style={{
             backgroundColor: "var(--status-err-soft)",
             color: "var(--status-err-ink)",
@@ -306,7 +311,7 @@ export function MergeRehearsalCard({
         <div className="mt-2.5 flex flex-col gap-2 border-t border-[var(--divider)] pt-2.5">
           {stale && (
             <div
-              className="flex items-start gap-2 rounded-[var(--radius-ctrl)] px-2.5 py-1.5 text-[11px]"
+              className="flex items-start gap-2 rounded-[var(--radius-ctrl)] px-2.5 py-1.5 text-[length:var(--text-xs)]"
               style={{
                 backgroundColor: "var(--status-warn-soft)",
                 color: "var(--status-warn-ink)",
@@ -315,13 +320,13 @@ export function MergeRehearsalCard({
             >
               <AlertTriangle size={13} strokeWidth={1.75} className="mt-0.5 shrink-0" />
               <span>
-                Branch HEAD moved since this rehearsal. Re-run before trusting this result.
+                A branch has changed since. Try again for a current answer.
               </span>
             </div>
           )}
 
           <div
-            className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-[var(--text-secondary)]"
+            className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[length:var(--text-xs)] text-[var(--text-secondary)]"
             style={{ fontFamily: "var(--font-mono)" }}
           >
             <span>
@@ -331,19 +336,19 @@ export function MergeRehearsalCard({
               {shortHash(snapshot.targetCommitHash)}
             </span>
             <span className="text-[var(--text-muted)]">
-              {snapshot.result.durationMs}ms
+              {formatDuration(snapshot.result.durationMs)}
             </span>
           </div>
 
           {snapshot.result.cleanMerge && snapshot.result.ok && (
             <div
-              className="flex items-center gap-1.5 text-[11px]"
+              className="flex items-center gap-1.5 text-[length:var(--text-xs)]"
               style={{ color: "var(--status-ok-ink)" }}
             >
               <CheckCircle2 size={13} strokeWidth={1.75} />
               <span>
                 {snapshot.result.verifyRan
-                  ? "Merges cleanly and check passed."
+                  ? "Merges cleanly, and the check passed."
                   : "Merges cleanly with no conflicts."}
               </span>
             </div>
@@ -351,7 +356,7 @@ export function MergeRehearsalCard({
 
           {snapshot.result.error && (
             <div
-              className="flex items-start gap-1.5 text-[11px]"
+              className="flex items-start gap-1.5 text-[length:var(--text-xs)]"
               style={{
                 color: snapshot.result.dirtyWorktree
                   ? "var(--status-warn-ink)"
@@ -367,11 +372,11 @@ export function MergeRehearsalCard({
 
           {snapshot.result.conflicts.length > 0 && (
             <div className="rounded-[var(--radius-ctrl)] bg-[var(--surface-inset)] p-2">
-              <div className="mb-1 text-[10px] font-medium uppercase tracking-[0.06em] text-[var(--text-muted)]">
+              <div className="mb-1 text-[length:var(--text-xs)] font-medium text-[var(--text-secondary)]">
                 Conflicting files
               </div>
               <ul
-                className="flex flex-col gap-0.5 text-[11px]"
+                className="flex flex-col gap-0.5 text-[length:var(--text-xs)]"
                 style={{
                   fontFamily: "var(--font-mono)",
                   color: "var(--status-err-ink)",
@@ -388,12 +393,12 @@ export function MergeRehearsalCard({
 
           {snapshot.result.outputTail && (
             <div className="rounded-[var(--radius-ctrl)] bg-[var(--surface-inset)] p-2">
-              <div className="mb-1 flex items-center gap-1 text-[10px] font-medium uppercase tracking-[0.06em] text-[var(--text-muted)]">
+              <div className="mb-1 flex items-center gap-1 text-[length:var(--text-xs)] font-medium text-[var(--text-secondary)]">
                 <Terminal size={11} strokeWidth={1.75} />
-                <span>Output tail</span>
+                <span>End of the output</span>
               </div>
               <pre
-                className="max-h-36 overflow-auto whitespace-pre-wrap break-words text-[10px] text-[var(--text-secondary)]"
+                className="max-h-36 overflow-auto whitespace-pre-wrap break-words text-[length:var(--text-xs)] text-[var(--text-secondary)]"
                 style={{ fontFamily: "var(--font-mono)" }}
               >
                 {snapshot.result.outputTail}

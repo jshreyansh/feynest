@@ -28,7 +28,7 @@ export function SignInsPage({ onClose }: { onClose: () => void }) {
             data-testid="legacy-api-key-notice"
             className="flex items-center justify-between gap-3 rounded-[var(--radius-card)] border border-[var(--divider)] bg-[var(--surface-inset)] px-4 py-2.5"
           >
-            <span className="text-[11.5px] text-[var(--text-secondary)]">
+            <span className="text-[length:var(--text-sm)] text-[var(--text-secondary)]">
               {t.settings_legacy_api_key_notice(apiKeyMaskedHint)}
             </span>
             <Button

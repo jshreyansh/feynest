@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { findAgentAdapter } from "../../../shared/agent-adapters";
 import { useT } from "../../i18n/useT";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import type { TerminalType } from "../../types";
@@ -21,6 +22,9 @@ const AGENT_TYPES = [
   "opencode",
   "wuu",
 ] as const;
+
+/** An agent's own name, not the command it runs as. */
+const agentName = (type: string) => findAgentAdapter(type)?.displayName ?? type;
 
 type ValidateResult =
   | { ok: true; resolvedPath: string; version: string | null }
@@ -70,23 +74,23 @@ function CliToolsList() {
         const saved = cliCommands[agent]?.command;
         const draft = drafts[agent] ?? saved ?? "";
         return (
-          <div key={agent} className="flex items-center gap-3 px-3.5 py-2.5">
+          <div key={agent} className="flex items-center gap-3 px-4 py-2.5">
             <span
-              className="w-20 shrink-0 text-[12px] capitalize tracking-tight text-[var(--text-secondary)]"
-              style={MONO_STYLE}
+              className="tc-body-sm w-24 shrink-0 truncate"
             >
-              {agent}
+              {agentName(agent)}
             </span>
 
             <input
               type="text"
-              className="flex-1 min-w-0 rounded-[var(--radius-ctrl)] border border-transparent bg-[var(--surface-inset)] px-2.5 py-1 text-[12px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors duration-quick focus:border-[var(--control-border)] focus:outline-none"
+              className="flex-1 min-w-0 rounded-[var(--radius-ctrl)] border border-transparent bg-[var(--surface-inset)] h-7 px-2.5 text-[length:var(--text-sm)] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] transition-colors duration-quick focus:border-[var(--control-border)] focus:outline-none"
               style={MONO_STYLE}
               placeholder={
                 status?.ok
                   ? t.agent_command_placeholder(status.resolvedPath)
                   : agent
               }
+              aria-label={agentName(agent)}
               value={draft}
               onChange={(e) =>
                 setDrafts((prev) => ({ ...prev, [agent]: e.target.value }))
@@ -106,14 +110,13 @@ function CliToolsList() {
             </Button>
 
             <span
-              className={`flex min-w-[100px] shrink-0 items-center justify-end gap-1.5 text-[11px] ${
+              className={`flex min-w-[104px] shrink-0 items-center justify-end gap-1.5 text-[length:var(--text-xs)] tabular-nums ${
                 status === null
                   ? "text-[var(--text-muted)]"
                   : status.ok
-                    ? "text-[var(--status-ok-ink)]"
+                    ? "text-[var(--text-secondary)]"
                     : "text-[var(--text-muted)]"
               }`}
-              style={MONO_STYLE}
             >
               <span
                 className={`inline-flex h-1.5 w-1.5 shrink-0 rounded-full ${
@@ -127,7 +130,7 @@ function CliToolsList() {
               {status === null
                 ? t.agent_status_checking
                 : status.ok
-                  ? t.agent_status_found(status.version ?? "unknown")
+                  ? (status.version ? t.agent_status_found(status.version) : t.agent_status_found_plain)
                   : t.agent_status_not_found}
             </span>
           </div>

@@ -214,3 +214,36 @@ test("getApiDiff preserves existing full diff shape", async () => {
     assert.doesNotMatch(result.diff, /Binary file/);
   });
 });
+
+test("getProjectDiff and getApiDiff handle repositories with an unborn HEAD", async () => {
+  await withTempRepo(async (repoPath) => {
+    fs.writeFileSync(path.join(repoPath, "staged.txt"), "one\ntwo\n");
+    execSync("git add staged.txt", { cwd: repoPath, stdio: "pipe" });
+    fs.writeFileSync(path.join(repoPath, "untracked.txt"), "three\n");
+
+    const projectDiff = await getProjectDiff(repoPath);
+    assert.deepEqual(
+      projectDiff.files.map((file) => ({
+        name: file.name,
+        additions: file.additions,
+        deletions: file.deletions,
+      })),
+      [
+        { name: "staged.txt", additions: 2, deletions: 0 },
+        { name: "untracked.txt", additions: 1, deletions: 0 },
+      ],
+    );
+    assert.match(projectDiff.diff, /diff --git a\/staged\.txt b\/staged\.txt/);
+    assert.match(projectDiff.diff, /diff --git a\/untracked\.txt b\/untracked\.txt/);
+
+    const apiSummary = await getApiDiff(repoPath, true);
+    assert.deepEqual(apiSummary.files, [
+      { name: "staged.txt", additions: 2, deletions: 0, binary: false },
+      { name: "untracked.txt", additions: 1, deletions: 0, binary: false },
+    ]);
+
+    const apiFull = await getApiDiff(repoPath, false);
+    assert.match(apiFull.diff, /diff --git a\/staged\.txt b\/staged\.txt/);
+    assert.match(apiFull.diff, /diff --git a\/untracked\.txt b\/untracked\.txt/);
+  });
+});

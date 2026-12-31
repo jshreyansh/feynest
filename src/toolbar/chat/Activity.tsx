@@ -36,12 +36,12 @@ type Dict = ReturnType<typeof useT>;
 
 const STATE_TONE: Record<WorkState, ChipTone> = {
   needs_you: "ask",
-  restarting: "info",
-  working: "live",
+  restarting: "neutral",
+  working: "neutral",
   queued: "neutral",
-  starting: "info",
+  starting: "neutral",
   didnt_start: "err",
-  background: "info",
+  background: "neutral",
   finished: "ok",
   failed: "err",
   stopped: "neutral",
@@ -280,7 +280,7 @@ function DeliverAll({ chat, held }: { chat: string; held: NonNullable<ChatWork["
   );
 }
 
-function Section({ label, count, action, children }: { label: string; count: number; action?: ReactNode; children?: ReactNode }) {
+function Section({ label, count, action, children }: { label: string; count?: number; action?: ReactNode; children?: ReactNode }) {
   return (
     <section className="tc-act-section" aria-label={label}>
       <SectionHeader label={label} count={count} action={action} />
@@ -299,6 +299,7 @@ interface Count {
 
 /** Read-only collapsible "Why this dot" truth row inside expanded Activity. */
 function WhyThisDotRow({ why }: { why: WhyThisDot }) {
+  const t = useT();
   const [expanded, setExpanded] = useState(false);
   const Chev = expanded ? ChevronDown : ChevronRight;
   return (
@@ -309,16 +310,16 @@ function WhyThisDotRow({ why }: { why: WhyThisDot }) {
         aria-expanded={expanded}
         onClick={() => setExpanded((v) => !v)}
       >
-        <Info size={12} strokeWidth={1.75} className="tc-dock-why-ic" aria-hidden="true" />
-        <span className="tc-dock-why-label">Why</span>
+        <Info size={13} strokeWidth={1.75} className="tc-dock-why-ic" aria-hidden="true" />
+        <span className="tc-dock-why-label">{t.dock.why}</span>
         <span className="tc-dock-why-dot" data-tone={why.tone} aria-hidden="true" />
         <span className="tc-dock-why-preview">{why.winner.label}{why.winner.age ? ` (${why.winner.age})` : ""}</span>
-        <Chev size={12} className="tc-dock-why-chev" aria-hidden="true" />
+        <Chev size={14} strokeWidth={1.75} className="tc-dock-why-chev" aria-hidden="true" />
       </button>
       {expanded && (
         <div className="tc-dock-why-body">
           <p className="tc-dock-why-sentence">
-            <strong>Why this dot:</strong> {why.sentence}
+            <strong>{t.dock.whyThisDot}</strong> {why.sentence}
           </p>
           {why.overruled.length > 0 && (
             <ul className="tc-dock-why-list">
@@ -493,7 +494,12 @@ export function Activity({
     add(summary.tasks, "tasks", "none", (
       <>
         {`${summary.tasks} ${t.dock.tasks(summary.tasks)}`}
-        {summary.toCheck > 0 && <span className="tc-dock-act-check">{` · ${summary.toCheck} ${t.dock.toCheck}`}</span>}
+        {summary.toCheck > 0 && (
+          <>
+            {" · "}
+            <span className="tc-dock-act-check">{`${summary.toCheck} ${t.dock.toCheck}`}</span>
+          </>
+        )}
       </>
     ));
   add(showQueuedInLine ? queue.length : 0, "queued", "none", `${queue.length} ${t.dock.queued}${askOpen ? ` (${t.dock.queuedWaiting})` : ""}`);
@@ -561,9 +567,10 @@ export function Activity({
             </Section>
           )}
           {jobs.groups.length > 0 && (
-            <Section label={t.orch.sections.jobs} count={jobs.groups.reduce((sum, g) => sum + g.items.length, jobs.folded)}>
+            // Its groups carry their own headings ("Waiting on", "Running"), so it needs none above them.
+            <section className="tc-act-section" aria-label={t.orch.sections.jobs}>
               <JobGroups view={jobs} terminalId={terminalId} agent={agent} now={Math.max(now, second)} />
-            </Section>
+            </section>
           )}
           {hasLinked && (
             <Section
@@ -583,12 +590,11 @@ export function Activity({
             </Section>
           )}
           {(queue.length > 0 || hasVisibleUndo) && (
-            <section className="tc-jobs-group tc-dock-act-queue" aria-label={t.dock.queuedTitle}>
-              <div className="tc-jobs-group-head">
-                <span>{t.dock.queuedTitle}</span>
-                {queue.length > 0 && <span className="tc-jobs-n">{queue.length}</span>}
-                {asks.length > 0 && <span className="tc-dock-act-qnote">{t.dock.queuedWaiting}</span>}
-              </div>
+            <Section
+              label={t.dock.queuedTitle}
+              count={queue.length > 0 ? queue.length : undefined}
+              action={asks.length > 0 ? <span className="tc-dock-act-qnote">{t.dock.queuedWaiting}</span> : undefined}
+            >
               {queue.map((q, i) => (
                 <QueuedRow
                   key={q.id}
@@ -600,7 +606,7 @@ export function Activity({
                 />
               ))}
               <QueuedUndoBar terminalId={terminalId} />
-            </section>
+            </Section>
           )}
           {work.finished.length > 0 && (
             <Section

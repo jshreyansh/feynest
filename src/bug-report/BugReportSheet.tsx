@@ -21,7 +21,6 @@ import {
   Dropdown,
   Field,
   Modal,
-  SectionHeader,
   StatusChip,
   Switch,
   TextArea,
@@ -110,6 +109,8 @@ export function BugReportSheet() {
     handle: "",
   });
 
+  const titleInputRef = useRef<HTMLInputElement>(null);
+
   useEffect(() => {
     if (!report) {
       setTitleText("");
@@ -170,6 +171,14 @@ export function BugReportSheet() {
       ro.disconnect();
     };
   }, [isReviewMode, preview?.approvalHash, checkReviewScroll]);
+
+  // Open ready to type: the dialog itself would start on its close button.
+  const reportId = report?.id ?? null;
+  useEffect(() => {
+    if (!open || capturing || !reportId) return;
+    const timer = window.setTimeout(() => titleInputRef.current?.focus({ preventScroll: true }), 0);
+    return () => window.clearTimeout(timer);
+  }, [open, capturing, reportId]);
 
   if (!open) return null;
 
@@ -265,20 +274,20 @@ export function BugReportSheet() {
             size="sm"
             disabled={busy}
             busy={busyAction === "github"}
-            leading={<ExternalLink size={13} strokeWidth={1.75} aria-hidden="true" />}
+            leading={<ExternalLink size={14} strokeWidth={1.75} aria-hidden="true" />}
             onClick={() => void openInGitHub()}
           >
             Open in GitHub instead
           </Button>
           <div className="tc-br-footer-right">
             {!scrolledToEnd && (
-              <span className="tc-br-scroll-hint">Scroll to bottom to enable posting</span>
+              <span className="tc-br-scroll-hint">Read to the end to post</span>
             )}
             <Button
               tone="neutral"
               size="sm"
               disabled={busy}
-              leading={<ChevronLeft size={13} strokeWidth={1.75} aria-hidden="true" />}
+              leading={<ChevronLeft size={14} strokeWidth={1.75} aria-hidden="true" />}
               onClick={() => void backToDraft()}
             >
               Back to edit
@@ -304,7 +313,7 @@ export function BugReportSheet() {
           size="sm"
           disabled={busy}
           busy={busyAction === "github"}
-          leading={<ExternalLink size={13} strokeWidth={1.75} aria-hidden="true" />}
+          leading={<ExternalLink size={14} strokeWidth={1.75} aria-hidden="true" />}
           onClick={() => void openInGitHub()}
         >
           Open in GitHub instead
@@ -320,7 +329,7 @@ export function BugReportSheet() {
             busy={busyAction === "review"}
             onClick={() => void enterReview()}
           >
-            Review
+            Review before posting
           </Button>
         </div>
       </div>
@@ -349,7 +358,7 @@ export function BugReportSheet() {
         <StatusChip tone="warn">{`Public on ${repository}`}</StatusChip>
         <span className="tc-br-disclosure-meta">
           Posts as feynest-bot
-          {report?.state === "draft" ? " · Nothing leaves Mac yet" : ""}
+          {report?.state === "draft" ? " · Nothing leaves this Mac yet" : ""}
         </span>
       </div>
 
@@ -357,7 +366,7 @@ export function BugReportSheet() {
         <div className="tc-br-banner tc-br-banner-warn" role="status">
           <AlertTriangle size={14} strokeWidth={1.75} className="mt-0.5 shrink-0" aria-hidden="true" />
           <span>
-            Desktop bug-report service is unavailable. Draft here and use{" "}
+            Feynest can’t post reports right now. Write it here, then choose{" "}
             <strong>Open in GitHub instead</strong>.
           </span>
         </div>
@@ -388,7 +397,6 @@ export function BugReportSheet() {
           onRemovePicture={() => removePicture()}
           onTryAgain={() => void backToDraft()}
           onOpenInGitHub={() => void openInGitHub()}
-          onDismiss={close}
         />
       )}
 
@@ -397,7 +405,7 @@ export function BugReportSheet() {
         <div className="tc-br-well" role="status" aria-live="polite">
           <div className="tc-br-toggle-title">Posting to GitHub…</div>
           <div className="tc-br-toggle-sub">
-            Waiting for confirmation from GitHub. Do not retry while this is in flight.
+            Waiting for GitHub to confirm.
           </div>
         </div>
       )}
@@ -406,13 +414,11 @@ export function BugReportSheet() {
       {report && isReviewMode && preview && (
         <div className="tc-br-section">
           <div className="tc-br-review-head">
-            <SectionHeader label="Exact bytes to be posted" className="tc-br-section-head" />
-            <div className="flex items-center gap-2">
-              <StatusChip tone="ok">SHA-256 locked · Server never edits</StatusChip>
-              <span className="tc-br-hash" title={`Approval hash: ${preview.approvalHash}`}>
-                {preview.approvalHash.slice(0, 12)}
-              </span>
-            </div>
+            <h3 className="tc-br-section-title">Exactly what will be posted</h3>
+            <span className="tc-br-disclosure-meta" title={`SHA-256 ${preview.approvalHash}`}>
+              Locked to this version{" "}
+              <span className="tc-br-hash">{preview.approvalHash.slice(0, 12)}</span>
+            </span>
           </div>
 
           <div className="tc-br-review-card">
@@ -441,7 +447,7 @@ export function BugReportSheet() {
             {(preview.previewDataUrl || (report.asset && capturePreviewUrl)) && (
               <div className="tc-br-review-img-wrap">
                 <span className="tc-br-disclosure-meta">
-                  Exact PNG attachment
+                  Attached picture
                   {report.asset
                     ? ` · ${report.asset.width}×${report.asset.height} · ${formatBytes(report.asset.bytes)}`
                     : ""}
@@ -461,8 +467,6 @@ export function BugReportSheet() {
       {report && report.state === "draft" && (
         <>
           <div className="tc-br-section">
-            <SectionHeader label="What went wrong" className="tc-br-section-head" />
-
             <div className="tc-br-field-row">
               <Field
                 htmlFor="tc-br-title"
@@ -483,6 +487,7 @@ export function BugReportSheet() {
                 }
               >
                 <TextInput
+                  ref={titleInputRef}
                   id="tc-br-title"
                   value={titleText}
                   maxLength={BUG_REPORT_LIMITS.titleMax}
@@ -519,7 +524,7 @@ export function BugReportSheet() {
                   </span>
                 </span>
               }
-              hint="Paths and tokens are scrubbed automatically. You will review the exact bytes before anything is posted."
+              hint="File paths and secrets are removed for you. You check the final text before anything is posted."
             >
               <TextArea
                 id="tc-br-body"
@@ -535,24 +540,26 @@ export function BugReportSheet() {
           {/* Picture section */}
           <div className="tc-br-section">
             <div className="tc-br-picture-bar">
-              <SectionHeader label="Picture" className="tc-br-section-head" />
+              <h3 className="tc-br-section-title">Picture</h3>
               <div className="tc-br-picture-actions">
                 {report.asset && capturePreviewUrl ? (
                   <>
                     <Button
-                      tone={editorMode === "circle" ? "primary" : "neutral"}
+                      tone={editorMode === "circle" ? "neutral" : "quiet"}
+                      aria-pressed={editorMode === "circle"}
                       size="sm"
                       disabled={busy}
-                      leading={<Circle size={13} strokeWidth={1.75} aria-hidden="true" />}
+                      leading={<Circle size={14} strokeWidth={1.75} aria-hidden="true" />}
                       onClick={() => setEditorMode("circle")}
                     >
                       Circle what&rsquo;s broken
                     </Button>
                     <Button
-                      tone={editorMode === "covers" ? "primary" : "quiet"}
+                      tone={editorMode === "covers" ? "neutral" : "quiet"}
+                      aria-pressed={editorMode === "covers"}
                       size="sm"
                       disabled={busy}
-                      leading={<EyeOff size={13} strokeWidth={1.75} aria-hidden="true" />}
+                      leading={<EyeOff size={14} strokeWidth={1.75} aria-hidden="true" />}
                       onClick={() => setEditorMode("covers")}
                     >
                       Edit covers
@@ -561,24 +568,13 @@ export function BugReportSheet() {
                       tone="quiet"
                       size="sm"
                       disabled={busy}
-                      leading={<Trash2 size={13} strokeWidth={1.75} aria-hidden="true" />}
+                      leading={<Trash2 size={14} strokeWidth={1.75} aria-hidden="true" />}
                       onClick={() => void removeCapture()}
                     >
                       Remove
                     </Button>
                   </>
-                ) : (
-                  <Button
-                    tone="neutral"
-                    size="sm"
-                    disabled={busy || apiUnavailable}
-                    busy={busyAction === "capture"}
-                    leading={<Crop size={13} strokeWidth={1.75} aria-hidden="true" />}
-                    onClick={startCapture}
-                  >
-                    Capture screenshot
-                  </Button>
-                )}
+                ) : null}
               </div>
             </div>
 
@@ -595,23 +591,23 @@ export function BugReportSheet() {
             ) : report.asset ? (
               <div className="tc-br-picture-empty">
                 <span className="tc-br-picture-empty-copy">
-                  Attached PNG ({report.asset.width}×{report.asset.height} · {formatBytes(report.asset.bytes)}). Review to inspect the exact image bytes, or capture a replacement.
+                  Picture attached ({report.asset.width}×{report.asset.height}, {formatBytes(report.asset.bytes)}). You’ll see it again before posting.
                 </span>
                 <div className="tc-br-picture-actions">
                   <Button
                     tone="neutral"
                     size="sm"
                     disabled={busy || apiUnavailable}
-                    leading={<Crop size={13} strokeWidth={1.75} aria-hidden="true" />}
+                    leading={<Crop size={14} strokeWidth={1.75} aria-hidden="true" />}
                     onClick={startCapture}
                   >
-                    Replace screenshot
+                    Take another
                   </Button>
                   <Button
                     tone="quiet"
                     size="sm"
                     disabled={busy}
-                    leading={<Trash2 size={13} strokeWidth={1.75} aria-hidden="true" />}
+                    leading={<Trash2 size={14} strokeWidth={1.75} aria-hidden="true" />}
                     onClick={() => void removeCapture()}
                   >
                     Remove
@@ -621,35 +617,36 @@ export function BugReportSheet() {
             ) : (
               <div className="tc-br-picture-empty">
                 <span className="tc-br-picture-empty-copy">
-                  Optional PNG screenshot. Terminals, chats, files, inputs, and browser pages start covered by default.
+                  Optional. Terminals, chats, files, text boxes and web pages start covered.
                 </span>
                 <Button
                   tone="neutral"
                   size="sm"
                   disabled={busy || apiUnavailable}
                   busy={busyAction === "capture"}
-                  leading={<Crop size={13} strokeWidth={1.75} aria-hidden="true" />}
+                  leading={<Crop size={14} strokeWidth={1.75} aria-hidden="true" />}
                   onClick={startCapture}
                 >
-                  Capture screenshot
+                  Take a picture
                 </Button>
               </div>
             )}
           </div>
 
-          {/* Similar reports (network ONLY on click) */}
-          <div className="tc-br-well">
+          {/* Similar reports (network ONLY on click), technical details and credit: one card, three rows. */}
+          <div className="tc-br-group">
+          <div className="tc-br-row">
             <div className="tc-br-toggle-row">
               <div className="tc-br-toggle-copy">
                 <span className="tc-br-toggle-title">Similar reports</span>
-                <span className="tc-br-toggle-sub">Uses network only when clicked</span>
+                <span className="tc-br-toggle-sub">Searches GitHub only when you click</span>
               </div>
               <Button
                 tone="quiet"
                 size="sm"
                 disabled={busy || apiUnavailable}
                 busy={busyAction === "related"}
-                leading={<Search size={13} strokeWidth={1.75} aria-hidden="true" />}
+                leading={<Search size={14} strokeWidth={1.75} aria-hidden="true" />}
                 onClick={() => void findSimilar()}
               >
                 Find similar
@@ -677,15 +674,14 @@ export function BugReportSheet() {
                     <StatusChip tone={issue.state === "open" ? "ok" : "neutral"}>
                       {issue.state}
                     </StatusChip>
-                    <ExternalLink size={12} strokeWidth={1.75} aria-hidden="true" />
+                    <ExternalLink size={14} strokeWidth={1.75} aria-hidden="true" />
                   </button>
                 ))}
               </div>
             )}
           </div>
 
-          {/* Technical details & GitHub credit toggles */}
-          <div className="tc-br-well">
+          <div className="tc-br-row">
             <div className="tc-br-toggle-row">
               <div className="tc-br-toggle-copy">
                 <span className="tc-br-toggle-title">Technical details</span>
@@ -713,12 +709,12 @@ export function BugReportSheet() {
             )}
           </div>
 
-          <div className="tc-br-well">
+          <div className="tc-br-row">
             <div className="tc-br-toggle-row">
               <div className="tc-br-toggle-copy">
                 <span className="tc-br-toggle-title">Credit my GitHub name</span>
                 <span className="tc-br-toggle-sub">
-                  Optional public attribution on the issue
+                  Shown publicly on the report
                 </span>
               </div>
               <Switch
@@ -735,8 +731,8 @@ export function BugReportSheet() {
                 label="GitHub username"
                 hint={
                   report.credit.mode === "verified"
-                    ? "Verified against your signed-in GitHub account."
-                    : "Shown as unverified attribution unless verified with your account."
+                    ? "Matches your signed-in GitHub account."
+                    : "Shown as unverified."
                 }
               >
                 <TextInput
@@ -748,6 +744,7 @@ export function BugReportSheet() {
                 />
               </Field>
             )}
+          </div>
           </div>
         </>
       )}

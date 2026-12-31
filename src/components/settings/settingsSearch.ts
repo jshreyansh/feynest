@@ -96,7 +96,7 @@ export const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
   {
     id: "general-shell-cli",
     title: "Shell CLI integration",
-    description: "Register or unregister the feynest / tacit command-line tool.",
+    description: "Use the feynest command in your own terminal.",
     page: "general",
     subpage: null,
     breadcrumb: "General",
@@ -134,7 +134,7 @@ export const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
   {
     id: "shortcuts-overview",
     title: "Keyboard shortcuts",
-    description: "Customize 24 bindings across 5 groups, plus Next needs me and Reset all.",
+    description: "See and change every shortcut, or reset them all.",
     page: "general",
     subpage: "shortcuts",
     breadcrumb: "General › Keyboard shortcuts",
@@ -175,7 +175,7 @@ export const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
   {
     id: "advanced-contrast",
     title: "Minimum contrast ratio",
-    description: "Enforce minimum text contrast in xterm terminals (1.0–7.0).",
+    description: "Keep terminal text readable against its background.",
     page: "general",
     subpage: "advanced",
     breadcrumb: "General › Advanced",
@@ -345,7 +345,7 @@ export const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
   {
     id: "agents-auto-compact",
     title: "Auto-summarise chat context",
-    description: "Target token threshold for native automatic compaction in new sessions.",
+    description: "How large a terminal agent's context grows before it summarises itself.",
     page: "agent",
     subpage: null,
     breadcrumb: "Agents",
@@ -482,7 +482,7 @@ export const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
   {
     id: "phone-always-on-host",
     title: "Always-on Host & Pull-on-wake",
-    description: "Local or remote 24/7 host service, host agents, pull-on-wake queue, launchd/systemd.",
+    description: "Keep agents running around the clock on this Mac or another machine.",
     page: "phone",
     subpage: "host",
     breadcrumb: "Phone & always on",

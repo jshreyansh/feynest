@@ -92,7 +92,7 @@ export function describeBugReportReceipt(report: BugReport): ReceiptDescriptor {
     return {
       state: "filed",
       chipTone: "ok",
-      chipLabel: "filed",
+      chipLabel: "Filed",
       headline: num !== undefined ? `Filed as #${num}` : "Filed on GitHub",
       note: report.receipt?.pictureRemoved
         ? "Picture removed from Feynest's host."
@@ -109,9 +109,9 @@ export function describeBugReportReceipt(report: BugReport): ReceiptDescriptor {
     return {
       state: "uncertain",
       chipTone: "warn",
-      chipLabel: "uncertain",
+      chipLabel: "Checking",
       headline: "We don't know yet if this was posted. Checking with GitHub.",
-      note: "No retry is shown here while Feynest reconciles with GitHub, so timeouts never file duplicates.",
+      note: "There’s no way to send it again while Feynest checks, so it’s never filed twice.",
       canOpen: false,
       canCopyLink: false,
       canRemovePicture: false,
@@ -128,7 +128,7 @@ export function describeBugReportReceipt(report: BugReport): ReceiptDescriptor {
   return {
     state: "failed",
     chipTone: "err",
-    chipLabel: "failed",
+    chipLabel: "Not posted",
     headline: `Not posted. ${cleanReason}. Your draft is saved.`,
     canOpen: false,
     canCopyLink: false,

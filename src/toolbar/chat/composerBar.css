@@ -148,7 +148,7 @@
   min-height: 30px;
   padding: 5px 8px 5px 10px;
   border: 0;
-  border-radius: 7px;
+  border-radius: calc(var(--radius-tile) - 6px);
   corner-shape: squircle;
   background: transparent;
   color: var(--text-secondary);
@@ -182,6 +182,46 @@
   font-weight: var(--weight-medium);
 }
 
+/* What a menu is about, as plain words above its choices. */
+.tc-cbar-pop-title {
+  padding: 4px 10px;
+  font-size: var(--text-xs);
+  font-weight: var(--weight-medium);
+  color: var(--text-secondary);
+}
+
+/* The agent's plan, above the message box. */
+.tc-plan-card {
+  margin: 0 12px 8px;
+  border: 1px solid var(--divider);
+  border-radius: var(--radius-card);
+  corner-shape: squircle;
+  background: var(--surface-card);
+  overflow: clip;
+}
+.tc-plan-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 12px;
+  border: 0;
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-size: var(--text-sm);
+  text-align: left;
+  cursor: pointer;
+  transition: background-color var(--duration-quick) var(--ease-standard);
+}
+.tc-plan-head:hover { background: var(--fill-hover); }
+.tc-plan-head:focus-visible {
+  outline: 2px solid var(--focus-ring);
+  outline-offset: -2px;
+  border-radius: var(--radius-card);
+}
+
 /* ── Stepped Thinking / Effort Track (3–7 Levels) ─────────────────── */
 .tc-thinking-box {
   display: flex;
@@ -190,11 +230,13 @@
   padding: 4px 8px 6px;
 }
 
+
 .tc-thinking-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
+  padding: 0 2px;
   font-size: var(--text-xs);
 }
 
@@ -223,7 +265,7 @@
   height: 24px;
   padding: 0 6px;
   border: 0;
-  border-radius: 7px;
+  border-radius: calc(var(--radius-ctrl) - 2px);
   corner-shape: squircle;
   background: transparent;
   color: var(--text-secondary);
@@ -320,9 +362,9 @@
 .tc-thinking-dot[aria-checked="true"]::after {
   width: 12px;
   height: 12px;
-  border-color: var(--accent);
-  background: var(--accent);
-  box-shadow: var(--shadow-elev-1);
+  border-color: var(--text-primary);
+  background: var(--text-primary);
+  box-shadow: 0 0 0 3px var(--surface-pane);
 }
 
 .tc-thinking-dot:hover::after {
@@ -347,17 +389,17 @@
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 6px;
   height: var(--control-sm);
   min-width: var(--control-sm);
-  padding: 0 6px;
+  padding: 0 7px;
   border: 0;
   border-radius: var(--radius-ctrl);
   corner-shape: squircle;
   background: transparent;
   color: var(--text-secondary);
-  font-family: var(--font-mono);
-  font-size: var(--text-xs);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
   font-variant-numeric: tabular-nums;
   cursor: pointer;
   transition:
@@ -385,8 +427,8 @@
   bottom: calc(100% + 8px);
   right: 0;
   z-index: var(--z-menu);
-  width: 276px;
-  max-width: min(276px, calc(100vw - 20px));
+  width: 288px;
+  max-width: min(288px, calc(100vw - 20px));
   padding: 12px;
   display: flex;
   flex-direction: column;
@@ -408,7 +450,7 @@
   width: 100%;
   height: 6px;
   border-radius: var(--radius-pill);
-  background: var(--surface-inset);
+  background: var(--fill-selected);
   overflow: hidden;
 }
 
@@ -433,16 +475,16 @@
   bottom: 1px;
   width: 2px;
   border-radius: var(--radius-pill);
-  background: var(--accent);
+  background: var(--text-primary);
   transform: translateX(-1px);
   pointer-events: none;
 }
 
 .tc-ctx-meter-track {
   width: 100%;
-  height: 5px;
+  height: 4px;
   border-radius: var(--radius-pill);
-  background: var(--surface-inset);
+  background: var(--fill-selected);
   overflow: hidden;
 }
 
@@ -466,7 +508,13 @@
   flex-direction: column;
   gap: 6px;
   border-top: 1px solid var(--divider);
-  padding-top: 9px;
+  padding-top: 10px;
+}
+
+/* The rows' text lines up with the title; only their hover reaches past it. */
+.tc-ctx-section > .tc-cbar-drill {
+  width: auto;
+  margin-inline: -10px -8px;
 }
 
 .tc-ctx-breakdown-row {
@@ -501,11 +549,17 @@
   flex-shrink: 0;
   transition:
     background-color var(--duration-quick) var(--ease-standard),
-    opacity var(--duration-quick) var(--ease-standard);
+    transform var(--duration-instant) var(--ease-standard);
 }
 
 .tc-composer-stop:hover {
   background: var(--fill-pressed);
+}
+
+.tc-composer-stop:active,
+.tc-composer-send:active:not(:disabled),
+.tc-send-split:has(.tc-send-split-main:active) {
+  transform: scale(0.96);
 }
 
 .tc-composer-stop:focus-visible {
@@ -528,7 +582,8 @@
   flex-shrink: 0;
   transition:
     opacity var(--duration-quick) var(--ease-standard),
-    filter var(--duration-quick) var(--ease-standard);
+    filter var(--duration-quick) var(--ease-standard),
+    transform var(--duration-instant) var(--ease-standard);
 }
 
 .tc-composer-send:hover:not(:disabled) {
@@ -555,6 +610,7 @@
   background: var(--accent);
   color: var(--accent-foreground);
   flex-shrink: 0;
+  transition: transform var(--duration-instant) var(--ease-standard);
 }
 
 .tc-send-split-main,
@@ -607,9 +663,9 @@
   bottom: calc(100% + 8px);
   right: 0;
   z-index: var(--z-menu);
-  width: 256px;
-  max-width: min(256px, calc(100vw - 20px));
-  padding: 5px;
+  width: 272px;
+  max-width: min(272px, calc(100vw - 20px));
+  padding: 6px;
   border-radius: var(--radius-tile);
   corner-shape: squircle;
   display: flex;
@@ -664,7 +720,7 @@
 }
 
 .tc-compact-divider-body {
-  padding: 9px 11px;
+  padding: 10px 12px;
   border-radius: var(--radius-ctrl);
   corner-shape: squircle;
   background: var(--surface-inset);
@@ -684,7 +740,8 @@
 
 .tc-compact-divider-list {
   margin: 0;
-  padding-left: 15px;
+  padding: 0;
+  list-style: none;
   display: flex;
   flex-direction: column;
   gap: 3px;
@@ -702,6 +759,7 @@
   .tc-ctx-meter-fill,
   .tc-composer-stop,
   .tc-composer-send,
+  .tc-send-split,
   .tc-send-split-main,
   .tc-send-split-chev,
   .tc-compact-divider-btn {

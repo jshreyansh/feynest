@@ -387,7 +387,7 @@ export function BugReportCaptureEditor({
         <span>
           {mode === "circle"
             ? "Draw a circle around what's broken. Press Esc to stop."
-            : "Drag to add a cover. Click a cover to select (arrows move, Shift+arrows resize, Lift uncovers)."}
+            : "Drag to cover more. Click a cover to select it: arrow keys move it, Shift + arrow keys resize it."}
         </span>
         {circleCount > 0 && (
           <Button
@@ -404,7 +404,7 @@ export function BugReportCaptureEditor({
 
       {liftedCovers.length > 0 && (
         <div className="tc-br-lifted-row">
-          <span className="tc-br-disclosure-meta">Lifted covers:</span>
+          <span className="tc-br-disclosure-meta">Uncovered:</span>
           {liftedCovers.map((cov, i) => (
             <Button
               key={cov.id ?? `lifted-${i}`}
@@ -582,7 +582,7 @@ export function BugReportAreaPicker({
     >
       {box && <div aria-hidden="true" className="tc-br-picker-box" style={box} />}
       <div className="tc-br-picker-hint">
-        Click a tile or drag an area to capture · Private content starts covered · Esc to cancel
+        Click a tile or drag an area. Private content starts covered. Esc to cancel.
       </div>
     </div>,
     document.body,

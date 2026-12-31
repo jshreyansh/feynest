@@ -660,3 +660,111 @@ describe("electron/bug-reports/service + security invariants", () => {
     );
   });
 });
+
+describe("bug reporter concurrent draft and cloud wire contracts", () => {
+  function harness() {
+    const dir = makeTempDir("bug-report-race-");
+    const store = new BugReportStore(dir);
+    let releaseFrame!: () => void;
+    const frameReady = new Promise<void>((resolve) => { releaseFrame = resolve; });
+    const capture = new BugReportCaptureManager({
+      getWindowContentSize: () => [20, 20],
+      capturePage: async () => {
+        await frameReady;
+        return { bitmap: Buffer.from(makePatternRgba(20, 20)), width: 20, height: 20, format: "rgba" };
+      },
+      hasAnySecretLock: () => false,
+      getGlobalSecretLockEpoch: () => 0,
+    });
+    let reserves = 0;
+    const client = new BugReportClient({
+      fetchImpl: async (url, init) => {
+        if (url.endsWith("/publish")) return Response.json({ schema: "feynest/cloud/v1", ok: true, body: { state: "filed", issueNumber: 1, issueUrl: "https://github.com/jshreyansh/feynest/issues/1" } });
+        reserves++;
+        const input = JSON.parse(String(init.body));
+        return Response.json({ schema: "feynest/cloud/v1", ok: true, body: { reportId: input.reportId, state: "reserved" } });
+      },
+    });
+    const svc = new BugReportService({
+      store, capture, client,
+      getDiagnosticsInput: (area) => ({ appVersion: "0.68.0", channel: "dev", osVersion: "15.2", arch: "arm64", area }),
+      getScrubContext: () => ({}), getAuthToken: () => "signed-in",
+      openExternal: async () => {}, writeClipboard: () => {},
+    });
+    return { svc, store, capture, releaseFrame, reserves: () => reserves, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
+  }
+
+  it("does not overwrite an edit while review hashes are in flight", async () => {
+    const h = harness();
+    try {
+      const draft = h.svc.upsertAgentDraft({ terminalId: "agent", title: "Layout failure", body: "The pane clips content." });
+      const review = h.svc.review(draft.reportId, draft.rev);
+      await h.svc.edit(draft.reportId, draft.rev, { title: "Newer title" });
+      const result = await review;
+      assert.equal(result.ok, false);
+      assert.equal(h.store.get(draft.reportId)?.report.title, "Newer title");
+      assert.equal(h.store.get(draft.reportId)?.report.approval, undefined);
+    } finally { h.cleanup(); }
+  });
+
+  it("does not resurrect a discarded draft after capture resolves", async () => {
+    const h = harness();
+    try {
+      const draft = h.svc.upsertAgentDraft({ terminalId: "agent", title: "Layout failure", body: "The pane clips content." });
+      const pending = h.svc.capture(draft.reportId, { x: 0, y: 0, width: 20, height: 20 }, []);
+      await h.svc.discard(draft.reportId);
+      h.releaseFrame();
+      assert.equal((await pending).ok, false);
+      assert.equal(h.store.get(draft.reportId), undefined);
+      assert.equal(h.capture.hasSession(draft.reportId), false);
+    } finally { h.cleanup(); }
+  });
+
+  it("allows only one concurrent publish to reserve and file the approved draft", async () => {
+    const h = harness();
+    try {
+      const draft = h.svc.upsertAgentDraft({ terminalId: "agent", title: "Layout failure", body: "The pane clips content." });
+      const reviewed = await h.svc.review(draft.reportId, draft.rev);
+      assert.ok(reviewed.ok);
+      const results = await Promise.all([
+        h.svc.publish(draft.reportId, reviewed.data.approvalHash),
+        h.svc.publish(draft.reportId, reviewed.data.approvalHash),
+      ]);
+      assert.equal(h.reserves(), 1);
+      assert.equal(results.filter((r) => r.ok).length, 1);
+      assert.equal(h.store.get(draft.reportId)?.report.state, "filed");
+    } finally { h.cleanup(); }
+  });
+
+  it("reads cloud's nested upload ticket and top-level duplicate receipt", async () => {
+    let duplicate = false;
+    const client = new BugReportClient({ fetchImpl: async () => Response.json({ schema: "feynest/cloud/v1", ok: true, body: duplicate
+      ? { reportId: "br_existing123", duplicate: true, state: "filed", issueNumber: 42, issueUrl: "https://github.com/jshreyansh/feynest/issues/42" }
+      : { reportId: "br_test123456", state: "reserved", upload: { assetId: "ra_test123456", ticket: "rat_example", url: "https://artifacts.feynest.si/v1/report-assets/ra_test123456" } } }) });
+    const payload = { reportId: "br_test123456", reportKey: "a".repeat(32), title: "Title", body: "Body", labels: [], contentHash: "b".repeat(64) };
+    const reserved = await client.reserve(payload);
+    assert.ok(reserved.kind === "ok");
+    assert.equal(reserved.data.uploadTicket, "rat_example");
+    assert.match(reserved.data.uploadUrl!, /\/v1\/report-assets\//);
+    duplicate = true;
+    const existing = await client.reserve(payload);
+    assert.ok(existing.kind === "ok");
+    assert.equal(existing.data.existing?.issueNumber, 42);
+  });
+
+  it("rejects non-finite and excessive proof-of-work iteration budgets", async () => {
+    for (const maxIterations of [NaN, Infinity, -1, 0, 1.5, 20_000_001]) {
+      await assert.rejects(solvePow({ salt: "test", installId: "test", reportId: "test", bits: 0, maxIterations }), /iteration limit/);
+    }
+  });
+});
+
+it("scrubs quoted environment values and current scene branch names idempotently", async () => {
+  const { extractScrubNamesFromSnapshot } = await import("../electron/bug-reports/scrub.ts");
+  const names = extractScrubNamesFromSnapshot({ canvases: [{ name: "PrivateDesk", scene: { projects: [{ name: "PrivateRepo", worktrees: [{ branch: "private-client-branch" }] }] } }] });
+  assert.deepEqual(names.branchNames, ["private-client-branch"]);
+  const raw = `{"ACCESS_TOKEN":"two sensitive words"}\nMY_SECRET='more secret words'\nprivate-client-branch pdl_live_apikey_12345678901234567890`;
+  const clean = scrubText(raw, names).text;
+  for (const secret of ["sensitive", "more secret words", "private-client-branch", "pdl_live_apikey"]) assert.equal(clean.includes(secret), false);
+  assert.equal(scrubText(clean, names).text, clean);
+});

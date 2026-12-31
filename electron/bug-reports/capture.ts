@@ -202,6 +202,7 @@ export class BugReportCaptureManager {
     }
 
     if (frame.width < 1 || frame.height < 1 || frame.bitmap.length < frame.width * frame.height * 4) {
+      frame.bitmap.fill(0);
       throw new CaptureError("unknown", "Captured image frame was empty.");
     }
 
@@ -214,7 +215,7 @@ export class BugReportCaptureManager {
     );
 
     const session: RawCaptureSession = {
-      bitmap: Buffer.from(frame.bitmap),
+      bitmap: frame.bitmap,
       width: frame.width,
       height: frame.height,
       format: frame.format,
@@ -223,7 +224,12 @@ export class BugReportCaptureManager {
     };
     this.sessions.set(reportId, session);
 
-    return buildRenderedCapture(session, sanitized, this.deps.encodeBgraToPng);
+    try {
+      return buildRenderedCapture(session, sanitized, this.deps.encodeBgraToPng);
+    } catch (error) {
+      this.dropSession(reportId);
+      throw error;
+    }
   }
 
   applyMarks(reportId: string, marks: readonly VisualMark[]): RenderedCapture {

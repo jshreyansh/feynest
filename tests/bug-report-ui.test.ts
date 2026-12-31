@@ -308,7 +308,8 @@ describe("Track A6 · Desktop Bug Reporter store & UI invariants", () => {
 
     const failureCard = fs.readFileSync(path.join(REPO_ROOT, "src/toolbar/chat/FailureCard.tsx"), "utf8");
     assert.match(failureCard, /feynest:open-bug-report/, "FailureCard must dispatch feynest:open-bug-report");
-    assert.match(failureCard, /Report a problem/, "FailureCard must offer Report a problem");
+    assert.match(failureCard, /settings_report_problem/, "FailureCard must offer Report a problem");
+    assert.match(fs.readFileSync(path.join(REPO_ROOT, "src/i18n/en.ts"), "utf8"), /settings_report_problem:\s*"Report a problem"/);
     assert.match(failureCard, /chat_failure_continue_in/, "FailureCard must preserve Continue in button");
     assert.match(failureCard, /restartChat/, "FailureCard must preserve Restart action");
   });
