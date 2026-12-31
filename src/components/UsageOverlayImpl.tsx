@@ -44,6 +44,7 @@ import {
   fmtTokens,
   totalSummaryTokens,
 } from "./UsagePanel";
+import { buildTimelineSheets } from "./usage/usage-ink-model";
 import type { UsageRangeSummary } from "../types";
 import type { HeatmapEntry } from "../stores/usageStore";
 
@@ -78,7 +79,7 @@ import type { HeatmapEntry } from "../stores/usageStore";
  */
 
 const USAGE_COMPACT_MAX = 640;
-const ROW2_CHART_HEIGHT = 64;
+const ROW2_CHART_HEIGHT = 112;
 type UsagePeriodMode = "day" | "thisMonth" | "lastMonth";
 type UsageSectionTab = "overview" | "analytics" | "history";
 
@@ -187,20 +188,29 @@ function chooseRangeSummary({
 
 function SectionCard({
   title,
+  subtitle,
   children,
   className = "",
 }: {
   title?: string;
+  subtitle?: string;
   children: React.ReactNode;
   className?: string;
 }) {
   return (
     <div
-      className={`rounded-[var(--radius-card)] [corner-shape:squircle] border border-[var(--divider)] bg-[var(--surface-card)] overflow-hidden ${className}`}
+      className={`rounded-[var(--radius-card)] [corner-shape:squircle] border border-[var(--divider)] bg-[var(--surface-card)] px-5 py-4 overflow-hidden ${className}`}
     >
       {title && (
-        <div className="px-4 py-2.5 border-b border-[var(--divider)] text-[13px] font-semibold text-[var(--text-primary)]">
-          {title}
+        <div className="flex items-center gap-2.5 min-h-[24px] mb-3.5">
+          <h2 className="text-[14px] font-semibold text-[var(--text-primary)] m-0">
+            {title}
+          </h2>
+          {subtitle && (
+            <small className="text-[12px] text-[var(--text-muted)]">
+              {subtitle}
+            </small>
+          )}
         </div>
       )}
       <div>{children}</div>
@@ -211,7 +221,6 @@ function SectionCard({
 function MetricPill({
   label,
   value,
-  tone = "default",
 }: {
   label: string;
   value: string;
@@ -219,16 +228,10 @@ function MetricPill({
 }) {
   return (
     <div className="min-w-0">
-      <div className="tc-caption tc-mono tc-color-secondary font-medium truncate">
+      <div className="text-[12px] text-[var(--text-muted)] mb-0.5 truncate">
         {label}
       </div>
-      <div
-        className="mt-1 text-[13px] font-semibold tc-mono tc-num truncate"
-        style={{
-          color:
-            tone === "accent" ? "var(--usage-primary)" : "var(--text-primary)",
-        }}
-      >
+      <div className="text-[20px] leading-[1.15] font-semibold tracking-[-0.015em] text-[var(--text-primary)] tc-num truncate">
         {value}
       </div>
     </div>
@@ -241,7 +244,8 @@ function OverviewCard({
   cost,
   tokenLabel,
   tokens,
-  sessions,
+  sessionsLabel,
+  sessionsValue,
   children,
 }: {
   label: string;
@@ -249,34 +253,48 @@ function OverviewCard({
   cost: string;
   tokenLabel: string;
   tokens: string;
-  sessions: string;
+  sessionsLabel: string;
+  sessionsValue: string;
   children?: React.ReactNode;
 }) {
   return (
-    <section className="rounded-[var(--radius-card)] [corner-shape:squircle] border border-[var(--divider)] bg-[var(--surface-card)] px-4 py-4">
-      <div className="text-[13px] font-semibold text-[var(--text-primary)]">{label}</div>
-      <div className="mt-3 flex flex-wrap items-end gap-x-6 gap-y-3">
-        <div>
-          <div className="text-[11px] text-[var(--text-secondary)] font-medium">
-            {costLabel}
+    <section className="rounded-[var(--radius-card)] [corner-shape:squircle] border border-[var(--divider)] bg-[var(--surface-card)] px-5 py-4">
+      <h2 className="text-[14px] font-semibold text-[var(--text-primary)] m-0 mb-3.5">
+        {label}
+      </h2>
+      <div className="flex flex-wrap items-end justify-between gap-x-9 gap-y-4">
+        <div className="flex flex-wrap items-baseline gap-x-9 gap-y-3 tc-num">
+          <div>
+            <span className="block text-[12px] text-[var(--text-muted)] mb-0.5">
+              {costLabel}
+            </span>
+            <b className="text-[34px] leading-[1.1] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+              {cost}
+            </b>
           </div>
-          <div className="mt-1 tc-stat-xl">{cost}</div>
-        </div>
-        <div>
-          <div className="text-[11px] text-[var(--text-secondary)] font-medium">
-            {tokenLabel}
+          <div>
+            <span className="block text-[12px] text-[var(--text-muted)] mb-0.5">
+              {tokenLabel}
+            </span>
+            <b className="text-[34px] leading-[1.1] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+              {tokens}
+            </b>
           </div>
-          <div className="mt-1 tc-stat-xl">{tokens}</div>
+          <div>
+            <span className="block text-[12px] text-[var(--text-muted)] mb-0.5">
+              {sessionsLabel}
+            </span>
+            <b className="text-[34px] leading-[1.1] font-semibold tracking-[-0.02em] text-[var(--text-primary)]">
+              {sessionsValue}
+            </b>
+          </div>
         </div>
-        <div className="pb-1 text-[12px] tc-mono tc-num text-[var(--text-secondary)] font-medium">
-          {sessions}
-        </div>
+        {children && (
+          <div className="flex flex-wrap items-baseline gap-x-8 gap-y-3 tc-num">
+            {children}
+          </div>
+        )}
       </div>
-      {children && (
-        <div className="mt-4 grid gap-x-5 gap-y-2 grid-cols-2 @[760px]:grid-cols-4 border-t border-[var(--divider)] pt-3">
-          {children}
-        </div>
-      )}
     </section>
   );
 }
@@ -302,14 +320,15 @@ function UsageRangeDashboard({
   const hasUsage = totalTokens > 0 || summary.totalCost > 0;
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-4">
       <OverviewCard
         label={`${periodLabel} · ${summary.startDate} - ${summary.endDate}`}
         costLabel="API-equivalent"
         cost={fmtCost(summary.totalCost)}
         tokenLabel={t.usage_tokens}
         tokens={fmtTokens(totalTokens)}
-        sessions={`${summary.sessions} ${t.usage_sessions}`}
+        sessionsLabel={t.usage_sessions}
+        sessionsValue={String(summary.sessions)}
       >
         <MetricPill
           label={t.usage_stat_daily_avg}
@@ -330,63 +349,52 @@ function UsageRangeDashboard({
       </OverviewCard>
 
       {!hasUsage ? (
-        <div className="rounded-lg border border-[var(--divider)] bg-[var(--surface-card)] px-4 py-8 text-center tc-caption tc-color-secondary font-medium">
+        <div className="rounded-[var(--radius-card)] [corner-shape:squircle] border border-[var(--divider)] bg-[var(--surface-card)] px-5 py-8 text-center tc-caption tc-color-secondary font-medium">
           {t.usage_no_data}
         </div>
       ) : (
-        <div className="grid gap-x-4 gap-y-5 grid-cols-1 @[760px]:grid-cols-2 @[1100px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_300px]">
+        <div className="grid gap-4 grid-cols-1 @[760px]:grid-cols-2 @[1040px]:grid-cols-3">
           <SectionCard title={`${periodLabel} · ${t.usage_month_trend}`}>
-            <div className="px-4 py-3">
-              <UsageRangeTrendChart
-                days={summary.days}
-                metric="cost"
-                animate={animate}
-              />
-            </div>
+            <UsageRangeTrendChart
+              days={summary.days}
+              metric="cost"
+              animate={animate}
+              heightPx={ROW2_CHART_HEIGHT}
+            />
           </SectionCard>
           <SectionCard title={`${periodLabel} · ${t.usage_tokens}`}>
-            <div className="px-4 py-3">
-              <UsageRangeTrendChart
-                days={summary.days}
-                metric="tokens"
-                animate={animate}
-              />
-            </div>
+            <UsageRangeTrendChart
+              days={summary.days}
+              metric="tokens"
+              animate={animate}
+              heightPx={ROW2_CHART_HEIGHT}
+            />
           </SectionCard>
-          <SectionCard
-            title={t.usage_cache_rate}
-            className="hidden @[1100px]:block @[1100px]:col-start-3 @[1100px]:row-start-1"
-          >
-            <div className="px-4 py-3">
-              <CacheRateSection
-                t={t}
-                summary={summary}
-                animate={animate}
-                bare
-              />
-            </div>
+          <SectionCard title={t.usage_cache_rate}>
+            <CacheRateSection
+              t={t}
+              summary={summary}
+              animate={animate}
+              bare
+            />
           </SectionCard>
           {summary.projects.length > 0 && (
             <SectionCard title={t.usage_projects}>
-              <div className="px-4 py-3">
-                <ProjectsContent
-                  t={t}
-                  projects={summary.projects}
-                  totalCost={summary.totalCost}
-                  animate={animate}
-                />
-              </div>
+              <ProjectsContent
+                t={t}
+                projects={summary.projects}
+                totalCost={summary.totalCost}
+                animate={animate}
+              />
             </SectionCard>
           )}
           {summary.models.length > 0 && (
             <SectionCard title={t.usage_models}>
-              <div className="px-4 py-3">
-                <ModelsContent
-                  t={t}
-                  models={summary.models}
-                  animate={animate}
-                />
-              </div>
+              <ModelsContent
+                t={t}
+                models={summary.models}
+                animate={animate}
+              />
             </SectionCard>
           )}
         </div>
@@ -669,6 +677,10 @@ export function UsageView() {
         : labelPeriodLastMonth;
 
   const effectiveDateRange = activeRange ?? { startDate: date, endDate: date };
+  const timelineStepLabel = useMemo(() => {
+    if (!activeSummary) return "";
+    return buildTimelineSheets(activeSummary.buckets).stepLabel;
+  }, [activeSummary]);
 
   return (
     <div ref={rootRef} className="flex min-h-0 flex-1 flex-col">
@@ -826,13 +838,11 @@ export function UsageView() {
               />
               {multiDeviceRange && multiDeviceRange.devices.length > 0 && (
                 <SectionCard title={t.auth_devices}>
-                  <div className="px-4 py-3">
-                    <RelayDeviceBreakdown
-                      devices={multiDeviceRange.devices}
-                      selectedHostIds={selectedHostIds}
-                      onFocusHost={handleFocusHost}
-                    />
-                  </div>
+                  <RelayDeviceBreakdown
+                    devices={multiDeviceRange.devices}
+                    selectedHostIds={selectedHostIds}
+                    onFocusHost={handleFocusHost}
+                  />
                 </SectionCard>
               )}
             </div>
@@ -883,26 +893,25 @@ export function UsageView() {
                 </div>
               </div>
 
-              <SectionCard title={t.usage_timeline}>
-                <div className="px-4 py-3">
-                  <SparklineChart
-                    buckets={activeSummary.buckets}
-                    animate={true}
-                    date={activeSummary.date}
-                    heightPx={56}
-                  />
-                </div>
+              <SectionCard title={t.usage_timeline} subtitle={timelineStepLabel || undefined}>
+                <SparklineChart
+                  buckets={activeSummary.buckets}
+                  animate={true}
+                  date={activeSummary.date}
+                  heightPx={84}
+                />
               </SectionCard>
             </div>
           ) : (
-            <div key={animKey} className="flex flex-col gap-5">
+            <div key={animKey} className="flex flex-col gap-4">
               <OverviewCard
                 label={labelToday}
                 costLabel="API-equivalent"
                 cost={fmtCost(activeSummary.totalCost)}
                 tokenLabel={t.usage_tokens}
                 tokens={fmtTokens(activeTotalTokens)}
-                sessions={`${activeSummary.sessions} ${t.usage_sessions}`}
+                sessionsLabel={t.usage_sessions}
+                sessionsValue={String(activeSummary.sessions)}
               >
                 <MetricPill
                   label={t.usage_input}
@@ -914,8 +923,7 @@ export function UsageView() {
                 />
                 <MetricPill
                   label={labelMtd}
-                  value={`${fmtCost(monthStats.mtd)} · ${fmtTokens(monthStats.mtdTokens)}t`}
-                  tone="accent"
+                  value={`${fmtCost(monthStats.mtd)} · ${fmtTokens(monthStats.mtdTokens)}`}
                 />
                 <MetricPill
                   label={labelActiveDays}
@@ -923,95 +931,79 @@ export function UsageView() {
                 />
               </OverviewCard>
 
-              <div className="grid gap-x-4 gap-y-5 grid-cols-1 @[760px]:grid-cols-2 @[1100px]:grid-cols-[minmax(0,1fr)_minmax(0,1fr)_300px]">
-                <SectionCard title={t.usage_timeline}>
-                  <div className="px-4 py-3">
-                    <SparklineChart
-                      buckets={activeSummary.buckets}
-                      animate={true}
-                      date={activeSummary.date}
-                      heightPx={ROW2_CHART_HEIGHT}
-                    />
-                  </div>
+              <div className="grid gap-4 grid-cols-1 @[760px]:grid-cols-2 @[1040px]:grid-cols-3">
+                <SectionCard title={t.usage_timeline} subtitle={timelineStepLabel || undefined}>
+                  <SparklineChart
+                    buckets={activeSummary.buckets}
+                    animate={true}
+                    date={activeSummary.date}
+                    heightPx={ROW2_CHART_HEIGHT}
+                  />
                 </SectionCard>
                 <SectionCard title={labelMonthTrend}>
-                  <div className="px-4 py-3">
-                    <MonthlyTrendChart
-                      heatmap={activeHeatmap}
-                      focusDate={date}
-                      days={30}
-                      animate={true}
-                      heightPx={ROW2_CHART_HEIGHT}
-                    />
-                  </div>
+                  <MonthlyTrendChart
+                    heatmap={activeHeatmap}
+                    focusDate={date}
+                    days={30}
+                    animate={true}
+                    heightPx={ROW2_CHART_HEIGHT}
+                  />
                 </SectionCard>
                 {summary && (
-                  <SectionCard
-                    title={t.usage_cache_rate}
-                    className="hidden @[1100px]:block @[1100px]:col-start-3 @[1100px]:row-start-1"
-                  >
-                    <div className="px-4 py-3">
-                      <CacheRateSection
-                        t={t}
-                        summary={summary}
-                        animate={true}
-                        bare
-                      />
-                    </div>
+                  <SectionCard title={t.usage_cache_rate}>
+                    <CacheRateSection
+                      t={t}
+                      summary={summary}
+                      animate={true}
+                      bare
+                    />
                   </SectionCard>
                 )}
                 {activeSummary.projects.length > 0 && (
                   <SectionCard title={t.usage_projects}>
-                    <div className="px-4 py-3">
-                      <ProjectsContent
-                        t={t}
-                        projects={activeSummary.projects}
-                        totalCost={activeSummary.totalCost}
-                        animate={true}
-                      />
-                    </div>
+                    <ProjectsContent
+                      t={t}
+                      projects={activeSummary.projects}
+                      totalCost={activeSummary.totalCost}
+                      animate={true}
+                    />
                   </SectionCard>
                 )}
                 {(summary?.sessionUsage?.length ?? 0) > 0 && (
-                  <SectionCard title={t.usage_session_list}>
-                    <div className="px-4 py-3">
-                      <SessionsContent t={t} sessions={summary!.sessionUsage} animate={true} />
-                    </div>
+                  <SectionCard
+                    title={t.usage_session_list}
+                    subtitle="Percent is from cache"
+                  >
+                    <SessionsContent t={t} sessions={summary!.sessionUsage} animate={true} />
                   </SectionCard>
                 )}
                 {activeSummary.models.length > 0 && (
                   <SectionCard title={t.usage_models}>
-                    <div className="px-4 py-3">
-                      <ModelsContent
-                        t={t}
-                        models={activeSummary.models}
-                        animate={true}
-                      />
-                    </div>
+                    <ModelsContent
+                      t={t}
+                      models={activeSummary.models}
+                      animate={true}
+                    />
                   </SectionCard>
                 )}
               </div>
 
               {multiDeviceDay && (useRelayDay || !isLoggedIn || !cloudSummary?.devices.length) ? (
                 <SectionCard title={t.auth_devices}>
-                  <div className="px-4 py-3">
-                    <RelayDeviceBreakdown
-                      devices={multiDeviceDay.devices}
-                      selectedHostIds={selectedHostIds}
-                      onFocusHost={handleFocusHost}
-                    />
-                  </div>
+                  <RelayDeviceBreakdown
+                    devices={multiDeviceDay.devices}
+                    selectedHostIds={selectedHostIds}
+                    onFocusHost={handleFocusHost}
+                  />
                 </SectionCard>
               ) : isLoggedIn &&
                 cloudSummary &&
                 cloudSummary.devices.length > 0 ? (
                   <SectionCard title={t.auth_devices}>
-                    <div className="px-4 py-3">
-                      <DeviceBreakdown
-                        devices={cloudSummary.devices}
-                        localDeviceId={deviceId}
-                      />
-                    </div>
+                    <DeviceBreakdown
+                      devices={cloudSummary.devices}
+                      localDeviceId={deviceId}
+                    />
                   </SectionCard>
                 ) : null}
               {isLoggedIn && !cloudSummary && (

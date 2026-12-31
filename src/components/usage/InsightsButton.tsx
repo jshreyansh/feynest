@@ -115,7 +115,7 @@ export function InsightsButton({
           title={t.insights_generate}
         >
           {running ? (
-            <div className="w-3 h-3 border-[1.5px] border-[var(--usage-primary)] border-t-transparent rounded-full animate-spin" />
+            <div className="w-3 h-3 border-[1.5px] border-[var(--ink-4)] border-t-transparent rounded-full animate-spin" />
           ) : (
             <Lightbulb
               size={13}
@@ -123,7 +123,7 @@ export function InsightsButton({
               aria-hidden
               className={
                 reportPath && !error
-                  ? "text-[var(--usage-secondary)]"
+                  ? "text-[var(--text-primary)]"
                   : error
                     ? "text-[var(--status-err-ink)]"
                     : ""
@@ -139,7 +139,7 @@ export function InsightsButton({
             {reportPath && !running && (
               <button
                 type="button"
-                className="w-full px-3 py-1.5 text-[12px] text-left text-[var(--usage-secondary)] hover:bg-[var(--surface-card-hover)] transition-colors cursor-pointer border-b border-[var(--divider)]"
+                className="w-full px-3 py-1.5 text-[12px] text-left font-medium text-[var(--text-primary)] hover:bg-[var(--surface-card-hover)] transition-colors cursor-pointer border-b border-[var(--divider)]"
                 onClick={() => {
                   setShowPicker(false);
                   openReport();
@@ -195,20 +195,20 @@ export function InsightsButton({
       )}
 
       {reportPath && !running && (
-        <div className="mb-2 p-2 rounded-md bg-[color-mix(in_srgb,var(--usage-secondary)_10%,transparent)] border border-[color-mix(in_srgb,var(--usage-secondary)_22%,transparent)]">
+        <div className="mb-2 p-2 rounded-md bg-[var(--fill-hover)] border border-[var(--divider-strong)]">
           <div className="flex items-center justify-between">
-            <div className="text-[11px] text-[var(--usage-secondary)] font-medium">
+            <div className="text-[11px] text-[var(--text-primary)] font-medium">
               {t.insights_done}
             </div>
             <button
-              className="shrink-0 text-[10px] text-[color-mix(in_srgb,var(--usage-secondary)_60%,transparent)] hover:text-[var(--usage-secondary)] cursor-pointer"
+              className="shrink-0 text-[10px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
               onClick={() => setReportPath(null)}
             >
               ✕
             </button>
           </div>
           <button
-            className="text-[10px] text-[color-mix(in_srgb,var(--usage-secondary)_80%,transparent)] hover:text-[var(--usage-secondary)] underline mt-0.5 cursor-pointer"
+            className="text-[10px] text-[var(--text-secondary)] hover:text-[var(--text-primary)] underline mt-0.5 cursor-pointer"
             onClick={openReport}
           >
             {t.insights_open}
@@ -218,7 +218,7 @@ export function InsightsButton({
 
       {running && (
         <div className="mb-2 flex items-center gap-2">
-          <div className="w-3 h-3 border-2 border-[var(--usage-primary)] border-t-transparent rounded-full animate-spin shrink-0" />
+          <div className="w-3 h-3 border-2 border-[var(--ink-4)] border-t-transparent rounded-full animate-spin shrink-0" />
           <span className="text-[11px] text-[var(--text-secondary)] font-medium truncate">
             {progress?.message ?? t.insights_generating}
           </span>
@@ -228,7 +228,7 @@ export function InsightsButton({
       {running && progress && progress.total > 0 && (
         <div className="mb-2 h-1 rounded-full bg-[var(--divider)] overflow-hidden">
           <div
-            className="h-full rounded-full bg-[var(--usage-primary)] transition-all duration-deliberate"
+            className="h-full rounded-full bg-[var(--ink-4)] transition-all duration-deliberate"
             style={{
               width: `${Math.min(100, (progress.current / progress.total) * 100)}%`,
             }}
@@ -253,7 +253,7 @@ export function InsightsButton({
         )}
         <button
           disabled={running || !insightsApi}
-          className="w-full py-1.5 px-3 rounded-md text-[11px] font-medium border border-[var(--divider)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--usage-primary)] transition-colors duration-quick cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
+          className="w-full py-1.5 px-3 rounded-md text-[11px] font-medium border border-[var(--divider)] bg-[var(--surface-card)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--divider-strong)] transition-colors duration-quick cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
           onClick={() => setShowPicker((v) => !v)}
         >
           {t.insights_generate}

@@ -4,6 +4,7 @@ import { useCodexQuotaStore } from "../../stores/codexQuotaStore";
 import { useAntigravityQuotaStore } from "../../stores/antigravityQuotaStore";
 import { useT } from "../../i18n/useT";
 import type { AntigravityQuotaGroup, QuotaData } from "../../types";
+import { computeQuotaElapsedPct, isQuotaNearlyUsed } from "./usage-ink-model";
 
 function formatCountdown(resetsAt: string): string {
   const diff = new Date(resetsAt).getTime() - Date.now();
@@ -18,27 +19,35 @@ function formatCountdown(resetsAt: string): string {
   return `${h}:${String(m).padStart(2, "0")}:${String(Math.floor((diff % 60_000) / 1000)).padStart(2, "0")}`;
 }
 
-function barColor(utilization: number): string {
-  if (utilization > 0.8) return "var(--usage-danger)";
-  if (utilization > 0.5) return "var(--usage-cache)";
-  return "var(--usage-secondary)";
-}
-
-function QuotaBar({ utilization }: { utilization: number }) {
-  const pct = Math.max(0, Math.min(100, utilization * 100));
+function QuotaBar({
+  utilization,
+  resetsAt,
+  windowHours,
+}: {
+  utilization: number;
+  resetsAt?: string;
+  windowHours?: number;
+}) {
+  const pct = Math.max(0, Math.min(100, Math.round(utilization * 100)));
+  const warn = isQuotaNearlyUsed(pct);
+  const elapsedPct =
+    resetsAt && windowHours ? computeQuotaElapsedPct(resetsAt, windowHours) : null;
   return (
     <div
-      className="h-1.5 rounded-full bg-[var(--border)] shrink-0 overflow-hidden"
-      style={{ width: "clamp(44px, 24%, 84px)" }}
+      className="tc-usage-meter shrink-0"
+      data-warn={warn ? "true" : undefined}
+      style={{ width: "clamp(48px, 26%, 88px)" }}
     >
-      <div
-        className="h-full rounded-full"
-        style={{
-          width: `${pct}%`,
-          backgroundColor: barColor(utilization),
-          transition: "width 0.5s cubic-bezier(0.4, 0, 0.2, 1)",
-        }}
-      />
+      {pct > 0 && (
+        <i className="tc-usage-meter-fill" style={{ width: `${pct}%` }} />
+      )}
+      {elapsedPct !== null && (
+        <u
+          className="tc-usage-meter-pace"
+          style={{ left: `calc(${elapsedPct}% - 1px)` }}
+          aria-hidden="true"
+        />
+      )}
     </div>
   );
 }
@@ -47,10 +56,12 @@ function QuotaWindowRow({
   label,
   utilization,
   resetsAt,
+  windowHours,
 }: {
   label: string;
   utilization: number;
   resetsAt: string;
+  windowHours: number;
 }) {
   const t = useT();
   return (
@@ -58,7 +69,7 @@ function QuotaWindowRow({
       <span className="text-[10px] text-[var(--text-secondary)] font-medium w-6 shrink-0 tc-mono tc-num">
         {label}
       </span>
-      <QuotaBar utilization={utilization} />
+      <QuotaBar utilization={utilization} resetsAt={resetsAt} windowHours={windowHours} />
       <span className="text-[10px] text-[var(--text-secondary)] font-medium shrink-0 w-9 text-right tc-mono tc-num">
         {Math.round(utilization * 100)}%
       </span>
@@ -105,11 +116,13 @@ function ProviderQuotaSection({
             label={t.usage_quota_5h}
             utilization={quota.fiveHour.utilization}
             resetsAt={quota.fiveHour.resetsAt}
+            windowHours={5}
           />
           <QuotaWindowRow
             label={t.usage_quota_7d}
             utilization={quota.sevenDay.utilization}
             resetsAt={quota.sevenDay.resetsAt}
+            windowHours={168}
           />
         </div>
       ) : error ? (

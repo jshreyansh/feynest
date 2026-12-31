@@ -1,35 +1,200 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Check, Copy, Download, RefreshCw } from "lucide-react";
-import feynestMarkUrl from "../../assets/feynest-mark.png";
 import {
   formatAgentDuration,
-  type ActivityLevel,
   type WeekShareCardData,
+  type WorkdeskActivityDay,
 } from "../../../shared/workdesk-activity";
+import claudeIcon from "../../assets/dock-icons/terminal-claude.png";
+import codexIcon from "../../assets/dock-icons/codex.png";
+import antigravityIcon from "../../assets/dock-icons/antigravity.png";
+import opencodeIcon from "../../assets/dock-icons/opencode.png";
+import kimiIcon from "../../assets/dock-icons/kimi.png";
+import weekFlutedDark from "../../assets/usage/week-fluted-dark.webp";
+import weekFlutedLight from "../../assets/usage/week-fluted-light.webp";
 import { useNotificationStore } from "../../stores/notificationStore";
+import { useUsageStore } from "../../stores/usageStore";
+import { Button, Segmented } from "../ui/parts";
 import { fmtTokens } from "../UsagePanel";
+import {
+  WEEK_CARD_PALETTES,
+  WEEK_CARD_SLICE_TEXTURES,
+  buildWeekCardDotMatrix,
+  collectWeekCardHarnesses,
+  dotRadiusForLevel,
+  inferWeekSliceHarness,
+  type WeekCardHarness,
+  type WeekCardPalette,
+  type WeekCardSliceTexture,
+  type WeekCardTheme,
+} from "./usage-ink-model";
 
 const CARD_W = 1200;
 const CARD_H = 675;
 const EXPORT_SCALE = 2; // 2400×1350 retina PNG
 
-/**
- * Feynest warm burnished-brass thermal ramp — mirrors --usage-heatmap-1..4 in index.css.
- */
-const DOT_FILLS: Record<ActivityLevel, string> = {
-  0: "rgba(228, 226, 223, 0.08)",
-  1: "#473926",
-  2: "#785b2f",
-  3: "#b3843c",
-  4: "#e8be6b",
+const BACKDROP_URLS: Record<WeekCardTheme, string> = {
+  dark: weekFlutedDark,
+  light: weekFlutedLight,
 };
 
-const WEEKDAY_INITIALS = ["S", "M", "T", "W", "T", "F", "S"];
+const HARNESS_ICON_URLS: Record<WeekCardHarness, string> = {
+  claude: claudeIcon,
+  codex: codexIcon,
+  antigravity: antigravityIcon,
+  opencode: opencodeIcon,
+  kimi: kimiIcon,
+};
 
-function weekdayInitial(dateStr: string): string {
-  const [y, m, d] = dateStr.split("-").map(Number);
-  if (!y || !m || !d) return "";
-  return WEEKDAY_INITIALS[new Date(y, m - 1, d).getDay()] ?? "";
+export interface WeekCardRenderAssets {
+  backdrop?: HTMLImageElement | null;
+  icons?: Partial<Record<WeekCardHarness, HTMLImageElement>>;
+}
+
+const imagePromiseCache = new Map<string, Promise<HTMLImageElement | null>>();
+
+function loadCardImage(src: string): Promise<HTMLImageElement | null> {
+  if (typeof Image === "undefined" || !src) return Promise.resolve(null);
+  const cached = imagePromiseCache.get(src);
+  if (cached) return cached;
+  const promise = new Promise<HTMLImageElement | null>((resolve) => {
+    const img = new Image();
+    img.decoding = "async";
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
+  imagePromiseCache.set(src, promise);
+  return promise;
+}
+
+async function loadWeekCardAssets(
+  theme: WeekCardTheme,
+  harnesses: readonly WeekCardHarness[],
+): Promise<WeekCardRenderAssets> {
+  const [backdrop, ...loadedIcons] = await Promise.all([
+    loadCardImage(BACKDROP_URLS[theme]),
+    ...harnesses.map((h) => loadCardImage(HARNESS_ICON_URLS[h])),
+  ]);
+  const icons: Partial<Record<WeekCardHarness, HTMLImageElement>> = {};
+  harnesses.forEach((h, i) => {
+    const img = loadedIcons[i];
+    if (img) icons[h] = img;
+  });
+  return { backdrop, icons };
+}
+
+function drawCoverImage(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  dx: number,
+  dy: number,
+  dw: number,
+  dh: number,
+) {
+  const iw = img.naturalWidth || img.width;
+  const ih = img.naturalHeight || img.height;
+  if (!iw || !ih) return;
+  const srcRatio = iw / ih;
+  const dstRatio = dw / dh;
+  let sx = 0;
+  let sy = 0;
+  let sw = iw;
+  let sh = ih;
+  if (srcRatio > dstRatio) {
+    sw = ih * dstRatio;
+    sx = (iw - sw) / 2;
+  } else {
+    sh = iw / dstRatio;
+    sy = (ih - sh) / 2;
+  }
+  ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
+}
+
+function drawRoundedIcon(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  x: number,
+  y: number,
+  size: number,
+  radius = 5,
+) {
+  ctx.save();
+  drawRoundRect(ctx, x, y, size, size, radius);
+  ctx.clip();
+  const iw = img.naturalWidth || img.width;
+  const ih = img.naturalHeight || img.height;
+  if (iw && ih) {
+    // object-contain inside the rounded square
+    const scale = Math.min(size / iw, size / ih);
+    const rw = iw * scale;
+    const rh = ih * scale;
+    ctx.drawImage(img, x + (size - rw) / 2, y + (size - rh) / 2, rw, rh);
+  } else {
+    ctx.drawImage(img, x, y, size, size);
+  }
+  ctx.restore();
+}
+
+function drawBackdropAndVeil(
+  ctx: CanvasRenderingContext2D,
+  theme: WeekCardTheme,
+  palette: WeekCardPalette,
+  backdrop?: HTMLImageElement | null,
+) {
+  ctx.fillStyle = palette.bg;
+  ctx.fillRect(0, 0, CARD_W, CARD_H);
+
+  if (backdrop) {
+    ctx.save();
+    ctx.globalAlpha = theme === "dark" ? 0.54 : 0.8;
+    if ("filter" in ctx) {
+      ctx.filter = theme === "dark" ? "contrast(1.04) brightness(0.84)" : "brightness(1.03)";
+    }
+    drawCoverImage(ctx, backdrop, 0, 0, CARD_W, CARD_H);
+    ctx.restore();
+  }
+
+  // Layer 1: Elliptical radial cushion behind the 18-week dot matrix so quiet dots
+  // stay crisp against the architectural fluted glass ribs.
+  ctx.save();
+  const radCx = (theme === "dark" ? 0.68 : 0.7) * CARD_W;
+  const radCy = (theme === "dark" ? 0.42 : 0.4) * CARD_H;
+  const radRx = (theme === "dark" ? 0.6 : 0.58) * CARD_W;
+  const radRy = (theme === "dark" ? 0.72 : 0.68) * CARD_H;
+  ctx.translate(radCx, radCy);
+  ctx.scale(1, radRy / radRx);
+  const radial = ctx.createRadialGradient(0, 0, 0, 0, 0, radRx);
+  if (theme === "dark") {
+    radial.addColorStop(0, "rgba(12, 12, 11, 0.56)");
+    radial.addColorStop(0.65, "rgba(12, 12, 11, 0.18)");
+    radial.addColorStop(1, "rgba(12, 12, 11, 0)");
+  } else {
+    radial.addColorStop(0, "rgba(247, 246, 242, 0.38)");
+    radial.addColorStop(0.72, "rgba(247, 246, 242, 0)");
+    radial.addColorStop(1, "rgba(247, 246, 242, 0)");
+  }
+  ctx.fillStyle = radial;
+  ctx.fillRect(-radCx, -radCy * (radRx / radRy), CARD_W, CARD_H * (radRx / radRy));
+  ctx.restore();
+
+  // Layer 2: Directional top-to-bottom scrim for header clarity and bottom stats contrast.
+  const linear = ctx.createLinearGradient(0, 0, 0, CARD_H);
+  if (theme === "dark") {
+    linear.addColorStop(0, "rgba(12, 12, 11, 0.46)");
+    linear.addColorStop(0.26, "rgba(12, 12, 11, 0.08)");
+    linear.addColorStop(0.58, "rgba(12, 12, 11, 0.18)");
+    linear.addColorStop(0.82, "rgba(12, 12, 11, 0.84)");
+    linear.addColorStop(1, "rgba(12, 12, 11, 0.94)");
+  } else {
+    linear.addColorStop(0, "rgba(247, 246, 242, 0.26)");
+    linear.addColorStop(0.28, "rgba(247, 246, 242, 0)");
+    linear.addColorStop(0.58, "rgba(247, 246, 242, 0.12)");
+    linear.addColorStop(0.82, "rgba(247, 246, 242, 0.80)");
+    linear.addColorStop(1, "rgba(247, 246, 242, 0.93)");
+  }
+  ctx.fillStyle = linear;
+  ctx.fillRect(0, 0, CARD_W, CARD_H);
 }
 
 function drawRoundRect(
@@ -50,350 +215,388 @@ function drawRoundRect(
   ctx.closePath();
 }
 
-function drawFallbackMark(ctx: CanvasRenderingContext2D, x: number, y: number, size: number) {
-  // Feynest diagonal-split emblem fallback if image hasn't decoded yet
+/**
+ * Draws the geometric Feynest mark directly in the active theme's primary ink
+ * so both Dark and Light share cards stay razor-sharp at 2× retina.
+ */
+function drawFeynestMark(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  size: number,
+  color: string,
+) {
+  const s = size / 30;
   ctx.save();
-  ctx.fillStyle = "#e4e2df";
+  ctx.translate(x, y);
+  ctx.scale(s, s);
+  ctx.fillStyle = color;
+
+  // M4 0H27L3 26H0V4Q0 0 4 0z
   ctx.beginPath();
-  ctx.moveTo(x + 4, y);
-  ctx.lineTo(x + size - 3, y);
-  ctx.lineTo(x + 3, y + size - 4);
-  ctx.lineTo(x, y + size - 4);
-  ctx.lineTo(x, y + 4);
-  ctx.quadraticCurveTo(x, y, x + 4, y);
+  ctx.moveTo(4, 0);
+  ctx.lineTo(27, 0);
+  ctx.lineTo(3, 26);
+  ctx.lineTo(0, 26);
+  ctx.lineTo(0, 4);
+  ctx.quadraticCurveTo(0, 0, 4, 0);
   ctx.closePath();
   ctx.fill();
 
+  // M30 8V26Q30 30 26 30H8z
   ctx.beginPath();
-  ctx.moveTo(x + size, y + 8);
-  ctx.lineTo(x + size, y + size - 4);
-  ctx.quadraticCurveTo(x + size, y + size, x + size - 4, y + size);
-  ctx.lineTo(x + 8, y + size);
+  ctx.moveTo(30, 8);
+  ctx.lineTo(30, 26);
+  ctx.quadraticCurveTo(30, 30, 26, 30);
+  ctx.lineTo(8, 30);
   ctx.closePath();
   ctx.fill();
+
   ctx.restore();
 }
 
-function renderCardToCanvas(
+function fillSliceTexture(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  texture: WeekCardSliceTexture,
+  palette: WeekCardPalette,
+) {
+  ctx.save();
+  drawRoundRect(ctx, x, y, w, h, 5);
+  ctx.clip();
+
+  if (texture === "solid") {
+    ctx.fillStyle = palette.inks[4];
+    ctx.fillRect(x, y, w, h);
+  } else if (texture === "mid") {
+    ctx.fillStyle = palette.inks[2];
+    ctx.fillRect(x, y, w, h);
+  } else if (texture === "dots") {
+    const step = 8.1;
+    const radius = 2.1;
+    ctx.fillStyle = palette.inks[3];
+    for (let dx = x + step / 2; dx < x + w + step; dx += step) {
+      for (let dy = y + step / 2; dy < y + h + step; dy += step) {
+        ctx.beginPath();
+        ctx.arc(dx, dy, radius, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+  } else {
+    // Diagonal 135° hatch lines
+    const pitch = 6.75;
+    ctx.strokeStyle = palette.inks[3];
+    ctx.lineWidth = 2.25;
+    ctx.beginPath();
+    for (let offset = -h - pitch; offset < w + h + pitch; offset += pitch) {
+      ctx.moveTo(x + offset, y + h + 2);
+      ctx.lineTo(x + offset + h + 4, y - 2);
+    }
+    ctx.stroke();
+  }
+
+  ctx.restore();
+}
+
+export function renderWeekCardToCanvas(
   canvas: HTMLCanvasElement,
   data: WeekShareCardData,
-  scale: number,
-  markImg: HTMLImageElement | null,
+  options: {
+    theme: WeekCardTheme;
+    scale: number;
+    activityDays?: Record<string, Pick<WorkdeskActivityDay, "levels">>;
+    assets?: WeekCardRenderAssets;
+  },
 ) {
+  const { theme, scale, activityDays, assets } = options;
+  const palette = WEEK_CARD_PALETTES[theme];
   canvas.width = CARD_W * scale;
   canvas.height = CARD_H * scale;
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
 
+  const fontSans =
+    '"Geist Sans", -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", sans-serif';
+
   ctx.save();
   ctx.scale(scale, scale);
 
-  // 1. Warm obsidian-stone canvas base (--sidebar #141312)
-  ctx.fillStyle = "#141312";
-  ctx.fillRect(0, 0, CARD_W, CARD_H);
+  // 1. Option A Fluted Glass & Light backdrop + directional scrim + subtle border
+  drawBackdropAndVeil(ctx, theme, palette, assets?.backdrop);
 
-  // Elevated inner architectural sheet (--bg #1a1918 -> #161514)
-  const pad = 22;
-  drawRoundRect(ctx, pad, pad, CARD_W - pad * 2, CARD_H - pad * 2, 22);
-  const sheetGrad = ctx.createLinearGradient(0, pad, 0, CARD_H - pad);
-  sheetGrad.addColorStop(0, "#1f1e1c");
-  sheetGrad.addColorStop(0.55, "#1a1918");
-  sheetGrad.addColorStop(1, "#161514");
-  ctx.fillStyle = sheetGrad;
-  ctx.fill();
+  ctx.strokeStyle = palette.border;
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(0.75, 0.75, CARD_W - 1.5, CARD_H - 1.5);
 
-  // Clip ambient textures inside the rounded architectural card
+  // 2. Top row: Feynest mark + wordmark on left; unified frosted [logos | date] pill on right
+  const topCenterY = 58;
+  drawFeynestMark(ctx, 60, topCenterY - 12.5, 25, palette.textPrimary);
+
+  ctx.fillStyle = palette.textPrimary;
+  ctx.font = `600 21.25px ${fontSans}`;
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+  ctx.fillText("Feynest", 98, topCenterY);
+
+  // Frosted capsule pill (.wmeta)
+  const headerHarnesses = collectWeekCardHarnesses(data.slices).filter(
+    (h) => Boolean(assets?.icons?.[h]),
+  );
+  const pillH = 36;
+  const pillPadL = headerHarnesses.length > 0 ? 12.5 : 16;
+  const pillPadR = 16.25;
+  const logoSize = 20;
+  const logoGap = 7.5;
+  const sepGap = 12.5;
+  const logosW =
+    headerHarnesses.length > 0
+      ? headerHarnesses.length * logoSize + Math.max(0, headerHarnesses.length - 1) * logoGap
+      : 0;
+
+  ctx.font = `500 17px ${fontSans}`;
+  const dateW = ctx.measureText(data.rangeLabel).width;
+  const pillW =
+    pillPadL +
+    (logosW > 0 ? logosW + sepGap + 1.25 + sepGap : 0) +
+    dateW +
+    pillPadR;
+  const pillX = CARD_W - 60 - pillW;
+  const pillY = topCenterY - pillH / 2;
+
   ctx.save();
-  drawRoundRect(ctx, pad, pad, CARD_W - pad * 2, CARD_H - pad * 2, 22);
+  drawRoundRect(ctx, pillX, pillY, pillW, pillH, pillH / 2);
   ctx.clip();
-
-  // Subtle Feynest workdesk dot-grid texture across top & right
-  const gridStep = 28;
-  for (let gx = pad + 24; gx < CARD_W - pad - 16; gx += gridStep) {
-    for (let gy = pad + 22; gy < 430; gy += gridStep) {
-      const fadeY = Math.max(0, 1 - (gy - pad) / 410);
-      const alpha = 0.065 * fadeY;
-      if (alpha < 0.008) continue;
-      ctx.fillStyle = `rgba(228, 226, 223, ${alpha.toFixed(3)})`;
-      ctx.beginPath();
-      ctx.arc(gx, gy, 1.05, 0, Math.PI * 2);
-      ctx.fill();
+  if (assets?.backdrop) {
+    ctx.save();
+    ctx.globalAlpha = theme === "dark" ? 0.54 : 0.8;
+    if ("filter" in ctx) {
+      ctx.filter =
+        theme === "dark"
+          ? "blur(10px) contrast(1.04) brightness(0.84)"
+          : "blur(10px) brightness(1.03)";
     }
+    drawCoverImage(ctx, assets.backdrop, 0, 0, CARD_W, CARD_H);
+    ctx.restore();
   }
-
-  // Warm burnished-brass studio lamp glow (top-right, subtle & warm)
-  const brassGlow = ctx.createRadialGradient(960, 110, 20, 960, 110, 560);
-  brassGlow.addColorStop(0, "rgba(217, 167, 86, 0.13)");
-  brassGlow.addColorStop(0.55, "rgba(217, 167, 86, 0.035)");
-  brassGlow.addColorStop(1, "rgba(217, 167, 86, 0)");
-  ctx.fillStyle = brassGlow;
-  ctx.fillRect(pad, pad, CARD_W - pad * 2, CARD_H - pad * 2);
-
-  // Subtle warm terracotta undertone (bottom-left)
-  const clayGlow = ctx.createRadialGradient(210, 560, 20, 210, 560, 460);
-  clayGlow.addColorStop(0, "rgba(212, 116, 82, 0.08)");
-  clayGlow.addColorStop(1, "rgba(212, 116, 82, 0)");
-  ctx.fillStyle = clayGlow;
-  ctx.fillRect(pad, pad, CARD_W - pad * 2, CARD_H - pad * 2);
-
-  // Delicate top specular hairline
-  const topSheen = ctx.createLinearGradient(pad + 60, pad, CARD_W - pad - 60, pad);
-  topSheen.addColorStop(0, "rgba(255, 248, 232, 0)");
-  topSheen.addColorStop(0.5, "rgba(255, 248, 232, 0.14)");
-  topSheen.addColorStop(1, "rgba(255, 248, 232, 0)");
-  ctx.fillStyle = topSheen;
-  ctx.fillRect(pad + 40, pad, CARD_W - pad * 2 - 80, 1.5);
-
+  ctx.fillStyle = palette.badgeBg;
+  ctx.fillRect(pillX, pillY, pillW, pillH);
   ctx.restore();
 
-  // Crisp warm stone outer frame border
-  drawRoundRect(ctx, pad, pad, CARD_W - pad * 2, CARD_H - pad * 2, 22);
-  ctx.strokeStyle = "rgba(228, 226, 223, 0.11)";
+  ctx.save();
+  drawRoundRect(ctx, pillX, pillY, pillW, pillH, pillH / 2);
+  ctx.strokeStyle = palette.badgeBorder;
   ctx.lineWidth = 1.25;
   ctx.stroke();
+  ctx.restore();
 
-  const fontSans =
-    '"Geist Sans", -apple-system, BlinkMacSystemFont, "SF Pro Display", "Inter", system-ui, sans-serif';
-  const fontMono =
-    '"Geist Mono", "SF Mono", "JetBrains Mono", ui-monospace, Menlo, monospace';
-
-  // 2. Top Header: Authentic Feynest Mark + Wordmark + Brass Pill + Date Range
-  drawRoundRect(ctx, 64, 58, 32, 32, 8);
-  ctx.fillStyle = "#222120";
-  ctx.fill();
-  ctx.strokeStyle = "rgba(228, 226, 223, 0.14)";
-  ctx.lineWidth = 1;
-  ctx.stroke();
-
-  if (markImg && markImg.complete && markImg.naturalWidth > 0) {
-    ctx.drawImage(markImg, 70, 64, 20, 20);
-  } else {
-    drawFallbackMark(ctx, 71, 65, 18);
+  let pillCursorX = pillX + pillPadL;
+  if (headerHarnesses.length > 0) {
+    headerHarnesses.forEach((harness, i) => {
+      const iconImg = assets?.icons?.[harness];
+      if (iconImg) {
+        drawRoundedIcon(ctx, iconImg, pillCursorX, topCenterY - logoSize / 2, logoSize, 5);
+      }
+      pillCursorX += logoSize + (i < headerHarnesses.length - 1 ? logoGap : 0);
+    });
+    pillCursorX += sepGap;
+    ctx.fillStyle = palette.badgeSep;
+    ctx.fillRect(pillCursorX, topCenterY - 8, 1.25, 16);
+    pillCursorX += 1.25 + sepGap;
   }
 
-  ctx.fillStyle = "#e4e2df";
-  ctx.font = `600 22px ${fontSans}`;
+  ctx.fillStyle = palette.textPrimary;
+  ctx.font = `500 17px ${fontSans}`;
   ctx.textBaseline = "middle";
-  ctx.fillText("Feynest", 108, 75);
-
-  // Warm brass architectural tag
-  drawRoundRect(ctx, 206, 61, 146, 26, 13);
-  ctx.fillStyle = "rgba(217, 167, 86, 0.11)";
-  ctx.fill();
-  ctx.strokeStyle = "rgba(217, 167, 86, 0.28)";
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  ctx.fillStyle = "#e0b75b";
-  ctx.font = `600 11.5px ${fontMono}`;
-  ctx.fillText("WORKDESK · 7D", 224, 75);
-
-  // Right: date span
-  ctx.fillStyle = "#918e89";
-  ctx.font = `500 17px ${fontMono}`;
-  ctx.textAlign = "right";
-  ctx.fillText(data.rangeLabel, CARD_W - 64, 75);
   ctx.textAlign = "left";
+  ctx.fillText(data.rangeLabel, pillCursorX, topCenterY + 0.5);
 
-  // 3. Hero Headline (editorial brass accent on streak numeral)
-  const hasStreak = data.streaks.current >= 2;
-  ctx.textBaseline = "alphabetic";
+  // 3. Right side: 18-week Option A growing-dot matrix with solid stepped inks + contrast shadow
+  const pitch = 42.5; // 34 * 1.25
+  const dotCellSize = 37.5; // 30 * 1.25
+  const matrixWeeks = 18;
+  const matrixW = matrixWeeks * pitch;
+  const matrixX = CARD_W - 60 - matrixW;
+  const matrixY = 115;
 
-  if (hasStreak) {
-    const accentPart = `${data.streaks.current}-day`;
-    const restPart = " building streak";
-    ctx.font = `700 54px ${fontSans}`;
-    ctx.fillStyle = "#e6bc6a";
-    ctx.fillText(accentPart, 64, 198);
-    const accentW = ctx.measureText(accentPart).width;
-    ctx.fillStyle = "#f0eee9";
-    ctx.fillText(restPart, 64 + accentW, 198);
-  } else if (data.activeDaysInWeek > 0) {
-    const accentPart = `${data.activeDaysInWeek}`;
-    const restPart = ` active day${data.activeDaysInWeek === 1 ? "" : "s"} this week`;
-    ctx.font = `700 54px ${fontSans}`;
-    ctx.fillStyle = "#e6bc6a";
-    ctx.fillText(accentPart, 64, 198);
-    const accentW = ctx.measureText(accentPart).width;
-    ctx.fillStyle = "#f0eee9";
-    ctx.fillText(restPart, 64 + accentW, 198);
-  } else {
-    ctx.font = `700 54px ${fontSans}`;
-    ctx.fillStyle = "#f0eee9";
-    ctx.fillText("My Feynest Workdesk", 64, 198);
-  }
-
-  const subParts: string[] = [];
-  if (data.agentMs >= 60_000) {
-    subParts.push(`${formatAgentDuration(data.agentMs)} active agent time`);
-  }
-  if (data.peakAgents > 1) {
-    subParts.push(`Peak ${data.peakAgents} agents in parallel`);
-  } else if (data.sessions > 0) {
-    subParts.push(`${data.sessions} session${data.sessions === 1 ? "" : "s"}`);
-  }
-  if (data.tasksDone > 0) {
-    subParts.push(`${data.tasksDone} task${data.tasksDone === 1 ? "" : "s"} shipped`);
-  }
-  const line2 =
-    subParts.length > 0
-      ? subParts.join(" · ")
-      : "Multi-agent workdesk · Local-first activity";
-
-  ctx.fillStyle = "#9c9891";
-  ctx.font = `500 23px ${fontSans}`;
-  ctx.fillText(line2, 64, 242);
-
-  // 4. Stacked Model / Harness Material Bar
-  const barX = 64;
-  const barY = 300;
-  const barW = CARD_W - 128;
-  const barH = 66;
-  const segGap = 6;
-
-  if (data.slices.length > 0) {
-    const totalGaps = segGap * Math.max(0, data.slices.length - 1);
-    let cursorX = barX;
-    for (const slice of data.slices) {
-      const segW = Math.max(10, ((barW - totalGaps) * slice.percent) / 100);
-      drawRoundRect(ctx, cursorX, barY, segW, barH, 10);
-      ctx.fillStyle = slice.color;
-      ctx.fill();
-
-      // Tactile top-edge sheen so segments read like inlaid studio materials
-      ctx.save();
-      drawRoundRect(ctx, cursorX, barY, segW, barH, 10);
-      ctx.clip();
-      const bevel = ctx.createLinearGradient(0, barY, 0, barY + barH);
-      bevel.addColorStop(0, "rgba(255, 250, 240, 0.16)");
-      bevel.addColorStop(0.25, "rgba(255, 250, 240, 0)");
-      bevel.addColorStop(1, "rgba(0, 0, 0, 0.14)");
-      ctx.fillStyle = bevel;
-      ctx.fillRect(cursorX, barY, segW, barH);
-      ctx.restore();
-
-      cursorX += segW + segGap;
-    }
-
-    // Legend row beneath bar
-    let legX = barX;
-    const legY = barY + barH + 34;
-    ctx.textBaseline = "middle";
-    for (const slice of data.slices) {
-      ctx.beginPath();
-      ctx.arc(legX + 6, legY, 5.5, 0, Math.PI * 2);
-      ctx.fillStyle = slice.color;
-      ctx.fill();
-
-      ctx.fillStyle = "#e4e2df";
-      ctx.font = `600 17.5px ${fontMono}`;
-      const pctText = `${slice.percent}%`;
-      ctx.fillText(pctText, legX + 19, legY);
-      const pctW = ctx.measureText(pctText).width;
-
-      ctx.fillStyle = "#918e89";
-      ctx.font = `500 17.5px ${fontSans}`;
-      const nameText = ` ${slice.label}`;
-      ctx.fillText(nameText, legX + 19 + pctW, legY);
-      const nameW = ctx.measureText(nameText).width;
-
-      legX += 19 + pctW + nameW + 30;
-      if (legX > CARD_W - 160) break;
-    }
-  } else {
-    drawRoundRect(ctx, barX, barY, barW, barH, 10);
-    ctx.fillStyle = "rgba(228, 226, 223, 0.05)";
-    ctx.fill();
-    ctx.strokeStyle = "rgba(228, 226, 223, 0.09)";
-    ctx.lineWidth = 1;
-    ctx.stroke();
-    ctx.fillStyle = "#7a7773";
-    ctx.font = `500 18px ${fontSans}`;
-    ctx.textBaseline = "middle";
-    ctx.fillText("Start an agent session to populate your model mix", barX + 24, barY + barH / 2);
-  }
-
-  // Warm hairline divider
-  ctx.strokeStyle = "rgba(228, 226, 223, 0.09)";
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  ctx.moveTo(64, 456);
-  ctx.lineTo(CARD_W - 64, 456);
-  ctx.stroke();
-
-  // 5. Bottom Stats Strip + 7-Day Brass Pulse
-  const stats: Array<{ label: string; value: string; width: number }> = [
-    { label: "SESSIONS", value: String(data.sessions), width: 124 },
-    { label: "TASKS SHIPPED", value: String(data.tasksDone), width: 152 },
-    { label: "AGENT TIME", value: formatAgentDuration(data.agentMs), width: 186 },
-    { label: "PEAK PARALLEL", value: data.peakAgents > 0 ? `${data.peakAgents}×` : "—", width: 154 },
-    { label: "TOKENS", value: fmtTokens(data.tokens), width: 158 },
-  ];
-
-  let statX = 64;
-  for (const st of stats) {
-    ctx.fillStyle = "#7a7773";
-    ctx.font = `600 11.5px ${fontMono}`;
-    ctx.textBaseline = "alphabetic";
-    ctx.fillText(st.label, statX, 504);
-
-    ctx.fillStyle = "#edeae4";
-    ctx.font = `700 28px ${fontMono}`;
-    ctx.fillText(st.value, statX, 544);
-
-    statX += st.width;
-  }
-
-  // Right side: 7-day Builder Momentum dot bar in burnished brass + weekday initials
-  const dots = data.dailyDots.slice(-7);
-  const dotSize = 24;
-  const dotGap = 8;
-  const dotsTotalW = dots.length * dotSize + Math.max(0, dots.length - 1) * dotGap;
-  const dotsStartX = CARD_W - 64 - dotsTotalW;
-
-  ctx.fillStyle = "#7a7773";
-  ctx.font = `600 11.5px ${fontMono}`;
-  ctx.textAlign = "right";
-  ctx.fillText("7-DAY PULSE", CARD_W - 64, 504);
-  ctx.textAlign = "left";
-
-  dots.forEach((dot, idx) => {
-    const dx = dotsStartX + idx * (dotSize + dotGap);
-    const dy = 518;
-    drawRoundRect(ctx, dx, dy, dotSize, dotSize, 6);
-    ctx.fillStyle = DOT_FILLS[dot.level] ?? DOT_FILLS[0];
-    ctx.fill();
-    if (dot.level === 4) {
-      ctx.strokeStyle = "rgba(255, 245, 215, 0.35)";
-      ctx.lineWidth = 1;
-      ctx.stroke();
-    }
-
-    // Tiny weekday tick below each dot
-    const initial = weekdayInitial(dot.date);
-    if (initial) {
-      ctx.fillStyle = "#6c6965";
-      ctx.font = `500 10px ${fontMono}`;
-      ctx.textAlign = "center";
-      ctx.fillText(initial, dx + dotSize / 2, dy + dotSize + 15);
-      ctx.textAlign = "left";
-    }
+  const matrix = buildWeekCardDotMatrix({
+    endDate: data.endDate,
+    activityDays,
+    dailyDots: data.dailyDots,
+    weeks: matrixWeeks,
   });
 
-  // Footer
-  ctx.fillStyle = "#7a7773";
-  ctx.font = `500 13.5px ${fontMono}`;
+  ctx.save();
+  ctx.shadowColor = palette.dotShadow;
+  ctx.shadowOffsetX = 0;
+  ctx.shadowOffsetY = 1.25;
+  ctx.shadowBlur = theme === "dark" ? 5 : 3.75;
+  for (const cell of matrix.cells) {
+    const cx = matrixX + cell.week * pitch + pitch / 2;
+    const cy = matrixY + cell.day * pitch + pitch / 2;
+    const r = dotRadiusForLevel(cell.level, dotCellSize);
+    ctx.beginPath();
+    ctx.arc(cx, cy, r, 0, Math.PI * 2);
+    ctx.fillStyle = palette.inks[cell.level];
+    ctx.fill();
+  }
+  ctx.restore();
+
+  // 4. Left hero: big streak numeral + label + active days this year
+  const hasStreak = data.streaks.current >= 1;
+  const heroNum = hasStreak
+    ? String(data.streaks.current)
+    : String(data.activeDaysInWeek);
+  const heroCaption = hasStreak
+    ? data.streaks.current === 1
+      ? "day in a row"
+      : "days in a row"
+    : data.activeDaysInWeek === 1
+      ? "active day this week"
+      : "active days this week";
+
+  const heroFontSize = heroNum.length >= 3 ? 176 : 220;
   ctx.textBaseline = "alphabetic";
+  ctx.save();
+  if (theme === "dark") {
+    ctx.shadowColor = "rgba(0, 0, 0, 0.55)";
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = 7.5;
+    ctx.shadowBlur = 32;
+  }
+  ctx.fillStyle = palette.textPrimary;
+  ctx.font = `600 ${heroFontSize}px ${fontSans}`;
+  ctx.fillText(heroNum, 55, 316);
+  ctx.restore();
+
+  ctx.fillStyle = palette.textPrimary;
+  ctx.font = `500 26.25px ${fontSans}`;
+  ctx.fillText(heroCaption, 62, 360);
+
+  ctx.fillStyle = palette.textSecondary;
+  ctx.font = `400 17.5px ${fontSans}`;
   ctx.fillText(
-    `${data.streaks.activeDays} active days · Best streak ${data.streaks.longest}d · Local-first, zero prompts shared`,
-    64,
-    622,
+    `${data.streaks.activeDays} active day${data.streaks.activeDays === 1 ? "" : "s"} this year`,
+    62,
+    388,
   );
 
-  ctx.textAlign = "right";
-  ctx.fillStyle = "#918e89";
-  ctx.fillText("Feynest Workdesk", CARD_W - 64, 622);
+  // 5. Monochrome textured model mix bar with agent logos beside each breakdown label
+  const barX = 60;
+  const barY = 450;
+  const barW = CARD_W - 120;
+  const barH = 30;
+  const segGap = 6.25;
+
+  if (data.slices.length > 0) {
+    const totalPct = data.slices.reduce((acc, s) => acc + Math.max(1, s.percent), 0);
+    const totalGaps = segGap * Math.max(0, data.slices.length - 1);
+    const usableW = barW - totalGaps;
+
+    // Guarantee each segment is at least 22px wide so its texture reads clearly.
+    const rawWidths = data.slices.map((s) =>
+      Math.max(22, (usableW * Math.max(1, s.percent)) / totalPct),
+    );
+    const widthSum = rawWidths.reduce((a, b) => a + b, 0);
+    const widths = rawWidths.map((w) => (w / widthSum) * usableW);
+
+    let cursorX = barX;
+    let labelCursorX = barX;
+    const labelY = barY + barH + 26;
+    const sliceIconSize = 20;
+    const sliceIconGap = 7.5;
+    ctx.textBaseline = "alphabetic";
+
+    data.slices.forEach((slice, idx) => {
+      const segW = widths[idx];
+      const texture = WEEK_CARD_SLICE_TEXTURES[idx % WEEK_CARD_SLICE_TEXTURES.length];
+      fillSliceTexture(ctx, cursorX, barY, segW, barH, texture, palette);
+
+      const harness = inferWeekSliceHarness(slice);
+      const iconImg = harness ? assets?.icons?.[harness] : undefined;
+      const iconBlockW = iconImg ? sliceIconSize + sliceIconGap : 0;
+
+      const pctText = `${slice.percent}%`;
+      const nameText = ` ${slice.label}`;
+
+      ctx.font = `600 17.5px ${fontSans}`;
+      const pctW = ctx.measureText(pctText).width;
+      ctx.font = `400 17.5px ${fontSans}`;
+      const nameW = ctx.measureText(nameText).width;
+      const totalLabelW = iconBlockW + pctW + nameW;
+
+      const maxRight = CARD_W - 60;
+      const naturalX = Math.max(cursorX, labelCursorX);
+      const drawX =
+        naturalX + totalLabelW <= maxRight
+          ? naturalX
+          : Math.max(labelCursorX, maxRight - totalLabelW);
+
+      if (drawX + totalLabelW <= maxRight + 1) {
+        let textX = drawX;
+        if (iconImg) {
+          drawRoundedIcon(ctx, iconImg, drawX, labelY - 15.5, sliceIconSize, 5);
+          textX += iconBlockW;
+        }
+        ctx.fillStyle = palette.textPrimary;
+        ctx.font = `600 17.5px ${fontSans}`;
+        ctx.fillText(pctText, textX, labelY);
+
+        ctx.fillStyle = palette.textSecondary;
+        ctx.font = `400 17.5px ${fontSans}`;
+        ctx.fillText(nameText, textX + pctW, labelY);
+        labelCursorX = drawX + totalLabelW + 24;
+      }
+
+      cursorX += segW + segGap;
+    });
+  } else {
+    drawRoundRect(ctx, barX, barY, barW, barH, 5);
+    ctx.fillStyle = palette.inks[0];
+    ctx.fill();
+  }
+
+  // 6. Top hairline divider + bottom stats row: Sessions, Tasks shipped, Agent time, Most at once, Tokens
+  ctx.fillStyle = palette.rule;
+  ctx.fillRect(60, CARD_H - 110, CARD_W - 120, 1.25);
+
+  const stats: Array<[string, string]> = [
+    ["Sessions", String(data.sessions)],
+    ["Tasks shipped", String(data.tasksDone)],
+    ["Agent time", formatAgentDuration(data.agentMs)],
+    ["Most at once", data.peakAgents > 0 ? String(data.peakAgents) : "—"],
+    ["Tokens", fmtTokens(data.tokens)],
+  ];
+
+  const statsYLabel = CARD_H - 80;
+  const statsYValue = CARD_H - 44;
+  const spanX = (CARD_W - 120) / (stats.length - 1);
+
+  stats.forEach(([label, value], idx) => {
+    const isLast = idx === stats.length - 1;
+    const x = isLast ? CARD_W - 60 : 60 + idx * spanX;
+    ctx.textAlign = isLast ? "right" : "left";
+
+    ctx.fillStyle = palette.textMuted;
+    ctx.font = `400 16.25px ${fontSans}`;
+    ctx.fillText(label, x, statsYLabel);
+
+    ctx.fillStyle = palette.textPrimary;
+    ctx.font = `600 31.25px ${fontSans}`;
+    ctx.fillText(value, x, statsYValue);
+  });
+  ctx.textAlign = "left";
 
   ctx.restore();
+}
+
+function detectInitialTheme(): WeekCardTheme {
+  if (typeof document !== "undefined" && document.documentElement.dataset.theme === "light") {
+    return "light";
+  }
+  return "dark";
 }
 
 export function WeekShareCardPanel({ onDone }: { onDone?: () => void }) {
@@ -402,15 +605,17 @@ export function WeekShareCardPanel({ onDone }: { onDone?: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [saving, setSaving] = useState(false);
-  const [markImg, setMarkImg] = useState<HTMLImageElement | null>(null);
+  const [cardTheme, setCardTheme] = useState<WeekCardTheme>(detectInitialTheme);
   const previewCanvasRef = useRef<HTMLCanvasElement>(null);
   const notify = useNotificationStore((s) => s.notify);
+  const workdeskActivity = useUsageStore((s) => s.workdeskActivity);
+  const fetchWorkdeskActivity = useUsageStore((s) => s.fetchWorkdeskActivity);
 
   useEffect(() => {
-    const img = new Image();
-    img.onload = () => setMarkImg(img);
-    img.src = feynestMarkUrl;
-  }, []);
+    if (!workdeskActivity) {
+      void fetchWorkdeskActivity();
+    }
+  }, [workdeskActivity, fetchWorkdeskActivity]);
 
   const load = useCallback(async () => {
     const api = window.feynest?.usage?.weekShareCard;
@@ -435,17 +640,45 @@ export function WeekShareCardPanel({ onDone }: { onDone?: () => void }) {
     void load();
   }, [load]);
 
+  const palette = useMemo(() => WEEK_CARD_PALETTES[cardTheme], [cardTheme]);
+  const harnesses = useMemo(
+    () => (data ? collectWeekCardHarnesses(data.slices) : []),
+    [data],
+  );
+
   useEffect(() => {
     if (!data || !previewCanvasRef.current) return;
-    renderCardToCanvas(previewCanvasRef.current, data, 1, markImg);
-  }, [data, markImg]);
+    let cancelled = false;
+    const canvas = previewCanvasRef.current;
+
+    void loadWeekCardAssets(cardTheme, harnesses).then((assets) => {
+      if (cancelled) return;
+      const dpr = typeof window !== "undefined" ? window.devicePixelRatio || 1 : 1;
+      renderWeekCardToCanvas(canvas, data, {
+        theme: cardTheme,
+        scale: dpr > 1 ? 2 : 1,
+        activityDays: workdeskActivity?.days,
+        assets,
+      });
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [data, cardTheme, harnesses, workdeskActivity]);
 
   const toRetinaBlob = useCallback(async (): Promise<Blob | null> => {
     if (!data) return null;
+    const assets = await loadWeekCardAssets(cardTheme, harnesses);
     const offscreen = document.createElement("canvas");
-    renderCardToCanvas(offscreen, data, EXPORT_SCALE, markImg);
+    renderWeekCardToCanvas(offscreen, data, {
+      theme: cardTheme,
+      scale: EXPORT_SCALE,
+      activityDays: workdeskActivity?.days,
+      assets,
+    });
     return await new Promise((resolve) => offscreen.toBlob(resolve, "image/png"));
-  }, [data, markImg]);
+  }, [data, cardTheme, harnesses, workdeskActivity]);
 
   const handleCopyPng = async () => {
     setSaving(true);
@@ -475,12 +708,12 @@ export function WeekShareCardPanel({ onDone }: { onDone?: () => void }) {
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
       a.href = url;
-      a.download = `feynest-week-${data.endDate}.png`;
+      a.download = `feynest-week-${data.endDate}-${cardTheme}.png`;
       document.body.appendChild(a);
       a.click();
       document.body.removeChild(a);
       URL.revokeObjectURL(url);
-      notify("info", `Saved feynest-week-${data.endDate}.png`);
+      notify("info", `Saved feynest-week-${data.endDate}-${cardTheme}.png`);
       onDone?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));
@@ -490,12 +723,31 @@ export function WeekShareCardPanel({ onDone }: { onDone?: () => void }) {
   };
 
   return (
-    <div className="flex flex-col gap-3">
-      <div className="relative w-full aspect-[16/9] rounded-[12px] overflow-hidden border border-[var(--border)] bg-[#141312]">
+    <div className="flex flex-col gap-3" data-week-share-card={cardTheme}>
+      <div className="flex items-center justify-between gap-2">
+        <span className="text-[11.5px] text-[var(--text-secondary)]">
+          The dots are your last 18 weeks. Pick dark or light.
+        </span>
+        <Segmented
+          as="radio"
+          label="Week card theme"
+          value={cardTheme}
+          options={[
+            { value: "dark", label: "Dark" },
+            { value: "light", label: "Light" },
+          ]}
+          onChange={setCardTheme}
+        />
+      </div>
+
+      <div
+        className="relative w-full aspect-[16/9] rounded-[var(--radius-card)] [corner-shape:squircle] overflow-hidden border border-[var(--divider-strong)]"
+        style={{ backgroundColor: palette.bg }}
+      >
         {loading && !data ? (
           <div className="flex h-full items-center justify-center gap-2 text-[12px] text-[var(--text-muted)]">
             <RefreshCw size={13} className="animate-spin" />
-            <span>Rendering your 7-day builder card…</span>
+            <span>Rendering your week card…</span>
           </div>
         ) : (
           <canvas
@@ -510,30 +762,29 @@ export function WeekShareCardPanel({ onDone }: { onDone?: () => void }) {
       </p>
 
       {error && (
-        <div className="rounded border border-[var(--red)] bg-[color-mix(in_srgb,var(--red)_10%,transparent)] px-3 py-2 text-[11px] text-[var(--red)]">
+        <div className="rounded border border-[var(--status-err-ink)] bg-[var(--status-err-soft)] px-3 py-2 text-[11px] text-[var(--status-err-ink)]">
           {error}
         </div>
       )}
 
       <div className="flex items-center justify-end gap-2">
-        <button
+        <Button
           type="button"
           disabled={loading || saving || !data}
           onClick={() => void handleCopyPng()}
-          className="inline-flex items-center gap-1.5 rounded-md border border-[var(--border)] px-3 py-1.5 text-[12px] font-medium text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
         >
           {copied ? <Check size={13} /> : <Copy size={13} />}
           <span>{copied ? "Copied PNG" : "Copy image"}</span>
-        </button>
-        <button
+        </Button>
+        <Button
           type="button"
+          tone="primary"
           disabled={loading || saving || !data}
           onClick={() => void handleSavePng()}
-          className="inline-flex items-center gap-1.5 rounded-md bg-[var(--accent)] px-3.5 py-1.5 text-[12px] font-medium text-[var(--accent-foreground)] hover:opacity-90 disabled:opacity-50 cursor-pointer"
         >
           <Download size={13} />
           <span>{saving ? "Saving…" : "Save PNG"}</span>
-        </button>
+        </Button>
       </div>
     </div>
   );

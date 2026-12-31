@@ -18,38 +18,38 @@ export function DeviceBreakdown({ devices, localDeviceId }: DeviceBreakdownProps
 
   return (
     <div className="flex flex-col gap-1.5">
-      {devices.map((device, i) => {
+      {devices.map((device) => {
         const shortId = device.deviceId.slice(0, 8);
         const isLocal = device.deviceId === localDeviceId;
-        const w = maxCost > 0 ? Math.max(0, Math.min(100, (device.cost / maxCost) * 100)) : 0;
+        const w = maxCost > 0 ? Math.max(1, Math.min(100, (device.cost / maxCost) * 100)) : 1;
 
         return (
-          <div key={device.deviceId} className="flex items-center gap-2">
-            <span
-              className="text-[10px] text-[var(--text-secondary)] font-medium shrink-0 truncate tc-mono"
-              style={{ maxWidth: "40%" }}
-            >
-              {shortId}
+          <div
+            key={device.deviceId}
+            className="grid items-center gap-3 min-h-[27px] text-[12.5px] grid-cols-[minmax(140px,200px)_1fr_auto]"
+          >
+            <span className="flex items-center gap-2 min-w-0 truncate text-[var(--text-primary)] tc-mono">
+              <i
+                className="inline-block h-[7px] w-[7px] shrink-0 rounded-full"
+                style={{ backgroundColor: isLocal ? "var(--status-ok)" : "var(--ink-2)" }}
+                aria-hidden="true"
+              />
+              <span className="truncate">{shortId}</span>
               {isLocal && (
-                <span className="text-[var(--usage-secondary)] ml-1">{t.auth_this_device}</span>
+                <span className="text-[12px] text-[var(--text-muted)] font-sans">
+                  {t.auth_this_device}
+                </span>
               )}
             </span>
-            <div className="h-1.5 rounded-full bg-[var(--border)] flex-1 min-w-0 overflow-hidden">
-              <div
-                className="h-full rounded-full"
-                style={{
-                  width: `${w}%`,
-                  backgroundColor: isLocal ? "var(--usage-secondary)" : "var(--usage-tertiary)",
-                  transition: "width 0.5s cubic-bezier(0.4, 0, 0.2, 1)",
-                  animation: `usage-bar-fill 0.5s ease-out ${i * 60}ms both`,
-                  opacity: isLocal ? 1 : 0.5,
-                }}
+            <div className="tc-usage-bar min-w-[48px]">
+              <i
+                className={`tc-usage-bar-seg ${
+                  isLocal ? "tc-usage-ink-solid" : "tc-usage-ink-mid"
+                }`}
+                style={{ width: `${w}%`, minWidth: "2px" }}
               />
             </div>
-            <span
-              className="text-[10px] text-[var(--text-secondary)] font-medium shrink-0 text-right tc-mono tc-num"
-              style={{ minWidth: 44 }}
-            >
+            <span className="text-[var(--text-primary)] font-medium text-right tc-num min-w-[52px]">
               {fmtCost(device.cost)}
             </span>
           </div>

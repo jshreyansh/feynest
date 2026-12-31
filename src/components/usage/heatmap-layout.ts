@@ -1,3 +1,17 @@
+import {
+  GROWING_DOT_BASE_CELL,
+  GROWING_DOT_BASE_RADII,
+  dotRadiusForLevel,
+  inkVarForLevel,
+} from "./usage-ink-model";
+
+export {
+  GROWING_DOT_BASE_CELL,
+  GROWING_DOT_BASE_RADII,
+  dotRadiusForLevel,
+  inkVarForLevel,
+};
+
 export const HEATMAP_LAYOUT = {
   cellSize: 12,
   gridGap: 3,

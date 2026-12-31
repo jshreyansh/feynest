@@ -2,6 +2,11 @@ import { useMemo, useState } from "react";
 import type { UsageRangeDay } from "../../types";
 import { fmtCost, fmtTokens, totalUsageTokens } from "../UsagePanel";
 
+const SHORT_MONTHS = [
+  "Jan", "Feb", "Mar", "Apr", "May", "Jun",
+  "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+];
+
 function parseDateKey(date: string): Date {
   const [year, month, day] = date.split("-").map(Number);
   return new Date(year, month - 1, day);
@@ -9,7 +14,21 @@ function parseDateKey(date: string): Date {
 
 function shortDateLabel(date: string): string {
   const parsed = parseDateKey(date);
-  return `${parsed.getMonth() + 1}/${parsed.getDate()}`;
+  return `${SHORT_MONTHS[parsed.getMonth()]} ${parsed.getDate()}`;
+}
+
+function fmtPeakValue(value: number, metric: "cost" | "tokens"): string {
+  if (metric === "tokens") return fmtTokens(value);
+  if (value >= 10) return `$${Math.round(value)}`;
+  if (value >= 1) return `$${value.toFixed(2).replace(/\.00$/, "")}`;
+  return `$${value.toFixed(2)}`;
+}
+
+function roundedTopBarPath(x: number, bottomY: number, w: number, h: number): string {
+  const r = Math.min(2.5, h / 2, w / 2);
+  const straightH = Math.max(0, h - r);
+  const flatTopW = Math.max(0, w - 2 * r);
+  return `M${x} ${bottomY}v${-straightH}q0 ${-r} ${r} ${-r}h${flatTopW}q${r} 0 ${r} ${r}V${bottomY}z`;
 }
 
 interface UsageRangeTrendChartProps {
@@ -19,11 +38,13 @@ interface UsageRangeTrendChartProps {
   heightPx?: number;
 }
 
+const VIEW_W = 316;
+
 export function UsageRangeTrendChart({
   days,
   metric,
-  animate = true,
-  heightPx = 72,
+  animate: _animate = true,
+  heightPx = 112,
 }: UsageRangeTrendChartProps): React.ReactElement {
   const [hovered, setHovered] = useState<number | null>(null);
   const values = useMemo(
@@ -33,63 +54,128 @@ export function UsageRangeTrendChart({
       ),
     [days, metric],
   );
-  const max = Math.max(...values, 0.001);
-  const labelIndices = useMemo(() => {
-    const picks = new Set<number>();
+
+  const { max, peakIndex } = useMemo(() => {
+    let m = 0;
+    let idx = -1;
+    values.forEach((v, i) => {
+      if (v > m) {
+        m = v;
+        idx = i;
+      }
+    });
+    return { max: m, peakIndex: idx };
+  }, [values]);
+
+  const plotH = Math.max(56, heightPx);
+  const maxBarH = Math.max(24, plotH - 16);
+  const pitch = VIEW_W / Math.max(1, days.length);
+  const barW = Math.max(2, pitch - 3);
+
+  const ticks = useMemo(() => {
+    const picks: number[] = [];
     if (days.length === 0) return picks;
-    picks.add(0);
-    picks.add(days.length - 1);
-    const step = Math.max(1, Math.floor(days.length / 4));
-    for (let i = step; i < days.length - 1; i += step) picks.add(i);
+    const step = Math.max(1, Math.round(days.length / 4));
+    for (let i = 0; i < days.length - 4; i += step) {
+      picks.push(i);
+    }
     return picks;
   }, [days.length]);
 
+  const lastActiveIndex = useMemo(() => {
+    for (let i = values.length - 1; i >= 0; i--) {
+      if (values[i] > 0) return i;
+    }
+    return days.length - 1;
+  }, [values, days.length]);
+
   return (
-    <div className="relative">
-      <div className="flex items-end gap-[2px]" style={{ height: heightPx }}>
+    <div className="relative" data-usage-range-trend="">
+      <svg
+        width="100%"
+        height={plotH + 22}
+        viewBox={`0 0 ${VIEW_W} ${plotH + 22}`}
+        className="block overflow-visible select-none"
+        role="img"
+        aria-label={`Range ${metric} trend`}
+        onMouseLeave={() => setHovered(null)}
+      >
         {days.map((day, index) => {
           const value = values[index] ?? 0;
           const active = value > 0;
-          const height = max > 0 ? (value / max) * 100 : 0;
-          const barHeight = Math.max(active ? 10 : 4, height);
-          const isHovered = hovered === index;
+          const h = active && max > 0 ? Math.max(3, (value / max) * maxBarH) : 2;
+          const isCurrent = index === lastActiveIndex;
+          const isHover = hovered === index;
+          const fill = active
+            ? isCurrent || isHover
+              ? "var(--ink-4)"
+              : "var(--ink-2)"
+            : "var(--ink-0)";
+          const x = index * pitch + 1;
+
           return (
-            <div
+            <g
               key={day.date}
-              className="flex-1 min-w-[3px] rounded-t-sm cursor-default"
-              style={{
-                height: `${barHeight}%`,
-                backgroundColor: active
-                  ? metric === "cost"
-                    ? "var(--usage-primary)"
-                    : "var(--usage-secondary)"
-                  : "var(--border)",
-                opacity: active ? 0.55 + (height / 100) * 0.45 : 0.35,
-                transformOrigin: "bottom",
-                transform: isHovered && active ? "scaleY(1.06)" : "scaleY(1)",
-                filter: isHovered && active ? "brightness(1.25)" : "none",
-                transition: "transform 0.15s ease, filter 0.15s ease",
-                animation: animate
-                  ? `usage-bar-grow 0.4s ease-out ${index * 6}ms both`
-                  : undefined,
-              }}
               onMouseEnter={() => setHovered(index)}
-              onMouseLeave={() => setHovered(null)}
-            />
+              className="cursor-default"
+            >
+              <rect x={index * pitch} y={0} width={pitch} height={plotH} fill="transparent" />
+              <path d={roundedTopBarPath(x, plotH, barW, h)} fill={fill} />
+            </g>
           );
         })}
-      </div>
-      <div className="mt-1.5 flex justify-between text-[10px] text-[var(--text-secondary)] font-medium tc-mono tc-num">
-        {days.map((day, index) =>
-          labelIndices.has(index) ? (
-            <span key={day.date}>{shortDateLabel(day.date)}</span>
-          ) : null,
+
+        {peakIndex >= 0 && max > 0 && (
+          <text
+            x={Math.min(VIEW_W - 22, Math.max(22, peakIndex * pitch + pitch / 2))}
+            y={Math.max(10, plotH - maxBarH - 5)}
+            textAnchor="middle"
+            style={{
+              fontFamily: "var(--font-sans)",
+              fontSize: "11px",
+              fill: "var(--text-primary)",
+              fontVariantNumeric: "tabular-nums",
+            }}
+          >
+            {fmtPeakValue(max, metric)}
+          </text>
         )}
-      </div>
+
+        {ticks.map((idx) => (
+          <text
+            key={days[idx].date}
+            x={idx * pitch + 1}
+            y={plotH + 17}
+            style={{
+              fontFamily: "var(--font-sans)",
+              fontSize: "11px",
+              fill: "var(--text-muted)",
+            }}
+          >
+            {shortDateLabel(days[idx].date)}
+          </text>
+        ))}
+
+        {days.length > 0 && (
+          <text
+            x={VIEW_W - 2}
+            y={plotH + 17}
+            textAnchor="end"
+            style={{
+              fontFamily: "var(--font-sans)",
+              fontSize: "11px",
+              fill: "var(--text-primary)",
+            }}
+          >
+            {shortDateLabel(days[days.length - 1].date)}
+          </text>
+        )}
+      </svg>
+
       {hovered !== null && days[hovered] && values[hovered] > 0 && (
-        <div className="absolute top-0 right-0 text-[10px] bg-[var(--surface)] border border-[var(--border)] rounded px-2 py-0.5 pointer-events-none tc-mono tc-num">
+        <div className="absolute top-0 right-0 text-[10.5px] bg-[var(--surface-card)] border border-[var(--divider-strong)] rounded px-2 py-0.5 pointer-events-none tc-mono tc-num shadow-sm">
           <span className="text-[var(--text-secondary)]">
-            {days[hovered].date}
+            {shortDateLabel(days[hovered].date)}
           </span>
           <span className="text-[var(--text-muted)] mx-1">·</span>
           <span className="text-[var(--text-primary)]">

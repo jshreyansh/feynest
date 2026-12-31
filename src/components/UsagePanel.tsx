@@ -30,6 +30,8 @@ import { mergeUsageHeatmaps } from "./usage/heatmap-utils";
 import { useQuotaStore } from "../stores/quotaStore";
 import { useCodexQuotaStore } from "../stores/codexQuotaStore";
 import { useAntigravityQuotaStore } from "../stores/antigravityQuotaStore";
+import { agentIcon } from "../toolbar/agentIcons";
+import { inferModelHarness } from "./usage/usage-ink-model";
 import type {
   UsageSummary,
   UsageRangeSummary,
@@ -487,6 +489,7 @@ export function CacheRateSection({
   const rows = [
     {
       label: t.usage_cache_rate_overall,
+      harness: null as string | null,
       rate: overallRate,
       totalInput: overallTotal,
       cacheRead: overallCacheRead,
@@ -495,6 +498,7 @@ export function CacheRateSection({
       const total = c.input + c.cacheRead + c.cacheCreate;
       return {
         label: c.label,
+        harness: inferModelHarness(c.label),
         rate: total > 0 ? c.cacheRead / total : 0,
         totalInput: total,
         cacheRead: c.cacheRead,
@@ -505,38 +509,68 @@ export function CacheRateSection({
   const showRows = clients.length > 1 ? rows : [rows[0]];
 
   const body = (
-    <div className="flex flex-col gap-1.5">
-      {showRows.map((row, i) => (
-        <HoverDetail
-          key={row.label}
-          tooltip={
-            <div className="text-[10px] text-[var(--text-secondary)] tc-mono tc-num">
-              {t.usage_cache_read}: {fmtTokens(row.cacheRead)} /{" "}
-              {t.usage_tokens}:{" "}
-              {fmtTokens(row.totalInput)}
-            </div>
-          }
-        >
-          <div
-            className="grid items-center gap-2"
-            style={{ gridTemplateColumns: "56px 88px 36px" }}
+    <div className="flex flex-col" data-usage-cache-rate="">
+      {showRows.map((row) => {
+        const cachePct = Math.min(100, Math.max(0, Math.round(row.rate * 100)));
+        const newPct = Math.max(0, 100 - cachePct);
+        const icon = row.harness ? agentIcon(row.harness) : undefined;
+        return (
+          <HoverDetail
+            key={row.label}
+            tooltip={
+              <div className="text-[10px] text-[var(--text-secondary)] tc-mono tc-num">
+                {t.usage_cache_read}: {fmtTokens(row.cacheRead)} /{" "}
+                {t.usage_tokens}:{" "}
+                {fmtTokens(row.totalInput)}
+              </div>
+            }
           >
-            <span className="text-[10px] text-[var(--text-secondary)] font-medium truncate">
-              {row.label}
-            </span>
-            <Bar
-              value={row.rate * 100}
-              max={100}
-              color="var(--usage-cache)"
-              animate={animate}
-              delay={i * 60}
-            />
-            <span className="text-[10px] text-[var(--text-secondary)] font-medium text-right tc-mono tc-num">
-              {Math.round(row.rate * 100)}%
-            </span>
-          </div>
-        </HoverDetail>
-      ))}
+            <div
+              className="grid items-center gap-3 min-h-[27px] text-[12.5px] text-[var(--text-secondary)]"
+              style={{ gridTemplateColumns: "104px 1fr 38px" }}
+            >
+              <span className="flex items-center gap-2 min-w-0 truncate">
+                {icon && (
+                  <img
+                    src={icon}
+                    alt=""
+                    className="h-3.5 w-3.5 shrink-0 object-contain"
+                    draggable={false}
+                  />
+                )}
+                <span className="truncate">{row.label}</span>
+              </span>
+              <div className="tc-usage-bar" aria-hidden="true">
+                {newPct > 0 && (
+                  <i
+                    className="tc-usage-bar-seg tc-usage-ink-solid"
+                    style={{ width: `${newPct}%`, minWidth: "2px" }}
+                  />
+                )}
+                {cachePct > 0 && (
+                  <i
+                    className="tc-usage-bar-seg tc-usage-ink-lines"
+                    style={{ flex: 1, minWidth: "2px" }}
+                  />
+                )}
+              </div>
+              <span className="text-right text-[var(--text-primary)] tc-num">
+                {cachePct}%
+              </span>
+            </div>
+          </HoverDetail>
+        );
+      })}
+      <div className="mt-3 flex flex-wrap items-center gap-4 text-[12px] text-[var(--text-muted)]">
+        <span className="inline-flex items-center">
+          <i className="inline-block h-[9px] w-[16px] rounded-[2px] mr-1.5 tc-usage-ink-solid" aria-hidden="true" />
+          New
+        </span>
+        <span className="inline-flex items-center">
+          <i className="inline-block h-[9px] w-[16px] rounded-[2px] mr-1.5 tc-usage-ink-lines" aria-hidden="true" />
+          Read again from cache
+        </span>
+      </div>
     </div>
   );
 
@@ -554,7 +588,7 @@ export function ProjectsContent({
   t,
   projects,
   totalCost,
-  animate,
+  animate: _animate,
 }: {
   t: ReturnType<typeof useT>;
   projects: ProjectUsage[];
@@ -565,53 +599,52 @@ export function ProjectsContent({
   const maxCost = Math.max(...projects.map((p) => p.cost), 0.001);
 
   return (
-    <div className="flex flex-col gap-1.5">
-      {projects.slice(0, 6).map((p, i) => (
-        <HoverDetail
-          key={p.path}
-          tooltip={
-            <div className="text-[10px] tc-mono tc-num">
-              <span className="text-[var(--text-secondary)]">
-                {fmtCost(p.cost)}
+    <div className="flex flex-col" data-usage-projects="">
+      {projects.slice(0, 6).map((p) => {
+        const widthPct = Math.max(1, Math.min(100, (p.cost / maxCost) * 100));
+        return (
+          <HoverDetail
+            key={p.path}
+            tooltip={
+              <div className="text-[10px] tc-mono tc-num">
+                <span className="text-[var(--text-secondary)]">
+                  {fmtCost(p.cost)}
+                </span>
+                <span className="text-[var(--text-muted)] mx-1">·</span>
+                <span className="text-[var(--text-secondary)]">
+                  {fmtTokens(totalUsageTokens(p))} {t.usage_tokens_label}
+                </span>
+                <span className="text-[var(--text-muted)] mx-1">·</span>
+                <span className="text-[var(--text-secondary)]">
+                  {p.calls} {t.usage_calls}
+                </span>
+                <span className="text-[var(--text-muted)] mx-1">·</span>
+                <span className="text-[var(--text-secondary)]">
+                  {pct(p.cost, totalCost)}
+                </span>
+              </div>
+            }
+          >
+            <div
+              className="grid w-full items-center gap-3 min-h-[27px] text-[12.5px] text-[var(--text-secondary)] group"
+              style={{ gridTemplateColumns: "104px 1fr 48px" }}
+            >
+              <span className="truncate min-w-0 group-hover:text-[var(--text-primary)] transition-colors duration-quick">
+                {p.name}
               </span>
-              <span className="text-[var(--text-muted)] mx-1">·</span>
-              <span className="text-[var(--text-secondary)]">
-                {fmtTokens(totalUsageTokens(p))} {t.usage_tokens_label}
-              </span>
-              <span className="text-[var(--text-muted)] mx-1">·</span>
-              <span className="text-[var(--text-secondary)]">
-                {p.calls} {t.usage_calls}
-              </span>
-              <span className="text-[var(--text-muted)] mx-1">·</span>
-              <span className="text-[var(--text-secondary)]">
+              <div className="tc-usage-bar" aria-hidden="true">
+                <i
+                  className="tc-usage-bar-seg tc-usage-ink-solid"
+                  style={{ width: `${widthPct}%`, minWidth: "2px" }}
+                />
+              </div>
+              <span className="text-right text-[var(--text-primary)] tc-num">
                 {pct(p.cost, totalCost)}
               </span>
             </div>
-          }
-        >
-          <div
-            className="grid w-full items-center gap-3 group"
-            style={{ gridTemplateColumns: RANKED_ROW_COLUMNS }}
-          >
-            <span
-              className="text-[11px] text-[var(--text-secondary)] group-hover:text-[var(--text-primary)] truncate min-w-0 max-w-[220px] transition-colors duration-quick"
-            >
-              {p.name}
-            </span>
-            <Bar
-              value={p.cost}
-              max={maxCost}
-              color="var(--usage-primary)"
-              animate={animate}
-              delay={i * 60}
-              width="112px"
-            />
-            <span className="text-[10px] text-[var(--text-secondary)] font-medium text-right tc-mono tc-num">
-              {pct(p.cost, totalCost)}
-            </span>
-          </div>
-        </HoverDetail>
-      ))}
+          </HoverDetail>
+        );
+      })}
     </div>
   );
 }
@@ -623,7 +656,7 @@ export function ProjectsContent({
 export function SessionsContent({
   t,
   sessions,
-  animate,
+  animate: _animate,
 }: {
   t: ReturnType<typeof useT>;
   sessions: SessionUsage[];
@@ -632,9 +665,18 @@ export function SessionsContent({
   if (sessions.length === 0) return null;
   const max = Math.max(...sessions.map((s) => s.input), 1);
   return (
-    <div className="flex flex-col gap-1.5" data-usage-sessions="">
-      {sessions.slice(0, 8).map((s, i) => {
-        const project = s.projectPath ? s.projectPath.split(/[\\/]/).filter(Boolean).pop() ?? s.projectPath : t.usage_session_other;
+    <div className="flex flex-col" data-usage-sessions="">
+      {sessions.slice(0, 8).map((s) => {
+        const project = s.projectPath
+          ? s.projectPath.split(/[\\/]/).filter(Boolean).pop() ?? s.projectPath
+          : t.usage_session_other;
+        const harness = inferModelHarness(s.provider);
+        const icon = harness ? agentIcon(harness) : undefined;
+        const newTokens = Math.max(0, s.input - s.cached);
+        const newWidthPct = (newTokens / max) * 100;
+        const cachedWidthPct = (Math.min(s.input, s.cached) / max) * 100;
+        const cachePctLabel = pct(s.cached, s.input);
+
         return (
           <HoverDetail
             key={`${s.provider}:${s.id}`}
@@ -644,23 +686,43 @@ export function SessionsContent({
               </div>
             }
           >
-            <div className="grid w-full items-center gap-3 group" style={{ gridTemplateColumns: RANKED_ROW_COLUMNS }}>
-              <span className="min-w-0 truncate text-[11px] text-[var(--text-secondary)] group-hover:text-[var(--text-primary)] transition-colors duration-quick">
-                {project} <span className="text-[var(--text-muted)]">· {s.provider}</span>
+            <div
+              className="grid w-full items-center gap-3 min-h-[27px] text-[12.5px] text-[var(--text-secondary)] group"
+              style={{ gridTemplateColumns: "104px 1fr 92px" }}
+            >
+              <span className="flex items-center gap-2 min-w-0 group-hover:text-[var(--text-primary)] transition-colors duration-quick">
+                {icon && (
+                  <img
+                    src={icon}
+                    alt=""
+                    className="h-3.5 w-3.5 shrink-0 object-contain"
+                    draggable={false}
+                  />
+                )}
+                <span className="truncate">{project}</span>
               </span>
-              <div className="relative h-1.5 shrink-0 overflow-hidden rounded-full bg-[var(--border)]" style={{ width: "112px" }} aria-hidden="true">
-                <div className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${(s.input / max) * 100}%`, backgroundColor: "var(--usage-primary)", opacity: 0.45, animation: animate ? `usage-bar-fill 0.5s ease-out ${i * 60}ms both` : undefined }} />
-                <div className="absolute inset-y-0 left-0 rounded-full" style={{ width: `${(Math.max(0, s.input - s.cached) / max) * 100}%`, backgroundColor: "var(--usage-primary)", animation: animate ? `usage-bar-fill 0.5s ease-out ${i * 60}ms both` : undefined }} />
+              <div className="tc-usage-bar" aria-hidden="true">
+                {newWidthPct > 0 && (
+                  <i
+                    className="tc-usage-bar-seg tc-usage-ink-solid"
+                    style={{ width: `${newWidthPct}%`, minWidth: "2px" }}
+                  />
+                )}
+                {cachedWidthPct > 0 && (
+                  <i
+                    className="tc-usage-bar-seg tc-usage-ink-lines"
+                    style={{ width: `${cachedWidthPct}%`, minWidth: "2px" }}
+                  />
+                )}
               </div>
-              <span className="flex flex-col items-end text-right tc-mono tc-num leading-tight">
-                <span className="text-[10px] font-medium text-[var(--text-secondary)]">{fmtTokens(s.input)}</span>
-                <span className="text-[9px] text-[var(--text-muted)]">{t.usage_session_cached(pct(s.cached, s.input))}</span>
+              <span className="text-right tc-num whitespace-nowrap text-[var(--text-primary)]">
+                {fmtTokens(s.input)}{" "}
+                <span className="text-[var(--text-muted)]">{cachePctLabel}</span>
               </span>
             </div>
           </HoverDetail>
         );
       })}
-      <span className="text-[10px] leading-snug text-[var(--text-muted)]">{t.usage_sessions_hint}</span>
     </div>
   );
 }
@@ -668,7 +730,7 @@ export function SessionsContent({
 export function ModelsContent({
   t,
   models,
-  animate,
+  animate: _animate,
 }: {
   t: ReturnType<typeof useT>;
   models: ModelUsage[];
@@ -677,24 +739,18 @@ export function ModelsContent({
   if (models.length === 0) return null;
   const maxCost = Math.max(...models.map((m) => m.cost), 0.001);
 
-  // Per-model hues. Distinct from the semantic token palette on
-  // purpose — these are *categorical* colors (one hue per family),
-  // not status colors. Centralised here so the overlay and sidebar
-  // agree, and so theme tweaks can adjust all of them in one spot.
-  const MODEL_COLORS: Record<string, string> = {
-    "claude-opus-4-6": "#f97316",
-    "claude-sonnet-4-6": "var(--usage-tertiary)",
-    "claude-haiku-4-5": "var(--usage-secondary)",
-    codex: "#8b5cf6",
-    kimi: "#ef4444",
-    wuu: "#22c55e",
-  };
-
   return (
-    <div className="flex flex-col gap-1.5">
-      {models.map((m, i) => {
-        const shortName = m.model.replace("claude-", "").replace(/-/g, " ");
-        const color = MODEL_COLORS[m.model] ?? "var(--text-muted)";
+    <div className="flex flex-col" data-usage-models="">
+      {models.map((m) => {
+        const harness = inferModelHarness(m.model);
+        const icon = harness ? agentIcon(harness) : undefined;
+        const shortName = m.model
+          .replace(/^claude-/, "")
+          .replace(/^antigravity:/, "")
+          .replace(/^opencode:/, "")
+          .replace(/-/g, " ");
+        const widthPct = Math.max(1, Math.min(100, (m.cost / maxCost) * 100));
+
         return (
           <HoverDetail
             key={m.model}
@@ -712,23 +768,27 @@ export function ModelsContent({
             }
           >
             <div
-              className="grid w-full items-center gap-3 group"
-              style={{ gridTemplateColumns: RANKED_ROW_COLUMNS }}
+              className="grid w-full items-center gap-3 min-h-[27px] text-[12.5px] text-[var(--text-secondary)] group"
+              style={{ gridTemplateColumns: "104px 1fr 60px" }}
             >
-              <span
-                className="text-[11px] text-[var(--text-secondary)] group-hover:text-[var(--text-primary)] truncate min-w-0 max-w-[220px] transition-colors duration-quick"
-              >
-                {shortName}
+              <span className="flex items-center gap-2 min-w-0 group-hover:text-[var(--text-primary)] transition-colors duration-quick">
+                {icon && (
+                  <img
+                    src={icon}
+                    alt=""
+                    className="h-3.5 w-3.5 shrink-0 object-contain"
+                    draggable={false}
+                  />
+                )}
+                <span className="truncate">{shortName}</span>
               </span>
-              <Bar
-                value={m.cost}
-                max={maxCost}
-                color={color}
-                animate={animate}
-                delay={i * 60}
-                width="112px"
-              />
-              <span className="text-[10px] text-[var(--text-secondary)] font-medium text-right tc-mono tc-num">
+              <div className="tc-usage-bar" aria-hidden="true">
+                <i
+                  className="tc-usage-bar-seg tc-usage-ink-solid"
+                  style={{ width: `${widthPct}%`, minWidth: "2px" }}
+                />
+              </div>
+              <span className="text-right text-[var(--text-primary)] tc-num">
                 {fmtCost(m.cost)}
               </span>
             </div>

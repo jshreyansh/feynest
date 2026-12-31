@@ -1,10 +1,13 @@
 import { useEffect, useState, useRef, useMemo, useLayoutEffect } from "react";
 import { createPortal } from "react-dom";
+import type { ActivityLevel } from "../../../shared/workdesk-activity";
 import { useUsageStore, type HeatmapEntry } from "../../stores/usageStore";
 import { useT } from "../../i18n/useT";
 import {
   HEATMAP_LAYOUT,
+  dotRadiusForLevel,
   heatmapNaturalWidth,
+  inkVarForLevel,
   maxHeatmapWeeksForDaySpan,
 } from "./heatmap-layout";
 
@@ -28,20 +31,14 @@ function fmtTokens(n: number): string {
 const HEATMAP_DAYS = 91; // ≈13 weeks, sidebar / narrow overlay
 const HEATMAP_DAYS_MEDIUM = 182; // ≈26 weeks, mid-width overlay
 const HEATMAP_DAYS_LARGE = 364; // ≈52 weeks, wide overlay
-
-const COLOR_LEVELS = [
-  "var(--border)", // level 0: no data
-  "var(--usage-heatmap-1)", // level 1
-  "var(--usage-heatmap-2)", // level 2
-  "var(--usage-heatmap-3)", // level 3
-  "var(--usage-heatmap-4)", // level 4
-];
+const LEGEND_LEVELS: readonly ActivityLevel[] = [0, 1, 2, 3, 4];
 
 interface CellData {
   dateStr: string;
   entry: HeatmapEntry | undefined;
-  level: number;
+  level: ActivityLevel;
   index: number;
+  isToday: boolean;
 }
 
 interface MonthLabel {
@@ -94,7 +91,7 @@ function buildGrid(
 
       const entry = data[dateStr];
       const tokens = entry?.tokens ?? 0;
-      let level = 0;
+      let level: ActivityLevel = 0;
       if (tokens > 0) {
         const ratio = tokens / maxTokens;
         if (ratio <= 0.25) level = 1;
@@ -108,6 +105,7 @@ function buildGrid(
         entry,
         level,
         index: cellIndex++,
+        isToday: dateStr === todayStr,
       };
     }
   }
@@ -177,7 +175,7 @@ function HeatmapTooltip({ cell, triggerRect }: TooltipProps) {
         transform: "translateX(-50%)",
       }}
     >
-      <div className="rounded-md px-2.5 py-1.5 border border-[var(--border)] bg-[var(--surface)] shadow-lg whitespace-nowrap tc-mono tc-num">
+      <div className="rounded-md px-2.5 py-1.5 border border-[var(--divider-strong)] bg-[var(--surface-card)] shadow-lg whitespace-nowrap tc-mono tc-num">
         <div className="text-[10px] text-[var(--text-secondary)] font-medium">
           {dateLabel}
         </div>
@@ -209,12 +207,7 @@ interface TokenHeatmapProps {
   /**
    * `"default"` (≈13 weeks, for the narrow sidebar), `"large"`
    * (≈52 weeks, for a wide overlay), or `"auto"` to pick the
-   * longest span that actually fits the card's inline size. Auto is
-   * the right choice for container-query layouts where the heatmap
-   * card's width is driven by the enclosing grid rather than a
-   * prop. The fit check uses the component's content box, not the
-   * padded outer box, so the selected ribbon does not get clipped by
-   * the surrounding card.
+   * longest span that actually fits the card's inline size.
    */
   size?: "default" | "large" | "auto";
 }
@@ -351,7 +344,7 @@ export function TokenHeatmap({
         {!bare && <span className="tc-eyebrow tc-color-secondary">{t.usage_heatmap}</span>}
         <div
           className={`${bare ? "" : "mt-2"} text-[10px]`}
-          style={{ color: "var(--red)" }}
+          style={{ color: "var(--status-err-ink)" }}
         >
           {t.usage_heatmap_error}
         </div>
@@ -359,17 +352,13 @@ export function TokenHeatmap({
     );
   }
 
+  const cellSize = HEATMAP_LAYOUT.cellSize;
+  const halfCell = cellSize / 2;
+
   return (
     <div ref={containerRef} className={outerClass}>
       {!bare && <span className="tc-eyebrow tc-color-secondary">{t.usage_heatmap}</span>}
 
-      {/*
-        Centered wrapper so a ribbon narrower than the card doesn't
-        hug the left edge with an ocean of empty space to the right.
-        In bare (overlay) mode the grid + legend both sit in an
-        inline-block that's centered inside the card — the legend
-        aligns with the grid's right edge, not the card's.
-      */}
       <div className={bare ? "overflow-x-auto" : undefined}>
         <div
           className={bare ? "w-fit" : undefined}
@@ -383,30 +372,21 @@ export function TokenHeatmap({
                   className="flex items-center justify-end text-[8px] text-[var(--text-secondary)] font-medium tc-mono"
                   style={{
                     width: HEATMAP_LAYOUT.weekdayLabelWidth,
-                    height: HEATMAP_LAYOUT.cellSize,
+                    height: cellSize,
                   }}
                 >
                   {LABEL_ROWS.includes(row) ? WEEKDAY_LABELS[row] : ""}
                 </div>
               ))}
-              {/* Spacer to align the weekday column with the month
-              labels below the grid. */}
               <div style={{ height: HEATMAP_LAYOUT.monthLabelRowHeight }} />
             </div>
 
             <div className="flex flex-col gap-[3px]">
-              {/*
-            Fixed column width (cellSize px) instead of 1fr. The
-            parent row used to be flex-1 which stretched each cell
-            to ~80 px on a 1100 px overlay — nothing about a
-            heatmap benefits from 80 px squares, it just looked
-            broken. Natural width packs the ribbon tight.
-          */}
               <div
                 className="grid"
                 style={{
-                  gridTemplateColumns: `repeat(${weeks}, ${HEATMAP_LAYOUT.cellSize}px)`,
-                  gridTemplateRows: `repeat(7, ${HEATMAP_LAYOUT.cellSize}px)`,
+                  gridTemplateColumns: `repeat(${weeks}, ${cellSize}px)`,
+                  gridTemplateRows: `repeat(7, ${cellSize}px)`,
                   gap: HEATMAP_LAYOUT.gridGap,
                 }}
               >
@@ -417,15 +397,21 @@ export function TokenHeatmap({
                       return <div key={`${week}-${day}`} />;
                     }
 
+                    const radius = dotRadiusForLevel(cell.level, cellSize);
+                    const isHovered = hoveredCell?.dateStr === cell.dateStr;
+
                     return (
                       <button
                         key={cell.dateStr}
+                        type="button"
                         ref={(el) => {
                           if (el) cellRefs.current.set(cell.dateStr, el);
                         }}
-                        className={`rounded-[2px] transition-[filter] duration-quick ${animate ? "heatmap-cell-enter" : ""}`}
+                        aria-label={`${cell.dateStr}: ${fmtTokens(cell.entry?.tokens ?? 0)} tokens`}
+                        className={`relative flex items-center justify-center p-0 border-0 bg-transparent cursor-pointer focus-visible:outline-none ${animate ? "heatmap-cell-enter" : ""}`}
                         style={{
-                          backgroundColor: COLOR_LEVELS[cell.level],
+                          width: cellSize,
+                          height: cellSize,
                           animationDelay: animate
                             ? `${cell.index * 8}ms`
                             : undefined,
@@ -435,26 +421,43 @@ export function TokenHeatmap({
                         onClick={() => handleCellClick(cell)}
                         onMouseEnter={() => handleCellHover(cell, cell.dateStr)}
                         onMouseLeave={() => handleCellHover(null)}
-                      />
+                      >
+                        <svg
+                          width={cellSize}
+                          height={cellSize}
+                          viewBox={`0 0 ${cellSize} ${cellSize}`}
+                          className="overflow-visible block"
+                          aria-hidden="true"
+                        >
+                          <circle
+                            cx={halfCell}
+                            cy={halfCell}
+                            r={radius}
+                            fill={inkVarForLevel(cell.level)}
+                            stroke={isHovered ? "var(--text-primary)" : undefined}
+                            strokeWidth={isHovered ? 1.25 : undefined}
+                          />
+                          {cell.isToday && (
+                            <circle
+                              cx={halfCell}
+                              cy={halfCell}
+                              r={halfCell + 1.25}
+                              fill="none"
+                              stroke="var(--text-primary)"
+                              strokeWidth={1.25}
+                            />
+                          )}
+                        </svg>
+                      </button>
                     );
                   }),
                 )}
               </div>
 
-              {/*
-            Month labels moved BELOW the grid so the heatmap's time
-            axis lands at the same spot every other chart puts its
-            time axis (under the data). Previously the labels sat
-            on top, which made them read as a title rather than an
-            axis and misaligned with MonthlyTrendChart's bottom
-            labels in the overlay. alignItems: start pins the text
-            right under the last cell row instead of centring it in
-            the row height.
-          */}
               <div
                 className="grid"
                 style={{
-                  gridTemplateColumns: `repeat(${weeks}, ${HEATMAP_LAYOUT.cellSize}px)`,
+                  gridTemplateColumns: `repeat(${weeks}, ${cellSize}px)`,
                   height: HEATMAP_LAYOUT.monthLabelRowHeight,
                   gap: HEATMAP_LAYOUT.gridGap,
                   alignItems: "start",
@@ -477,17 +480,21 @@ export function TokenHeatmap({
             </div>
           </div>
 
-          <div className="flex items-center justify-end gap-1 mt-2">
+          <div className="flex items-center justify-end gap-1.5 mt-2">
             <span className="text-[8px] text-[var(--text-secondary)] font-medium tc-mono">
               {t.usage_heatmap_less}
             </span>
-            {COLOR_LEVELS.map((color, i) => (
-              <div
-                key={`legend-${i}`}
-                className="rounded-[2px]"
-                style={{ width: 8, height: 8, backgroundColor: color }}
-              />
-            ))}
+            <svg width={5 * 14} height={13} viewBox={`0 0 ${5 * 14} 13`} aria-hidden="true">
+              {LEGEND_LEVELS.map((l) => (
+                <circle
+                  key={`legend-${l}`}
+                  cx={l * 14 + 6.5}
+                  cy={6.5}
+                  r={dotRadiusForLevel(l, 12)}
+                  fill={inkVarForLevel(l)}
+                />
+              ))}
+            </svg>
             <span className="text-[8px] text-[var(--text-secondary)] font-medium tc-mono">
               {t.usage_heatmap_more}
             </span>

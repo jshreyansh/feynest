@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import { Flame, Share2 } from "lucide-react";
+import { Share2 } from "lucide-react";
 import {
   formatAgentDuration,
   type ActivityLevel,
@@ -8,8 +8,9 @@ import {
   type WorkdeskActivitySummary,
 } from "../../../shared/workdesk-activity";
 import { useUsageStore } from "../../stores/usageStore";
-import { Segmented } from "../ui/parts";
+import { Button, Segmented } from "../ui/parts";
 import { fmtCost, fmtTokens } from "../UsagePanel";
+import { dotRadiusForLevel, inkVarForLevel } from "./usage-ink-model";
 
 const SHORT_MONTHS = [
   "Jan", "Feb", "Mar", "Apr", "May", "Jun",
@@ -25,13 +26,7 @@ const LENS_OPTIONS: ReadonlyArray<{ value: WorkdeskActivityMetric; label: string
   { value: "cost", label: "API value" },
 ];
 
-const LEVEL_COLORS: readonly string[] = [
-  "color-mix(in srgb, var(--text-primary) 7%, transparent)",
-  "var(--usage-heatmap-1)",
-  "var(--usage-heatmap-2)",
-  "var(--usage-heatmap-3)",
-  "var(--usage-heatmap-4)",
-];
+const LEGEND_LEVELS: readonly ActivityLevel[] = [0, 1, 2, 3, 4];
 
 function toDateStr(d: Date): string {
   const y = d.getFullYear();
@@ -61,7 +56,7 @@ function formatHoveredDayDetail(
       case "cost":
         return "No API-equivalent usage";
       default:
-        return "No activity";
+        return "Nothing that day";
     }
   }
 
@@ -118,6 +113,8 @@ interface GridCell {
   dateStr: string;
   day: WorkdeskActivityDay | undefined;
   level: ActivityLevel;
+  week: number;
+  dow: number;
 }
 
 interface MonthLabel {
@@ -130,9 +127,10 @@ function buildCalendarGrid(
   metric: WorkdeskActivityMetric,
   weekCount: number,
 ): {
-  cells: (GridCell | null)[][];
+  cells: GridCell[];
   weeks: number;
   monthLabels: MonthLabel[];
+  todayStr: string;
 } {
   const today = new Date();
   const todayStr = toDateStr(today);
@@ -141,10 +139,7 @@ function buildCalendarGrid(
   const start = new Date(today.getFullYear(), today.getMonth(), today.getDate());
   start.setDate(start.getDate() - start.getDay() - (weekCount - 1) * 7);
 
-  const grid: (GridCell | null)[][] = Array.from({ length: 7 }, () =>
-    Array.from<null>({ length: weekCount }).fill(null),
-  );
-
+  const cells: GridCell[] = [];
   for (let week = 0; week < weekCount; week++) {
     for (let dow = 0; dow < 7; dow++) {
       const d = new Date(start.getFullYear(), start.getMonth(), start.getDate() + week * 7 + dow);
@@ -152,7 +147,7 @@ function buildCalendarGrid(
       if (dateStr > todayStr) continue;
       const day = summary?.days[dateStr];
       const level: ActivityLevel = day ? day.levels[metric] : 0;
-      grid[dow][week] = { dateStr, day, level };
+      cells.push({ dateStr, day, level, week, dow });
     }
   }
 
@@ -169,7 +164,7 @@ function buildCalendarGrid(
     lastMonth = m;
   }
 
-  return { cells: grid, weeks: weekCount, monthLabels };
+  return { cells, weeks: weekCount, monthLabels, todayStr };
 }
 
 export function WorkdeskActivityCard({
@@ -188,7 +183,7 @@ export function WorkdeskActivityCard({
   const [metric, setMetric] = useState<WorkdeskActivityMetric>("all");
   const [hoveredCell, setHoveredCell] = useState<GridCell | null>(null);
   const containerRef = useRef<HTMLDivElement>(null);
-  const [containerWidth, setContainerWidth] = useState<number>(880);
+  const [containerWidth, setContainerWidth] = useState<number>(1054);
 
   useEffect(() => {
     void fetchWorkdeskActivity();
@@ -198,7 +193,9 @@ export function WorkdeskActivityCard({
     const el = containerRef.current;
     if (!el) return;
     const measure = () => {
-      setContainerWidth(Math.max(240, el.getBoundingClientRect().width));
+      const style = window.getComputedStyle(el);
+      const pad = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+      setContainerWidth(Math.max(240, el.getBoundingClientRect().width - pad));
     };
     measure();
     const ro = new ResizeObserver(measure);
@@ -206,29 +203,20 @@ export function WorkdeskActivityCard({
     return () => ro.disconnect();
   }, []);
 
-  // Pick week span & square size so the 53-week ribbon fills wide panes edge-to-edge
-  // cleanly and gracefully steps down to 26w / 16w on compact widths.
-  const { weekCount, cellSize, gap } = useMemo(() => {
-    const usable = Math.max(200, containerWidth - 36); // minus weekday rail + gap
-    if (usable >= 560) {
-      const weeks = 53;
-      const g = 3;
-      const size = Math.max(9, Math.min(13, Math.floor((usable - (weeks - 1) * g) / weeks)));
-      return { weekCount: weeks, cellSize: size, gap: g };
-    }
-    if (usable >= 340) {
-      const weeks = 26;
-      const g = 3;
-      const size = Math.max(10, Math.min(14, Math.floor((usable - (weeks - 1) * g) / weeks)));
-      return { weekCount: weeks, cellSize: size, gap: g };
-    }
-    const weeks = 16;
-    const g = 3;
-    const size = Math.max(10, Math.min(14, Math.floor((usable - (weeks - 1) * g) / weeks)));
-    return { weekCount: weeks, cellSize: size, gap: g };
+  // Option A ("Dots that grow"): fill width cleanly across 53 weeks on wide
+  // panes, stepping down smoothly to 26w / 16w on compact panes.
+  const { weekCount, pitch, dotCellSize, labelOffsetX, svgWidth, svgHeight } = useMemo(() => {
+    const lx = 30;
+    const usable = Math.max(200, containerWidth - lx - 4);
+    const weeks = usable >= 640 ? 53 : usable >= 360 ? 26 : 16;
+    const p = Math.max(12, Math.min(20, usable / weeks));
+    const c = Math.max(10, Math.min(17, p - 2.2));
+    const w = lx + weeks * p + 4;
+    const h = 24 + 7 * p + 4;
+    return { weekCount: weeks, pitch: p, dotCellSize: c, labelOffsetX: lx, svgWidth: w, svgHeight: h };
   }, [containerWidth]);
 
-  const { cells, weeks, monthLabels } = useMemo(
+  const { cells, monthLabels, todayStr } = useMemo(
     () => buildCalendarGrid(activity, metric, weekCount),
     [activity, metric, weekCount],
   );
@@ -236,53 +224,43 @@ export function WorkdeskActivityCard({
   const streaks = activity?.streaks;
 
   return (
-    <section className="rounded-[14px] border border-[var(--border)] bg-[var(--surface)] overflow-hidden">
-      {/* Header: Title + Streak / Hover Readout on left, Lens switcher + Share Week on right */}
-      <div className="flex flex-wrap items-center gap-2.5 px-4 py-2.5 border-b border-[var(--border)]">
+    <section
+      className="rounded-[var(--radius-card)] [corner-shape:squircle] border border-[var(--divider)] bg-[var(--surface-card)] overflow-hidden"
+      data-usage-activity-card=""
+    >
+      {/* Header: Title + Monochrome streak / hover readout on left, 5 filter tabs + Share week on right */}
+      <div className="flex flex-wrap items-center gap-2.5 px-5 py-3 border-b border-[var(--divider)]">
         <div className="min-w-0 flex-1 flex flex-wrap items-center gap-x-2.5 gap-y-1">
-          <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+          <h2 className="text-[14px] font-semibold text-[var(--text-primary)] m-0">
             Activity
-          </span>
+          </h2>
 
           {hoveredCell ? (
-            <span className="text-[12px] text-[var(--text-secondary)] truncate">
+            <span className="text-[12px] text-[var(--text-secondary)] truncate tc-num">
               <span className="font-medium text-[var(--text-primary)]">
                 {formatLongDate(hoveredCell.dateStr)}
               </span>
               {" · "}
-              <span className="tc-num">
-                {formatHoveredDayDetail(hoveredCell.day, metric)}
-              </span>
+              <span>{formatHoveredDayDetail(hoveredCell.day, metric)}</span>
             </span>
           ) : loading && !activity ? (
             <span className="text-[12px] text-[var(--text-muted)]">
               Scanning workdesk activity…
             </span>
           ) : streaks && streaks.activeDays > 0 ? (
-            <span className="inline-flex flex-wrap items-center gap-1.5 text-[12px] text-[var(--text-secondary)] tc-num">
-              {streaks.current > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-[color-mix(in_srgb,var(--amber,#f59e0b)_14%,transparent)] px-2 py-0.5 text-[11px] font-semibold text-[var(--amber,#f59e0b)]">
-                  <Flame size={11} />
-                  <span>{streaks.current}d streak</span>
-                </span>
-              )}
-              <span>
-                {streaks.activeDays} active day{streaks.activeDays === 1 ? "" : "s"}
-              </span>
-              <span className="text-[var(--text-muted)]">·</span>
-              <span>
-                Best {streaks.longest}d
-              </span>
-              {activity.totals.peakAgents > 1 && (
-                <>
-                  <span className="text-[var(--text-muted)]">·</span>
-                  <span>Peak {activity.totals.peakAgents} parallel</span>
-                </>
-              )}
+            <span className="text-[12px] text-[var(--text-muted)] tc-num">
+              {streaks.current > 0
+                ? `${streaks.current} day${streaks.current === 1 ? "" : "s"} in a row · `
+                : ""}
+              {streaks.activeDays} active day{streaks.activeDays === 1 ? "" : "s"} · best{" "}
+              {streaks.longest}
+              {activity.totals.peakAgents > 1
+                ? ` · peak ${activity.totals.peakAgents} parallel`
+                : ""}
             </span>
           ) : (
             <span className="text-[12px] text-[var(--text-muted)]">
-              No activity yet — sessions, tasks &amp; notes will light this up
+              No activity yet — sessions, tasks &amp; notes will show up here
             </span>
           )}
         </div>
@@ -295,126 +273,151 @@ export function WorkdeskActivityCard({
             onChange={(v) => setMetric(v)}
           />
           {onShareWeek && (
-            <button
+            <Button
               type="button"
               onClick={onShareWeek}
-              className="inline-flex items-center gap-1.5 rounded-[8px] border border-[var(--border)] bg-[var(--bg)] px-2.5 py-1 text-[12px] font-medium text-[var(--text-secondary)] hover:border-[var(--border-hover)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
-              title="Preview & export a shareable 7-day builder card (PNG)"
+              title="Preview & export a shareable week card (PNG)"
             >
-              <Share2 size={12} />
+              <Share2 size={12} strokeWidth={1.75} aria-hidden />
               <span>Share week</span>
-            </button>
+            </Button>
           )}
         </div>
       </div>
 
-      {/* Calendar Body */}
-      <div className="px-4 py-3.5" ref={containerRef}>
-        <div className="flex gap-2 items-start justify-center">
-          {/* Weekday labels */}
-          <div
-            className="flex flex-col shrink-0 select-none"
-            style={{ gap, paddingTop: 20 }}
+      {/* Calendar Body — Option A: Dots that grow */}
+      <div className="px-5 py-4" ref={containerRef}>
+        <div className="overflow-x-auto">
+          <svg
+            width={svgWidth}
+            height={svgHeight}
+            viewBox={`0 0 ${svgWidth} ${svgHeight}`}
+            className="block mx-auto select-none overflow-visible"
+            role="group"
+            aria-label="Workdesk activity heatmap"
+            onMouseLeave={() => setHoveredCell(null)}
           >
-            {[0, 1, 2, 3, 4, 5, 6].map((dow) => (
-              <div
-                key={dow}
-                className="flex items-center justify-end text-[9.5px] text-[var(--text-muted)] tc-mono"
-                style={{ width: 24, height: cellSize }}
+            {/* Month labels across the top */}
+            {monthLabels.map((m) => (
+              <text
+                key={`${m.label}-${m.column}`}
+                x={labelOffsetX + m.column * pitch}
+                y={10}
+                style={{
+                  fontFamily: "var(--font-sans)",
+                  fontSize: "11px",
+                  fill: "var(--text-muted)",
+                }}
               >
-                {dow === 1 ? "Mon" : dow === 3 ? "Wed" : dow === 5 ? "Fri" : ""}
-              </div>
+                {m.label}
+              </text>
             ))}
-          </div>
 
-          {/* Month header + 7×N dot matrix. The 2px padding leaves room for the ring around a selected edge day. */}
-          <div className="min-w-0 overflow-x-auto p-0.5">
-            <div className="flex w-max flex-col" style={{ gap: 4 }}>
-              {/* Month labels */}
-              <div
-                className="grid select-none"
+            {/* Mon / Wed / Fri weekday labels */}
+            {(
+              [
+                ["Mon", 1],
+                ["Wed", 3],
+                ["Fri", 5],
+              ] as const
+            ).map(([label, dow]) => (
+              <text
+                key={label}
+                x={0}
+                y={20 + dow * pitch + pitch / 2 + 4}
                 style={{
-                  gridTemplateColumns: `repeat(${weeks}, ${cellSize}px)`,
-                  gap,
-                  height: 14,
+                  fontFamily: "var(--font-sans)",
+                  fontSize: "11px",
+                  fill: "var(--text-muted)",
                 }}
               >
-                {monthLabels.map((m) => (
-                  <span
-                    key={`${m.label}-${m.column}`}
-                    className="text-[9.5px] text-[var(--text-muted)] tc-mono whitespace-nowrap leading-none"
-                    style={{ gridColumn: m.column + 1, gridRow: 1 }}
-                  >
-                    {m.label}
-                  </span>
-                ))}
-              </div>
+                {label}
+              </text>
+            ))}
 
-              {/* Squares / Dots */}
-              <div
-                className="grid"
-                style={{
-                  gridTemplateColumns: `repeat(${weeks}, ${cellSize}px)`,
-                  gridTemplateRows: `repeat(7, ${cellSize}px)`,
-                  gap,
-                }}
-                onMouseLeave={() => setHoveredCell(null)}
-              >
-                {Array.from({ length: weeks }, (_, week) =>
-                  Array.from({ length: 7 }, (_, dow) => {
-                    const cell = cells[dow][week];
-                    if (!cell) {
-                      return <div key={`${week}-${dow}`} />;
+            {/* Growing-dot day cells */}
+            {cells.map((cell) => {
+              const cellX = labelOffsetX + cell.week * pitch;
+              const cellY = 20 + cell.dow * pitch;
+              const cx = cellX + pitch / 2;
+              const cy = cellY + pitch / 2;
+              const r = dotRadiusForLevel(cell.level, dotCellSize);
+              const isToday = cell.dateStr === todayStr;
+              const isSelected = selectedDate === cell.dateStr;
+              const isHovered = hoveredCell?.dateStr === cell.dateStr;
+              const ringRadius = pitch / 2 + 1.2;
+
+              return (
+                <g
+                  key={cell.dateStr}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`${formatLongDate(cell.dateStr)}: ${formatHoveredDayDetail(cell.day, metric)}`}
+                  data-date={cell.dateStr}
+                  data-level={cell.level}
+                  className="tc-usage-year-cell cursor-pointer outline-none"
+                  onMouseEnter={() => setHoveredCell(cell)}
+                  onFocus={() => setHoveredCell(cell)}
+                  onBlur={() => setHoveredCell((cur) => (cur?.dateStr === cell.dateStr ? null : cur))}
+                  onClick={() => onSelectDate?.(cell.dateStr)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onSelectDate?.(cell.dateStr);
                     }
-                    const isHovered = hoveredCell?.dateStr === cell.dateStr;
-                    const isSelected = selectedDate === cell.dateStr;
-                    return (
-                      <button
-                        key={cell.dateStr}
-                        type="button"
-                        aria-label={`${formatLongDate(cell.dateStr)}: ${formatHoveredDayDetail(cell.day, metric)}`}
-                        className="rounded-[3px] transition-transform duration-100 cursor-pointer focus:outline-none"
-                        style={{
-                          gridColumn: week + 1,
-                          gridRow: dow + 1,
-                          backgroundColor: LEVEL_COLORS[cell.level],
-                          boxShadow: isHovered
-                            ? "0 0 0 1.5px var(--text-primary)"
-                            : isSelected
-                              ? "0 0 0 1.5px var(--text-primary)"
-                              : cell.level === 4
-                                ? "inset 0 1px 0 rgba(255, 248, 224, 0.28)"
-                                : undefined,
-                          transform: isHovered ? "scale(1.18)" : undefined,
-                        }}
-                        onMouseEnter={() => setHoveredCell(cell)}
-                        onFocus={() => setHoveredCell(cell)}
-                        onClick={() => onSelectDate?.(cell.dateStr)}
-                      />
-                    );
-                  }),
-                )}
-              </div>
-            </div>
-          </div>
+                  }}
+                >
+                  <rect x={cellX} y={cellY} width={pitch} height={pitch} fill="transparent" />
+                  <circle
+                    className="tc-usage-dot"
+                    cx={cx}
+                    cy={cy}
+                    r={r}
+                    fill={inkVarForLevel(cell.level)}
+                    stroke={isHovered ? "var(--text-primary)" : undefined}
+                    strokeWidth={isHovered ? 1.5 : undefined}
+                  />
+                  {(isToday || isSelected) && (
+                    <circle
+                      cx={cx}
+                      cy={cy}
+                      r={ringRadius}
+                      fill="none"
+                      stroke={
+                        isSelected || !selectedDate || selectedDate === todayStr
+                          ? "var(--text-primary)"
+                          : "var(--ink-3)"
+                      }
+                      strokeWidth={1.5}
+                      pointerEvents="none"
+                    />
+                  )}
+                </g>
+              );
+            })}
+          </svg>
         </div>
 
-        {/* Footer: Workdesk signal caption + Less/More legend */}
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+        {/* Footer: Caption + Monochrome growing-dots Less..More legend */}
+        <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2 text-[12px] text-[var(--text-muted)]">
           <span>
-            Counts agent sessions, finished tasks, notes &amp; workdesk output — click any day to inspect.
+            Agent sessions, finished tasks, notes and output. Click a day to open it.
           </span>
-          <div className="flex items-center gap-1 select-none tc-mono text-[10px]">
+          <span className="inline-flex items-center gap-1.5 select-none text-[12px] text-[var(--text-muted)]">
             <span>Less</span>
-            {LEVEL_COLORS.map((color, idx) => (
-              <span
-                key={idx}
-                className="inline-block rounded-[2.5px]"
-                style={{ width: 10, height: 10, backgroundColor: color }}
-              />
-            ))}
+            <svg width={5 * 21} height={19} viewBox={`0 0 ${5 * 21} 19`} aria-hidden="true">
+              {LEGEND_LEVELS.map((l) => (
+                <circle
+                  key={l}
+                  cx={l * 21 + 9.5}
+                  cy={9.5}
+                  r={dotRadiusForLevel(l, 17)}
+                  fill={inkVarForLevel(l)}
+                />
+              ))}
+            </svg>
             <span>More</span>
-          </div>
+          </span>
         </div>
       </div>
     </section>

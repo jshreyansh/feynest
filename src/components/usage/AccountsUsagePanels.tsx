@@ -1,5 +1,5 @@
 import { createPortal } from "react-dom";
-import { Dropdown, Checkbox } from "../ui/parts";
+import { Button, Dropdown, Checkbox } from "../ui/parts";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
@@ -27,6 +27,7 @@ import { useNotificationStore } from "../../stores/notificationStore";
 import { agentIcon } from "../../toolbar/agentIcons";
 import { arrangeRemoteSignIns, NO_REMOTE_SIGN_INS, type RemoteSignIns } from "./multi-device-utils";
 import { fmtCost, fmtTokens } from "../UsagePanel";
+import { computeQuotaElapsedPct, isQuotaNearlyUsed } from "./usage-ink-model";
 
 function formatResetShort(iso: string | undefined): string {
   if (!iso) return "";
@@ -49,26 +50,9 @@ function formatMinutes(mins: number | null): string {
   return m > 0 ? `~${h}h ${m}m` : `~${h}h`;
 }
 
-function barColor(pct: number): string {
-  if (pct >= 95) return "var(--status-err-ink)";
-  if (pct >= 80) return "var(--status-warn-ink)";
-  return "var(--accent)";
-}
-
-function statusDotColor(status: AccountView["status"]): string {
-  switch (status) {
-    case "connected":
-      return "var(--green, #4ade80)";
-    case "near_limit":
-      return "var(--amber, #d4a24e)";
-    case "rate_limited":
-    case "expired":
-      return "var(--red, #e87272)";
-    case "api_key_mode":
-      return "var(--usage-secondary, var(--status-info-ink))";
-    default:
-      return "var(--text-muted)";
-  }
+function limitValueColor(pct: number): string {
+  if (isQuotaNearlyUsed(pct)) return "var(--status-warn-ink)";
+  return "var(--text-primary)";
 }
 
 function statusText(status: AccountView["status"]): string {
@@ -94,23 +78,66 @@ function harnessLabel(harness: string): string {
   if (harness === "claude") return "Claude";
   if (harness === "antigravity") return "Antigravity";
   if (harness === "codex") return "Codex";
+  if (harness === "opencode") return "OpenCode";
   return harness;
 }
 
-function QuotaWindow({ label, pct, resetsAt }: { label: string; pct: number; resetsAt?: string }) {
+function accountDisplayTitle(harness: string, label: string | undefined, isMulti: boolean): string {
+  const base = harnessLabel(harness);
+  const trimmed = label?.trim() ?? "";
+  if (!trimmed || (!isMulti && (trimmed.toLowerCase() === "default" || trimmed.toLowerCase() === base.toLowerCase()))) {
+    return base;
+  }
+  return `${base} · ${trimmed}`;
+}
+
+function QuotaWindow({
+  label,
+  pct,
+  resetsAt,
+  windowHours,
+}: {
+  label: string;
+  pct: number;
+  resetsAt?: string;
+  windowHours: number;
+}) {
+  const clamped = Math.min(100, Math.max(0, Math.round(pct)));
+  const warn = isQuotaNearlyUsed(clamped);
+  const elapsedPct = computeQuotaElapsedPct(resetsAt, windowHours);
+  const resetShort = formatResetShort(resetsAt);
+  const titleParts = [`${label}: ${clamped}% used`];
+  if (resetShort) titleParts.push(`resets in ${resetShort}`);
+  if (elapsedPct !== null) titleParts.push(`${elapsedPct}% of window elapsed`);
+
   return (
-    <div>
-      <div className="flex items-center justify-between text-[10px] tc-mono text-[var(--text-secondary)]">
+    <div title={titleParts.join(" · ")}>
+      <div className="flex items-center justify-between text-[12px] text-[var(--text-secondary)] mb-1.5">
         <span>{label}</span>
-        <span>
-          {pct}%{resetsAt ? ` · resets ${formatResetShort(resetsAt)}` : ""}
+        <span className="tc-num">
+          <b className="font-semibold text-[var(--text-primary)]">{clamped}%</b>
+          {resetShort ? ` · resets in ${resetShort}` : " used"}
         </span>
       </div>
-      <div className="mt-0.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-card)]">
-        <div
-          className="h-full rounded-full transition-all"
-          style={{ width: `${Math.min(100, Math.max(0, pct))}%`, backgroundColor: barColor(pct) }}
-        />
+      <div
+        className="tc-usage-meter"
+        data-warn={warn ? "true" : undefined}
+        role="progressbar"
+        aria-label={label}
+        aria-valuenow={clamped}
+        aria-valuemin={0}
+        aria-valuemax={100}
+      >
+        {clamped > 0 && (
+          <i className="tc-usage-meter-fill" style={{ width: `${clamped}%` }} />
+        )}
+        {elapsedPct !== null && (
+          <u
+            className="tc-usage-meter-pace"
+            style={{ left: `calc(${elapsedPct}% - 1px)` }}
+            aria-hidden="true"
+          />
+        )}
       </div>
     </div>
   );
@@ -120,14 +147,12 @@ function QuotaWindow({ label, pct, resetsAt }: { label: string; pct: number; res
 function OnDevices({ names, prefix = "" }: { names: string[]; prefix?: string }) {
   const text = `${prefix}${names.join(", ")}`;
   return (
-    <div className="mt-1 flex items-center gap-1 text-[10.5px] text-[var(--text-muted)]" title={text}>
+    <div className="mt-1 flex items-center gap-1 text-[11px] text-[var(--text-muted)]" title={text}>
       <Laptop size={11} className="shrink-0" aria-hidden />
       <span className="truncate">{text}</span>
     </div>
   );
 }
-
-const SIGN_IN_CARD = "rounded-[10px] border border-[var(--divider)] bg-[var(--bg)] px-3 py-2.5";
 
 /** Sign-ins on the person's other devices. They're managed there, so there's nothing to press here. */
 function RemoteSignInCards({ rows, remote }: { rows: ReturnType<typeof arrangeRemoteSignIns>["rows"]; remote: RemoteSignIns }) {
@@ -139,75 +164,70 @@ function RemoteSignInCards({ rows, remote }: { rows: ReturnType<typeof arrangeRe
           .filter(Boolean)
           .join(" · ");
         return (
-          <div key={`remote:${key}`} className={SIGN_IN_CARD}>
-            <div className="flex items-start gap-2">
-              {icon && <img src={icon} alt="" className="mt-0.5 h-4 w-4 shrink-0 rounded-[3px] object-contain" draggable={false} />}
+          <div key={`remote:${key}`} className="min-w-0">
+            <div className="flex items-center gap-2.5 mb-3.5">
+              {icon && <img src={icon} alt="" className="h-5 w-5 shrink-0 object-contain" draggable={false} />}
               <div className="min-w-0 flex-1">
-                <div className="flex items-center gap-1.5">
-                  <span className="truncate text-[12px] font-semibold text-[var(--text-primary)]">
-                    {[harnessLabel(a.harness), a.label].filter(Boolean).join(" · ")}
-                  </span>
-                  {a.planTier && (
-                    <span className="rounded bg-[var(--surface-card)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--text-secondary)] border border-[var(--divider)]">
-                      {a.planTier}
-                    </span>
-                  )}
+                <div className="truncate text-[13.5px] font-semibold text-[var(--text-primary)] leading-tight">
+                  {accountDisplayTitle(a.harness, a.label, false)}
                 </div>
-                <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-[var(--text-muted)]">
-                  <span className="inline-block h-1.5 w-1.5 shrink-0 rounded-full" style={{ backgroundColor: statusDotColor(a.status) }} />
-                  <span className="shrink-0">{statusText(a.status)}</span>
-                  {who && <span className="truncate">· {who}</span>}
+                <div className="truncate text-[12px] text-[var(--text-muted)] leading-snug">
+                  {who || statusText(a.status)}
+                  {a.status !== "connected" && who ? ` · ${statusText(a.status)}` : ""}
                 </div>
-                <OnDevices names={hostNames} />
               </div>
+              {a.planTier && (
+                <span className="ml-auto shrink-0 rounded-[6px] bg-[var(--fill-hover)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                  {a.planTier}
+                </span>
+              )}
             </div>
             {(a.fiveHour || a.sevenDay) && (
-              <div className="mt-2.5 flex flex-col gap-1.5">
-                {a.fiveHour && <QuotaWindow label="5h window" pct={Math.round(a.fiveHour.usedPct)} resetsAt={a.fiveHour.resetsAt} />}
-                {a.sevenDay && <QuotaWindow label="7d window" pct={Math.round(a.sevenDay.usedPct)} resetsAt={a.sevenDay.resetsAt} />}
+              <div className="grid gap-3">
+                {a.fiveHour && (
+                  <QuotaWindow
+                    label="5-hour limit"
+                    pct={Math.round(a.fiveHour.usedPct)}
+                    resetsAt={a.fiveHour.resetsAt}
+                    windowHours={5}
+                  />
+                )}
+                {a.sevenDay && (
+                  <QuotaWindow
+                    label="7-day limit"
+                    pct={Math.round(a.sevenDay.usedPct)}
+                    resetsAt={a.sevenDay.resetsAt}
+                    windowHours={168}
+                  />
+                )}
                 {a.groups && a.groups.length > 1 && (
-                  <div className="mt-0.5 flex flex-wrap gap-1">
+                  <div className="flex flex-wrap gap-1">
                     {a.groups.map((g) => (
                       <span
                         key={g.name}
-                        className="rounded border border-[var(--divider)] bg-[var(--surface-card)] px-1.5 py-0.5 text-[9.5px] tc-mono text-[var(--text-muted)]"
+                        className="rounded border border-[var(--divider)] bg-[var(--surface-inset)] px-1.5 py-0.5 text-[10px] tc-mono text-[var(--text-muted)]"
                       >
                         {g.name.replace(/\s+models?$/i, "")}: {[g.fiveHour, g.sevenDay].map((w) => (w ? `${Math.round(w.usedPct)}%` : "—")).join(" / ")}
                       </span>
                     ))}
                   </div>
                 )}
-                {asOf && <div className="text-[10px] text-[var(--text-muted)]">{asOf}</div>}
+                {asOf && <div className="text-[11px] text-[var(--text-muted)]">{asOf}</div>}
               </div>
             )}
-          </div>
-        );
-      })}
-      {remote.readOnlyHarnesses.map((h) => {
-        const icon = agentIcon(h.harness);
-        return (
-          <div key={`remote-ro:${h.hostId}:${h.harness}`} className={SIGN_IN_CARD}>
-            <div className="flex items-center gap-2">
-              {icon && <img src={icon} alt="" className="h-4 w-4 shrink-0 rounded-[3px] object-contain" draggable={false} />}
-              <span className="truncate text-[12px] font-semibold text-[var(--text-primary)]">{h.title}</span>
-              <span className="ml-auto shrink-0 rounded border border-[var(--divider)] bg-[var(--surface-card)] px-1.5 py-0.5 text-[9.5px] text-[var(--text-muted)]">
-                Read-only
-              </span>
-            </div>
-            {h.detail && <div className="mt-1.5 truncate text-[11px] text-[var(--text-secondary)]" title={h.detail}>{h.detail}</div>}
-            <OnDevices names={[h.hostName]} />
+            <OnDevices names={hostNames} />
           </div>
         );
       })}
       {remote.apiConnections.map((c) => (
-        <div key={`remote-api:${c.hostId}:${c.id}`} className={SIGN_IN_CARD}>
-          <div className="flex items-center gap-1.5">
-            <span className="truncate text-[12px] font-semibold text-[var(--text-primary)]">{c.name}</span>
-            <span className="ml-auto shrink-0 rounded border border-[var(--divider)] bg-[var(--surface-card)] px-1.5 py-0.5 text-[9.5px] text-[var(--text-secondary)]">
+        <div key={`remote-api:${c.hostId}:${c.id}`} className="min-w-0">
+          <div className="flex items-center gap-2 mb-2">
+            <span className="truncate text-[13.5px] font-semibold text-[var(--text-primary)]">{c.name}</span>
+            <span className="ml-auto shrink-0 rounded-[6px] bg-[var(--fill-hover)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
               API{c.kind ? ` · ${c.kind}` : ""}
             </span>
           </div>
-          {c.defaultModel && <div className="mt-1 truncate text-[10.5px] text-[var(--text-muted)]">{c.defaultModel}</div>}
+          {c.defaultModel && <div className="truncate text-[12px] text-[var(--text-muted)]">{c.defaultModel}</div>}
           <OnDevices names={[c.hostName]} />
         </div>
       ))}
@@ -276,18 +296,24 @@ export function AccountsHeadroomStrip({
     return null;
   }
 
+  const hasGridItems = signInCount + apiCount > 0;
+  const hasCompactReadOnly = readOnlySummaries.length + remote.readOnlyHarnesses.length > 0;
+
   return (
-    <section className="rounded-[var(--radius-card)] [corner-shape:squircle] border border-[var(--divider)] bg-[var(--surface-card)] overflow-hidden">
-      <div className="flex items-center gap-2 px-4 py-2.5 border-b border-[var(--divider)]">
-        <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+    <section
+      className="rounded-[var(--radius-card)] [corner-shape:squircle] border border-[var(--divider)] bg-[var(--surface-card)] px-5 py-4"
+      data-usage-sign-ins=""
+    >
+      <div className="flex items-center gap-2.5 min-h-[24px] mb-3.5">
+        <h2 className="text-[14px] font-semibold text-[var(--text-primary)] m-0">
           Connected sign-ins
-        </span>
-        <span className="text-[12px] tc-num text-[var(--text-metadata)]">
-          {signInCount} sign-in{signInCount === 1 ? "" : "s"}
+        </h2>
+        <span className="text-[12px] tc-num text-[var(--text-muted)]">
+          {signInCount}
           {apiCount > 0 ? ` · ${apiCount} API` : ""}
         </span>
         <div className="flex-1" />
-        <button
+        <Button
           type="button"
           onClick={() => {
             void refresh({ forceQuota: true });
@@ -295,207 +321,243 @@ export function AccountsHeadroomStrip({
             onRefreshDevices?.();
           }}
           disabled={refreshing}
-          className="inline-flex items-center gap-1.5 rounded-[8px] px-2 py-1 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--surface-card-hover)] hover:text-[var(--text-primary)] disabled:opacity-50 cursor-pointer"
           title="Refresh sign-in status and quotas"
         >
-          <RefreshCw size={12} className={refreshing ? "animate-spin" : ""} />
+          <RefreshCw size={12} className={refreshing ? "animate-spin" : ""} aria-hidden />
           <span>{refreshing ? "Refreshing…" : "Refresh"}</span>
-        </button>
+        </Button>
       </div>
 
-      <div className="grid grid-cols-1 @[640px]:grid-cols-2 @[960px]:grid-cols-3 gap-2.5 p-3">
-        {accounts.map((acct) => {
-          const isMulti = (countByHarness.get(acct.harness) ?? 0) > 1;
-          const icon = agentIcon(acct.harness);
-          const fivePct = acct.quota ? Math.round(acct.quota.fiveHour.utilization * 100) : null;
-          const sevenPct = acct.quota ? Math.round(acct.quota.sevenDay.utilization * 100) : null;
-          const isSelected = selectedAccountId === acct.id;
+      {hasGridItems && (
+        <div className="grid grid-cols-1 @[640px]:grid-cols-2 @[960px]:grid-cols-3 gap-x-8 gap-y-5">
+          {accounts.map((acct) => {
+            const isMulti = (countByHarness.get(acct.harness) ?? 0) > 1;
+            const icon = agentIcon(acct.harness);
+            const fivePct = acct.quota ? Math.round(acct.quota.fiveHour.utilization * 100) : null;
+            const sevenPct = acct.quota ? Math.round(acct.quota.sevenDay.utilization * 100) : null;
+            const isSelected = selectedAccountId === acct.id;
+            const subtitleParts: string[] = [];
+            if (acct.email) subtitleParts.push(acct.email);
+            if (
+              acct.orgName &&
+              (!acct.email || !acct.orgName.toLowerCase().includes(acct.email.toLowerCase()))
+            ) {
+              subtitleParts.push(acct.orgName);
+            }
+            if (acct.status !== "connected" && acct.status !== "near_limit") {
+              subtitleParts.push(statusText(acct.status));
+            }
+            const subtitle = subtitleParts.join(" · ") || statusText(acct.status);
 
-          return (
-            <div
-              key={acct.id}
-              className={`rounded-[10px] border px-3 py-2.5 transition-colors ${
-                isSelected
-                  ? "border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_6%,var(--bg))]"
-                  : "border-[var(--divider)] bg-[var(--bg)] hover:border-[var(--divider-strong)]"
-              }`}
-            >
-              <div className="flex items-start gap-2">
-                {icon && (
-                  <img
-                    src={icon}
-                    alt=""
-                    className="mt-0.5 h-4 w-4 shrink-0 rounded-[3px] object-contain"
-                    draggable={false}
-                  />
-                )}
-                <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        onSelectAccountFilter?.(isSelected ? null : acct.id)
-                      }
-                      className="truncate text-left text-[12px] font-semibold text-[var(--text-primary)] hover:underline cursor-pointer"
-                      title={
-                        onSelectAccountFilter
-                          ? isSelected
-                            ? "Clear filter"
-                            : `Filter analytics to ${acct.label}`
-                          : acct.label
-                      }
-                    >
-                      {harnessLabel(acct.harness)} · {acct.label}
-                    </button>
+            return (
+              <div
+                key={acct.id}
+                className={`min-w-0 rounded-[10px] transition-colors ${
+                  isSelected
+                    ? "bg-[var(--fill-selected)] -m-2 p-2"
+                    : ""
+                }`}
+              >
+                <div className="flex items-center gap-2.5 mb-3.5">
+                  {icon && (
+                    <img
+                      src={icon}
+                      alt=""
+                      className="h-5 w-5 shrink-0 object-contain"
+                      draggable={false}
+                    />
+                  )}
+                  <div className="min-w-0 flex-1">
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          onSelectAccountFilter?.(isSelected ? null : acct.id)
+                        }
+                        className="truncate text-left text-[13.5px] font-semibold text-[var(--text-primary)] leading-tight hover:underline cursor-pointer"
+                        title={
+                          onSelectAccountFilter
+                            ? isSelected
+                              ? "Clear filter"
+                              : `Filter analytics to ${acct.label}`
+                            : acct.label
+                        }
+                      >
+                        {accountDisplayTitle(acct.harness, acct.label, isMulti)}
+                      </button>
+                      {acct.isDefault && isMulti && (
+                        <span className="shrink-0 rounded-[6px] bg-[var(--fill-selected)] px-1.5 py-0.5 text-[10.5px] font-medium text-[var(--text-primary)]">
+                          Default
+                        </span>
+                      )}
+                    </div>
+                    <div className="truncate text-[12px] text-[var(--text-muted)] leading-snug">
+                      {subtitle}
+                    </div>
+                  </div>
+                  <div className="ml-auto flex items-center gap-1.5 shrink-0">
                     {acct.planTier && (
-                      <span className="rounded bg-[var(--surface-card)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--text-secondary)] border border-[var(--divider)]">
+                      <span className="rounded-[6px] bg-[var(--fill-hover)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
                         {acct.planTier}
                       </span>
                     )}
-                    {acct.isDefault && isMulti && (
-                      <span className="rounded bg-[color-mix(in_srgb,var(--accent)_16%,transparent)] px-1.5 py-0.5 text-[9.5px] font-medium text-[var(--accent)]">
-                        Default
-                      </span>
+                    {isMulti && !acct.isDefault && acct.status !== "signed_out" && (
+                      <button
+                        type="button"
+                        onClick={() => void handleUseNext(acct)}
+                        className="rounded-[6px] border border-[var(--divider-strong)] bg-[var(--surface-card)] px-2 py-0.5 text-[11px] font-medium text-[var(--text-secondary)] hover:bg-[var(--fill-hover)] hover:text-[var(--text-primary)] cursor-pointer"
+                        title="Set as default for new launches (running sessions stay bound)"
+                      >
+                        Use next
+                      </button>
                     )}
                   </div>
-                  <div className="mt-0.5 flex items-center gap-1.5 text-[10.5px] text-[var(--text-muted)] truncate">
-                    <span
-                      className="inline-block h-1.5 w-1.5 shrink-0 rounded-full"
-                      style={{ backgroundColor: statusDotColor(acct.status) }}
-                    />
-                    <span>{statusText(acct.status)}</span>
-                    {acct.email && (
-                      <>
-                        <span>·</span>
-                        <span className="truncate">{acct.email}</span>
-                      </>
-                    )}
-                    {acct.orgName &&
-                      (!acct.email ||
-                        !acct.orgName.toLowerCase().includes(acct.email.toLowerCase())) && (
-                        <>
-                          <span>·</span>
-                          <span className="truncate">{acct.orgName}</span>
-                        </>
-                      )}
-                  </div>
-                  {alsoOn[acct.id] && <OnDevices names={alsoOn[acct.id]} prefix="Also on " />}
                 </div>
-                {isMulti && !acct.isDefault && acct.status !== "signed_out" && (
+
+                {acct.status === "api_key_mode" ? (
+                  <div className="text-[12px] text-[var(--text-muted)]">
+                    Routed via API key — no subscription limits.
+                  </div>
+                ) : fivePct !== null && sevenPct !== null ? (
+                  <div className="grid gap-3">
+                    <QuotaWindow
+                      label="5-hour limit"
+                      pct={fivePct}
+                      resetsAt={acct.quota?.fiveHour.resetsAt}
+                      windowHours={5}
+                    />
+                    <QuotaWindow
+                      label="7-day limit"
+                      pct={sevenPct}
+                      resetsAt={acct.quota?.sevenDay.resetsAt}
+                      windowHours={168}
+                    />
+                    {acct.quota?.groups && acct.quota.groups.length > 1 && (
+                      <div className="flex flex-wrap gap-1">
+                        {acct.quota.groups.map((g) => (
+                          <span
+                            key={g.name}
+                            className="rounded border border-[var(--divider)] bg-[var(--surface-inset)] px-1.5 py-0.5 text-[10px] tc-mono text-[var(--text-muted)]"
+                            title={`${g.name}: 5h ${Math.round(g.fiveHour.utilization * 100)}% · 7d ${Math.round(g.sevenDay.utilization * 100)}%`}
+                          >
+                            {g.name.replace(/\s+models?$/i, "")}: {Math.round(g.fiveHour.utilization * 100)}% / {Math.round(g.sevenDay.utilization * 100)}%
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className="text-[12px] text-[var(--text-muted)]">
+                    {acct.activeSessions > 0
+                      ? `${acct.activeSessions} active session${acct.activeSessions === 1 ? "" : "s"}`
+                      : "Quota refreshes on next check"}
+                  </div>
+                )}
+
+                {alsoOn[acct.id] && <OnDevices names={alsoOn[acct.id]} prefix="Also on " />}
+              </div>
+            );
+          })}
+
+          {connections.map((conn) => {
+            const connKey = `connection:${conn.id}`;
+            const isSelected = selectedAccountId === connKey;
+            return (
+              <div
+                key={connKey}
+                className={`min-w-0 rounded-[10px] transition-colors ${
+                  isSelected ? "bg-[var(--fill-selected)] -m-2 p-2" : ""
+                }`}
+              >
+                <div className="flex items-center gap-2 mb-2">
                   <button
                     type="button"
-                    onClick={() => void handleUseNext(acct)}
-                    className="shrink-0 rounded border border-[var(--divider)] bg-[var(--surface-card)] px-2 py-0.5 text-[10px] font-medium text-[var(--text-secondary)] hover:border-[var(--divider-strong)] hover:text-[var(--text-primary)] cursor-pointer"
-                    title="Set as default for new launches (running sessions stay bound)"
+                    onClick={() => onSelectAccountFilter?.(isSelected ? null : connKey)}
+                    className="truncate text-left text-[13.5px] font-semibold text-[var(--text-primary)] hover:underline cursor-pointer"
                   >
-                    Use next
+                    {conn.name}
                   </button>
-                )}
+                  <span className="ml-auto shrink-0 rounded-[6px] bg-[var(--fill-hover)] px-1.5 py-0.5 text-[11px] text-[var(--text-secondary)]">
+                    API · {conn.kind}
+                  </span>
+                </div>
+                <div className="text-[12px] text-[var(--text-muted)] truncate">
+                  {conn.hasSecret
+                    ? `Key stored (${conn.secretHint ?? "keychain"})`
+                    : "Local / keyless endpoint"}
+                  {conn.defaultModel ? ` · ${conn.defaultModel}` : ""}
+                </div>
+                <div className="mt-1 text-[11px] text-[var(--text-muted)]">
+                  Tracked separately as real API spend.
+                </div>
               </div>
+            );
+          })}
 
-              {acct.status === "api_key_mode" ? (
-                <div className="mt-2 text-[10.5px] text-[var(--text-muted)]">
-                  Routed via API key — subscription window not applicable.
-                </div>
-              ) : fivePct !== null && sevenPct !== null ? (
-                <div className="mt-2.5 flex flex-col gap-1.5">
-                  <QuotaWindow label="5h window" pct={fivePct} resetsAt={acct.quota?.fiveHour.resetsAt} />
-                  <QuotaWindow label="7d window" pct={sevenPct} resetsAt={acct.quota?.sevenDay.resetsAt} />
-                  {acct.quota?.groups && acct.quota.groups.length > 1 && (
-                    <div className="mt-0.5 flex flex-wrap gap-1">
-                      {acct.quota.groups.map((g) => (
-                        <span
-                          key={g.name}
-                          className="rounded border border-[var(--divider)] bg-[var(--surface-card)] px-1.5 py-0.5 text-[9.5px] tc-mono text-[var(--text-muted)]"
-                          title={`${g.name}: 5h ${Math.round(g.fiveHour.utilization * 100)}% · 7d ${Math.round(g.sevenDay.utilization * 100)}%`}
-                        >
-                          {g.name.replace(/\s+models?$/i, "")}: {Math.round(g.fiveHour.utilization * 100)}% / {Math.round(g.sevenDay.utilization * 100)}%
-                        </span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="mt-2 text-[10.5px] text-[var(--text-muted)]">
-                  {acct.activeSessions > 0
-                    ? `${acct.activeSessions} active session${acct.activeSessions === 1 ? "" : "s"}`
-                    : "Quota refreshes on next check"}
-                </div>
-              )}
-            </div>
-          );
-        })}
+          <RemoteSignInCards rows={remoteRows} remote={remote} />
+        </div>
+      )}
 
-        {readOnlySummaries.map((ro) => {
-          const icon = agentIcon(ro.harness);
-          return (
-            <div
-              key={`ro:${ro.harness}`}
-              className="rounded-[10px] border border-[var(--divider)] bg-[var(--bg)] px-3 py-2.5"
-            >
-              <div className="flex items-center gap-2">
+      {/* OpenCode and read-only harnesses render as one compact line underneath, never a full card */}
+      {hasCompactReadOnly && (
+        <div
+          className={`flex flex-col gap-2 ${hasGridItems ? "mt-4 pt-3.5 border-t border-[var(--divider)]" : ""}`}
+          data-usage-readonly-rows=""
+        >
+          {readOnlySummaries.map((ro) => {
+            const icon = agentIcon(ro.harness);
+            return (
+              <div
+                key={`ro:${ro.harness}`}
+                className="flex items-center gap-2.5 text-[12.5px] text-[var(--text-secondary)] min-h-[24px]"
+                title={ro.detail}
+              >
                 {icon && (
                   <img
                     src={icon}
                     alt=""
-                    className="h-4 w-4 shrink-0 rounded-[3px] object-contain"
+                    className="h-4 w-4 shrink-0 object-contain"
                     draggable={false}
                   />
                 )}
-                <span className="text-[12px] font-semibold text-[var(--text-primary)] truncate">
-                  {ro.title}
-                </span>
-                <span className="ml-auto rounded border border-[var(--divider)] bg-[var(--surface-card)] px-1.5 py-0.5 text-[9.5px] text-[var(--text-muted)]">
-                  {ro.badge}
-                </span>
-              </div>
-              <div className="mt-1.5 text-[11px] text-[var(--text-secondary)] truncate" title={ro.detail}>
-                {ro.detail}
-              </div>
-              <div className="mt-1 text-[10px] text-[var(--text-muted)]">{ro.note}</div>
-            </div>
-          );
-        })}
-
-        {connections.map((conn) => {
-          const connKey = `connection:${conn.id}`;
-          const isSelected = selectedAccountId === connKey;
-          return (
-            <div
-              key={connKey}
-              className={`rounded-[10px] border px-3 py-2.5 transition-colors ${
-                isSelected
-                  ? "border-[var(--accent)] bg-[color-mix(in_srgb,var(--accent)_6%,var(--bg))]"
-                  : "border-[var(--divider)] bg-[var(--bg)] hover:border-[var(--divider-strong)]"
-              }`}
-            >
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  onClick={() => onSelectAccountFilter?.(isSelected ? null : connKey)}
-                  className="truncate text-left text-[12px] font-semibold text-[var(--text-primary)] hover:underline cursor-pointer"
-                >
-                  {conn.name}
-                </button>
-                <span className="ml-auto rounded border border-[var(--divider)] bg-[var(--surface-card)] px-1.5 py-0.5 text-[9.5px] text-[var(--text-secondary)]">
-                  API · {conn.kind}
+                <span className="truncate">
+                  <b className="font-semibold text-[var(--text-primary)]">{ro.title}</b>
+                  <span className="ml-2">
+                    {ro.harness === "opencode"
+                      ? "Counted from this Mac. It has no limits to show."
+                      : ro.note || ro.detail}
+                  </span>
                 </span>
               </div>
-              <div className="mt-1 text-[10.5px] text-[var(--text-muted)] truncate">
-                {conn.hasSecret
-                  ? `Key stored (${conn.secretHint ?? "keychain"})`
-                  : "Local / keyless endpoint"}
-                {conn.defaultModel ? ` · ${conn.defaultModel}` : ""}
+            );
+          })}
+          {remote.readOnlyHarnesses.map((h) => {
+            const icon = agentIcon(h.harness);
+            return (
+              <div
+                key={`remote-ro:${h.hostId}:${h.harness}`}
+                className="flex items-center gap-2.5 text-[12.5px] text-[var(--text-secondary)] min-h-[24px]"
+                title={h.detail}
+              >
+                {icon && (
+                  <img
+                    src={icon}
+                    alt=""
+                    className="h-4 w-4 shrink-0 object-contain"
+                    draggable={false}
+                  />
+                )}
+                <span className="truncate">
+                  <b className="font-semibold text-[var(--text-primary)]">{h.title}</b>
+                  <span className="ml-2">
+                    Counted from {h.hostName}. It has no limits to show.
+                  </span>
+                </span>
               </div>
-              <div className="mt-1 text-[10px] text-[var(--text-muted)]">
-                Tracked separately as real API spend.
-              </div>
-            </div>
-          );
-        })}
-
-        <RemoteSignInCards rows={remoteRows} remote={remote} />
-      </div>
+            );
+          })}
+        </div>
+      )}
     </section>
   );
 }
@@ -703,7 +765,7 @@ export function AccountsAnalyticsView({
                   </span>
                   <span
                     className="tc-mono text-[11px] font-semibold"
-                    style={{ color: barColor(f.usedPercent) }}
+                    style={{ color: limitValueColor(f.usedPercent) }}
                   >
                     {f.usedPercent}% used
                   </span>
@@ -787,16 +849,14 @@ export function AccountsAnalyticsView({
                       {fmtCost(a.cost)}
                     </span>
                   </div>
-                  <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-[var(--bg)]">
-                    <div
-                      className="h-full rounded-full"
-                      style={{
-                        width: `${barPct}%`,
-                        backgroundColor:
-                          a.kind === "api_connection"
-                            ? "var(--usage-secondary)"
-                            : "var(--usage-primary)",
-                      }}
+                  <div className="mt-2 tc-usage-bar">
+                    <i
+                      className={`tc-usage-bar-seg ${
+                        a.kind === "api_connection"
+                          ? "tc-usage-ink-lines"
+                          : "tc-usage-ink-solid"
+                      }`}
+                      style={{ width: `${barPct}%`, minWidth: "2px" }}
                     />
                   </div>
                   {showRoi && a.kind === "subscription" && (
