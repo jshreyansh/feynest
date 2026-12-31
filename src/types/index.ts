@@ -1850,6 +1850,10 @@ export interface FeynestAPI {
     /** The window entered or left full screen. */
     onFullScreenChange: (callback: (fullScreen: boolean) => void) => () => void;
   };
+  analytics: {
+    getStatus: () => Promise<{ enabled: boolean; envDisabled: boolean; saveError?: string }>;
+    setEnabled: (enabled: boolean) => Promise<{ enabled: boolean; envDisabled: boolean; saveError?: string }>;
+  };
   hooks: {
     getSocketPath: () => Promise<string | null>;
     getHealth: () => Promise<{

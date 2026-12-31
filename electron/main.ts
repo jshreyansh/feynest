@@ -1,4 +1,5 @@
 import { registerSubagentIpc } from "./manager-chat/subagent-ipc";
+import { DesktopAnalyticsService } from "./desktop-analytics";
 import { antigravitySummariesDbPath } from "./antigravity-session";
 import { flushChatStateFiles, flushChatStateFilesSync } from "./manager-chat/chat-state-file";
 import { DurableApprovalLedger } from "./manager-chat/approval-ledger";
@@ -1404,6 +1405,17 @@ const activityPublisher: ActivityPublisher = new ActivityPublisher({
 
 /** Feynest on the phone (electron/mobile-bridge): made once the app is ready, off until turned on in Settings. */
 let mobileService: MobileService | null = null;
+let desktopAnalytics: DesktopAnalyticsService | null = null;
+function getDesktopAnalytics(): DesktopAnalyticsService {
+  if (!desktopAnalytics) {
+    desktopAnalytics = new DesktopAnalyticsService({
+      userDataDir: app.getPath("userData"),
+      appVersion: app.getVersion(),
+      isPackaged: app.isPackaged,
+    });
+  }
+  return desktopAnalytics;
+}
 /** The optional Feynest account (electron/pro-client): made once the app is ready. */
 let proService: ProService | null = null;
 /** In-app GitHub bug reporter (electron/bug-reports): made once the app is ready. */
@@ -6615,6 +6627,17 @@ function setupIpc() {
     isMainWindowSender(event) && mainWindow ? mainWindow.isFullScreen() : false,
   );
 
+  // Anonymous opt-out desktop launch & active-day ping (zero PII).
+  ipcMain.handle("analytics:get-status", (event) => {
+    if (!isMainWindowSender(event)) throw new Error("Analytics status is only for the app window");
+    return getDesktopAnalytics().getStatus();
+  });
+  ipcMain.handle("analytics:set-enabled", (event, enabled: unknown) => {
+    if (!isMainWindowSender(event)) throw new Error("Analytics preference is only for the app window");
+    if (typeof enabled !== "boolean") throw new Error("Analytics enabled must be a boolean");
+    return getDesktopAnalytics().setEnabled(enabled);
+  });
+
   // The canvas's run control. The goal is free text from the person, kept
   // in the record; anything else is refused.
   ipcMain.handle("run:current", (event) => (isMainWindowSender(event) ? runTracker.current() : null));
@@ -10228,6 +10251,7 @@ app.whenReady().then(async () => {
         // Reads this Mac's logs once things have settled, in short turns, so Usage opens with its numbers
         // here and on the phone.
         setTimeout(() => void prewarmUsage(), USAGE_PREWARM_DELAY_MS).unref();
+        getDesktopAnalytics().start();
   try {
     const mobileAdapters = createWindowlessMobileAdapters({
       cache: mobileSnapshotCache,
@@ -10850,6 +10874,7 @@ app.on("before-quit", () => {
   }
 });
 app.on("will-quit", (event) => {
+  desktopAnalytics?.stop();
   flushChatStateFilesSync();
   notchIsland.dispose();
   surfaceLifecycle?.dispose();

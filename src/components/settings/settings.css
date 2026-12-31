@@ -165,6 +165,13 @@
 .pro-talk-line { max-width: 88%; padding: 7px 10px; border-radius: 11px; font-size: var(--text-sm); line-height: 1.4; text-wrap: pretty; }
 .pro-talk-line[data-from="you"] { align-self: flex-end; background: var(--text-primary); color: var(--surface-card); }
 .pro-talk-line[data-from="chief"] { align-self: flex-start; background: var(--surface-inset); color: var(--text-primary); }
+.st-list.pro-offer { display: flex; flex-direction: column; gap: 18px; padding: 20px; }
+.st-list.pro-offer > * { border-top: 0; }
+.pro-offer[data-offer="pro"] { border-color: var(--control-border); }
+.pro-offer-head { display: flex; flex-direction: column; gap: 2px; }
+.pro-offer-name { display: flex; align-items: center; gap: 8px; min-height: 22px; font-size: var(--text-base); font-weight: var(--weight-medium); color: var(--text-primary); }
+.pro-offer-price { font-size: 26px; font-weight: var(--weight-medium); line-height: 1.25; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; color: var(--text-primary); }
+.pro-offer-foot { display: flex; align-items: center; min-height: 32px; margin-top: auto; }
 .pro-plan-head { position: relative; display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px; min-height: 148px; padding: 16px; }
 .pro-plan > .pro-hero-art { height: 148px; bottom: auto; }
 .pro-plan > .st-stats, .pro-plan > .pro-plan-head ~ * { position: relative; }

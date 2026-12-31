@@ -1869,6 +1869,20 @@ contextBridge.exposeInMainWorld("feynest", {
       return () => ipcRenderer.removeListener("window:full-screen", listener);
     },
   },
+  analytics: {
+    getStatus: () =>
+      ipcRenderer.invoke("analytics:get-status") as Promise<{
+        enabled: boolean;
+        envDisabled: boolean;
+        saveError?: string;
+      }>,
+    setEnabled: (enabled: boolean) =>
+      ipcRenderer.invoke("analytics:set-enabled", enabled) as Promise<{
+        enabled: boolean;
+        envDisabled: boolean;
+        saveError?: string;
+      }>,
+  },
   updater: {
     check: () => ipcRenderer.invoke("updater:check"),
     install: () => ipcRenderer.send("updater:install"),

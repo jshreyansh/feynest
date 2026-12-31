@@ -18,6 +18,7 @@ import {
   SettingsDrillInRow,
   SettingsGroup,
   SettingsPageHeader,
+  SettingsRow,
   SettingsSection,
   ToggleCard,
 } from "./settingsShared";
@@ -147,9 +148,19 @@ export function GeneralPage({
   const [cliPendingAction, setCliPendingAction] = useState<
     "register" | "unregister" | null
   >(null);
+  const [analyticsStatus, setAnalyticsStatus] = useState<{
+    enabled: boolean;
+    envDisabled: boolean;
+    saveError?: string;
+  } | null>(null);
+  const [analyticsPending, setAnalyticsPending] = useState(false);
 
   useEffect(() => {
     window.feynest?.cli.isRegistered().then(setCliRegistered);
+    window.feynest?.analytics
+      ?.getStatus()
+      .then(setAnalyticsStatus)
+      .catch(() => setAnalyticsStatus(null));
   }, []);
 
   const effectiveCliRegistered =
@@ -296,6 +307,49 @@ export function GeneralPage({
             )}
           </div>
         </SettingsSection>
+
+        {analyticsStatus !== null && (
+          <SettingsSection title={t.privacy_section_title}>
+            <SettingsGroup>
+              <SettingsRow
+                settingId="general-anonymous-analytics"
+                label={t.anonymous_analytics_toggle}
+                description={
+                  analyticsStatus.envDisabled
+                    ? t.anonymous_analytics_env_disabled
+                    : analyticsStatus.saveError
+                      ? `${t.anonymous_analytics_toggle_desc} (${analyticsStatus.saveError})`
+                      : t.anonymous_analytics_toggle_desc
+                }
+              >
+                <OnOffSwitch
+                  value={analyticsStatus.enabled}
+                  label={t.anonymous_analytics_toggle}
+                  disabled={analyticsStatus.envDisabled || analyticsPending}
+                  onChange={(next) => {
+                    if (analyticsPending) return;
+                    setAnalyticsPending(true);
+                    void window.feynest?.analytics
+                      ?.setEnabled(next)
+                      .then((updated) => {
+                        setAnalyticsStatus(updated);
+                        if (updated.saveError) {
+                          useNotificationStore
+                            .getState()
+                            .notify("error", updated.saveError);
+                        }
+                      })
+                      .catch((err: unknown) => {
+                        const msg = err instanceof Error ? err.message : String(err);
+                        useNotificationStore.getState().notify("error", msg);
+                      })
+                      .finally(() => setAnalyticsPending(false));
+                  }}
+                />
+              </SettingsRow>
+            </SettingsGroup>
+          </SettingsSection>
+        )}
 
         <SettingsSection title={t.sv.moreGroup}>
           <SettingsGroup>

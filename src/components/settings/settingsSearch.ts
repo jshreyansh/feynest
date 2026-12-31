@@ -129,6 +129,15 @@ export const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     breadcrumb: "General",
     keywords: ["trackpad", "swipe", "gesture", "focus", "input", "features", "macos"],
   },
+  {
+    id: "general-anonymous-analytics",
+    title: "Anonymous active-user ping",
+    description: "Opt out of the anonymous first-launch install and daily active-day ping (random install ID, app version, OS, and CPU arch only, zero personal data).",
+    page: "general",
+    subpage: null,
+    breadcrumb: "General",
+    keywords: ["analytics", "telemetry", "privacy", "ping", "posthog", "opt out", "do not track", "anonymous"],
+  },
 
   // ── General › Keyboard shortcuts ─────────────────────────────
   {
