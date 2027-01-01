@@ -30,7 +30,7 @@ export function folderToolTitle(tool: FolderTool | null, t: ReturnType<typeof us
 }
 
 /** A folder's changes, history, memory or artifacts: in the pane on the canvas, or a grid tab. */
-export function FolderToolView({ toolId }: { toolId: string }) {
+export function FolderToolView({ toolId, headed = false }: { toolId: string; /** The pane has its own heading, with the view's actions in it. */ headed?: boolean }) {
   const t = useT();
   const tool = parseFolderToolId(toolId);
   if (!tool) return <div className="flex flex-1 items-center justify-center text-[13px] text-[var(--text-muted)]">{t.no_worktree_selected}</div>;
@@ -44,7 +44,7 @@ export function FolderToolView({ toolId }: { toolId: string }) {
   if (tool.kind === "changes") {
     return (
       <Suspense fallback={null}>
-        <LazyDiffContent key={toolId} worktreePath={tool.path} isGitRepo focusFile={tool.focus} />
+        <LazyDiffContent key={toolId} worktreePath={tool.path} isGitRepo focusFile={tool.focus} headed={headed} />
       </Suspense>
     );
   }

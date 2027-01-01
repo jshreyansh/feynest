@@ -1,3 +1,4 @@
+import type { SecretAsk } from "../../../shared/secret-ask";
 import type { BrowserAsk } from "../../../shared/browser-permission";
 import type { BugReport } from "../../../shared/bug-report";
 import type { CanvasRequest } from "../../../shared/canvas-ops";
@@ -85,6 +86,7 @@ export type DockAsk = {
   | { kind: "task"; task: Task; requests: TaskRequest[] }
   | { kind: "canvas"; request: CanvasRequest }
   | { kind: "browser"; ask: BrowserAsk }
+  | { kind: "secret"; ask: SecretAsk }
   | { kind: "report"; report: BugReport }
 );
 
@@ -98,6 +100,8 @@ export interface DockInput {
   canvas: readonly CanvasRequest[];
   /** Pending browser permission asks (from BrowserService). */
   browser?: readonly BrowserAsk[];
+  /** Commits and pushes stopped for a secret. */
+  secrets?: readonly SecretAsk[];
   /** Agent-drafted bug reports waiting for human review (never auto-posted). */
   reports?: readonly BugReport[];
   /** The workdesk this chat manages, if it's a manager: it also shows the browser asks of that workdesk's other agents. */
@@ -174,7 +178,7 @@ export function mergeReportAsks(
  * agent waiting in its chat also puts an `allow` on its task: that's the
  * same ask, so only the chat's is listed, under the task.
  */
-export function dockAsks({ chat, tree, tasks, asksOf, canvas, browser = [], reports = [], managesWorkdesk = null }: DockInput): DockAsk[] {
+export function dockAsks({ chat, tree, tasks, asksOf, canvas, browser = [], secrets = [], reports = [], managesWorkdesk = null }: DockInput): DockAsk[] {
   const out: DockAsk[] = [];
   const open = tasks.map((task) => ({ task, requests: task.requests.filter(isOpen) }));
   const allowed = new Map<string, Task>();
@@ -224,6 +228,11 @@ export function dockAsks({ chat, tree, tasks, asksOf, canvas, browser = [], repo
     if (request.terminalId !== chat && !tree.has(request.terminalId) && !task) continue;
     const source: DockSource = request.terminalId === chat ? { kind: "chat" } : task ? { kind: "task", task } : { kind: "agent", terminal: request.terminalId };
     out.push({ key: `canvas:${request.id}`, at: new Date(request.at).toISOString(), blocking: false, source, terminal: request.terminalId, byName: request.name, kind: "canvas", request });
+  }
+
+  for (const ask of secrets) {
+    if (ask.terminalId !== chat && !tree.has(ask.terminalId) && !tasks.some((task) => currentTries(task).some((x) => x.terminal === ask.terminalId && isLive(x.state)))) continue;
+    out.push({ key: `secret:${ask.id}`, at: new Date(ask.at).toISOString(), blocking: true, source: sourceOf(ask.terminalId), terminal: ask.terminalId, byName: "", kind: "secret", ask });
   }
 
   for (const ask of browser) {

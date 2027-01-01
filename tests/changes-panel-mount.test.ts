@@ -76,6 +76,32 @@ test("the Changes panel opens on a folder with changes and no review notes", asy
   await view.unmount();
 });
 
+test("the read-through takes the list's place, and a file in it opens that file's diff", async () => {
+  const { act, createElement } = await import("react");
+  const { DiffContent } = await import("../src/components/RightPanel/DiffContent");
+  const project = bridge.project as Record<string, unknown>;
+  let current = true;
+  project.readThrough = async () => ({ ok: true, walk: { key: "k", by: "Codex", steps: [{ title: "The new line", why: "It replaces the old one.", files: ["a.txt"] }], unexplained: ["b.png"] } });
+  project.readThroughCurrent = async () => current;
+  (dom.window.HTMLElement.prototype as unknown as { scrollIntoView: () => void }).scrollIntoView = () => {};
+  const view = await mount(createElement(DiffContent, { worktreePath: FOLDER, isGitRepo: true }));
+  const press = async (words: string) => {
+    const button = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === words)!;
+    await act(async () => button.click());
+  };
+  await press("Read me through it");
+  assert.match(view.text(), /The new line.*Not explained.*b\.png.*Written by Codex/s);
+  assert.doesNotMatch(view.text(), /moved on/);
+  current = false;
+  await act(async () => { dom.window.dispatchEvent(new dom.window.Event("focus")); });
+  await act(async () => { await new Promise((r) => setTimeout(r, 20)); });
+  assert.match(view.text(), /Changes moved on since this was written/);
+  await press("a.txt");
+  assert.doesNotMatch(view.text(), /Not explained/);
+  assert.match(view.text(), /\+new line/);
+  await view.unmount();
+});
+
 test("the Changes panel opens with no folder chosen", async () => {
   const { createElement } = await import("react");
   const { DiffContent } = await import("../src/components/RightPanel/DiffContent");

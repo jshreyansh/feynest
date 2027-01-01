@@ -6,6 +6,7 @@ import { agentsWaitingIds, waitingItems } from "../../attention/waitingCount";
 import { useTaskStore } from "../../tasks/taskStore";
 import { openTask } from "../../tasks/taskActions";
 import { openCanvasRequest, useCanvasRequestStore } from "../../board/canvasRequests";
+import { useSecretAskStore } from "../../stores/secretAskStore";
 import { useTerminalRuntimeStore } from "../../terminal/terminalRuntimeStore";
 import { chatAsks, useManagerChatStore } from "../../stores/managerChatStore";
 import { allBrowserAsks, useBrowserDrivingStore } from "../../browser/browserDriving";
@@ -130,7 +131,7 @@ function jumpToNextNeedsMe(t: ReturnType<typeof useT>): void {
     Object.entries(runtimeTerminals).map(([id, entry]) => [id, entry.telemetry]),
   );
   const chatsWaiting = new Set(Object.keys(chatAsks(useManagerChatStore.getState().transcripts)));
-  const agents = agentsWaitingIds(terminals, telemetry, chatsWaiting);
+  const agents = agentsWaitingIds(terminals, telemetry, chatsWaiting, new Set(useSecretAskStore.getState().asks.map((a) => a.terminalId)));
   const cards = useBrowserCardStore.getState().cards;
   const browserAsks = allBrowserAsks(useBrowserDrivingStore.getState().byCard).filter(
     (ask) => Boolean(cards[ask.cardId]),

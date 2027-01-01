@@ -1,4 +1,5 @@
 import { useState, type DragEvent } from "react";
+import { Play } from "lucide-react";
 import { useT } from "../i18n/useT";
 import type { Task } from "../types";
 import type { TaskFile } from "../../shared/task";
@@ -38,6 +39,17 @@ function shown(task: Pick<Task, "workdesk" | "id">, f: TaskFile) {
 export function TaskFileTile({ task, file, removable }: { task: Task; file: TaskFile; removable?: boolean }) {
   const { attachment, source } = shown(task, file);
   return <AttachmentTile attachment={attachment} source={source} onRemove={removable ? () => void removeTaskFile(task, file.id) : undefined} />;
+}
+
+/** What shows a Done when line, small: it opens as the task's other files do. */
+export function ProofThumb({ task, file }: { task: Task; file: TaskFile }) {
+  const t = useT();
+  const { source } = shown(task, file);
+  return (
+    <button type="button" className="tc-tk-proof-thumb" title={file.name} aria-label={t.tb.showsProof(file.name)} onClick={() => void source.quickLook().catch(notify)}>
+      {file.preview || file.kind === "image" ? <img src={taskFileUrl(task, file.id, true)} alt="" draggable={false} /> : <Play size={14} strokeWidth={1.75} aria-hidden="true" />}
+    </button>
+  );
 }
 
 /** The files a message came with. */

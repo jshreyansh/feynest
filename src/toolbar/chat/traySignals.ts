@@ -39,6 +39,7 @@ export type TrayDotTone = "none" | "warn" | "err" | "neutral";
 export type TraySignalKind =
   | "pending_approval"
   | "browser_ask"
+  | "secret_ask"
   | "pending_question"
   | "task_ask"
   | "worker_needs_you"
@@ -274,6 +275,16 @@ export function computeTraySignals(input: TraySignalsInput): TraySignalsSummary 
     plural(browserAsks.length, "Browser permission ask", "browser permission asks"),
     oldestMs(browserAsks.map((a) => parseMs(a.at))),
     browserAsks.length,
+  );
+
+  const secretAsks = asks.filter((a) => a.kind === "secret");
+  push(
+    "secret_ask",
+    17,
+    "warn",
+    plural(secretAsks.length, "Secret found before a commit or push", "secrets found before a commit or push"),
+    oldestMs(secretAsks.map((a) => parseMs(a.at))),
+    secretAsks.length,
   );
 
   const questions = asks.filter((a) => a.kind === "chat" && a.ask.kind === "question");

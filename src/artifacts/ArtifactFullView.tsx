@@ -5,16 +5,13 @@ import { exportOptionsFor, type ArtifactExportOption } from "../../shared/artifa
 import { internetAllowed, type ArtifactSummary, type ArtifactVersion } from "../../shared/artifacts";
 import type { BoardCommentHandoff } from "../../shared/board";
 import { formatFileSize } from "../../shared/file-tiles";
-import { openListedLiveChat } from "../actions/openSession";
-import { findTerminal } from "../actions/terminalLookup";
+import { sendPinnedComment } from "../actions/sendPinnedComment";
 import { PaneAsideButton, PaneFrame } from "../components/PaneFrame";
 import { confirmAsync } from "../components/ui/confirmAsync";
 import { getDismissStackDepth, useDismissLayer } from "../components/ui/dismissStack";
 import { useT } from "../i18n/useT";
 import { useArtifactAt, useArtifactsStore } from "../stores/artifactsStore";
-import { getWorkspaceManagerTerminalId, useCanvasRegistryStore } from "../stores/canvasRegistryStore";
-import { useChatDockStore } from "../stores/chatDockStore";
-import { useChatDraftStore } from "../stores/chatDraftStore";
+import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
 import { useNotificationStore } from "../stores/notificationStore";
 import { usePaneStore } from "../stores/paneStore";
 import { ArtifactFrame, ArtifactGlyph, SandboxPill, agoWords, editorName } from "./ArtifactFrame";
@@ -396,31 +393,7 @@ function Loaded({ artifact, stamp, onClose, embedded }: { artifact: ArtifactSumm
     const authorTerminalId =
       (m.updatedBy?.agent !== "person" ? m.updatedBy?.terminal : undefined) ??
       (m.createdBy?.agent !== "person" ? m.createdBy?.terminal : undefined);
-    const managerTerminalId = getWorkspaceManagerTerminalId();
-    const creatorLive = authorTerminalId && authorTerminalId !== managerTerminalId ? findTerminal(authorTerminalId) : null;
-    try {
-      if (creatorLive) {
-        useChatDraftStore
-          .getState()
-          .setText(creatorLive.terminal.id, (prev) => (prev.trim() ? `${prev.trimEnd()}\n\n${note}` : note));
-        openListedLiveChat(creatorLive.terminal.id);
-      } else {
-        const dock = useChatDockStore.getState();
-        // One the chat hasn't taken yet (no manager so far) stays, with this after it.
-        dock.insertIntoDraft(dock.draftInsert ? `${dock.draftInsert}\n\n${note}` : note);
-      }
-    } catch {
-      try {
-        await navigator.clipboard.writeText(note);
-        notify("warn", w.boardCommentCopied);
-      } catch {
-        notify("error", w.failed);
-      }
-      return;
-    }
-    notify("info", w.boardCommentSent);
-    // A copy is a convenience. It's refused while the board's own page has the focus, and nothing is lost.
-    await navigator.clipboard?.writeText(note).catch(() => {});
+    await sendPinnedComment(note, authorTerminalId, { sent: w.boardCommentSent, copied: w.boardCommentCopied, failed: w.failed });
   };
   const imported = m.origin === "imported";
   const newest = versions && versions.length ? versions[versions.length - 1].n : m.version;

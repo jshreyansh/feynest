@@ -167,10 +167,14 @@ import {
 } from "../shared/browser-profile-import";
 import { registerCanvasIpc } from "./canvas-ipc";
 import { STOP_HOLD_MS, type GuestPage } from "./browser-service";
+import { PageErrors, pinContext, type PinPage } from "./browser-pin";
+import { readPinPoint } from "../shared/browser-pin";
 import { isBrowserAnswer } from "../shared/browser-permission";
 import { terminalCredentials } from "./terminal-credentials";
 import { drawingRequestEntry } from "../shared/canvas-ops";
 import { CanvasRequests } from "./canvas-requests";
+import { SecretShield } from "./secret-shield/allow-once";
+import { markAsking, registerSecretShieldIpc, startSecretShield } from "./secret-shield/ipc";
 import { TaskStore } from "./task-store";
 import { TaskFiles } from "./task-files";
 import { TaskRunner, type TaskTerminal } from "./task-runner";
@@ -192,7 +196,10 @@ import { registerSchedulesIpc } from "./schedules/schedules-ipc";
 import { pruneOrphanedScheduleWorktrees } from "./schedules/worktree";
 import { checkScheduleCli, executeScheduleSession } from "./schedules/session-executor";
 import { MemoryNightlyTidyService } from "./memory-nightly-tidy";
+import { ArchitectureMaps } from "./architecture-map";
+import { RepeatOffers } from "./repeat-offers";
 import { verifyTaskFinish } from "./task-verifier";
+import { proofFile } from "./task-proof-files";
 import { snapshotSaysBusy } from "./wire-mailbox";
 import { sendToWindow } from "./window-events";
 import { detectCli, isCliRunningUnder } from "./process-detector";
@@ -232,6 +239,7 @@ import {
 } from "../shared/harness-profiles";
 import { HarnessProfileStore } from "./harness-profiles";
 import { FolderConfigStore } from "./folder-config-store";
+import { applyFolderFix, checkFolder } from "./folder-checkup";
 import {
   copyWorktreeFiles,
   ensureWorktreesGitExcluded,
@@ -381,6 +389,7 @@ import {
   toMobileWorkdeskLinkMessage,
   toMobileWorkdeskLinkTarget,
 } from "./mobile-bridge/workdesk-data";
+import { thenOnDone } from "./workdesk-bridge/then-on-done";
 import { activeTries, canResume, currentTries, isLive, reopen as reopenTask } from "../shared/task";
 import { saysLooksGood } from "../shared/mobile-protocol";
 import { resolveArtifactFile, thumbnailPath } from "./artifact-store";
@@ -400,6 +409,7 @@ import type {
   ComposerSupportedTerminalType,
 } from "../src/types";
 import { getProjectDiff } from "./git-diff";
+import { ChangeWalkthroughs } from "./change-walkthrough";
 import { verifyWorktreeMerge } from "./merge-verifier";
 import { searchFileContents, searchSessionContents } from "./search-handlers";
 import {
@@ -501,6 +511,7 @@ import { isWorkspaceManagerBriefing } from "../shared/manager-role";
 import { DEFAULT_CONTEXT_POLICY, MANAGER_CONTEXT_POLICY } from "../shared/chat-context";
 import { findAntigravityConversation } from "./antigravity-session";
 import { workerCapsFor } from "../shared/worker-cap";
+import { estimatePlan } from "../shared/plan-estimate";
 import { NodeEventLog } from "./node-events";
 import { RecordNodes } from "./record-nodes";
 import { RecallService } from "./recall-service";
@@ -1044,8 +1055,28 @@ let pokeNotch: ((urgent?: boolean) => void) | null = null;
 // turn can be undone (T10).
 const checkpointStore = new CheckpointStore();
 const turnCheckpoints = new TurnCheckpoints(checkpointStore, {
-  onChanged: (terminalId) => sendToWindow(mainWindow, "turns:changed", { terminalId }),
+  onChanged: (terminalId) => {
+    sendToWindow(mainWindow, "turns:changed", { terminalId });
+    recheckProof();
+  },
 });
+/** What a folder holds, as git's hash of it: what a task's proof is held to. */
+const folderTree = async (dir: string, commit?: string) => {
+  const found = await checkpointStore.treeOf(dir, commit);
+  return "tree" in found ? found : null;
+};
+let proofTimer: ReturnType<typeof setTimeout> | null = null;
+/** Files may have moved on since a finished task was checked: what waits for the person says so. */
+function recheckProof(): void {
+  proofTimer ??= setTimeout(() => {
+    proofTimer = null;
+    void (async () => {
+      for (const task of taskStore.all()) {
+        if (!task.closed && task.requests.some((r) => r.kind === "check")) await taskRunner.checkProofFresh(task.workdesk, task.id);
+      }
+    })().catch((error) => console.warn("[tasks] couldn't recheck proof", error));
+  }, 2_000);
+}
 
 const turnStore = new TurnStore(path.join(FEYNEST_DIR, "turns.json"), (line) => dbg(line));
 const telemetryService = new TelemetryService({
@@ -1922,6 +1953,7 @@ const chatEngine = new ChatEngine({
   },
   onRuntime: (terminalId, live) => agentActivity.chatRuntime(terminalId, live),
   onUserTurn: (terminalId) => onChatUserTurn?.(terminalId),
+  onPlanApproved: (terminalId, plan) => apiServer.planApproved(terminalId, estimatePlan(plan)?.workers ?? null),
   onInterrupt: (terminalId) => onChatInterrupt?.(terminalId),
   onPreHistoryInterrupted: (terminalId) => {
     const head = workdeskReplyTracker?.peek(terminalId);
@@ -2666,13 +2698,7 @@ scheduleStore.subscribe(() => {
 
 const pendingEpisodeTasks = new Set<string>();
 taskStore.on("changed", ({ task }) => {
-  if (task.closed?.as === "done" && (task.then?.length ?? 0) > 0) {
-    try {
-      workdeskBridgeService.evaluateTaskThenClauses(task);
-    } catch (error) {
-      console.warn("[workdesk-links] evaluateTaskThenClauses failed", error);
-    }
-  }
+  void thenOnDone({ get: (w, id) => taskStore.get(w, id), checkProofFresh: (w, id) => taskRunner.checkProofFresh(w, id), evaluate: (x) => workdeskBridgeService.evaluateTaskThenClauses(x) }, task);
   if (task.madeFrom?.kind === "task" && task.madeFrom.workdeskId && task.madeFrom.taskId) {
     try {
       workdeskBridgeService.syncDownstreamTaskStatus(task);
@@ -2703,6 +2729,7 @@ const taskEvidence = new TaskEvidence({
   changedFrom: (terminal, dir, commit) => turnCheckpoints.changedFrom(terminal, dir, commit),
   changedSince: (terminal, dir, since) => turnCheckpoints.changedSince(terminal, dir, since),
   othersChangedSince: (terminal, dir, since, except) => turnCheckpoints.othersChangedSince(terminal, dir, since, except),
+  treeOf: (dir, commit) => folderTree(dir, commit),
   now: () => Date.now(),
 });
 /** What agents have asked to change on the canvas (electron/canvas-requests.ts). */
@@ -2710,10 +2737,23 @@ const canvasRequests = new CanvasRequests(path.join(FEYNEST_DIR, "canvas-request
   attention.observeCanvasRequest(request);
   captureService.record(drawingRequestEntry(request, "asked"), request.workdesk, new Date(), { method: "main" });
 });
+/** Looks for secrets before a commit or a push in a terminal of ours (electron/secret-shield). */
+const GIT_HOOKS_DIR = path.join(FEYNEST_DIR, "git-hooks");
+const secretShield = new SecretShield((asks) => {
+  markAsking(GIT_HOOKS_DIR, asks.length > 0);
+  sendToWindow(mainWindow, "secret-shield:changed", asks);
+}, (ask) => attention.observeSecret(ask));
+let secretShieldAvailable: () => Promise<boolean> = async () => false;
 const taskRunner: TaskRunner = new TaskRunner({
   store: taskStore,
   curateFinish: (task, tryId, terminal, lessons) => curatorService.atFinish(task, tryId, terminal, lessons),
   verifyFinish: (task, authorCli, cwd) => verifyTaskFinish({ task, authorCli, cwd }),
+  treeOf: (dir) => folderTree(dir),
+  keepProof: async (task, dir, file, by) => {
+    const held = proofFile(dir, file, [CHAT_ATTACHMENTS_DIR]);
+    const { files } = await taskFiles.attach(task.workdesk, task.id, [held], by, { keep: true });
+    return files[0].id;
+  },
   terminal: async (id): Promise<TaskTerminal | null> => {
     const found = await apiServer.taskTerminal(id);
     if (!found) return null;
@@ -2753,6 +2793,7 @@ const taskRunner: TaskRunner = new TaskRunner({
   inChat: (terminal) => chatEngine.isRunning(terminal),
   awaits: (terminal) => apiServer.awaitsAnswer(terminal),
   cantOpen: (type) => apiServer.cantOpenAgent(type),
+  planFull: (terminal) => apiServer.planFull(terminal),
   reaches: (from, to) => apiServer.reachesAgent(from, to),
   reach: (from, what) => apiServer.reachForTask(from, what),
   now: () => Date.now(),
@@ -3010,6 +3051,19 @@ const memoryNightlyTidy = new MemoryNightlyTidyService({
   },
 });
 
+const architectureMaps = new ArchitectureMaps({
+  choice: () => curatorSetup.status().choice,
+  tidy: memoryNightlyTidy,
+  local: async () => {
+    const runtime = curatorRuntime();
+    const model = await curatorModel.ready();
+    if (!runtime || !model) return null;
+    const judge = llamaJudge({ binary: runtime.binary, model, cwd: path.join(CURATOR_DIR, "run") });
+    return (request) => judge(request, new AbortController().signal);
+  },
+});
+const repeatOffers = new RepeatOffers({ file: path.join(app.getPath("userData"), "repeat-offers.json") });
+
 // Reconcile only durable task evidence. The ledger makes restart/retry idempotent.
 for (const task of taskStore.all()) {
   try { reconcileProcedureOutcomes(memoryStore, task); }
@@ -3066,6 +3120,7 @@ async function memoryBriefText(terminalId: string, harness: string | undefined, 
 }
 
 const apiServer: ApiServer = new ApiServer({
+  copyFilesFor: async (repo) => (await folderConfigStore.getEffectiveConfigAsync(repo)).copyFiles,
   // Check live parent chat permission mode so a plan/read-only/custom-restricted
   // parent cannot widen its own execution scope by launching a write-capable worker.
   // User approval for spawning (approved=true) does not widen execution policy.
@@ -3232,6 +3287,7 @@ const apiServer: ApiServer = new ApiServer({
     return `data:image/jpeg;base64,${small.toJPEG(80).toString("base64")}`;
   },
   canvasRequests,
+  secretShield,
   fileOnWorkdesk: (filePath) => fileTiles.inspect(filePath).ok,
   canvasPicturesDir: path.join(FEYNEST_DIR, "canvas-pictures"),
   recallService,
@@ -3297,6 +3353,7 @@ onChatUserTurn = (terminalId) => {
   wakeOutbox.onSubscriberUserTurn(terminalId);
   nodeWatches.noteUserTurn(terminalId);
   delegationLifecycle.userPrompted(terminalId);
+  apiServer.planMayBeOver(terminalId);
 };
 onChatInterrupt = (terminalId) => {
   wakeOutbox.onSubscriberInterrupted(terminalId);
@@ -3873,6 +3930,9 @@ function installBrowserObservation(): void {
   });
 }
 
+/** What pages this computer serves logged as errors, for a comment pinned on one. */
+const pageErrors = new PageErrors();
+
 function createWindow() {
   installBrowserObservation();
   const isMac = process.platform === "darwin";
@@ -3976,6 +4036,7 @@ const TITLE_STRIP_HEIGHT = 28;
   mainWindow.webContents.on("did-attach-webview", (_event, guest) => {
     if (isArtifactSession(guest.session)) return;
     apiServer.browser.watch(guest as unknown as GuestPage, guest.id);
+    pageErrors.watch(guest);
   });
 
   mainWindow.webContents.on("before-input-event", (event, input) => {
@@ -4718,7 +4779,7 @@ async function findSurvivingWorkers(): Promise<void> {
       sendToWindow(mainWindow, "terminal:exit", ptyId, exitCode);
     });
   });
-  const reconciled = delegationStore.reconcileOnRestart(aliveTerminalIds, exitedTargets);
+  const reconciled = delegationStore.reconcileOnRestart(aliveTerminalIds, exitedTargets, (id) => agentActivity.activity(id)?.turn.state === "ended");
   dbg(`delegations after restart: alive=${reconciled.resumedRunning.length} completedWhileClosed=${reconciled.completedWhileClosed.length} interrupted=${reconciled.interrupted.length}`);
   for (const rec of reconciled.resumedRunning) survivedRestart.add(`${rec.subscriberId}|${rec.targetId}`);
   for (const wake of restartWakes(reconciled)) {
@@ -5398,6 +5459,15 @@ function setupIpc() {
     },
   );
 
+  const walkthroughs = new ChangeWalkthroughs({ diff: getProjectDiff, treeOf: (dir) => folderTree(dir) });
+  ipcMain.handle("project:read-through", async (event, folder: unknown) => {
+    if (!isMainWindowSender(event) || typeof folder !== "string" || !path.isAbsolute(folder) || folder.includes("\0")) throw new Error("Invalid folder path");
+    return await walkthroughs.read(folder);
+  });
+  ipcMain.handle("project:read-through-current", async (event, folder: unknown, key: unknown) => {
+    if (!isMainWindowSender(event) || typeof folder !== "string" || !path.isAbsolute(folder) || folder.includes("\0") || typeof key !== "string") throw new Error("Invalid folder path");
+    return await walkthroughs.isCurrent(folder, key);
+  });
   ipcMain.handle("project:diff", async (event, worktreePath: string) => {
     if (!isMainWindowSender(event) || event.senderFrame !== mainWindow?.webContents.mainFrame) throw new Error("Forbidden");
     if (typeof worktreePath !== "string" || !path.isAbsolute(worktreePath) || worktreePath.includes("\0")) {
@@ -5832,6 +5902,7 @@ function setupIpc() {
     gitWatcher.watch(worktreePath, {
       onChanged: () => {
         sendToWindow(mainWindow, "git:changed", worktreePath);
+        recheckProof();
       },
       onLogChanged: () => {
         sendToWindow(mainWindow, "git:log-changed", worktreePath);
@@ -7248,6 +7319,23 @@ function setupIpc() {
     },
   });
 
+  registerSecretShieldIpc({
+    handle: (channel, fn) => ipcMain.handle(channel, fn),
+    allowed: isMainWindowSender,
+    shield: secretShield,
+    dir: GIT_HOOKS_DIR,
+    available: () => secretShieldAvailable(),
+    tell: async (terminalId, text) => {
+      if (chatEngine.isRunning(terminalId)) {
+        chatEngine.send(terminalId, text, [], { fromHost: true });
+        return;
+      }
+      const to = await apiServer.taskTerminal(terminalId);
+      // A plain shell has nobody to tell: the words would be run.
+      if (to && findAgentAdapter(to.type)) await apiServer.deliverForTask({ ...to, running: to.ptyId != null, agent: true }, text, `secret|${terminalId}`);
+    },
+  });
+
   ipcMain.handle("state:opened", (event) => {
     if (isMainWindowSender(event)) statePersistence.opened();
   });
@@ -7415,6 +7503,22 @@ function setupIpc() {
     try { return memoryNightlyTidy.resolve(r.id, r.act); }
     catch (error) { return { ok: false, reason: error instanceof Error ? error.message : "Could not resolve cleanup." }; }
   });
+  // Only for a folder that's on that workdesk.
+  ipcMain.handle("curator:map-folder", async (event, workdeskId: unknown, folder: unknown) => {
+    if (!isMainWindowSender(event) || typeof folder !== "string" || !path.isAbsolute(folder) || folder.includes("\0")) return { ok: false, reason: "failed", error: "Invalid folder." };
+    const at = memoryStore.placeOf(folder).folder;
+    const place = readSnapshotMemoryPlaces().find((p) => p.workdeskId === workdeskId && p.folder === at && !p.worktree);
+    if (!place?.workdeskId || !place.folder) return { ok: false, reason: "failed", error: "That folder isn't on this workdesk." };
+    return await architectureMaps.make({ workdeskId: place.workdeskId, folder: place.folder });
+  });
+  // What the person typed into a chat's message box. Only its hash is kept.
+  const repeatDesk = (value: unknown): value is string => typeof value === "string" && /^[A-Za-z0-9._-]{1,128}$/.test(value);
+  ipcMain.handle("schedules:typed", (event, workdeskId: unknown, text: unknown) => {
+    if (!isMainWindowSender(event) || !repeatDesk(workdeskId) || typeof text !== "string" || text.length > 200_000) return null;
+    return repeatOffers.typed(workdeskId, text);
+  });
+  ipcMain.handle("schedules:settle-repeat", (event, workdeskId: unknown, key: unknown) =>
+    isMainWindowSender(event) && repeatDesk(workdeskId) && typeof key === "string" && /^[0-9a-f]{32}$/.test(key) && repeatOffers.settle(workdeskId, key));
   try {
     memoryNightlyTidy.load();
     memoryNightlyTidy.start();
@@ -7961,6 +8065,19 @@ function setupIpc() {
   ipcMain.handle("browser:clear-actions", (event, cardId: unknown) => {
     if (!isMainWindowSender(event) || typeof cardId !== "string" || !CARD_ID.test(cardId)) return;
     apiServer.browser.actions.log.clear(cardId);
+  });
+
+  // A comment the person is pinning on a page this computer serves: what's at the spot.
+  ipcMain.handle("browser:pin-context", async (event, cardId: unknown, at: unknown) => {
+    if (!isMainWindowSender(event)) throw new Error("browser:pin-context is only for the app's window");
+    const point = readPinPoint(at);
+    if (typeof cardId !== "string" || !CARD_ID.test(cardId) || !point) throw new Error("A browser tile and a spot on it are required");
+    return pinContext((await apiServer.browser.pageOfCard(cardId)) as unknown as PinPage | null, point, {
+      errors: pageErrors,
+      signingIn: () => apiServer.browser.isSecretLocked(cardId),
+      signInCount: () => apiServer.browser.getSecretLockEpoch(cardId),
+      toPng: (pixels, size) => nativeImage.createFromBitmap(pixels, size).toPNG(),
+    });
   });
 
   // The person's own browser actions from the window (Send on a wire): run in
@@ -9086,6 +9203,18 @@ function setupIpc() {
     }
     return await folderConfigStore.getEffectiveConfigAsync(folderPath);
   });
+  ipcMain.handle("folder-config:check", async (event, folderPath: unknown) => {
+    if (!isMainWindowSender(event) || typeof folderPath !== "string" || !path.isAbsolute(folderPath)) {
+      throw new Error("Invalid folder path");
+    }
+    return await checkFolder(folderConfigStore, folderPath);
+  });
+  ipcMain.handle("folder-config:fix", async (event, folderPath: unknown, id: unknown, token: unknown) => {
+    if (!isMainWindowSender(event) || typeof folderPath !== "string" || !path.isAbsolute(folderPath) || typeof id !== "string" || typeof token !== "string") {
+      return { ok: false as const, error: "Invalid folder fix." };
+    }
+    return await applyFolderFix(folderConfigStore, folderPath, id, token);
+  });
   ipcMain.handle(
     "folder-config:save",
     async (event, folderPath: unknown, settings: unknown) => {
@@ -9739,6 +9868,20 @@ app.whenReady().then(async () => {
           console.error("[shell-integration] could not write startup files:", error);
           dbg(`shell-integration write failed: ${String(error)}`);
         }
+        markAsking(GIT_HOOKS_DIR, false);
+        secretShieldAvailable = startSecretShield(
+          GIT_HOOKS_DIR,
+          path.join(getCliDir(), "git-shield.mjs"),
+          async () => {
+            const node = resolveBridgeExecPath(process.execPath, await getLoginShellEnv());
+            // The packaged app can't run as Node.
+            return app.isPackaged && node === process.execPath ? null : { path: node, asNode: node === process.execPath };
+          },
+          (why) => {
+            console.error("[secret-shield] could not set up:", why);
+            dbg(`secret-shield setup failed: ${why}`);
+          },
+        );
 
   // A run left open by the last launch is resumed, or ended as idle.
   runTracker.restore();

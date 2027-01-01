@@ -29,7 +29,7 @@ export class TaskFiles {
   ) {}
 
   /** Held files, added to the task. Returns the task and the task's files for them, in order. */
-  async attach(workdesk: string, id: string, held: readonly ChatAttachment[], by: Actor): Promise<{ task: Task; files: TaskFile[] }> {
+  async attach(workdesk: string, id: string, held: readonly ChatAttachment[], by: Actor, options: { /** Copied beside the task wherever it is, so it lasts as long as the task does. */ keep?: boolean } = {}): Promise<{ task: Task; files: TaskFile[] }> {
     const task = this.deps.store.get(workdesk, id);
     if (!task) throw new TaskError("That task isn't there", 404);
     if (held.length === 0) return { task, files: [] };
@@ -49,7 +49,7 @@ export class TaskFiles {
         if (!stat?.isFile()) throw new TaskError(`${a.name} isn't there any more; attach it again`, 409);
         const fileId = newId();
         let filePath = a.path;
-        const keep = inside(a.path, this.deps.pastedDir);
+        const keep = options.keep === true || inside(a.path, this.deps.pastedDir);
         if (keep) {
           fs.mkdirSync(dir, { recursive: true });
           filePath = path.join(dir, `${fileId}.${extOf(a.path)}`);

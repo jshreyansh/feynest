@@ -62,7 +62,7 @@ function AgentLogoMark({ cli, size = 16 }: { cli: string; size?: number }) {
 }
 
 /** A new schedule, or an existing one's settings. Mounted while it's open, so it always starts fresh. */
-export function NewScheduleModal({ schedule, folder: startFolder, onClose, onSaved }: { schedule?: ScheduleDefinition; folder?: string | null; onClose: () => void; onSaved?: (schedule: ScheduleDefinition) => void }) {
+export function NewScheduleModal({ schedule, folder: startFolder, initial, onClose, onSaved }: { schedule?: ScheduleDefinition; folder?: string | null; /** What a new one starts filled in with. */ initial?: { title: string; prompt: string }; onClose: () => void; onSaved?: (schedule: ScheduleDefinition) => void }) {
   const id = useId();
   const { w, cadence } = useScheduleWords();
   const english = useLocaleStore((s) => s.locale) === "en";
@@ -74,8 +74,8 @@ export function NewScheduleModal({ schedule, folder: startFolder, onClose, onSav
     ? (schedule.folder ?? NO_FOLDER)
     : (startFolder ?? projects[0]?.path ?? NO_FOLDER);
 
-  const [title, setTitle] = useState(schedule?.title ?? "");
-  const [prompt, setPrompt] = useState(schedule?.prompt ?? "");
+  const [title, setTitle] = useState(schedule?.title ?? initial?.title ?? "");
+  const [prompt, setPrompt] = useState(schedule?.prompt ?? initial?.prompt ?? "");
   const [cron, setCron] = useState(schedule?.cron ?? PRESETS[0]);
   const [preset, setPreset] = useState(() => presetOf(schedule?.cron ?? PRESETS[0]));
   const [cli, setCli] = useState<string>(schedule?.agent.cli ?? "claude");

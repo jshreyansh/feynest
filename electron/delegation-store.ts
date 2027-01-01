@@ -66,6 +66,11 @@ export interface DelegationStoreDeps {
 const MAX_RECORDS = 500;
 const ACTIVE_STATES = new Set(["queued", "running", "waiting_human"]);
 
+/** How long a delegation has worked, all its attempts together. */
+function usedMs(g: NonNullable<DelegationRecord["guardrails"]>, until: number): number {
+  return (g.activeMs ?? 0) + Math.max(0, until - g.startedAt);
+}
+
 export class DelegationStore {
   private readonly records = new Map<string, DelegationRecord>();
   private readonly now: () => number;
@@ -215,14 +220,15 @@ export class DelegationStore {
   /**
    * Whoever delegated gave the worker more to do after that had finished: it's
    * a new attempt of the same delegation. Nobody else's prompt opens it again. One that was cancelled, or stopped
-   * by its limits, stays closed. A turn limit counts across attempts, so a
-   * worker already at it trips at once.
+   * by its limits, stays closed. Limits count across attempts, so a worker
+   * already at one trips at once.
    */
   resumeTarget(subscriberId: string, targetId: string, turnSeq?: number, started = false): DelegationRecord | null {
     if (this.list({ subscriberId, targetId, activeOnly: true }).length > 0) return null;
     const last = this.list({ subscriberId, targetId }).find((rec) => rec.kind === "worker");
     if (!last || last.state === "cancelled" || last.guardrails?.tripped) return null;
     const turnsObserved = last.guardrails?.turnsObserved ?? 0;
+    const activeMs = last.guardrails ? usedMs(last.guardrails, last.completedAt ?? last.updatedAt) : 0;
     this.beginAttempt({
       delegationId: last.delegationId,
       kind: last.kind,
@@ -237,8 +243,9 @@ export class DelegationStore {
       maxTurns: last.guardrails?.maxTurns,
     });
     const rec = this.records.get(last.delegationId)!;
-    if (rec.guardrails && turnsObserved > 0) {
+    if (rec.guardrails && (turnsObserved > 0 || activeMs > 0)) {
       rec.guardrails.turnsObserved = turnsObserved;
+      rec.guardrails.activeMs = activeMs;
       this.save();
       this.checkGuardrails();
     }
@@ -328,11 +335,14 @@ export class DelegationStore {
 
   /**
    * Reconciles persisted in-flight delegations on app startup against live and
-   * recently-exited daemonized workers.
+   * recently-exited daemonized workers. One still working past its limits is
+   * stopped here rather than at the next check; `turnOver` names those whose
+   * turn had ended, which have finished rather than run over.
    */
   reconcileOnRestart(
     aliveTargetIds: ReadonlySet<string>,
     exitedTargets: ReadonlyMap<string, { exitCode: number | null; exitedAt?: number }> = new Map(),
+    turnOver: (targetId: string) => boolean = () => false,
   ): RestartReconcileSummary {
     const now = this.now();
     const summary: RestartReconcileSummary = {
@@ -340,12 +350,19 @@ export class DelegationStore {
       completedWhileClosed: [],
       interrupted: [],
     };
+    const trips: GuardrailTrip[] = [];
     let dirty = false;
 
     for (const rec of this.records.values()) {
       if (!ACTIVE_STATES.has(rec.state)) continue;
       if (aliveTargetIds.has(rec.targetId)) {
         rec.updatedAt = now;
+        const trip = turnOver(rec.targetId) ? null : this.evaluateGuardrail(rec, now);
+        if (trip) {
+          trips.push(trip);
+          dirty = true;
+          continue;
+        }
         summary.resumedRunning.push(structuredClone(rec));
         continue;
       }
@@ -364,6 +381,11 @@ export class DelegationStore {
         dirty = true;
         continue;
       }
+      // It stopped with the app, not now: the time between isn't work.
+      if (rec.guardrails) {
+        rec.guardrails.activeMs = usedMs(rec.guardrails, rec.updatedAt);
+        rec.guardrails.startedAt = now;
+      }
       rec.state = "failed";
       rec.completedAt = now;
       rec.updatedAt = now;
@@ -376,6 +398,7 @@ export class DelegationStore {
       this.save();
       this.emit();
     }
+    for (const trip of trips) this.deps.onGuardrailTrip?.(trip);
     return summary;
   }
 
@@ -405,7 +428,7 @@ export class DelegationStore {
     let reason: string | null = null;
     if (typeof g.maxTurns === "number" && g.maxTurns > 0 && g.turnsObserved >= g.maxTurns) {
       reason = `Reached turn limit (${g.turnsObserved}/${g.maxTurns} turns).`;
-    } else if (typeof g.maxDurationMs === "number" && g.maxDurationMs > 0 && now - g.startedAt >= g.maxDurationMs) {
+    } else if (typeof g.maxDurationMs === "number" && g.maxDurationMs > 0 && usedMs(g, now) >= g.maxDurationMs) {
       const mins = Math.max(1, Math.round(g.maxDurationMs / 60_000));
       reason = `Exceeded duration limit (${mins}m).`;
     }

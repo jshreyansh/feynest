@@ -5,6 +5,7 @@ type Strings = Pick<
   typeof en,
   | "attention.waitingTitle"
   | "attention.waitingLine"
+  | "attention.secretLine"
   | "attention.finishedTitle"
   | "attention.finishedLine"
   | "attention.failedTitle"
@@ -44,7 +45,7 @@ export function attentionText(
   const name = place.name?.trim() || t["attention.anAgent"];
   switch (notice.kind) {
     case "waiting":
-      return { title: t["attention.waitingTitle"](name), body: line(t["attention.waitingLine"]) };
+      return { title: t["attention.waitingTitle"](name), body: line(notice.secret ? t["attention.secretLine"][notice.secret] : t["attention.waitingLine"]) };
     case "finished":
       return { title: t["attention.finishedTitle"](name), body: line(t["attention.finishedLine"]) };
     case "failed":

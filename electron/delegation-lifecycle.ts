@@ -333,7 +333,8 @@ export class DelegationLifecycle {
       if (!activity) this.deps.terminate(targetId);
       return;
     }
-    if (activity.turn.state === "active" || activity.turn.state === "waiting_human") this.interruptNow(targetId);
+    // Unknown: a worker found again after a restart, which may well be mid-turn.
+    if (activity.turn.state === "active" || activity.turn.state === "waiting_human" || (begun && activity.turn.state === "unknown")) this.interruptNow(targetId);
     else if (begun) this.stopping.set(targetId, { lateStartUntil: this.now() + LATE_START_MS });
   }
 
@@ -343,6 +344,7 @@ export class DelegationLifecycle {
     const timer = setTimeout(() => {
       this.stopping.delete(targetId);
       const turn = this.deps.activityOf(targetId)?.turn.state;
+      if (turn === "unknown") this.stopping.set(targetId, { lateStartUntil: this.now() + LATE_START_MS });
       if (turn !== "active" && turn !== "waiting_human") return;
       this.deps.log?.(`[delegations] ${targetId} didn't stop when interrupted; ending its process`);
       this.deps.terminate(targetId);

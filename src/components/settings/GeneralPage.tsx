@@ -154,6 +154,7 @@ export function GeneralPage({
     saveError?: string;
   } | null>(null);
   const [analyticsPending, setAnalyticsPending] = useState(false);
+  const [shield, setShield] = useState<{ enabled: boolean; available: boolean } | null>(null);
 
   useEffect(() => {
     window.feynest?.cli.isRegistered().then(setCliRegistered);
@@ -161,6 +162,10 @@ export function GeneralPage({
       ?.getStatus()
       .then(setAnalyticsStatus)
       .catch(() => setAnalyticsStatus(null));
+    window.feynest?.secretShield
+      ?.status()
+      .then(setShield)
+      .catch(() => setShield(null));
   }, []);
 
   const effectiveCliRegistered =
@@ -308,9 +313,25 @@ export function GeneralPage({
           </div>
         </SettingsSection>
 
-        {analyticsStatus !== null && (
+        {(analyticsStatus !== null || shield !== null) && (
           <SettingsSection title={t.privacy_section_title}>
             <SettingsGroup>
+              {shield !== null && (
+                <SettingsRow settingId="general-secret-shield" label={t.secret_ask.setting} description={shield.available ? t.secret_ask.setting_desc : t.secret_ask.setting_none}>
+                  <OnOffSwitch
+                    value={shield.enabled && shield.available}
+                    label={t.secret_ask.setting}
+                    disabled={!shield.available}
+                    onChange={(next) => {
+                      void window.feynest.secretShield
+                        .setEnabled(next)
+                        .then(setShield)
+                        .catch((err: unknown) => useNotificationStore.getState().notify("error", err instanceof Error ? err.message : String(err)));
+                    }}
+                  />
+                </SettingsRow>
+              )}
+              {analyticsStatus !== null && (
               <SettingsRow
                 settingId="general-anonymous-analytics"
                 label={t.anonymous_analytics_toggle}
@@ -347,6 +368,7 @@ export function GeneralPage({
                   }}
                 />
               </SettingsRow>
+              )}
             </SettingsGroup>
           </SettingsSection>
         )}

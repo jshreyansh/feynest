@@ -456,6 +456,20 @@
 }
 
 /* ── Slot 2: QueuedStrip + 5-second Undo bar ──────────────────────── */
+.tc-composer-sheets .tc-dock-unified > .tc-dock-repeat {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 8px 6px 14px;
+}
+.tc-dock-repeat-text {
+  flex: 1 1 180px;
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+}
+
 .tc-dock-queue {
   display: flex;
   flex-direction: column;

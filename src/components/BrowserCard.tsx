@@ -58,6 +58,8 @@ import { useBrowserDiscardStore } from "../stores/browserDiscardStore";
 import { BrowserAskBar } from "../browser/BrowserAsk";
 import { BrowserLoginBar } from "../browser/BrowserLoginBar";
 import { BrowserRecord } from "../browser/BrowserRecord";
+import { BrowserPinLayer, PinCommentButton } from "../browser/BrowserPin";
+import { isLocalPage } from "../../shared/browser-pin";
 import { findTerminal } from "../actions/terminalLookup";
 import { TERMINAL_TYPE_CONFIG } from "../terminal/terminalTypeConfig";
 import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
@@ -136,6 +138,7 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
   }, [card.h, card.w, card.x, card.y, cardId, register, unregister]);
 
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [pinning, setPinning] = useState(false);
 
   const t = useT();
   const workdeskId = useCanvasRegistryStore((s) => s.activeCanvasId ?? "default");
@@ -370,6 +373,10 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
     },
     [card.id, cardId, livingPaper, shouldMountWebview],
   );
+  // Pinning a comment: a page resting as its picture comes back, so what's clicked is the page.
+  const wakeForPin = () => {
+    if (effectiveSurfaceState === "frozen" || effectiveSurfaceState === "paper") wakeBrowserSurface("focus", true);
+  };
 
   const hoverWake = useMemo(
     () =>
@@ -1020,6 +1027,16 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
           </button>
         )}
 
+        {!connectedBinding && !loadError && (pinning || isLocalPage(card.url)) && (
+          <PinCommentButton
+            on={pinning}
+            onToggle={() => {
+              if (!pinning) wakeForPin();
+              setPinning(!pinning);
+            }}
+          />
+        )}
+
         {livingPaper && !connectedBinding && (
           <PinLiveButton
             pinned={pinnedLive}
@@ -1166,6 +1183,9 @@ export const BrowserCard = memo(function BrowserCard({ card, projectedLayout }: 
           </>
         )}
         {!connectedBinding && <BrowserFindBar cardId={card.id} />}
+        {pinning && !connectedBinding && !loadError && (
+          <BrowserPinLayer cardId={card.id} url={card.url} spawnedBy={card.spawnedBy} onPick={wakeForPin} onClose={() => setPinning(false)} />
+        )}
         {!connectedBinding && loadError && (
           <div className="absolute inset-0 flex flex-col items-center justify-center bg-[var(--surface)] text-[var(--text-muted)]">
             <p className="tc-body-sm mb-2">Failed to load page</p>

@@ -863,7 +863,10 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
           why: z.string().max(4000),
         }).strict()).min(1).max(3).optional().describe("Optional lessons for review. Quote decisions exactly; procedures need witnessed task checks. Feynest supplies your identity. Never grants permission."),
         lines: z
-          .array(z.object({ line: z.string().describe("The Done when line's id"), checked: z.boolean(), how: z.string().optional().describe("How you checked, or why you couldn't") }))
+          .array(z.object({ line: z.string().describe("The Done when line's id"), checked: z.boolean(), how: z.string().optional().describe("How you checked, or why you couldn't"),
+            show: z.union([z.string(), z.array(z.string()).max(4)]).optional().describe("A screenshot or recording of it working (png, jpg, webp, gif, mp4, webm), by path, when the line is something one can see. Save it in a temporary folder, not the project: a new file there counts as a change after your tests"),
+            test: z.string().optional().describe("The test command this line rests on, exactly as you ran it. Feynest shows how it saw it end"),
+          }))
           .optional(),
         checked: z.string().optional().describe("How you checked the work, when the task has no Done when lines. Leave it out if you didn't"),
         left: z.string().optional().describe("Anything not done, or left for later"),
@@ -1439,7 +1442,7 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
         isolate: z
           .enum(["auto", "worktree", "shared"])
           .optional()
-          .describe("Checkout isolation for git repos. 'auto' (default for prompted writers) automatically creates an isolated git worktree when another writer is already active in the same checkout; 'worktree' always isolates; 'shared' forces the shared checkout with a warning if concurrent."),
+          .describe("Checkout isolation for git repos. 'auto' (default for prompted writers) gives this worker its own git worktree when another writer is already active in the same checkout, and starts nothing (409 isolation_failed) if that can't be made; 'worktree' always isolates; 'shared' forces the shared checkout with a warning if concurrent."),
         role: z
           .enum(["manager", "implementor", "researcher", "reviewer", "browser", "curator"])
           .optional()
@@ -1452,16 +1455,14 @@ export function createFeynestBridgeServer(context: BridgeContext = contextFromEn
           .number()
           .int()
           .min(1)
-          .max(480)
           .optional()
-          .describe("Optional runtime guardrail (minutes). Alerts you if the worker runs past this limit."),
+          .describe("Optional time limit in minutes, 480 at most (more is reduced, and the result says so). It counts from the start, waiting included, across follow-ups; past it the worker is stopped and you're told."),
         max_turns: z
           .number()
           .int()
           .min(1)
-          .max(200)
           .optional()
-          .describe("Optional turn guardrail. Alerts you if the worker exceeds this many turns."),
+          .describe("Optional limit on turns, 200 at most (more is reduced, and the result says so). Checked as each turn ends, so it can't cut one short; once reached, the worker is stopped and you're told."),
       },
     },
     async ({ type, prompt, name, folder, position, connectTo, watch, isolate, role, tool_pack, max_duration_minutes, max_turns }) => {

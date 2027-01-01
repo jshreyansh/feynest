@@ -230,7 +230,7 @@ export class EpisodeService {
       // Proofs have timestamps but no try id. Attribute only to the report's
       // try, within its time bounds; never copy the latest proof to old tries.
       if (task.report?.try === attempt.id) {
-        for (const l of task.doneWhen) if (l.proof && l.proof.at >= attempt.at && l.proof.at <= to) input.checks.push({ line: l.text, how: l.proof.src, ref: `check:${task.id}#${l.id}` });
+        for (const l of task.doneWhen) if (l.proof && !l.proof.outdated && l.proof.at >= attempt.at && l.proof.at <= to) input.checks.push({ line: l.text, how: l.proof.src, ref: `check:${task.id}#${l.id}` });
         if (input.checks.length < task.doneWhen.length) input.gaps.push("some Done-when lines have no proof within this try");
         if (task.report.stale) input.gaps.push("task report is stale; checks do not establish a current outcome");
       } else input.gaps.push("no try-specific report/checks retained");

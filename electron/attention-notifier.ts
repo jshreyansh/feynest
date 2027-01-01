@@ -1,3 +1,4 @@
+import type { SecretAsk } from "../shared/secret-ask";
 import { isLive, type LivenessView } from "../shared/agent-activity";
 import { randomUUID } from "node:crypto";
 
@@ -202,6 +203,12 @@ export class AttentionNotifier {
       target: { kind: "canvas", workdesk: request.workdesk, requestId: request.id },
       detail: clean(request.titles.join(", "), TITLE_MAX),
     });
+  }
+
+  /** A commit or push was stopped for a secret: told once, when it's stopped. */
+  observeSecret(ask: Pick<SecretAsk, "terminalId" | "operation">): void {
+    if (!this.prefs.waiting) return;
+    this.issue({ kind: "waiting", surface: this.isWindowFocused() ? "toast" : "banner", target: { kind: "terminal", terminalId: ask.terminalId }, secret: ask.operation });
   }
 
   /**

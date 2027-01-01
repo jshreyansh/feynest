@@ -14,6 +14,7 @@ import {
   type WaitingItem,
 } from "../attention/waitingCount";
 import { useCanvasRequestStore } from "../board/canvasRequests";
+import { useSecretAskStore } from "../stores/secretAskStore";
 import { useBrowserCardStore } from "../stores/browserCardStore";
 import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
 import { useCanvasStore } from "../stores/canvasStore";
@@ -143,6 +144,7 @@ export function collectOldestWaitingItems(): WaitingItem[] {
     projects.flatMap((p) => p.worktrees.flatMap((w) => w.terminals)),
     telemetry,
     chatsWaiting,
+    new Set(useSecretAskStore.getState().asks.map((a) => a.terminalId)),
   );
 
   const byWorkdesk = waitingItems({

@@ -9,9 +9,11 @@ import {
   CLAUDE_FILE,
   checkInstructions,
   findSectionRanges,
+  planInstructions,
   writeInstructions,
   type InstructionSection,
 } from "../shared/agent-instructions";
+import type { InstructionFileChange } from "../shared/folder-checkup";
 import type {
   InstructionFileGit,
   ProjectInstructionsStatus,
@@ -118,9 +120,23 @@ export async function checkProjectInstructions(
   };
 }
 
+function changesIn(folder: string, { sections, withdrawn }: Awaited<ReturnType<typeof sectionsFor>>): InstructionFileChange[] {
+  return planInstructions(folder, sections, withdrawn)
+    .filter((file) => file.before !== file.after)
+    .map(({ fileName, before, after }) => ({ name: fileName, before, after }));
+}
+
+/** What setting up would write, whole, for showing first. */
+export async function planProjectInstructions(dir: unknown): Promise<InstructionFileChange[]> {
+  const folder = requireFolder(dir);
+  return changesIn(folder, await sectionsFor(folder));
+}
+
+/** `shown`: what the person said yes to. If it would write anything else now, it writes nothing. */
 export async function setUpProjectInstructions(
   dir: unknown,
   homeDir = os.homedir(),
+  shown?: readonly InstructionFileChange[],
 ): Promise<SetUpProjectInstructionsResult> {
   const folder = requireFolder(dir);
   if (holdsHomeFolder(folder, homeDir)) {
@@ -130,7 +146,11 @@ export async function setUpProjectInstructions(
     };
   }
   try {
-    const { sections, withdrawn } = await sectionsFor(folder);
+    const which = await sectionsFor(folder);
+    if (shown && JSON.stringify(changesIn(folder, which)) !== JSON.stringify(shown)) {
+      return { ok: false, changed: true, error: "These files changed since they were shown." };
+    }
+    const { sections, withdrawn } = which;
     const files = writeInstructions(folder, sections, withdrawn);
     return {
       ok: true,

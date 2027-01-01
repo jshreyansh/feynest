@@ -40,4 +40,5 @@ export type SetUpProjectInstructionsResult =
         status: "created" | "appended" | "updated" | "unchanged";
       }>;
     }
-  | { ok: false; error: string };
+  /** `changed`: the files aren't as the person was shown them, so nothing was written. */
+  | { ok: false; changed?: boolean; error: string };

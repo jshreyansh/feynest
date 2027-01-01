@@ -1143,6 +1143,10 @@ export interface FeynestAPI {
     instructionsStatus: (dirPath: string) => Promise<ProjectInstructionsStatus>;
     /** Adds or updates Feynest's agent instructions: AGENTS.md, and CLAUDE.md importing it. */
     setUpInstructions: (dirPath: string) => Promise<SetUpProjectInstructionsResult>;
+    /** Has an agent tell a folder's changes in a few steps. Runs one only when they aren't told yet. */
+    readThrough: (folder: string) => Promise<import("../../shared/change-walkthrough").WalkthroughResult>;
+    /** Whether the folder is still as it was when `key` was made. */
+    readThroughCurrent: (folder: string, key: string) => Promise<boolean>;
     diff: (worktreePath: string) => Promise<{
       diff: string;
       files: {
@@ -1607,6 +1611,8 @@ export interface FeynestAPI {
     nightlyStatus?: (workdeskId?: string | null) => Promise<import("../../shared/curator").CuratorNightlyState | null>;
     setNightlyConfig?: (patch: { enabled?: boolean; hour?: number }) => Promise<{ ok: boolean; config?: import("../../shared/curator").CuratorNightlyConfig; reason?: string }>;
     runNightlyTidyNow?: (workdeskId?: string | null) => Promise<{ ok: boolean; created: number; summary: string; diffs: import("../../shared/curator").CuratorTidyDiff[]; reason?: string }>;
+    /** Has the curator map a folder; only on the person's click. */
+    mapFolder?: (workdeskId: string, folder: string) => Promise<import("../../shared/architecture-map").FolderMapResult>;
     resolveTidyDiff?: (id: string, act: "keep" | "undo") => Promise<{ ok: boolean; reason?: string }>;
     onChanged: (callback: () => void) => () => void;
   };
@@ -1797,6 +1803,8 @@ export interface FeynestAPI {
     /** One entry's picture of the page before or after, as a data URL; null when it isn't kept. */
     actionPicture: (cardId: string, entryId: string, which: "before" | "after") => Promise<{ url: string; width: number; height: number } | null>;
     clearActions: (cardId: string) => Promise<void>;
+    /** What's at a spot on a page this computer serves, for a comment pinned there. */
+    pinContext: (cardId: string, point: import("../../shared/browser-pin").PinPoint) => Promise<import("../../shared/browser-pin").PinResult>;
     onAction: (callback: (entry: import("../../shared/browser-action-log").BrowserActionEntry) => void) => () => void;
     notifyWired: (
       target: {
@@ -1849,6 +1857,15 @@ export interface FeynestAPI {
     isFullScreen: () => Promise<boolean>;
     /** The window entered or left full screen. */
     onFullScreenChange: (callback: (fullScreen: boolean) => void) => () => void;
+  };
+  /** Looks for secrets before a commit or a push in Feynest's terminals. */
+  secretShield: {
+    list: () => Promise<import("../../shared/secret-ask").SecretAsk[]>;
+    /** False when it was no longer waiting. */
+    answer: (id: string, decision: "once" | "keep") => Promise<boolean>;
+    status: () => Promise<{ enabled: boolean; available: boolean }>;
+    setEnabled: (enabled: boolean) => Promise<{ enabled: boolean; available: boolean }>;
+    onChanged: (callback: (asks: import("../../shared/secret-ask").SecretAsk[]) => void) => () => void;
   };
   analytics: {
     getStatus: () => Promise<{ enabled: boolean; envDisabled: boolean; saveError?: string }>;
@@ -1917,6 +1934,10 @@ export interface FeynestAPI {
     remove: (workdesk: string, id: string) => Promise<TaskResult<void>>;
     handOver: (request: HandOverRequest) => Promise<TaskResult<{ task: Task; try: string; brief: string; queued: boolean }>>;
     sendNow: (workdesk: string, id: string, tryId: string) => Promise<TaskResult<Task>>;
+    /** Another look by a second agent, at the files and lines as they are now. */
+    verifyAgain: (workdesk: string, id: string) => Promise<TaskResult<Task>>;
+    /** Marks its proof as outdated when the files it was taken on have changed. */
+    checkProof: (workdesk: string, id: string) => Promise<TaskResult<Task | null>>;
     stop: (workdesk: string, id: string, tryId: string) => Promise<TaskResult<Task>>;
     answer: (workdesk: string, id: string, request: string, text: string) => Promise<TaskResult<Task>>;
     say: (workdesk: string, id: string, text: string, tryId?: string, attachmentIds?: string[]) => Promise<TaskResult<Task>>;
@@ -2055,6 +2076,10 @@ export interface FeynestAPI {
     reset: (
       folderPath: string,
     ) => Promise<import("../../shared/folder-config").EffectiveFolderConfig>;
+    /** What the folder is missing for agents. Only reads. */
+    check: (folderPath: string) => Promise<import("../../shared/folder-checkup").FolderCheck[]>;
+    /** Makes exactly the fix `token` stands for, or nothing. */
+    fix: (folderPath: string, id: string, token: string) => Promise<import("../../shared/folder-checkup").FolderFixResult>;
     trust: (
       folderPath: string,
       expectedHash: string,
@@ -2231,6 +2256,10 @@ export interface FeynestAPI {
     ) => () => void;
   };
   schedules?: {
+    /** The person typed this into a chat: an offer once they've asked it often enough. */
+    typed?: (workdeskId: string, text: string) => Promise<import("../../shared/repeat-requests").RepeatOffer | null>;
+    /** That request isn't offered again. */
+    settleRepeat?: (workdeskId: string, key: string) => Promise<boolean>;
     list: (
       workdeskId: string,
     ) => Promise<

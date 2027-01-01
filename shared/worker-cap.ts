@@ -48,6 +48,11 @@ export function workerCapMessage(kind: WorkerKind, open: number, limit: number):
   return `Not opened: ${open} ${noun} worker${open === 1 ? "" : "s"} started by agents ${open === 1 ? "is" : "are"} already open (yours, and any an earlier manager or another agent left), and the limit on this machine is ${limit}. list_nodes shows each node's startedBy. Close one of your own that's finished (close_node), or ask the manager to release another tree's worker, and try again, or carry on with the ones you have. Terminals and browsers the user opened don't count.`;
 }
 
+/** The manager's message when it has opened every worker in the plan the person approved. */
+export function planCapMessage(workers: number): string {
+  return `Not opened: the plan the user approved was for ${workers} workers, and ${workers} have been opened for it. Carry on with those (send_prompt_to_node), or ask the user for one more with request_agent on the task, or with a new plan. Don't open one another way.`;
+}
+
 /**
  * Who started a terminal, as list_nodes and get_node_state report it: "user",
  * or the agent that did as a node ref ("agent" when that isn't known). The

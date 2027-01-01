@@ -130,6 +130,15 @@
   color: var(--text-primary);
 }
 
+.tc-cbar-chip--plan {
+  color: var(--text-muted);
+}
+
+.tc-cbar-chip--plan[aria-pressed="true"] {
+  background: var(--fill-selected);
+  color: var(--text-primary);
+}
+
 .tc-cbar-chip--model {
   flex-shrink: 1;
   min-width: 0;

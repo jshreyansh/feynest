@@ -44,6 +44,7 @@ import { terminalName } from "../actions/terminalLookup";
 import { withMentions } from "../../shared/chat-attachments";
 import { useManagerChatStore } from "../stores/managerChatStore";
 import { useChatDraftReply, useChatDraftStore, useChatDraftText } from "../stores/chatDraftStore";
+import { useRepeatOfferStore } from "../stores/repeatOfferStore";
 import { formatQuotedReply } from "../../shared/chat-reply";
 import { useCanvasGuideStore } from "../board/canvasGuide";
 import { ChatThread } from "./chat/ChatThread";
@@ -385,6 +386,7 @@ export function WorkspaceManagerPill() {
       try {
         if (await sendToManagerChat(sentTerminalId, text, files)) {
           useChatDraftStore.getState().clearDraft(sentTerminalId);
+          void useRepeatOfferStore.getState().typed(sentTerminalId, rawText);
         } else useNotificationStore.getState().notify("warn", t.project_chat_send_not_ready);
       } catch (error) {
         useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error));
@@ -637,6 +639,7 @@ export function WorkspaceManagerPill() {
       const ok = await how(sentTerminalId, text, files);
       if (ok) {
         useChatDraftStore.getState().clearDraft(sentTerminalId);
+        void useRepeatOfferStore.getState().typed(sentTerminalId, rawText);
       } else {
         useNotificationStore.getState().notify("warn", t.project_chat_send_not_ready);
       }

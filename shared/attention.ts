@@ -66,6 +66,8 @@ export interface AttentionNotice {
   detail?: string;
   /** needs_you: the question. */
   question?: string;
+  /** waiting: what was stopped because it holds a secret. */
+  secret?: "commit" | "push";
 }
 
 /** What the window tells main: its settings and how many things wait on the person. */

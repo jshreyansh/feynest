@@ -5,6 +5,7 @@ import { answerChatQuestion, answerManagerApproval, configureChat, queueFollowUp
 import { CanvasAskCard } from "../../board/CanvasAskCard";
 import { wantsTo } from "../../board/canvasRequests";
 import { BrowserAskCard } from "../../browser/BrowserAsk";
+import { SecretAskCard } from "../../components/ask/SecretAskCard";
 import { Button, StatusChip } from "../../components/ui/parts";
 import { useT } from "../../i18n/useT";
 import { settleChatAsk, useAskStore } from "../../stores/askStore";
@@ -47,6 +48,7 @@ function askHeadline(ask: DockAsk, t: Dict): string {
     const name = ask.request.titles[0] ? `"${ask.request.titles[0]}"` : "";
     return name ? `${t.dock.wantsChange[verb]} (${name})` : t.dock.wantsChange[verb];
   }
+  if (ask.kind === "secret") return t.secret_ask.short[ask.ask.operation];
   if (ask.kind === "browser") {
     return ask.ask.what || t.dock.needsYou;
   }
@@ -239,7 +241,7 @@ export function NeedsYou({
             onOpenActivityFold?.();
           }}
         >
-          {(front.kind === "chat" && front.ask.kind === "approval") || front.kind === "browser" || front.kind === "report"
+          {(front.kind === "chat" && front.ask.kind === "approval") || front.kind === "browser" || front.kind === "secret" || front.kind === "report"
             ? t.dock.review
             : t.dock.answer}
         </button>
@@ -343,6 +345,9 @@ export function NeedsYou({
     }
     if (front.kind === "canvas") {
       return <CanvasAskCard key={front.key} request={front.request} inline />;
+    }
+    if (front.kind === "secret") {
+      return <SecretAskCard key={front.key} ask={front.ask} inline disabled={actionsLocked} />;
     }
     if (front.kind === "browser") {
       return <BrowserAskCard key={front.key} ask={front.ask} inline />;

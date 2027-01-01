@@ -51,6 +51,13 @@ export async function quickLookTaskFile(task: Ref, fileId: string): Promise<void
   const result = await window.feynest.tasks.quickLookFile(task.workdesk, task.id, fileId);
   if (!result.ok) throw new Error(result.error);
 }
+/** A second agent looks again, at the files and lines as they are now. */
+export const verifyTaskAgain = (task: Ref) => settleTask(window.feynest.tasks.verifyAgain(task.workdesk, task.id));
+/** Marks proof as outdated when files changed since. Quiet: nothing was asked for, so nothing is complained of. */
+export async function checkTaskProof(task: Ref): Promise<void> {
+  const result = await window.feynest.tasks.checkProof(task.workdesk, task.id).catch(() => null);
+  if (result?.ok && result.value) useTaskStore.getState().put(result.value);
+}
 export const stopTask = (task: Ref, tryId: string) => settleTask(window.feynest.tasks.stop(task.workdesk, task.id, tryId));
 export const sendTaskNow = (task: Ref, tryId: string) => settleTask(window.feynest.tasks.sendNow(task.workdesk, task.id, tryId));
 export async function deleteTask(task: Ref): Promise<boolean> {

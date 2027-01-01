@@ -51,7 +51,9 @@ export function registerTaskIpc({ handle, allowed, store, runner, files, held, q
   });
   on("tasks:change", (workdesk, id, raw, key) => {
     const op = parseTaskOp(raw);
-    if (op.op === "accept" || op.op === "drop") return runner.close(str(workdesk), str(id), op.op === "accept" ? "done" : "dropped", "user");
+    // What it's accepted on is said right, even when the files moved on a moment ago.
+    if (op.op === "accept") return runner.checkProofFresh(str(workdesk), str(id)).then(() => runner.close(str(workdesk), str(id), "done", "user"));
+    if (op.op === "drop") return runner.close(str(workdesk), str(id), "dropped", "user");
     return store.change(str(workdesk), str(id), "user", (t, ctx) => applyTaskOp(t, ctx, op), optional(key, 100));
   });
   on("tasks:remove", (workdesk, id) => {
@@ -74,6 +76,8 @@ export function registerTaskIpc({ handle, allowed, store, runner, files, held, q
     return runner.handOver(req);
   });
   on("tasks:send-now", (workdesk, id, tryId) => runner.sendNow(str(workdesk), str(id), str(tryId)));
+  on("tasks:verify-again", (workdesk, id) => runner.verifyAgain(str(workdesk), str(id)));
+  on("tasks:check-proof", (workdesk, id) => runner.checkProofFresh(str(workdesk), str(id)));
   on("tasks:stop", (workdesk, id, tryId) => runner.stopFor(str(workdesk), str(id), str(tryId), "user"));
   on("tasks:answer", (workdesk, id, request, text) => runner.answer(str(workdesk), str(id), str(request), str(text, 1000), "user"));
   // Files attached in the message box go on the task first, then with the message.

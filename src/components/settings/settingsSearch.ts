@@ -130,6 +130,15 @@ export const SETTINGS_SEARCH_ITEMS: readonly SettingsSearchItem[] = [
     keywords: ["trackpad", "swipe", "gesture", "focus", "input", "features", "macos"],
   },
   {
+    id: "general-secret-shield",
+    title: "Look for secrets before a commit or push",
+    description: "Git in Feynest's terminals stops and asks when a commit or push holds a key, token or password.",
+    page: "general",
+    subpage: null,
+    breadcrumb: "General",
+    keywords: ["secret", "shield", "key", "token", "password", "git", "commit", "push", "hook", "privacy", "security"],
+  },
+  {
     id: "general-anonymous-analytics",
     title: "Anonymous active-user ping",
     description: "Opt out of the anonymous first-launch install and daily active-day ping (random install ID, app version, OS, and CPU arch only, zero personal data).",

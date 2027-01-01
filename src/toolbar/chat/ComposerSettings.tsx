@@ -27,6 +27,7 @@ import {
   hasThinkingLevels,
   menuPlace,
   modeIsFullAccess,
+  planFirst,
   settingsView,
   thinkingTrackLayout,
 } from "./composerSettingsModel";
@@ -1016,6 +1017,7 @@ export function ComposerSettings({
   const view = settingsView(transcript);
   if (!view) return null;
   const modeId = view.mode?.id ?? null;
+  const plan = planFirst(terminalId, view.modes, modeId);
 
   return (
     <span className="flex min-w-0 flex-1 items-center gap-0.5">
@@ -1070,6 +1072,17 @@ export function ComposerSettings({
             title={t.chat_settings_model}
           />
         )
+      )}
+      {plan && (
+        <button
+          type="button"
+          className="tc-cbar-chip tc-cbar-chip--plan shrink-0 @max-[459px]:hidden"
+          aria-pressed={plan.on}
+          title={plan.on ? t.chat_plan_first_on : t.chat_plan_first_off}
+          onClick={() => void configureChat(terminalId, { mode: plan.next })}
+        >
+          {t.chat_plan_first}
+        </button>
       )}
       <span className="min-w-1 flex-1" />
     </span>

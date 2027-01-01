@@ -33,12 +33,14 @@ export function agentsWaitingIds(
   terminals: Iterable<{ id: string; type: string; chatMode?: boolean }>,
   telemetry: ReadonlyMap<string, Pick<TerminalTelemetrySnapshot, "pty_alive" | "turn_state"> | null | undefined>,
   chatsWaiting: ReadonlySet<string> = new Set(),
+  /** Its commit or push was stopped for a secret. */
+  secretsWaiting: ReadonlySet<string> = new Set(),
 ): string[] {
   const out: string[] = [];
   for (const terminal of terminals) {
     if (NOT_AGENTS.has(terminal.type)) continue;
     const snap = telemetry.get(terminal.id);
-    if (terminal.chatMode ? chatsWaiting.has(terminal.id) : snap?.pty_alive && snap.turn_state === "awaiting_input") out.push(terminal.id);
+    if (secretsWaiting.has(terminal.id) || (terminal.chatMode ? chatsWaiting.has(terminal.id) : snap?.pty_alive && snap.turn_state === "awaiting_input")) out.push(terminal.id);
   }
   return out;
 }
