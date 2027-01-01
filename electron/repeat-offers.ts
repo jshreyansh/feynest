@@ -7,13 +7,16 @@ import { isRepeat, localDay, REPEAT_WINDOW_DAYS, requestShape, type RepeatOffer 
 interface Entry {
   /** One day per ask, oldest first. */
   asks: string[];
-  /** Turned down, or already a schedule: never offered again. */
+  /** Legacy v1 inline flag; migrated to `settled` arrays on load. */
   settled?: true;
 }
 interface State {
   version: 1;
   salt: string;
+  /** Open (unsettled) ask windows per workdesk; capped at MAX_PER_WORKDESK. */
   workdesks: Record<string, Record<string, Entry>>;
+  /** Compact list of dismissed / scheduled HMAC keys per workdesk so they are never offered again. */
+  settled?: Record<string, string[]>;
 }
 
 const MAX_PER_WORKDESK = 400;
@@ -25,8 +28,12 @@ const MAX_ASKS = 50;
  */
 export class RepeatOffers {
   private state: State | null = null;
+  private settledIndex = new Map<string, Set<string>>();
+  private writeTimer: ReturnType<typeof setTimeout> | null = null;
+  private writing: Promise<void> | null = null;
+  private dirty = false;
 
-  constructor(private readonly deps: { file: string; now?: () => Date }) {}
+  constructor(private readonly deps: { file: string; now?: () => Date; asyncSave?: boolean }) {}
 
   /** The person typed this into a chat. An offer when it's been asked often enough. */
   typed(workdesk: string, text: string): RepeatOffer | null {
@@ -34,9 +41,15 @@ export class RepeatOffers {
     if (!shape) return null;
     const state = this.load();
     const key = createHmac("sha256", state.salt).update(shape).digest("hex").slice(0, 32);
-    const desk = (state.workdesks[workdesk] ??= {});
+    if (this.settledSet(workdesk).has(key)) return null;
+    const desk = (state.workdesks[workdesk] ??= Object.create(null) as Record<string, Entry>);
     const entry = desk[key] ?? { asks: [] };
-    if (entry.settled) return null;
+    if (entry.settled) {
+      this.markSettled(workdesk, key);
+      delete desk[key];
+      this.scheduleSave();
+      return null;
+    }
     const now = this.deps.now?.() ?? new Date();
     const since = localDay(new Date(now.getTime() - REPEAT_WINDOW_DAYS * 86_400_000));
     entry.asks = [...entry.asks.filter((d) => d >= since), localDay(now)].slice(-MAX_ASKS);
@@ -44,38 +57,150 @@ export class RepeatOffers {
     delete desk[key];
     desk[key] = entry;
     for (const [k, e] of Object.entries(desk)) {
-      if (!e.settled && e.asks.every((d) => d < since)) delete desk[k];
+      if (e.asks.every((d) => d < since)) delete desk[k];
     }
-    const open = Object.keys(desk).filter((k) => !desk[k].settled);
+    const open = Object.keys(desk);
     for (const k of open.slice(0, Math.max(0, open.length - MAX_PER_WORKDESK))) delete desk[k];
-    this.save();
+    this.scheduleSave();
     const count = { times: entry.asks.length, days: [...new Set(entry.asks)] };
     return isRepeat(count) ? { key, times: count.times } : null;
   }
 
   /** "Not now", or it became a schedule. Either way it isn't offered again. */
   settle(workdesk: string, key: string): boolean {
-    const entry = this.load().workdesks[workdesk]?.[key];
-    if (!entry) return false;
-    entry.settled = true;
-    entry.asks = [];
-    this.save();
+    const state = this.load();
+    const desk = state.workdesks[workdesk];
+    const entry = desk?.[key];
+    if (!entry && !this.settledSet(workdesk).has(key)) return false;
+    if (desk) delete desk[key];
+    this.markSettled(workdesk, key);
+    this.scheduleSave();
     return true;
+  }
+
+  /** Drops stored state for a deleted workdesk. */
+  removeWorkdesk(workdesk: string): void {
+    const state = this.load();
+    let changed = false;
+    if (workdesk in state.workdesks) {
+      delete state.workdesks[workdesk];
+      changed = true;
+    }
+    if (state.settled && workdesk in state.settled) {
+      delete state.settled[workdesk];
+      changed = true;
+    }
+    this.settledIndex.delete(workdesk);
+    if (changed) this.scheduleSave();
+  }
+
+  /** Flushes any pending async write synchronously (e.g. on app quit). */
+  flushSync(): void {
+    if (this.writeTimer) {
+      clearTimeout(this.writeTimer);
+      this.writeTimer = null;
+    }
+    if (!this.dirty || !this.state) return;
+    this.dirty = false;
+    this.writeSync();
+  }
+
+  /** Awaits any in-flight async save (for tests and graceful shutdown). */
+  async flush(): Promise<void> {
+    if (this.writeTimer) {
+      clearTimeout(this.writeTimer);
+      this.writeTimer = null;
+    }
+    if (this.dirty && !this.writing) this.kickAsyncWrite();
+    if (this.writing) await this.writing;
+  }
+
+  private settledSet(workdesk: string): Set<string> {
+    let set = this.settledIndex.get(workdesk);
+    if (!set) {
+      set = new Set(this.state?.settled?.[workdesk] ?? []);
+      this.settledIndex.set(workdesk, set);
+    }
+    return set;
+  }
+
+  private markSettled(workdesk: string, key: string): void {
+    const state = this.load();
+    const set = this.settledSet(workdesk);
+    if (set.has(key)) return;
+    set.add(key);
+    state.settled ??= Object.create(null) as Record<string, string[]>;
+    (state.settled[workdesk] ??= []).push(key);
   }
 
   private load(): State {
     if (this.state) return this.state;
     try {
       const read = JSON.parse(fs.readFileSync(this.deps.file, "utf8")) as State;
-      if (read.version === 1 && typeof read.salt === "string" && read.workdesks && typeof read.workdesks === "object") this.state = { ...read, workdesks: Object.assign(Object.create(null), read.workdesks) };
+      if (read.version === 1 && typeof read.salt === "string" && read.workdesks && typeof read.workdesks === "object") {
+        const workdesks: Record<string, Record<string, Entry>> = Object.create(null);
+        const settled: Record<string, string[]> = Object.create(null);
+        if (read.settled && typeof read.settled === "object") {
+          for (const [desk, keys] of Object.entries(read.settled)) {
+            if (Array.isArray(keys)) settled[desk] = keys.filter((k): k is string => typeof k === "string");
+          }
+        }
+        // Migrate legacy inline `entry.settled` entries into compact `settled` arrays.
+        for (const [desk, entries] of Object.entries(read.workdesks)) {
+          if (!entries || typeof entries !== "object") continue;
+          const clean: Record<string, Entry> = Object.create(null);
+          const settledSet = new Set(settled[desk] ?? []);
+          for (const [k, e] of Object.entries(entries)) {
+            if (e?.settled) settledSet.add(k);
+            else if (e && Array.isArray(e.asks)) clean[k] = { asks: e.asks };
+          }
+          if (Object.keys(clean).length > 0) workdesks[desk] = clean;
+          if (settledSet.size > 0) settled[desk] = [...settledSet];
+        }
+        this.state = { version: 1, salt: read.salt, workdesks, settled };
+      }
     } catch {
       /* none yet, or unreadable: counting starts over */
     }
-    this.state ??= { version: 1, salt: randomBytes(16).toString("hex"), workdesks: Object.create(null) };
+    this.state ??= { version: 1, salt: randomBytes(16).toString("hex"), workdesks: Object.create(null), settled: Object.create(null) };
     return this.state;
   }
 
-  private save(): void {
+  private scheduleSave(): void {
+    if (!this.deps.asyncSave) {
+      this.writeSync();
+      return;
+    }
+    this.dirty = true;
+    if (this.writeTimer || this.writing) return;
+    this.writeTimer = setTimeout(() => {
+      this.writeTimer = null;
+      this.kickAsyncWrite();
+    }, 50);
+    this.writeTimer.unref?.();
+  }
+
+  private kickAsyncWrite(): void {
+    if (this.writing || !this.dirty || !this.state) return;
+    this.dirty = false;
+    const payload = JSON.stringify(this.state);
+    this.writing = (async () => {
+      const tmp = `${this.deps.file}.${randomUUID()}.tmp`;
+      try {
+        await fs.promises.mkdir(path.dirname(this.deps.file), { recursive: true });
+        await fs.promises.writeFile(tmp, payload, { mode: 0o600 });
+        await fs.promises.rename(tmp, this.deps.file);
+      } catch {
+        /* non-fatal offer bookkeeping */
+      } finally {
+        await fs.promises.rm(tmp, { force: true }).catch(() => {});
+        this.writing = null;
+        if (this.dirty) this.scheduleSave();
+      }
+    })();
+  }
+
+  private writeSync(): void {
     fs.mkdirSync(path.dirname(this.deps.file), { recursive: true });
     const tmp = `${this.deps.file}.${randomUUID()}.tmp`;
     try {

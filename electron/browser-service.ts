@@ -874,6 +874,8 @@ export class BrowserService {
 
   /** The person let agents back on (Resume on the tile). */
   release(cardId: string): void {
+    clearTimeout(this.expiry.get(cardId));
+    this.expiry.delete(cardId);
     this.holds.delete(cardId);
     // Resume is the person saying "go ahead": their own clicks before it don't hold agents off.
     this.personAt.delete(cardId);
@@ -884,7 +886,12 @@ export class BrowserService {
 
   private schedule(cardId: string, ms: number): void {
     clearTimeout(this.expiry.get(cardId));
-    this.expiry.set(cardId, setTimeout(() => this.tell(cardId), ms + 50));
+    const timer = setTimeout(() => {
+      this.expiry.delete(cardId);
+      this.tell(cardId);
+    }, ms + 50);
+    timer.unref?.();
+    this.expiry.set(cardId, timer);
   }
 
   /** Whether `actor` may change the tile now; throws why not. Takes nothing. */

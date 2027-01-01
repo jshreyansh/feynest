@@ -159,7 +159,7 @@ export function ComposerDock({
           onSendNow={onSendNow}
         />
       )}
-      {!askOpen && <RepeatOffer terminalId={terminalId} />}
+      <RepeatOffer terminalId={terminalId} hidden={askOpen} />
       <Activity
         terminalId={terminalId}
         agent={agent}

@@ -3,6 +3,7 @@ import { useSessionStore } from "../stores/sessionStore";
 import { useChatDockStore } from "../stores/chatDockStore";
 import { showsInGrid, useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import { useCanvasPageStore } from "../stores/canvasPageStore";
+import { usePaneStore } from "../stores/paneStore";
 import { panToTerminal } from "../utils/panToTerminal";
 import { terminalHoldingSession } from "./sessionResume";
 import { findTerminal } from "./terminalLookup";
@@ -82,6 +83,23 @@ export function openListedPastSession(entry: { filePath: string; sessionId: stri
   useCanvasPageStore.getState().open("session");
 }
 
+export const REQUEST_CLOSE_FILE_EDITOR_EVENT = "feynest:request-close-file-editor";
+
+/**
+ * Closes the canvas file editor through the mounted drawer's normal close path
+ * (preserving its unsaved-changes confirmation), falling back to closing the
+ * store state directly when the drawer is not mounted.
+ */
+export function requestCloseFileEditor(): void {
+  if (!useCanvasStore.getState().fileEditorPath) return;
+  if (typeof window !== "undefined") {
+    const event = new CustomEvent(REQUEST_CLOSE_FILE_EDITOR_EVENT, { cancelable: true });
+    window.dispatchEvent(event);
+    if (event.defaultPrevented) return;
+  }
+  useCanvasStore.getState().closeFileEditor();
+}
+
 /** All the tasks: a tab in the grid, a page beside the panels on the canvas. */
 export function openAllTasks(): void {
   const view = useWorkdeskViewStore.getState();
@@ -89,6 +107,10 @@ export function openAllTasks(): void {
     view.openTasks();
     return;
   }
+  useCanvasPageStore.getState().clearReturnTool();
+  requestCloseFileEditor();
+  useCanvasStore.getState().closeSessionsOverlay();
+  usePaneStore.getState().setAside(false);
   useCanvasPageStore.getState().open("tasks");
 }
 
@@ -108,8 +130,10 @@ export function openUsage(): void {
     view.openUsage();
     return;
   }
-  useCanvasStore.getState().closeFileEditor();
+  useCanvasPageStore.getState().clearReturnTool();
+  requestCloseFileEditor();
   useCanvasStore.getState().closeSessionsOverlay();
+  usePaneStore.getState().setAside(false);
   useCanvasPageStore.getState().open("usage");
 }
 

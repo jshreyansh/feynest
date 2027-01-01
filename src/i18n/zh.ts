@@ -10,7 +10,23 @@ import { artifactWords } from "./artifacts.zh";
 import { subagentWords } from "./subagents.zh";
 
 export const zh = {
-  chat_inspection: { input: "输入", output: "输出", timeout: "已超时", invalid: "输入无效", failed: "失败" },
+  chat_inspection: {
+    input: "输入",
+    output: "输出",
+    timeout: "已超时",
+    invalid: "输入无效",
+    failed: "失败",
+    showMore: (n: number) => `展开更多（剩余 ${n} 项）`,
+    showAll: "显示全部",
+    showingChars: (shown: number, total: number) => `已显示 ${shown.toLocaleString()} / ${total.toLocaleString()} 个字符`,
+    copy: "复制",
+    copied: "已复制",
+    expand: "展开",
+    collapse: "收起",
+    statusRunning: "运行中",
+    statusDone: "已完成",
+    statusError: "失败",
+  },
   nativeMenu: {
     workdesk: "工作台", newWorkdesk: "新建工作台…", openFolder: "打开文件夹…",
     manager: "管理者", canvas: "画布", grid: "网格", tasks: "任务", memory: "记忆",
@@ -349,7 +365,7 @@ export const zh = {
     replying: "回答这个问题，或写点别的…",
     heldMessage: "写一条消息，你回答之后会发送…",
     activity: "进行中",
-    showActivity: "显示正在进行的内容（↑）",
+    showActivity: "显示正在进行的内容（↓）",
     hideActivity: "收起正在进行的内容",
     tasks: (_n: number) => "个任务",
     toCheck: "待检查",

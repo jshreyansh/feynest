@@ -1,5 +1,8 @@
 import { useMemoryFocus } from "../components/memory/memoryFocus";
+import { requestCloseFileEditor } from "./openSession";
 import { useCanvasPageStore } from "../stores/canvasPageStore";
+import { useCanvasStore } from "../stores/canvasStore";
+import { usePaneStore } from "../stores/paneStore";
 import { useWorkdeskViewStore } from "../stores/workdeskViewStore";
 import { useProjectStore } from "../stores/projectStore";
 
@@ -61,8 +64,15 @@ export function openFolderTool(tool: FolderTool): void {
   }
   const id = folderToolId(tool);
   const view = useWorkdeskViewStore.getState();
-  if (view.mode === "grid") view.openTool(id);
-  else useCanvasPageStore.getState().openTool(id);
+  if (view.mode === "grid") {
+    view.openTool(id);
+    return;
+  }
+  useCanvasPageStore.getState().clearReturnTool();
+  requestCloseFileEditor();
+  useCanvasStore.getState().closeSessionsOverlay();
+  usePaneStore.getState().setAside(false);
+  useCanvasPageStore.getState().openTool(id);
 }
 
 /**

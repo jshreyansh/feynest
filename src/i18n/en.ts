@@ -10,7 +10,23 @@ import { artifactWords } from "./artifacts.en";
 import { subagentWords } from "./subagents.en";
 
 export const en = {
-  chat_inspection: { input: "Input", output: "Output", timeout: "timed out", invalid: "invalid input", failed: "failed" },
+  chat_inspection: {
+    input: "Input",
+    output: "Output",
+    timeout: "timed out",
+    invalid: "invalid input",
+    failed: "failed",
+    showMore: (n: number) => `Show more (${n} remaining)`,
+    showAll: "Show all",
+    showingChars: (shown: number, total: number) => `Showing ${shown.toLocaleString()} of ${total.toLocaleString()} characters`,
+    copy: "Copy",
+    copied: "Copied",
+    expand: "Expand",
+    collapse: "Collapse",
+    statusRunning: "Running",
+    statusDone: "Done",
+    statusError: "Failed",
+  },
   nativeMenu: {
     workdesk: "Workdesk", newWorkdesk: "New Workdesk…", openFolder: "Open Folder…",
     manager: "Manager", canvas: "Canvas", grid: "Grid", tasks: "Tasks", memory: "Memory",
@@ -349,7 +365,7 @@ export const en = {
     replying: "Reply to the question, or write something else…",
     heldMessage: "Write a message. It goes after you answer…",
     activity: "Activity",
-    showActivity: "Show what's running (↑)",
+    showActivity: "Show what's running (↓)",
     hideActivity: "Hide what's running",
     tasks: (n: number) => (n === 1 ? "task" : "tasks"),
     toCheck: "to check",

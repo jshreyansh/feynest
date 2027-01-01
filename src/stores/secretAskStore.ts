@@ -10,10 +10,28 @@ let started = false;
 export function startSecretAsks(): () => void {
   if (started || !window.feynest?.secretShield) return () => {};
   started = true;
-  const take = (asks: SecretAsk[]) => useSecretAskStore.setState({ asks });
-  void window.feynest.secretShield.list().then(take);
-  const off = window.feynest.secretShield.onChanged(take);
+  let active = true;
+  let generation = 0;
+  const apply = (asks: SecretAsk[]) => {
+    if (!active) return;
+    useSecretAskStore.setState({ asks });
+  };
+  // Subscribe before requesting the initial snapshot so a newer live event is never overwritten.
+  const off = window.feynest.secretShield.onChanged((asks) => {
+    generation += 1;
+    apply(asks);
+  });
+  const listGen = generation;
+  void window.feynest.secretShield
+    .list()
+    .then((asks) => {
+      if (!active || generation !== listGen) return;
+      apply(asks);
+    })
+    .catch(() => {});
   return () => {
+    active = false;
+    generation += 1;
     started = false;
     off();
   };

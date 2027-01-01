@@ -784,7 +784,7 @@ describe("T-174 · compact task workers and localized status", () => {
     assert.match(summary.why!.winner.label, /任务进行中/);
     assert.match(summary.why!.sentence, /^优先显示/);
     assert.doesNotMatch(summary.why!.sentence, /overruled|signal|board/);
-    assert.equal(en.dock.showActivity, "Show what's running (↑)");
+    assert.equal(en.dock.showActivity, "Show what's running (↓)");
   });
 });
 

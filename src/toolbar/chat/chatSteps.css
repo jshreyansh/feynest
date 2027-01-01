@@ -9,6 +9,7 @@
   min-height: 30px;
   padding: 5px 8px;
   border-radius: var(--radius-ctrl);
+  corner-shape: squircle;
   color: var(--text-secondary);
   text-align: start;
   font-size: var(--text-sm);
@@ -16,19 +17,20 @@
 .tc-work-run-toggle { background: var(--surface-card); }
 .tc-work-run-toggle:hover, .tc-tool-step-toggle:hover, .tc-thought-toggle:hover { background: var(--surface-card-hover); }
 .tc-work-run-toggle:focus-visible, .tc-tool-step-toggle:focus-visible, .tc-thought-toggle:focus-visible,
-.tc-tool-payload-disclosure:focus-visible, .tc-tool-payload-scroll:focus-visible {
+.tc-tool-payload-disclosure:focus-visible, .tc-tool-payload-scroll:focus-visible, .tc-tool-payload-more:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: -2px;
 }
-.tc-work-run-body { min-width: 0; padding: 4px; background: var(--surface-card); border-radius: var(--radius-card); }
-.tc-tool-step { min-width: 0; margin-block: 2px; background: var(--surface-card); border-radius: var(--radius-ctrl); }
+.tc-work-run-body { min-width: 0; padding: 4px; background: var(--surface-card); border-radius: var(--radius-card); corner-shape: squircle; }
+.tc-tool-step { min-width: 0; margin-block: 2px; background: var(--surface-card); border-radius: var(--radius-ctrl); corner-shape: squircle; }
 .tc-tool-step-toggle > svg { flex: none; }
 .tc-tool-step-name { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; color: var(--text-primary); font-family: var(--font-mono); }
 .tc-tool-step-subject, .tc-tool-step-summary { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tc-tool-step-summary { flex: none; color: var(--text-secondary); }
+.tc-tool-step[data-status="error"] .tc-tool-step-summary { color: var(--status-err-ink); }
 .tc-tool-step-count { flex: none; color: var(--text-muted); font-size: var(--text-xs); }
 .tc-tool-step-status { margin-inline-start: auto; flex: none; }
-.tc-tool-inspection { margin: 0 6px 6px; overflow: hidden; background: var(--surface-inset); border-radius: var(--radius-ctrl); }
+.tc-tool-inspection { margin: 0 6px 6px; overflow: hidden; background: var(--surface-inset); border-radius: var(--radius-ctrl); corner-shape: squircle; }
 .tc-tool-payload + .tc-tool-payload { border-top: 1px solid var(--divider-strong); }
 .tc-tool-payload h4 { margin: 0; padding: 8px 10px 4px; font-size: var(--text-xs); font-weight: var(--weight-medium); color: var(--text-secondary); }
 .tc-tool-payload-scroll { max-height: 280px; padding: 0 10px 10px; overflow: auto; overscroll-behavior: contain; }
@@ -39,16 +41,21 @@
 .tc-tool-payload-field dd { min-width: 0; margin: 0; }
 .tc-tool-payload-text { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--text-primary); font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.6; }
 .tc-tool-payload[data-error] > h4 { color: var(--status-err-ink); }
-.tc-tool-payload-disclosure { padding: 2px 6px; border-radius: var(--radius-ctrl); background: var(--fill-hover); color: var(--text-secondary); font-family: var(--font-mono); }
+.tc-tool-payload-disclosure { display: inline-flex; align-items: center; gap: 4px; padding: 2px 6px; border-radius: var(--radius-ctrl); corner-shape: squircle; background: var(--fill-hover); color: var(--text-secondary); font-family: var(--font-mono); font-size: var(--text-xs); }
+.tc-tool-payload-chev { flex: none; transition: transform 120ms ease; }
+.tc-tool-payload-trunc { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 6px; color: var(--text-muted); font-size: var(--text-xs); }
+.tc-tool-payload-more { display: inline-flex; align-items: center; margin-top: 4px; padding: 2px 8px; border-radius: var(--radius-ctrl); corner-shape: squircle; background: var(--fill-hover); color: var(--text-secondary); font-size: var(--text-xs); cursor: pointer; }
+.tc-tool-payload-trunc .tc-tool-payload-more { margin-top: 0; }
+.tc-tool-payload-more:hover { background: var(--surface-card-hover); color: var(--text-primary); }
 .tc-tool-payload-nested .tc-tool-payload-field { display: block; }
 .tc-tool-payload-nested dt { margin-bottom: 4px; }
 .tc-thought { margin-block: 2px; min-width: 0; }
-.tc-thought-body { margin: 2px 0 6px; padding: 12px 14px; border-radius: var(--radius-card); background: var(--surface-inset); color: var(--text-secondary); white-space: pre-wrap; font-size: var(--text-sm); line-height: 1.7; }
+.tc-thought-body { margin: 2px 0 6px; padding: 12px 14px; border-radius: var(--radius-card); corner-shape: squircle; background: var(--surface-inset); color: var(--text-secondary); white-space: pre-wrap; font-size: var(--text-sm); line-height: 1.7; }
 .tc-thought-toggle { width: fit-content; background: var(--surface-card); }
-.tc-memory-step { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 30px; padding: 4px 8px; font-size: var(--text-sm); }
+.tc-memory-step { display: flex; align-items: center; gap: 6px; min-width: 0; min-height: 30px; margin-block: 2px; padding: 4px 8px; border-radius: var(--radius-ctrl); corner-shape: squircle; background: var(--surface-card); font-size: var(--text-sm); }
 .tc-memory-step-icon { flex: none; color: var(--text-muted); }
 .tc-memory-step-label { flex: none; white-space: nowrap; color: var(--text-secondary); }
-.tc-thread-worker, .tc-thread-task { margin-block: 6px; padding: 12px; border-radius: var(--radius-card); background: var(--surface-card); border: 1px solid var(--divider); min-width: 0; }
+.tc-thread-worker, .tc-thread-task { margin-block: 6px; padding: 12px; border-radius: var(--radius-card); corner-shape: squircle; background: var(--surface-card); border: 1px solid var(--divider); min-width: 0; }
 .tc-thread-worker { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
 .tc-thread-worker-who { display: flex; flex: 1 1 200px; align-items: center; gap: 10px; min-width: 0; }
 .tc-thread-worker-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 6px; margin-inline-start: auto; }

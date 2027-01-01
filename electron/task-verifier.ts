@@ -77,6 +77,7 @@ export async function verifyTaskFinish(input: {
   authorCli: string | null;
   cwd: string | null;
   timeoutMs?: number;
+  signal?: AbortSignal;
   installedClis?: readonly string[];
   runCli?: (spec: ReadonlyRunSpec) => Promise<ReadonlyRunResult>;
   now?: () => Date;
@@ -84,16 +85,17 @@ export async function verifyTaskFinish(input: {
   const at = () => (input.now?.() ?? new Date()).toISOString();
   let selected: ReturnType<typeof pickVerifierCli> = null;
   try {
-    if (!input.cwd) return null;
+    if (!input.cwd || input.signal?.aborted) return null;
     selected = pickVerifierCli(input.authorCli, input.installedClis ?? (await installedReadonlyClis()));
-    if (!selected) return null;
-    const result = await (input.runCli ?? runReadonlyAgent)({ cli: selected.cli, prompt: buildVerifierPrompt(input.task, input.task.report?.files ?? []), cwd: input.cwd, timeoutMs: input.timeoutMs ?? VERIFY_TIMEOUT_MS });
+    if (!selected || input.signal?.aborted) return null;
+    const result = await (input.runCli ?? runReadonlyAgent)({ cli: selected.cli, prompt: buildVerifierPrompt(input.task, input.task.report?.files ?? []), cwd: input.cwd, timeoutMs: input.timeoutMs ?? VERIFY_TIMEOUT_MS, signal: input.signal });
     const structured = parseFindings(result.stdout, result.exitCode, input.task.doneWhen);
     if (structured) return { ...selected, ...structured, at: at() };
     const plain = parseVerifierOutput(result.stdout, result.exitCode);
     // No verdict it can be held to is "couldn't check", not a failure of the work.
     return { ...selected, ...plain, ...(plain.summary === NO_VERDICT ? { state: "couldnt" as const } : {}), at: at() };
   } catch (error) {
+    if (input.signal?.aborted) return null;
     return { ...(selected ?? { cli: "verifier", label: "Verifier", crossVendor: false }), passed: false, state: "couldnt", summary: `Verifier failed: ${error instanceof Error ? error.message : String(error)}`.slice(0, 240), at: at() };
   }
 }

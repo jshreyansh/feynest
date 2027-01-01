@@ -2748,7 +2748,7 @@ let secretShieldAvailable: () => Promise<boolean> = async () => false;
 const taskRunner: TaskRunner = new TaskRunner({
   store: taskStore,
   curateFinish: (task, tryId, terminal, lessons) => curatorService.atFinish(task, tryId, terminal, lessons),
-  verifyFinish: (task, authorCli, cwd) => verifyTaskFinish({ task, authorCli, cwd }),
+  verifyFinish: (task, authorCli, cwd, signal) => verifyTaskFinish({ task, authorCli, cwd, signal }),
   treeOf: (dir) => folderTree(dir),
   keepProof: async (task, dir, file, by) => {
     const held = proofFile(dir, file, [CHAT_ATTACHMENTS_DIR]);
@@ -3063,7 +3063,9 @@ const architectureMaps = new ArchitectureMaps({
     return (request) => judge(request, new AbortController().signal);
   },
 });
-const repeatOffers = new RepeatOffers({ file: path.join(app.getPath("userData"), "repeat-offers.json") });
+const repeatOffers = new RepeatOffers({ file: path.join(app.getPath("userData"), "repeat-offers.json"), asyncSave: true });
+let stopWalkthroughs: (() => void) | null = null;
+let lastNativeMenuFingerprint = "";
 
 // Reconcile only durable task evidence. The ledger makes restart/retry idempotent.
 for (const task of taskStore.all()) {
@@ -4143,6 +4145,7 @@ const TITLE_STRIP_HEIGHT = 28;
   mainWindow.on("enter-full-screen", reportFullScreen);
   mainWindow.on("leave-full-screen", reportFullScreen);
 
+  lastNativeMenuFingerprint = "";
   createMenu(mainWindow, { reloadWindow: () => reloadWindow("menu") });
   agentService.setWindow(mainWindow);
 
@@ -5461,6 +5464,7 @@ function setupIpc() {
   );
 
   const walkthroughs = new ChangeWalkthroughs({ diff: getProjectDiff, treeOf: (dir) => folderTree(dir) });
+  stopWalkthroughs = () => walkthroughs.stop();
   ipcMain.handle("project:read-through", async (event, folder: unknown) => {
     if (!isMainWindowSender(event) || typeof folder !== "string" || !path.isAbsolute(folder) || folder.includes("\0")) throw new Error("Invalid folder path");
     return await walkthroughs.read(folder);
@@ -6527,6 +6531,9 @@ function setupIpc() {
     if (!isMainWindowSender(event) || event.senderFrame !== mainWindow?.webContents.mainFrame) return false;
     const state = readNativeMenuState(value);
     if (!state || !mainWindow) return false;
+    const fingerprint = JSON.stringify(state);
+    if (fingerprint === lastNativeMenuFingerprint) return true;
+    lastNativeMenuFingerprint = fingerprint;
     createMenu(mainWindow, { reloadWindow: () => reloadWindow("menu") }, state);
     return true;
   });
@@ -11053,6 +11060,10 @@ app.on("will-quit", (event) => {
   wakeOutbox.stop();
   scheduleRunner.stop();
   memoryNightlyTidy.stop();
+  taskRunner.stop();
+  architectureMaps.stop();
+  stopWalkthroughs?.();
+  repeatOffers.flushSync();
   const quitMode = disposableTray.getQuitMode() === "stop_all" ? "stop_all" : "keep_agents";
   proService?.stop();
   bugReportService?.stop();

@@ -455,7 +455,7 @@
   background: color-mix(in srgb, var(--accent) 88%, var(--text-primary));
 }
 
-/* ── Slot 2: QueuedStrip + 5-second Undo bar ──────────────────────── */
+/* ── Repeat-request schedule offer ────────────────────────────────── */
 .tc-composer-sheets .tc-dock-unified > .tc-dock-repeat {
   display: flex;
   flex-wrap: wrap;
@@ -469,6 +469,15 @@
   color: var(--text-secondary);
   font-size: var(--text-sm);
 }
+.tc-dock-repeat-actions {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  margin-inline-start: auto;
+}
+
+/* ── Slot 2: QueuedStrip + 5-second Undo bar ──────────────────────── */
 
 .tc-dock-queue {
   display: flex;
@@ -692,6 +701,8 @@
   align-items: center;
   gap: 6px;
   min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
 }
 .tc-dock-act-tid {
   flex-shrink: 0;
@@ -703,6 +714,7 @@
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--text-primary);
   font-weight: var(--weight-medium);
 }
@@ -739,7 +751,7 @@
   overflow: hidden;
 }
 .tc-dock-act-summary > .tc-act-count { height: 100%; max-width: 100%; }
-.tc-act-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tc-act-words { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .tc-act-age { flex: none; font-variant-numeric: tabular-nums; }
 .tc-act-count[data-tone="needs"] { color: var(--status-warn-ink); font-weight: var(--weight-medium); }
 .tc-act-count[data-tone="failed"] { color: var(--status-err-ink); font-weight: var(--weight-medium); }
@@ -927,7 +939,6 @@
 .tc-sub-explain > span { flex: 1; min-width: 0; }
 .tc-act-more { margin: 2px 4px 0; }
 .tc-agent-list { margin: 0; padding: 0; list-style: none; }
-.tc-agent-list .tc-agent-row { margin-inline: 0; }
 .tc-agent-list .tc-row-actions { padding-right: 6px; }
 /* One size of button in the drawer, its More menu too. */
 .tc-agent-narrow .tc-dropdown {

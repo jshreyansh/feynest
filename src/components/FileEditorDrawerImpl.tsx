@@ -20,6 +20,7 @@ import { PaneAsideButton, PaneFrame } from "./PaneFrame";
 import { useThemeStore } from "../stores/themeStore";
 import { useT } from "../i18n/useT";
 import { confirmAsync } from "./ui/confirmAsync";
+import { REQUEST_CLOSE_FILE_EDITOR_EVENT } from "../actions/openSession";
 import { isArtifactManifestPath } from "../../shared/artifacts";
 import { ArtifactFullView } from "../artifacts/ArtifactFullView";
 
@@ -266,6 +267,18 @@ function PlainFileEditor({ embedded }: { embedded?: { path: string; onClose: () 
   useEffect(() => {
     if (page && !embedded && path) void handleClose();
   }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Explicit navigation (e.g. Workdesk → Canvas / Tasks / Memory) requests close
+  // through the same dirty-check path so unsaved edits are never silently discarded.
+  useEffect(() => {
+    if (embedded || !path) return;
+    const onRequestClose = (event: Event) => {
+      event.preventDefault();
+      void handleClose();
+    };
+    window.addEventListener(REQUEST_CLOSE_FILE_EDITOR_EVENT, onRequestClose);
+    return () => window.removeEventListener(REQUEST_CLOSE_FILE_EDITOR_EVENT, onRequestClose);
+  }, [embedded, path, handleClose]);
 
   // Cmd/Ctrl+S to save, Esc to close — bound at window level while
   // the drawer is open. Capture phase so Monaco's internal shortcut

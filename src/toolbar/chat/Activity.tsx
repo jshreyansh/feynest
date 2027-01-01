@@ -781,7 +781,7 @@ export function Activity({
               {showFinished && rows(work.finished)}
             </Section>
           )}
-          {signals.why && <WhyThisDotRow why={signals.why} />}
+          {signals.why && signals.why.overruled.length > 0 && <WhyThisDotRow why={signals.why} />}
         </div>
       )}
 

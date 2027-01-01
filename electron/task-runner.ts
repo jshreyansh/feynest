@@ -11,6 +11,7 @@ import { APPROVED_WORKERS, CODING_WORKERS } from "./delegation-policy";
  */
 import type { Task, TaskRequest, Try } from "../shared/task.js";
 import * as T from "../shared/task.js";
+import { readonlyQueue } from "./readonly-agent-run";
 import { findAgentAdapter } from "../shared/agent-adapters.js";
 import { parseNewTask, type NewTask } from "../shared/task-ops.js";
 import type { Observed } from "../shared/task.js";
@@ -58,7 +59,7 @@ export interface SnapshotView {
 export interface RunnerDeps {
   store: TaskStore;
   curateFinish?: (task: Task, tryId: string, terminal: string, lessons: unknown) => Promise<unknown>;
-  verifyFinish?: (task: Task, authorCli: string | null, cwd: string | null) => Promise<T.ReportVerifier | null>;
+  verifyFinish?: (task: Task, authorCli: string | null, cwd: string | null, signal?: AbortSignal) => Promise<T.ReportVerifier | null>;
   /** What a folder holds right now, as git's hash of it; null where that can't be told. */
   treeOf?: (dir: string) => Promise<{ tree: string; head: string | null } | null>;
   /** Keeps a picture or recording an agent shows for a line, as one of the task's files. Throws with words for the agent when it can't. */
@@ -208,12 +209,15 @@ export class TaskRunner {
 
   /** Reports a second agent is looking at now, each on its own: work sent back and finished again is another one. */
   private readonly checking = new Set<string>();
+  private readonly verifyControllers = new Map<string, AbortController>();
+  private stopped = false;
 
   constructor(private readonly deps: RunnerDeps) {
     deps.store.on("changed", (change) => this.told(change));
   }
 
   start(): void {
+    this.stopped = false;
     // A check under way when Feynest closed never answered: it must not look like it still might.
     for (const task of this.deps.store.all()) {
       const v = task.report?.verifier;
@@ -223,12 +227,16 @@ export class TaskRunner {
     this.sweeper.unref?.();
   }
   stop(): void {
+    this.stopped = true;
     if (this.sweeper) clearInterval(this.sweeper);
     this.sweeper = null;
     for (const t of this.settling.values()) clearTimeout(t);
     for (const t of this.telling.values()) clearTimeout(t.timer);
     this.settling.clear();
     this.telling.clear();
+    for (const controller of this.verifyControllers.values()) controller.abort();
+    this.verifyControllers.clear();
+    this.checking.clear();
   }
 
   /* ---------- finding ---------- */
@@ -1006,28 +1014,41 @@ export class TaskRunner {
 
   private async runSecondVendorVerify(saved: Task, authorCli: string | null, cwd: string | null): Promise<void> {
     const key = reportKey(saved);
-    if (!this.deps.verifyFinish || this.checking.has(key)) return;
+    if (this.stopped || !this.deps.verifyFinish || this.checking.has(key)) return;
     this.checking.add(key);
+    const controller = new AbortController();
+    this.verifyControllers.set(key, controller);
     const started = new Date(this.deps.now()).toISOString();
     try {
       this.change(saved, "feynest", (x) =>
         x.report && reportKey(x) === key ? { ...x, report: { ...x.report, ...(authorCli ? { authorCli } : {}), verifier: { cli: "verifier", label: "", crossVendor: false, passed: false, state: "checking", summary: "", at: started } } } : x,
       );
       const asked = T.briefKey(saved);
-      const before = this.deps.treeOf ? await this.snapshotOf(cwd) : null;
-      const verifier = await this.deps.verifyFinish(saved, authorCli, cwd);
-      const after = before ? await this.snapshotOf(cwd) : null;
-      this.settleCheck(saved, started, (_report, now) => {
-        if (!verifier) return null;
-        // What it read isn't what's there: its answer is about neither.
-        const moved = T.briefKey(now) !== asked ? "The task changed while it was being checked" : before && before.tree !== after?.tree ? "Files changed while it was being checked" : null;
-        if (moved) return { ...verifier, passed: false, state: "couldnt", summary: moved, findings: undefined };
-        return { ...verifier, binding: { tree: before?.tree ?? null, ...(before?.head ? { head: before.head } : {}), doneWhen: T.doneWhenHash(now), dir: cwd ?? "" } };
-      });
+      await readonlyQueue.run(async (signal) => {
+        if (this.stopped || signal?.aborted) return;
+        const before = this.deps.treeOf ? await this.snapshotOf(cwd) : null;
+        if (this.stopped || signal?.aborted) return;
+        const verifier = await this.deps.verifyFinish!(saved, authorCli, cwd, signal);
+        if (this.stopped || signal?.aborted) return;
+        const after = before ? await this.snapshotOf(cwd) : null;
+        if (this.stopped || signal?.aborted) return;
+        this.settleCheck(saved, started, (_report, now) => {
+          if (!verifier) return null;
+          // What it read isn't what's there: its answer is about neither.
+          const moved = T.briefKey(now) !== asked ? "The task changed while it was being checked" : before && before.tree !== after?.tree ? "Files changed while it was being checked" : null;
+          if (moved) return { ...verifier, passed: false, state: "couldnt", summary: moved, findings: undefined };
+          return { ...verifier, binding: { tree: before?.tree ?? null, ...(before?.head ? { head: before.head } : {}), doneWhen: T.doneWhenHash(now), dir: cwd ?? "" } };
+        });
+      }, controller.signal);
     } catch (error) {
+      if (this.stopped || controller.signal.aborted) {
+        this.settleCheck(saved, started, () => ({ cli: "verifier", label: "Verifier", crossVendor: false, passed: false, state: "couldnt", summary: "Feynest stopped while it was being checked", at: started }));
+        return;
+      }
       console.error("Task verifier execution failed:", error);
       this.settleCheck(saved, started, () => ({ cli: "verifier", label: "Verifier", crossVendor: false, passed: false, state: "couldnt", summary: "The check couldn't be run", at: started }));
     } finally {
+      if (this.verifyControllers.get(key) === controller) this.verifyControllers.delete(key);
       this.checking.delete(key);
     }
   }

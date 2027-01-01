@@ -81,17 +81,26 @@ interface Found {
   end: number;
 }
 
+interface Candidate extends Found {
+  priority: number;
+}
+
+/**
+ * Collect candidate matches across rules and deduplicate overlapping spans in
+ * O(n log n) time, preserving earlier-rule priority without per-hit linear scans.
+ */
 function find(path: string, text: string): Found[] {
-  const found: Found[] = [];
-  const add = (rule: SecretRule, start: number, end: number) => {
-    if (!found.some((f) => start < f.end && end > f.start)) found.push({ rule, start, end });
+  const raw: Candidate[] = [];
+  let priority = 0;
+  const push = (rule: SecretRule, start: number, end: number) => {
+    raw.push({ rule, start, end, priority: priority++ });
   };
   const run = (rule: SecretRule, pattern: RegExp, group: number | undefined, keep: (value: string) => boolean) => {
     for (const m of text.matchAll(pattern)) {
       const value = group === undefined ? m[0] : m[group];
       if (!value || !keep(value)) continue;
       const start = m.index + (group === undefined ? 0 : m[0].indexOf(value, group === 1 && rule === "connection_string" ? m[0].indexOf("://") + 3 : 0));
-      add(rule, start, start + value.length);
+      push(rule, start, start + value.length);
     }
   };
   for (const r of SHAPED) run(r.rule, r.pattern, r.group, (v) => r.rule !== "connection_string" || !PLACEHOLDER.test(v) && !/^(?:password|postgres|secret|root|admin|user)$/i.test(v) && !/[${}]/.test(v));
@@ -99,7 +108,7 @@ function find(path: string, text: string): Found[] {
     for (const m of text.matchAll(ASSIGNED)) {
       if (!looksRandom(m[1])) continue;
       const end = m.index + m[0].length;
-      add("assigned_secret", end - m[1].length, end);
+      push("assigned_secret", end - m[1].length, end);
     }
   }
   if (ENV_FILE.test(path)) {
@@ -107,32 +116,82 @@ function find(path: string, text: string): Found[] {
       const value = m[2] ?? m[3] ?? m[4];
       if (!isSetSecret(m[1], value)) continue;
       const end = m.index + m[0].length - (m[4] === undefined ? 1 : 0);
-      add("assigned_secret", end - value.length, end);
+      push("assigned_secret", end - value.length, end);
     }
   }
-  return found.sort((a, b) => a.start - b.start);
+  if (raw.length <= 1) return raw.map(({ rule, start, end }) => ({ rule, start, end }));
+
+  // Sort by start offset, then by rule priority so higher-priority rules win ties.
+  raw.sort((a, b) => a.start - b.start || a.priority - b.priority);
+  const kept: Candidate[] = [];
+  for (const cand of raw) {
+    // Check overlap against the rightmost kept interval; if cand overlaps with higher priority,
+    // displace overlapped lower-priority tail intervals (usually 0 or 1).
+    let blocked = false;
+    while (kept.length > 0 && kept[kept.length - 1].end > cand.start) {
+      const prev = kept[kept.length - 1];
+      if (prev.priority < cand.priority) {
+        blocked = true;
+        break;
+      }
+      kept.pop();
+    }
+    if (!blocked) kept.push(cand);
+  }
+  return kept.map(({ rule, start, end }) => ({ rule, start, end }));
+}
+
+function lineStartsOf(text: string): number[] {
+  const starts = [0];
+  for (let i = text.indexOf("\n"); i >= 0; i = text.indexOf("\n", i + 1)) starts.push(i + 1);
+  return starts;
+}
+
+/** 0-based line index containing `offset` in O(log L). */
+function lineIndexAt(starts: readonly number[], offset: number): number {
+  let lo = 0;
+  let hi = starts.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi + 1) >> 1;
+    if (starts[mid] <= offset) lo = mid;
+    else hi = mid - 1;
+  }
+  return lo;
 }
 
 export function scanSecrets(path: string, text: string): SecretHit[] {
   const found = find(path, text);
   if (found.length === 0) return [];
-  return found.map((f) => {
-    const lineStart = text.lastIndexOf("\n", f.start - 1) + 1;
-    const nl = text.indexOf("\n", f.start);
-    const lineEnd = nl < 0 ? text.length : nl;
-    // Every secret on the line is hidden, not only this one.
-    let masked = "";
-    let at = lineStart;
-    for (const g of found) {
-      if (g.end <= lineStart || g.start >= lineEnd) continue;
-      masked += text.slice(at, Math.max(at, g.start)) + (g.rule === "private_key" ? "[private key]" : mask(text.slice(g.start, g.end)));
-      at = Math.min(Math.max(at, g.end), lineEnd);
+  const starts = lineStartsOf(text);
+  const maskedLineCache = new Map<number, string>();
+  const hits: SecretHit[] = [];
+
+  // Two-pointer sweep over sorted `found` to mask each line once in O(total hits + masked line chars).
+  let firstOnLine = 0;
+  for (let i = 0; i < found.length; i += 1) {
+    const f = found[i];
+    const idx = lineIndexAt(starts, f.start);
+    const lineStart = starts[idx];
+    const lineEnd = idx + 1 < starts.length ? starts[idx + 1] - 1 : text.length;
+    let clipped = maskedLineCache.get(idx);
+    if (clipped === undefined) {
+      while (firstOnLine < i && found[firstOnLine].end <= lineStart) firstOnLine += 1;
+      let masked = "";
+      let at = lineStart;
+      for (let j = firstOnLine; j < found.length; j += 1) {
+        const g = found[j];
+        if (g.start >= lineEnd) break;
+        if (g.end <= lineStart) continue;
+        masked += text.slice(at, Math.max(at, g.start)) + (g.rule === "private_key" ? "[private key]" : mask(text.slice(g.start, g.end)));
+        at = Math.min(Math.max(at, g.end), lineEnd);
+      }
+      masked += text.slice(at, lineEnd);
+      clipped = clipAround(masked.trim());
+      maskedLineCache.set(idx, clipped);
     }
-    masked += text.slice(at, lineEnd);
-    let line = 1;
-    for (let i = 0; i < f.start; i += 1) if (text.charCodeAt(i) === 10) line += 1;
-    return { rule: f.rule, line, masked: clipAround(masked.trim()), start: f.start, end: f.end };
-  });
+    hits.push({ rule: f.rule, line: idx + 1, masked: clipped, start: f.start, end: f.end });
+  }
+  return hits;
 }
 
 function clipAround(s: string): string {

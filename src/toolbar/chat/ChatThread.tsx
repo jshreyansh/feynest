@@ -62,7 +62,7 @@ import { ChatIdContext, useChatId, ViewedImageCard } from "./ViewedImageCard";
 import { viewedImagePath } from "../../../shared/viewed-image";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { chatFontStyle, ChatTextSizeToast } from "./ChatTextSize";
-import { ToolPayload, toolFailureKind } from "./ToolPayload";
+import { hasToolInput, ToolPayload, toolFailureKind } from "./ToolPayload";
 import "./chatSteps.css";
 
 /**
@@ -253,9 +253,10 @@ function subjectOf(args: Record<string, unknown>): string {
 }
 
 function StatusMark({ status }: { status: "running" | "done" | "error" }) {
-  if (status === "running") return <span className="tc-live-pip inline-block h-1.5 w-1.5 rounded-full" style={{ background: "var(--cyan)" }} aria-hidden="true" />;
-  if (status === "error") return <span className="text-[11px]" style={{ color: "var(--red)" }} aria-hidden="true">✕</span>;
-  return <span className="text-[11px]" style={{ color: "var(--green)" }} aria-hidden="true">✓</span>;
+  const t = useT();
+  if (status === "running") return <span className="tc-live-pip inline-block h-1.5 w-1.5 rounded-full" style={{ background: "var(--cyan)" }} role="img" aria-label={t.chat_inspection.statusRunning} />;
+  if (status === "error") return <span className="text-[11px]" style={{ color: "var(--red)" }} role="img" aria-label={t.chat_inspection.statusError}>✕</span>;
+  return <span className="text-[11px]" style={{ color: "var(--green)" }} role="img" aria-label={t.chat_inspection.statusDone}>✓</span>;
 }
 
 function WorkerCard({ props, spawn, t }: { props: ToolCardProps; spawn: { agent: string | null; title: string }; t: Dict }) {
@@ -636,19 +637,24 @@ function PlainToolRow({ props, t }: { props: ToolCardProps; t: Dict }) {
   const status = statusOf(props);
   const subject = subjectOf(props.args);
   const steps = props.artifact?.subagentSteps ?? 0;
-  const failure = status === "error" ? t.chat_inspection[toolFailureKind(props.result)] : null;
+  const failure = useMemo(
+    () => (status === "error" ? t.chat_inspection[toolFailureKind(props.result)] : null),
+    [status, props.result, t.chat_inspection],
+  );
+  const showInput = hasToolInput(props.argsText, props.args);
   return (
     <div className="tc-tool-step" data-status={status}>
       <button type="button" className="tc-tool-step-toggle" onClick={() => setExpanded((v) => !v)} aria-expanded={expanded}>
         <Chevron open={expanded} />
         <span className="tc-tool-step-name">{toolVerb(props.toolName)}</span>
-        {failure ? <span className="tc-tool-step-summary">· {failure}</span> : subject ? <span className="tc-tool-step-subject" title={subject}>{subject}</span> : null}
+        {subject ? <span className="tc-tool-step-subject" title={subject}>{subject}</span> : null}
+        {failure ? <span className="tc-tool-step-summary">· {failure}</span> : null}
         {steps > 0 && <span className="tc-tool-step-count">{t.chat_subagent_steps(steps)}</span>}
         <span className="tc-tool-step-status"><StatusMark status={status} /></span>
       </button>
       {expanded && (
         <div className="tc-tool-inspection">
-          <ToolPayload label={t.chat_inspection.input} value={props.argsText || props.args} />
+          {showInput && <ToolPayload label={t.chat_inspection.input} value={props.argsText || props.args} />}
           {props.result !== undefined && <ToolPayload label={t.chat_inspection.output} value={props.result} error={status === "error"} />}
         </div>
       )}
