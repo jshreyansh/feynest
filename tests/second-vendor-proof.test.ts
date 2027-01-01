@@ -26,7 +26,7 @@ test("last explicit verdict wins and fallback is bounded", () => {
 test("verification produces separate metadata without mutating proof", async () => {
   const before = structuredClone(task);
   const result = await verifyTaskFinish({ task, authorCli: "claude", cwd: "/tmp", installedClis: ["codex"], now: () => new Date("2026-01-01Z"), runCli: async spec => {
-    assert.equal(spec.cli, "codex"); assert.equal(spec.timeoutMs, 45000);
+    assert.equal(spec.cli, "codex"); assert.equal(spec.timeoutMs, 240_000);
     assert.ok(!spec.prompt.includes("secret summary"));
     return { stdout: "PASS: counter checked", exitCode: 0 };
   } });

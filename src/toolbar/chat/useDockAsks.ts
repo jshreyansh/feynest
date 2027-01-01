@@ -1,5 +1,6 @@
 import { useMemo } from "react";
 import { useCanvasRequestStore } from "../../board/canvasRequests";
+import { useSecretAskStore } from "../../stores/secretAskStore";
 import { useAllBrowserAsks } from "../../browser/browserDriving";
 import { useAskStore, useOpenAsksOnStart } from "../../stores/askStore";
 import { useCanvasRegistryStore } from "../../stores/canvasRegistryStore";
@@ -46,6 +47,7 @@ export function useDockAsks(chat: string): DockAsksView {
   const chatAsks = useChatAsks();
   const earlyAsks = useManagerChatStore((s) => s.earlyAsks);
   const canvas = useCanvasRequestStore((s) => s.requests);
+  const secrets = useSecretAskStore((s) => s.asks);
   const browser = useAllBrowserAsks();
   const managesWorkdesk = useManagedWorkdesk(chat);
   const reading = useAskStore((s) => s.reading[chat]);
@@ -73,9 +75,10 @@ export function useDockAsks(chat: string): DockAsksView {
         asksOf: (id) => openAsksOf(id, chatAsks[id], earlyAsks[id]),
         canvas,
         browser,
+        secrets,
         managesWorkdesk,
       }),
-    [chat, tree, tray.rows, chatAsks, earlyAsks, canvas, browser, managesWorkdesk],
+    [chat, tree, tray.rows, chatAsks, earlyAsks, canvas, browser, secrets, managesWorkdesk],
   );
 
   const front = useMemo(() => frontAsk(asks, reading), [asks, reading]);

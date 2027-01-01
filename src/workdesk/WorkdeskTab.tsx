@@ -1,5 +1,6 @@
 import { JobOutputTile } from "../toolbar/chat/JobOutputTile";
 import { CanvasAskStrip } from "../board/CanvasAskCard";
+import { SecretAskStrip } from "../components/ask/SecretAskCard";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { StartedWithMemory } from "../components/StartedWithMemory";
@@ -708,6 +709,7 @@ function TerminalTab({ card, t, onClose }: { card: TerminalCard; t: Dict; onClos
       )}
       {turnUndo.dialog}
       {!card.chatMode && !showClaudeCloudChat && <CanvasAskStrip terminalId={card.id} />}
+      {!card.chatMode && !showClaudeCloudChat && <SecretAskStrip terminalId={card.id} />}
       {!card.chatMode && !showClaudeCloudChat && <CloudSessionBar terminalId={card.id} />}
       {card.jobSource ? (
         <JobOutputTile source={card.jobSource} />

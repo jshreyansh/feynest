@@ -41,6 +41,9 @@ Working on one:
 - **Ending your turn isn't finishing.** When it's done:
   \`feyn task finish <id> --summary "<what you did>" --checked "<line-id>=<how you checked>"... [--unchecked "<line-id>=<why>"]... [--left "<what's left>"] [--unsure "<what>"]\`.
   With no Done when lines, say how you checked with \`--how "<how>"\`.
+  For a line one can see, add \`--show "<line-id>=<path>"\` with a screenshot or
+  recording from a temporary folder; for one a test run proves,
+  \`--test "<line-id>=<command as you ran it>"\`.
   Say what you didn't check. Run the tests without piping them, so Feynest can
   see how they ended. Asking for a look (\`--check\`) is always allowed.
 - Still waiting on something you started: \`feyn task going <id>\`.

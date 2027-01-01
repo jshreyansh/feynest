@@ -287,7 +287,7 @@ test("merge check: the command doesn't get what lets a process act as Feynest", 
 
 // ── P1-9: a spawn is settled before anything is made ────────────────
 
-function api(t: { after(fn: () => void): void }, folder: string, opts: { cap?: number; open?: () => object | undefined; authorize?: () => Promise<void> } = {}) {
+function api(t: { after(fn: () => void): void }, folder: string, opts: { cap?: number; open?: () => object | undefined; authorize?: () => Promise<void>; copyFilesFor?: (repo: string) => Promise<string[]> } = {}) {
   const terminals = new Map<string, DelegationTerminal>();
   const log: string[] = [];
   const packs = new Map<string, string>();
@@ -305,6 +305,7 @@ function api(t: { after(fn: () => void): void }, folder: string, opts: { cap?: n
     nodeEvents: { append() {} }, telemetryService: { getTerminalSnapshot: () => null },
     recordDecision() {}, recordAgentPrompt() {}, delegations,
     authorizeWorkerLaunch: opts.authorize,
+    copyFilesFor: opts.copyFilesFor,
     registerToolPack: (id: string, pack: string | null) => {
       log.push(pack ? `pack ${pack}` : "pack gone");
       if (pack) packs.set(id, pack); else packs.delete(id);
@@ -390,6 +391,90 @@ test("P1-9: from a subfolder the repository is found, and a second writer in it 
   assert.equal(second.isolation_mode, "worktree");
   assert.ok(second.worktree_path.startsWith(path.join(repo, ".worktrees")), second.worktree_path);
   assert.match(second.checkout_warning, /1 uncommitted file\(s\).*a\.txt/);
+});
+
+test("isolation that can't be had starts nothing and leaves nothing, unless sharing is asked for", async (t) => {
+  const repo = repository();
+  const h = api(t, repo);
+  await assert.rejects(h.spawn("manager", { isolate: "worktre" }), (e: { status?: number; code?: string }) => e.status === 400 && e.code === "invalid_isolate");
+  await h.spawn("manager", { role: "implementor", name: "One" });
+  // Fails after git has made the branch and the folder.
+  const hook = path.join(repo, ".git", "hooks", "post-checkout");
+  fs.mkdirSync(path.dirname(hook), { recursive: true });
+  fs.writeFileSync(hook, "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const before = { ...left(repo), records: h.delegations.list().length, terminals: h.terminals.size };
+  await assert.rejects(h.spawn("manager", { role: "implementor", name: "Two" }), (e: { status?: number; code?: string; message: string }) => {
+    assert.match(e.message, /Nothing was started.*isolate: "shared"/);
+    return e.status === 409 && e.code === "isolation_failed";
+  });
+  assert.deepEqual({ ...left(repo), records: h.delegations.list().length, terminals: h.terminals.size }, before);
+  const shared = await h.spawn("manager", { role: "implementor", name: "Two", isolate: "shared" });
+  assert.equal(shared.isolation_mode, "shared_explicit");
+  assert.match(shared.checkout_warning, /1 other active writer/);
+});
+
+test("a worker's own worktree gets what the folder's settings say to copy, besides .env", async (t) => {
+  const repo = repository();
+  fs.writeFileSync(path.join(repo, ".git", "info", "exclude"), ".env\nAGENTS.md\n.worktrees\n");
+  fs.writeFileSync(path.join(repo, ".env"), "A=1");
+  fs.writeFileSync(path.join(repo, "AGENTS.md"), "read me");
+  const h = api(t, repo, { copyFilesFor: async () => ["AGENTS.md"] });
+  await h.spawn("manager", { isolate: "worktree" });
+  const at = h.delegations.list()[0].worktreePath!;
+  assert.equal(fs.readFileSync(path.join(at, ".env"), "utf8"), "A=1");
+  assert.equal(fs.readFileSync(path.join(at, "AGENTS.md"), "utf8"), "read me");
+});
+
+test("a worker is told which .env files its worktree went without", async (t) => {
+  const repo = repository();
+  fs.writeFileSync(path.join(repo, ".git", "info", "exclude"), ".env*\n.worktrees\n");
+  fs.writeFileSync(path.join(repo, ".env"), "A=1");
+  fs.writeFileSync(path.join(repo, ".env.local"), "B=2", { mode: 0o000 });
+  fs.symlinkSync(path.join(repo, ".env"), path.join(repo, ".env.development.local"));
+  const h = api(t, repo);
+  const res = await h.spawn("manager", { isolate: "worktree" });
+  assert.equal(res.isolation_mode, "worktree", "it still starts");
+  const at = h.delegations.list()[0].worktreePath!;
+  assert.equal(fs.readFileSync(path.join(at, ".env"), "utf8"), "A=1");
+  assert.match(res.checkout_warning, /Not every file.*\.env\.local.*\.env\.development\.local: it's a symlink/);
+});
+
+test("limits that mean nothing are refused, and ones over the most are reduced out loud", async (t) => {
+  const h = api(t, repository());
+  for (const limits of [{ max_turns: 0 }, { max_turns: 2.5 }, { max_turns: "3" }, { max_duration_minutes: -1 }, { max_duration_minutes: Number.NaN }]) {
+    await assert.rejects(h.spawn("manager", limits), (e: { status?: number; code?: string }) => e.status === 400 && e.code === "invalid_limit", JSON.stringify(limits));
+  }
+  assert.equal(h.delegations.list().length, 0);
+  const made = await h.spawn("manager", { max_turns: 500, max_duration_minutes: 30 });
+  assert.deepEqual(made.limits, { max_duration_minutes: 30, max_turns: 200 });
+  assert.match(made.limit_note, /max_turns was reduced from 500 to 200/);
+  assert.doesNotMatch(made.limit_note, /minutes/);
+  const { maxTurns, maxDurationMs } = h.delegations.list()[0].guardrails!;
+  assert.deepEqual({ maxTurns, maxDurationMs }, { maxTurns: 200, maxDurationMs: 30 * 60_000 });
+});
+
+test("a manager can't open more agents than its approved plan has, until that plan's work is over", async (t) => {
+  const h = api(t, repository());
+  h.server.planApproved("manager", 2);
+  await h.spawn("manager", { role: "researcher" });
+  const last = await h.spawn("manager", { role: "researcher" });
+  const over = () => assert.rejects(h.spawn("manager", { role: "researcher" }), (e: { status?: number; code?: string }) => e.status === 409 && e.code === "plan_cap_reached");
+  await over();
+  assert.equal(h.server.planFull("manager"), true);
+  // A word from the person while they work isn't the end of the plan.
+  h.server.planMayBeOver("manager");
+  await over();
+  for (const rec of h.delegations.list()) h.delegations.completeAttempt(rec.delegationId, rec.attemptId, { ok: true });
+  h.server.planMayBeOver("manager");
+  assert.equal((await h.spawn("manager", { role: "researcher" })).ok, true);
+  assert.ok(last.id);
+});
+
+test("outside git a worker shares the folder, and says so", async (t) => {
+  const folder = fs.mkdtempSync(path.join(root, "plain-"));
+  const res = await api(t, folder).spawn("manager", { role: "implementor" });
+  assert.equal(res.isolation_mode, "non_git");
+  assert.match(res.checkout_warning, /isn't in a git repository/);
 });
 
 test("P1-9: writers are counted by what their tools allow, not by what they're called", async (t) => {

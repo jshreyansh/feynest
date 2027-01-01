@@ -217,7 +217,7 @@ const TASK_USAGE =
   "  task approve <id> <what you'd do> [--why <w>]\n" +
   "  task request-agent <id> --open claude|codex|opencode|antigravity | --to <terminal>  --message <m> [--no-answer] [--why <w>]\n" +
   "  task suggest <id> [--title <t>] [--body <b>] [--done-when <line>]... [--leave-alone <l>]\n" +
-  "  task finish <id> --summary <s> [--checked <line>=<how>]... [--how <how you checked, with no lines>] [--unchecked <line>=<why>]... [--left <l>] [--unsure <u>] [--sensitive <s>] [--taste] [--check] [--take-over]\n" +
+  "  task finish <id> --summary <s> [--checked <line>=<how>]... [--how <how you checked, with no lines>] [--unchecked <line>=<why>]... [--show <line>=<picture or recording>]... [--test <line>=<command you ran>]... [--left <l>] [--unsure <u>] [--sensitive <s>] [--taste] [--check] [--take-over]\n" +
   "  task going <id>                          (your turn ended, but something you started is still running)\n" +
   "  task hand-over <id> --to <terminal> [--part <p>] [--note <n>]   (workdesk manager)";
 
@@ -290,7 +290,11 @@ async function runTaskCommand(command: string | undefined, rest: string[]): Prom
     show(
       await call("finish", {
         summary: flagOf(rest, "--summary") ?? stop("--summary is required: say what you did"),
-        lines: [...pairs("--checked", true), ...pairs("--unchecked", false)],
+        lines: [...pairs("--checked", true), ...pairs("--unchecked", false)].map((l) => {
+          const shown = pairs("--show", true).flatMap((p) => (p.line === l.line && p.how ? [path.resolve(p.how)] : []));
+          const test = pairs("--test", true).find((p) => p.line === l.line)?.how;
+          return { ...l, ...(shown.length ? { show: shown } : {}), ...(test ? { test } : {}) };
+        }),
         checked: flagOf(rest, "--how"),
         left: flagOf(rest, "--left"), unsure: flagOf(rest, "--unsure"), sensitive: flagOf(rest, "--sensitive"),
         taste: rest.includes("--taste"), wants_check: rest.includes("--check"), take_over: rest.includes("--take-over"),

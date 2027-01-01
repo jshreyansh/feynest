@@ -9,10 +9,11 @@ import { goToNote, useNotes } from "../board/notes";
 import { useCanvasRegistryStore } from "../stores/canvasRegistryStore";
 import { useProjectStore } from "../stores/projectStore";
 import { useRecordPlaceStore } from "../stores/recordPlaceStore";
-import { attachToTask, changeTask, deleteTask, goToTerminal, openTask, sayOnTask, sendTaskNow, showTaskOnCanvas, stopTask, takeOffCanvas } from "./taskActions";
+import { attachToTask, changeTask, checkTaskProof, deleteTask, goToTerminal, openTask, sayOnTask, sendTaskNow, showTaskOnCanvas, stopTask, takeOffCanvas } from "./taskActions";
 import { AskButton, AskFoot, AskHead, AskWords } from "../components/ask/AskCard";
 import { useAutoGrow } from "../hooks/useAutoGrow";
 import { AgentMark, HandOverButton } from "./HandOver";
+import { LineProof } from "./LineProof";
 import { ReportFacts, TaskAsks } from "./TaskAsks";
 import { BoardAskCard } from "../board/CanvasAskCard";
 import { useShownColumn, useTaskCanvasRequests } from "../attention/waiting";
@@ -451,6 +452,9 @@ function Fields({ task }: { task: Task }) {
 function DoneWhen({ task, focus }: { task: Task; focus?: boolean }) {
   const t = useT();
   const change = (c: Parameters<typeof changeTask>[1]) => changeTask(task, c);
+  const { workdesk, id, closed } = task;
+  // Closed work keeps the proof it was closed on; what's open is held to the files there now.
+  useEffect(() => void (closed ? undefined : checkTaskProof({ workdesk, id })), [workdesk, id, closed]);
   return (
     <Section title={t.tb.doneWhen}>
       {task.doneWhen.map((l, i) => (
@@ -458,14 +462,7 @@ function DoneWhen({ task, focus }: { task: Task; focus?: boolean }) {
           <span aria-hidden="true" className="tc-tk-tick" data-src={l.proof?.src} />
           <span className="min-w-0 flex-1">
             <LineField value={l.text} label={t.tb.doneWhen} onSave={(text) => void change({ op: "line", change: { op: "text", id: l.id, text } })} />
-            {l.proof && (
-              <span className="block text-[12.5px]">
-                <span className="tc-tk-src" data-src={l.proof.src}>
-                  {t.tb.sources[l.proof.src]}
-                </span>{" "}
-                <span className="text-[var(--text-metadata)]">{l.proof.text}</span>
-              </span>
-            )}
+            {l.proof && <LineProof task={task} proof={l.proof} />}
           </span>
           <LineTools
             onUp={i > 0 ? () => void change({ op: "line", change: { op: "move", id: l.id, by: -1 } }) : undefined}

@@ -1290,6 +1290,12 @@ export class BrowserService {
     return this.state(cardId);
   }
 
+  /** A tile's page for the person's own use of it; null for a connected tab, or one that isn't open. */
+  async pageOfCard(cardId: string): Promise<GuestPage | null> {
+    const ctx = await this.deps.context(cardId);
+    return ctx.exists && ctx.binding?.kind === "managed" ? this.guest(ctx.webContentsId) : null;
+  }
+
   cardIdOfPage(pageId: number): string | null {
     return this.cardOfPage.get(pageId) ?? null;
   }

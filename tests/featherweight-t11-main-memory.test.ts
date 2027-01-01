@@ -531,11 +531,14 @@ test("B6: session-search-index caps fileCache at LRU 2000 entries", async () => 
 
 test("B6: ApiServer.forgetTerminal cleans per-terminal maps and changeWorktrees cleans worktreeGit on settle", async () => {
   // Inspect forgetTerminal via prototype on a lightweight mock shape of ApiServer's private maps.
+  const forgotten: string[] = [];
   const fakeServer = {
     launchBriefs: new Map([["term-x", { at: "now" }]]),
     lastTurnState: new Map([["term-x", "turn_complete"]]),
     chatAsksWaiting: new Map([["term-x", [{ askId: "a1", text: "hi", from: { kind: "terminal", id: "t2" } }]]]),
     movingAgents: new Map([["term-x", true]]),
+    deps: { secretShield: { forget: (id: string) => forgotten.push(`secrets ${id}`) } },
+    workerAdmission: { planEnded: (id: string) => forgotten.push(`plan ${id}`) },
   };
   ApiServer.prototype.forgetTerminal.call(fakeServer, "term-x");
 
@@ -543,6 +546,7 @@ test("B6: ApiServer.forgetTerminal cleans per-terminal maps and changeWorktrees 
   assert.equal(fakeServer.lastTurnState.size, 0);
   assert.equal(fakeServer.chatAsksWaiting.size, 0);
   assert.equal(fakeServer.movingAgents.size, 0);
+  assert.deepEqual(forgotten, ["secrets term-x", "plan term-x"]);
 
   // changeWorktrees should clean worktreeGit even when git fails.
   const nonGitDir = fs.mkdtempSync(path.join(os.tmpdir(), "feynest-t11-nongit-"));

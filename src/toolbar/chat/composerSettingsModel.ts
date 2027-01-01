@@ -35,6 +35,25 @@ export function settingsView(t: Pick<ChatTranscript, "capabilities" | "settings"
   return { models: effectiveModels, model, efforts, effort, modes, mode, stillIn };
 }
 
+/** Each chat's mode before Plan first was turned on, for turning it off again. */
+const beforePlan = new Map<string, string>();
+
+/**
+ * Plan first: the chat's own Plan mode, one click away. It holds no state of
+ * its own, so it always says what the mode chip says. Null when the agent has
+ * no Plan mode. `next` is the mode a click picks.
+ */
+export function planFirst(chatId: string, modes: readonly { id: string }[], mode: string | null): { on: boolean; next: string } | null {
+  if (!modes.some((m) => m.id === "plan")) return null;
+  if (mode !== "plan") {
+    if (mode) beforePlan.set(chatId, mode);
+    return { on: false, next: "plan" };
+  }
+  const before = beforePlan.get(chatId);
+  const back = modes.find((m) => m.id === before) ?? modes.find((m) => m.id === "default") ?? modes.find((m) => m.id !== "plan" && !modeIsFullAccess(m.id));
+  return back ? { on: true, next: back.id } : null;
+}
+
 /** Whether an approval card can offer Auto: the agent has an Auto mode and the chat isn't in it. */
 export function canSwitchToAuto(t: Pick<ChatTranscript, "capabilities" | "settings">): boolean {
   return !!t.capabilities?.modes.some((m) => m.id === "auto") && t.settings.mode !== "auto";

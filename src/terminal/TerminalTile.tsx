@@ -2,6 +2,8 @@
 import { JobOutputTile } from "../toolbar/chat/JobOutputTile";
 import { CanvasAskStrip } from "../board/CanvasAskCard";
 import { useCanvasRequests } from "../board/canvasRequests";
+import { SecretAskStrip } from "../components/ask/SecretAskCard";
+import { useSecretAsks } from "../stores/secretAskStore";
 import { openFolderPlace } from "../actions/folderTools";
 import { StartedWithMemory } from "../components/StartedWithMemory";
 import { lazy, Suspense, useEffect, useRef, useCallback, useState } from "react";
@@ -326,7 +328,8 @@ export function TerminalTile({
   // own chat lives in the panel instead).
   const isManagerTile = useCanvasRegistryStore((s) => s.canvases.some((c) => c.workspaceManagerTerminalId === terminal.id));
   const chatSession = !!terminal.chatMode && !isManagerTile;
-  const asksYou = useCanvasRequests(terminal.id).length > 0;
+  const stopped = useSecretAsks(terminal.id).length > 0;
+  const asksYou = useCanvasRequests(terminal.id).length > 0 || stopped;
   const chatNeedsYou = useManagerChatStore((s) => {
     if (!terminal.chatMode) return false;
     const transcript = s.transcripts[terminal.id];
@@ -1189,6 +1192,7 @@ export function TerminalTile({
 
       {/* In a chat it's a card above the message box. */}
       {!terminal.chatMode && !showClaudeCloudChat && !terminal.minimized && <CanvasAskStrip terminalId={terminal.id} />}
+      {!terminal.chatMode && !showClaudeCloudChat && !terminal.minimized && <SecretAskStrip terminalId={terminal.id} />}
       {!terminal.chatMode && !showClaudeCloudChat && !terminal.minimized && <CloudSessionBar terminalId={terminal.id} />}
 
       {pendingSwitch && !terminal.minimized && (

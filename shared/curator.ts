@@ -92,7 +92,7 @@ export interface CuratorTidyDiff {
   createdAt: string;
   workdeskId: string | null;
   scope: "you" | "workdesk" | "folder" | "worktree";
-  kind: "merge_duplicates" | "supersede_stale";
+  kind: "merge_duplicates" | "supersede_stale" | "architecture_map";
   title: string;
   why: string;
   targetFilePath: string;

@@ -1,4 +1,3 @@
-import { Dropdown, Checkbox, Segmented, Switch, Modal } from "./ui/parts";
 import { useEffect, useMemo, useState } from "react";
 import {
   Check,
@@ -28,6 +27,7 @@ import {
   type FolderWorkspaceMode,
   type LocalFolderSettings,
 } from "../../shared/folder-config";
+import { addScripts, type FolderFix } from "../../shared/folder-checkup";
 import type { ProfileHarnessId } from "../../shared/harness-profiles";
 import { useFolderConfigStore, type FolderSettingsTab } from "../stores/folderConfigStore";
 import { useHarnessProfilesStore, selectEnabledProfiles } from "../stores/harnessProfilesStore";
@@ -40,6 +40,10 @@ import {
   formatRepoConfigLabel,
   runFolderScript,
 } from "../actions/folderLifecycle";
+import { Button, Checkbox, Dropdown, IconButton, Modal, Segmented, StatusChip, Switch, TextInput } from "./ui/parts";
+import { Blank, Block, Item, List, Note, OptionCards } from "./settings/settingsKit";
+import "./settings/settings.css";
+import { FolderCheckup } from "./FolderCheckup";
 import { confirmAsync } from "./ui/confirmAsync";
 import { useT } from "../i18n/useT";
 import { useEditorItems } from "../editors/useEditorItems";
@@ -82,30 +86,7 @@ function parseDefaultAgentValue(raw: string): FolderDefaultAgent | null {
   return null;
 }
 
-function kindPillStyle(kind: FolderScriptKind): { bg: string; color: string } {
-  switch (kind) {
-    case "setup":
-      return {
-        bg: "color-mix(in srgb, var(--status-warn-ink) 14%, transparent)",
-        color: "var(--text-primary)",
-      };
-    case "dev":
-      return {
-        bg: "color-mix(in srgb, var(--status-ok-ink) 14%, transparent)",
-        color: "var(--status-ok-ink)",
-      };
-    case "archive":
-      return {
-        bg: "color-mix(in srgb, var(--status-err-ink) 14%, transparent)",
-        color: "var(--status-err-ink)",
-      };
-    default:
-      return {
-        bg: "color-mix(in srgb, var(--text-primary) 7%, transparent)",
-        color: "var(--text-secondary)",
-      };
-  }
-}
+const BUILT_IN_AGENTS = [["claude", "Claude Code"], ["codex", "Codex"], ["antigravity", "Antigravity"], ["opencode", "OpenCode"]] as const;
 
 export function FolderSettingsModalHost() {
   const modal = useFolderConfigStore((s) => s.modal);
@@ -554,18 +535,7 @@ function FolderSettingsModal({
   };
 
   const importDetectedScript = (detected: FolderScript) => {
-    setScripts((prev) => {
-      if (prev.some((s) => s.command === detected.command && s.name === detected.name)) {
-        return prev;
-      }
-      let id = detected.id;
-      let suffix = 2;
-      while (prev.some((s) => s.id === id)) {
-        id = `${detected.id}-${suffix}`;
-        suffix += 1;
-      }
-      return [...prev, { ...detected, id, source: "local" }];
-    });
+    setScripts((prev) => addScripts(prev, [detected]));
     setScriptsTouched(true);
   };
 
@@ -609,6 +579,29 @@ function FolderSettingsModal({
     return parts.join(" · ");
   }, [config]);
 
+  const appliedFix = (fix: FolderFix, updated: EffectiveFolderConfig) => {
+    // It's saved already. Here it only joins what's being edited, so nothing waiting to be saved is lost.
+    setConfig(updated);
+    if (fix.kind === "scripts") {
+      setScripts((prev) => addScripts(prev, fix.scripts));
+      setScriptsTouched(true);
+    } else if (fix.kind === "copy") {
+      setCopyFiles((prev) => [...new Set([...prev, ...fix.files])]);
+      setCopyFilesTouched(true);
+    }
+  };
+
+  const addAction = () => {
+    void ensureScriptsTrustedForEditing().then((ok) => {
+      if (ok) setEditingScript(emptyScriptDraft());
+    });
+  };
+
+  const accountRows = [
+    { harness: "claude" as const, name: "Claude Code", label: "Default Claude Code account for folder", none: "Use global Claude default", list: claudeAccounts },
+    { harness: "codex" as const, name: "Codex", label: "Default Codex account for folder", none: "Use global Codex default", list: codexAccounts },
+  ].filter((row) => row.list.length > 1);
+
   return (
     <Modal open onClose={() => editingScript ? setEditingScript(null) : onClose()}
       title={`Folder Settings — ${projectName}`} hideHeader width="min(680px, 92vw)"
@@ -616,626 +609,370 @@ function FolderSettingsModal({
         {/* Header */}
         <div className="flex items-start justify-between gap-4 border-b border-[var(--divider)] px-6 py-4">
           <div className="flex min-w-0 items-center gap-3">
-            <span
-              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-[var(--divider-strong)]"
-              style={{
-                background: "var(--surface-card)",
-                color: "var(--text-primary)",
-              }}
-            >
-              {effectiveIsGit ? <FolderGit2 size={18} /> : <FolderOpen size={18} />}
+            <span className="st-tile" aria-hidden="true">
+              {effectiveIsGit ? <FolderGit2 size={16} strokeWidth={1.75} /> : <FolderOpen size={16} strokeWidth={1.75} />}
             </span>
             <div className="min-w-0">
-              <h2 className="truncate text-[15px] font-semibold tracking-[-0.01em] text-[var(--text-primary)]">
+              <h2 className="truncate text-[length:var(--text-md)] font-medium text-[var(--text-primary)]">
                 Folder Settings — {projectName}
               </h2>
-              <p className="tc-mono truncate text-[11.5px] text-[var(--text-muted)]" title={folderPath}>
-                {folderPath}
-              </p>
+              <p className="st-code truncate" title={folderPath}>{folderPath}</p>
             </div>
           </div>
-          <button
-            type="button"
-            onClick={onClose}
-            aria-label="Close folder settings"
-            className="tc-btn tc-sq-sm inline-flex h-7 w-7 shrink-0 items-center justify-center text-[var(--text-muted)] hover:bg-[var(--surface-card-hover)] hover:text-[var(--text-primary)]"
-          >
-            <X size={15} />
-          </button>
+          <IconButton label="Close folder settings" onClick={onClose}>
+            <X size={15} strokeWidth={1.75} />
+          </IconButton>
         </div>
 
         {/* Tabs + Provenance bar */}
         <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--divider)] px-6 py-2.5">
           <Segmented value={tab} onChange={setTab} label="Folder settings sections" options={[
             {value: "defaults", label: "Defaults"},
-            {value: "scripts", label: <>Actions &amp; Worktrees{scripts.length > 0 && <span className="ml-1.5 text-[11px] opacity-70">{scripts.length}</span>}</>},
+            {value: "scripts", label: <>Actions &amp; Worktrees{scripts.length > 0 && <span className="st-block-count ml-1.5">{scripts.length}</span>}</>},
           ]} />
-          <span className="tc-mono rounded-full border border-[var(--divider)] px-2.5 py-0.5 text-[11px] text-[var(--text-muted)]">
-            {provenanceLabel}
-          </span>
+          <span className="tc-meta">{provenanceLabel}</span>
         </div>
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto px-6 py-5">
           {tab === "defaults" ? (
-            <div className="flex flex-col gap-5">
-              {/* Folder shortcuts & sidebar pinning (merged from folder row options) */}
-              <div className="flex flex-col gap-3 rounded-xl border border-[var(--divider)] p-4">
-                <div className="flex items-center justify-between gap-3">
-                  <div className="flex min-w-0 items-center gap-2">
-                    <Pin size={14} className="shrink-0 text-[var(--text-muted)]" />
-                    <div className="min-w-0">
-                      <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
-                        Pin folder to top
-                      </div>
-                      <div className="text-[11.5px] text-[var(--text-muted)]">
-                        Keep {projectName} pinned at the top of the sidebar folder list.
-                      </div>
-                    </div>
-                  </div>
-                  <Switch
-                    checked={isPinned}
-                    onChange={handleTogglePin}
-                    label={isPinned ? `Unpin ${projectName}` : `Pin ${projectName} to top`}
-                  />
-                </div>
-                <div className="flex flex-wrap items-center gap-2 border-t border-[var(--divider)] pt-3">
-                  {project && (
-                    <button
-                      type="button"
-                      data-tone="neutral"
-                      onClick={handleNewTerminal}
-                      className="tc-btn !h-7 !px-2.5 !text-[12px]"
-                    >
-                      <Terminal size={12} /> {t.panel_new_terminal}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    data-tone="neutral"
-                    onClick={handleCopyPath}
-                    className="tc-btn !h-7 !px-2.5 !text-[12px]"
-                  >
-                    {copiedPath ? <Check size={12} /> : <Copy size={12} />}
-                    {copiedPath ? "Copied" : "Copy path"}
-                  </button>
-                  {openInEditors.map((item) => (
-                    <button
-                      key={item.label}
-                      type="button"
-                      data-tone="neutral"
-                      onClick={item.onClick}
-                      className="tc-btn !h-7 !px-2.5 !text-[12px]"
-                    >
-                      <ExternalLink size={12} /> {item.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Default Agent / Profile */}
-              <div className="flex flex-col gap-1.5">
-                <label className="text-[12.5px] font-medium text-[var(--text-primary)]">
-                  Default Agent or Profile
-                </label>
-                <Dropdown label="Default agent or profile" value={defaultAgentValue} onChange={(next) => {
-                    setDefaultAgentValue(next);
-                    setDefaultAgentTouched(true);
-                  }} options={[{value:"",label:"Use global default (no folder override)"}, ...["claude","codex","antigravity","opencode"].map((id)=>({value: "harness:"+id,label: ({claude:"Claude Code",codex:"Codex",antigravity:"Antigravity",opencode:"OpenCode"})[id]!,detail:"Built-in Agents"})), ...enabledProfiles.map(p=>({value: "profile:"+p.id,label:p.label+" ("+p.harnessId+")",detail:"Named Harness Profiles"})), ...enabledCustomAgents.map(a=>({value:"custom:"+a.id,label:a.name+" ("+a.protocol.toUpperCase()+")",detail:"ACP & Custom CLIs"}))]}  />
-                <p className="text-[11.5px] text-[var(--text-muted)]">
-                  Highlighted at the top of this folder&apos;s + menu and auto-launched in new worktrees.
-                </p>
-              </div>
-
-              {/* Per-Folder Sign-in Accounts (Unified with T-105) */}
-              {(claudeAccounts.length > 1 || codexAccounts.length > 1) && (
-                <div className="rounded-xl border border-[var(--divider)] p-4">
-                  <div className="mb-2.5 text-[12.5px] font-medium text-[var(--text-primary)]">
-                    Default Sign-in Accounts for This Folder
-                  </div>
-                  <div className="flex flex-col gap-2.5">
-                    {claudeAccounts.length > 1 && (
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="text-[12px] text-[var(--text-secondary)]">Claude Code</span>
-                        <Dropdown label="Default Claude Code account for folder" value={currentFolderAccounts.claude ?? ""} onChange={(next) => {
-                            void setFolderAccountDefault(
-                              folderPath,
-                              "claude",
-                              next || null,
-                            );
-                          }} options={[{value: "", label: ["Use global Claude default"].join(" ").trim()},
-...(claudeAccounts.map((a) => (
-                            ({value: a.id, label: [(a.label),(a.email ? `(${a.email})` : "")].join(" ").trim()})
-                          )))]}  />
-                      </div>
-                    )}
-                    {codexAccounts.length > 1 && (
-                      <div className="flex items-center justify-between gap-3">
-                        <span className="text-[12px] text-[var(--text-secondary)]">Codex</span>
-                        <Dropdown label="Default Codex account for folder" value={currentFolderAccounts.codex ?? ""} onChange={(next) => {
-                            void setFolderAccountDefault(
-                              folderPath,
-                              "codex",
-                              next || null,
-                            );
-                          }} options={[{value: "", label: ["Use global Codex default"].join(" ").trim()},
-...(codexAccounts.map((a) => (
-                            ({value: a.id, label: [(a.label),(a.email ? `(${a.email})` : "")].join(" ").trim()})
-                          )))]}  />
-                      </div>
-                    )}
-                  </div>
-                </div>
+            <div className="flex flex-col gap-6">
+              {config && (
+                <FolderCheckup
+                  folderPath={folderPath}
+                  config={config}
+                  beforeScripts={ensureScriptsTrustedForEditing}
+                  onFixed={appliedFix}
+                  onAddAction={() => {
+                    setTab("scripts");
+                    addAction();
+                  }}
+                />
               )}
+
+              {/* Folder shortcuts & sidebar pinning (merged from folder row options) */}
+              <Block title="This folder">
+                <List>
+                  <Item
+                    icon={Pin}
+                    title="Pin folder to top"
+                    meta={`Keep ${projectName} pinned at the top of the sidebar folder list.`}
+                    actions={<Switch checked={isPinned} onChange={handleTogglePin} label={isPinned ? `Unpin ${projectName}` : `Pin ${projectName} to top`} />}
+                  />
+                  <div className="flex flex-wrap items-center gap-2 px-3.5 py-2.5">
+                    {project && (
+                      <Button leading={<Terminal size={13} strokeWidth={1.75} />} onClick={handleNewTerminal}>{t.panel_new_terminal}</Button>
+                    )}
+                    <Button leading={copiedPath ? <Check size={13} strokeWidth={1.75} /> : <Copy size={13} strokeWidth={1.75} />} onClick={handleCopyPath}>
+                      {copiedPath ? "Copied" : "Copy path"}
+                    </Button>
+                    {openInEditors.map((item) => (
+                      <Button key={item.label} leading={<ExternalLink size={13} strokeWidth={1.75} />} onClick={item.onClick}>{item.label}</Button>
+                    ))}
+                  </div>
+                </List>
+              </Block>
+
+              {/* Default Agent / Profile, and per-folder sign-in accounts (T-105) */}
+              <Block title="Agents">
+                <List>
+                  <Item
+                    title="Default Agent or Profile"
+                    meta={<>Highlighted at the top of this folder&apos;s + menu and auto-launched in new worktrees.</>}
+                    actions={
+                      <Dropdown label="Default agent or profile" value={defaultAgentValue} onChange={(next) => {
+                        setDefaultAgentValue(next);
+                        setDefaultAgentTouched(true);
+                      }} options={[
+                        { value: "", label: "Use global default (no folder override)" },
+                        ...BUILT_IN_AGENTS.map(([id, label]) => ({ value: `harness:${id}`, label, detail: "Built-in Agents" })),
+                        ...enabledProfiles.map((p) => ({ value: `profile:${p.id}`, label: `${p.label} (${p.harnessId})`, detail: "Named Harness Profiles" })),
+                        ...enabledCustomAgents.map((a) => ({ value: `custom:${a.id}`, label: `${a.name} (${a.protocol.toUpperCase()})`, detail: "ACP & Custom CLIs" })),
+                      ]} />
+                    }
+                  />
+                  {accountRows.map((row) => (
+                    <Item
+                      key={row.harness}
+                      title={`${row.name} account`}
+                      meta="Default sign-in account for this folder"
+                      actions={
+                        <Dropdown label={row.label} value={currentFolderAccounts[row.harness] ?? ""} onChange={(next) => {
+                          void setFolderAccountDefault(folderPath, row.harness, next || null);
+                        }} options={[
+                          { value: "", label: row.none },
+                          ...row.list.map((a) => ({ value: a.id, label: a.email ? `${a.label} (${a.email})` : a.label })),
+                        ]} />
+                      }
+                    />
+                  ))}
+                </List>
+              </Block>
 
               {/* Git Tracking / Workspace Mode & Base Branch */}
               {!effectiveIsGit ? (
-                <div className="flex items-center justify-between gap-4 rounded-xl border border-[var(--divider)] p-4">
-                  <div className="flex min-w-0 items-start gap-2.5">
-                    <FolderGit2 size={16} className="mt-0.5 shrink-0 text-[var(--text-muted)]" />
-                    <div className="min-w-0">
-                      <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
-                        {t.nav_not_git}
-                      </div>
-                      <div className="mt-0.5 text-[11.5px] text-[var(--text-muted)]">
-                        Initialize git in this folder to unlock Changes, History, and isolated worktrees.
-                      </div>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    data-tone="neutral"
-                    disabled={settingUpGit}
-                    onClick={handleInitGit}
-                    title={t.nav_git_setup_hint}
-                    className="tc-btn shrink-0"
-                  >
-                    <GitBranch size={13} />
-                    {settingUpGit ? "Setting up…" : `${t.nav_git_setup} git`}
-                  </button>
-                </div>
+                <List>
+                  <Item
+                    icon={FolderGit2}
+                    title={t.nav_not_git}
+                    meta="Initialize git in this folder to unlock Changes, History, and isolated worktrees."
+                    actions={
+                      <Button leading={<GitBranch size={13} strokeWidth={1.75} />} disabled={settingUpGit} onClick={handleInitGit} title={t.nav_git_setup_hint}>
+                        {settingUpGit ? "Setting up…" : `${t.nav_git_setup} git`}
+                      </Button>
+                    }
+                  />
+                </List>
               ) : (
                 <>
-                  <div className="flex flex-col gap-2">
-                    <span className="text-[12.5px] font-medium text-[var(--text-primary)]">
-                      Default Workspace Mode
-                    </span>
-                    <div className="grid grid-cols-2 gap-2.5">
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setWorkspaceMode("local");
-                          setWorkspaceModeTouched(true);
-                        }}
-                        className="flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-colors"
-                        style={{
-                          borderColor:
-                            workspaceMode === "local" ? "var(--divider-strong)" : "var(--divider)",
-                          background:
-                            workspaceMode === "local"
-                              ? "var(--surface-card)"
-                              : "transparent",
-                        }}
-                      >
-                        <span className="text-[13px] font-medium text-[var(--text-primary)]">
-                          Current checkout
-                        </span>
-                        <span className="text-[11.5px] text-[var(--text-muted)]">
-                          Start chats directly in this folder&apos;s active branch.
-                        </span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setWorkspaceMode("worktree");
-                          setWorkspaceModeTouched(true);
-                        }}
-                        className="flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-colors"
-                        style={{
-                          borderColor:
-                            workspaceMode === "worktree" ? "var(--divider-strong)" : "var(--divider)",
-                          background:
-                            workspaceMode === "worktree"
-                              ? "var(--surface-card)"
-                              : "transparent",
-                        }}
-                      >
-                        <span className="flex items-center gap-1.5 text-[13px] font-medium text-[var(--text-primary)]">
-                          <GitBranch size={13} /> New git worktree
-                        </span>
-                        <span className="text-[11.5px] text-[var(--text-muted)]">
-                          Isolate each task on its own branch with its own port.
-                        </span>
-                      </button>
-                    </div>
-                  </div>
+                  <Block title="Default Workspace Mode">
+                    <OptionCards
+                      label="Default Workspace Mode"
+                      columns={2}
+                      value={workspaceMode}
+                      onChange={(next) => {
+                        setWorkspaceMode(next);
+                        setWorkspaceModeTouched(true);
+                      }}
+                      options={[
+                        { value: "local", label: "Current checkout", tile: <span className="st-tile" aria-hidden="true"><FolderOpen size={15} strokeWidth={1.75} /></span>, hint: <span className="whitespace-normal">Start chats directly in this folder&apos;s active branch.</span> },
+                        { value: "worktree", label: "New git worktree", tile: <span className="st-tile" aria-hidden="true"><GitBranch size={15} strokeWidth={1.75} /></span>, hint: <span className="whitespace-normal">Isolate each task on its own branch with its own port.</span> },
+                      ]}
+                    />
+                  </Block>
 
-                  <div className="flex flex-col gap-1.5">
-                    <label className="text-[12.5px] font-medium text-[var(--text-primary)]">
-                      Default Base Branch (for new worktrees)
-                    </label>
-                    <Dropdown label="Default base branch" value={baseBranch} onChange={(next) => {
-                        setBaseBranch(next);
-                        setBaseBranchTouched(true);
-                      }} options={[{value: "", label: ["Current HEAD branch"].join(" ").trim()},
-...(branches.map((b) => (
-                        ({value: b, label: [(b)].join(" ").trim()})
-                      )))]}  />
-                  </div>
-
-                  {/* Worktree automation checkboxes */}
-                  <div className="flex flex-col gap-2.5 rounded-xl border border-[var(--divider)] p-4">
-                    <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
-                      Worktree Lifecycle
-                    </div>
-                    <Checkbox checked={autoSetupWorktrees} onChange={(checked) => {
+                  <Block title="Worktree Lifecycle">
+                    <List>
+                      <Item
+                        title="Default Base Branch (for new worktrees)"
+                        actions={
+                          <Dropdown label="Default base branch" value={baseBranch} onChange={(next) => {
+                            setBaseBranch(next);
+                            setBaseBranchTouched(true);
+                          }} options={[{ value: "", label: "Current HEAD branch" }, ...branches.map((b) => ({ value: b, label: b }))]} />
+                        }
+                      />
+                      <div className="flex flex-col gap-2.5 px-3.5 py-3">
+                        <Checkbox checked={autoSetupWorktrees} onChange={(checked) => {
                           setAutoSetupWorktrees(checked);
                           setAutoSetupTouched(true);
-                        }}  label={<><span>Automatically run Setup scripts when creating a new worktree</span></>} />
-                    <Checkbox checked={waitForSetupBeforeAgent} onChange={(checked) => {
+                        }} label="Automatically run Setup scripts when creating a new worktree" />
+                        <Checkbox checked={waitForSetupBeforeAgent} onChange={(checked) => {
                           setWaitForSetupBeforeAgent(checked);
                           setWaitForSetupTouched(true);
-                        }} disabled={!autoSetupWorktrees} label={<><span>
-                        Wait for Setup to finish before launching the agent (prevents missing dependency errors)
-                      </span></>} />
-                    <Checkbox checked={openDefaultAgentOnWorktree} onChange={(checked) => {
+                        }} disabled={!autoSetupWorktrees} label="Wait for Setup to finish before launching the agent (prevents missing dependency errors)" />
+                        <Checkbox checked={openDefaultAgentOnWorktree} onChange={(checked) => {
                           setOpenDefaultAgentOnWorktree(checked);
                           setOpenDefaultAgentTouched(true);
-                        }}  label={<><span>Open a chat with this folder&apos;s default agent after creating a worktree</span></>} />
-                  </div>
+                        }} label={<>Open a chat with this folder&apos;s default agent after creating a worktree</>} />
+                      </div>
+                    </List>
+                  </Block>
                 </>
               )}
 
               {/* Remove folder from workdesk */}
               {project && (
-                <div
-                  className="flex items-center justify-between gap-4 rounded-xl border p-4"
-                  style={{
-                    borderColor: "color-mix(in srgb, var(--status-err-ink) 25%, transparent)",
-                  }}
-                >
-                  <div className="min-w-0">
-                    <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
-                      Remove from workdesk
-                    </div>
-                    <div className="mt-0.5 text-[11.5px] text-[var(--text-muted)]">
-                      Removes {projectName} from this workdesk. Your files on disk stay untouched.
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    data-tone="danger"
-                    onClick={() => void handleRemoveFolder()}
-                    className="tc-btn shrink-0"
-                  >
-                    <Trash2 size={13} /> {t.folder_remove_action}
-                  </button>
-                </div>
+                <List>
+                  <Item
+                    title="Remove from workdesk"
+                    meta={`Removes ${projectName} from this workdesk. Your files on disk stay untouched.`}
+                    actions={
+                      <Button tone="danger" leading={<Trash2 size={13} strokeWidth={1.75} />} onClick={() => void handleRemoveFolder()}>
+                        {t.folder_remove_action}
+                      </Button>
+                    }
+                  />
+                </List>
               )}
             </div>
           ) : (
-            <div className="flex flex-col gap-5">
+            <div className="flex flex-col gap-6">
               {/* Repo trust banner if repo scripts exist & aren't trusted yet */}
-              {config && config.repoScriptsHash && !config.repoScriptsTrusted && (
-                <div
-                  className="flex items-center justify-between gap-3 rounded-xl border px-4 py-3"
-                  style={{
-                    borderColor: "color-mix(in srgb, var(--status-warn-ink) 40%, transparent)",
-                    background: "var(--surface-card)",
-                  }}
-                >
-                  <div className="min-w-0 text-[12px] text-[var(--text-primary)]">
-                    <span className="font-medium">
-                      Scripts loaded from{" "}
-                      {config.repoConfigFormat
-                        ? formatRepoConfigLabel(config.repoConfigFormat)
-                        : "auto-detected project files"}
-                    </span>{" "}
-                    require your trust before running or customizing.
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void confirmAndTrustRepoScripts(projectName, folderPath, config).then(
-                        (updated) => {
+              {config && hasUntrustedScripts && (
+                <Note
+                  tone="warn"
+                  action={
+                    <Button
+                      tone="primary"
+                      leading={<ShieldCheck size={13} strokeWidth={1.75} />}
+                      onClick={() => {
+                        void confirmAndTrustRepoScripts(projectName, folderPath, config).then((updated) => {
                           if (updated) hydrateDraft(updated);
-                        },
-                      );
-                    }}
-                    className="tc-btn tc-sq-ctl inline-flex h-7 shrink-0 items-center gap-1.5 px-2.5 text-[12px] font-medium"
-                    style={{ background: "var(--status-warn-ink)", color: "var(--bg)" }}
-                  >
-                    <ShieldCheck size={13} /> Review &amp; Trust
-                  </button>
-                </div>
+                        });
+                      }}
+                    >
+                      Review &amp; Trust
+                    </Button>
+                  }
+                >
+                  <span className="font-medium">
+                    Scripts loaded from{" "}
+                    {config.repoConfigFormat ? formatRepoConfigLabel(config.repoConfigFormat) : "auto-detected project files"}
+                  </span>{" "}
+                  require your trust before running or customizing.
+                </Note>
               )}
 
               {/* Declarative untracked file copy (.env*, .worktreeinclude) */}
               {effectiveIsGit && (
-                <div className="flex flex-col gap-2.5 rounded-xl border border-[var(--divider)] p-4">
-                  <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
-                        Copy Untracked Files into New Worktrees
-                      </div>
-                      <div className="text-[11.5px] text-[var(--text-muted)]">
-                        No bash boilerplate needed — matched files are copied safely without overwriting tracked files.
-                      </div>
-                    </div>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {copyFiles.map((pattern) => (
-                      <span
-                        key={pattern}
-                        className="tc-mono inline-flex items-center gap-1.5 rounded-md border border-[var(--divider)] bg-[var(--bg)] px-2 py-0.5 text-[11.5px] text-[var(--text-primary)]"
-                      >
-                        {pattern}
-                        <button
-                          type="button"
-                          onClick={() => removeCopyPattern(pattern)}
-                          aria-label={`Remove ${pattern}`}
-                          className="text-[var(--text-muted)] hover:text-[var(--status-err-ink)]"
-                        >
-                          <X size={11} />
-                        </button>
-                      </span>
-                    ))}
-                    {copyFiles.length === 0 && (
-                      <span className="text-[11.5px] text-[var(--text-muted)]">
-                        None configured yet.
-                      </span>
-                    )}
-                  </div>
-                  {detectedEnvSuggestions.length > 0 && (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] text-[var(--text-muted)]">Detected:</span>
-                      {detectedEnvSuggestions.map((f) => (
-                        <button
-                          key={f}
-                          type="button"
-                          onClick={() => addCopyPattern(f)}
-                          className="tc-mono rounded-md border border-dashed border-[var(--border-hover)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:border-[var(--status-warn-ink)] hover:text-[var(--text-primary)]"
-                        >
-                          + {f}
-                        </button>
+                <Block
+                  title="Copy Untracked Files into New Worktrees"
+                  hint="No bash boilerplate needed — matched files are copied safely without overwriting tracked files."
+                >
+                  <List>
+                    <div className="flex flex-wrap items-center gap-1.5 px-3.5 py-3">
+                      {copyFiles.map((pattern) => (
+                        <span key={pattern} className="st-token st-code">
+                          {pattern}
+                          <IconButton label={`Remove ${pattern}`} onClick={() => removeCopyPattern(pattern)}>
+                            <X size={11} strokeWidth={1.75} />
+                          </IconButton>
+                        </span>
                       ))}
+                      {copyFiles.length === 0 && <span className="tc-meta">None configured yet.</span>}
                     </div>
-                  )}
-                  <div className="flex items-center gap-2 pt-0.5">
-                    <input
-                      value={newCopyPattern}
-                      onChange={(e) => setNewCopyPattern(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") {
-                          e.preventDefault();
-                          addCopyPattern(newCopyPattern);
-                        }
-                      }}
-                      placeholder=".env.local, config/*.secret.json…"
-                      className="tc-mono tc-sq-ctl h-8 flex-1 border border-[var(--divider)] bg-[var(--bg)] px-2.5 text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--focus-ring)]"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => addCopyPattern(newCopyPattern)}
-                      disabled={!newCopyPattern.trim()}
-                      className="tc-btn tc-sq-ctl inline-flex h-8 items-center gap-1 border border-[var(--divider)] px-2.5 text-[12px] text-[var(--text-primary)] hover:bg-[var(--surface-card-hover)] disabled:opacity-40"
-                    >
-                      <Plus size={12} /> Add
-                    </button>
-                  </div>
-                </div>
+                    {detectedEnvSuggestions.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5 px-3.5 py-2.5">
+                        <span className="tc-meta">Detected:</span>
+                        {detectedEnvSuggestions.map((f) => (
+                          <Button key={f} tone="quiet" onClick={() => addCopyPattern(f)}><span className="st-code">+ {f}</span></Button>
+                        ))}
+                      </div>
+                    )}
+                    <div className="flex items-center gap-2 px-3.5 py-2.5">
+                      <TextInput
+                        size="sm"
+                        value={newCopyPattern}
+                        onChange={(e) => setNewCopyPattern(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            addCopyPattern(newCopyPattern);
+                          }
+                        }}
+                        aria-label="File or pattern to copy"
+                        placeholder=".env.local, config/*.secret.json…"
+                        className="tc-mono min-w-0 flex-1"
+                      />
+                      <Button leading={<Plus size={13} strokeWidth={1.75} />} onClick={() => addCopyPattern(newCopyPattern)} disabled={!newCopyPattern.trim()}>Add</Button>
+                    </div>
+                  </List>
+                </Block>
               )}
 
               {/* Project Actions (Scripts) */}
-              <div className="flex flex-col gap-2.5">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <div className="text-[12.5px] font-medium text-[var(--text-primary)]">
-                      Project Actions
-                    </div>
-                    <div className="text-[11.5px] text-[var(--text-muted)]">
-                      1-click actions for this folder &amp; its worktrees. Receives{" "}
-                      <code className="tc-mono text-[11px] text-[var(--text-secondary)]">
-                        $FEYNEST_PORT
-                      </code>{" "}
-                      and{" "}
-                      <code className="tc-mono text-[11px] text-[var(--text-secondary)]">
-                        $FEYNEST_ROOT_PATH
-                      </code>
-                      .
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      void ensureScriptsTrustedForEditing().then((ok) => {
-                        if (ok) setEditingScript(emptyScriptDraft());
-                      });
-                    }}
-                    className="tc-btn tc-sq-ctl inline-flex h-7 shrink-0 items-center gap-1 border border-[var(--divider)] px-2.5 text-[12px] font-medium text-[var(--text-primary)] hover:bg-[var(--surface-card-hover)]"
-                  >
-                    <Plus size={12} /> Add Action
-                  </button>
-                </div>
-
+              <Block
+                title="Project Actions"
+                count={scripts.length}
+                hint={
+                  <>
+                    1-click actions for this folder &amp; its worktrees. Receives <code className="st-code">$FEYNEST_PORT</code> and{" "}
+                    <code className="st-code">$FEYNEST_ROOT_PATH</code>.
+                  </>
+                }
+                action={<Button leading={<Plus size={13} strokeWidth={1.75} />} onClick={addAction}>Add Action</Button>}
+              >
                 {/* Inline Add / Edit Script Editor */}
                 {editingScript && (
-                  <div
-                    className="flex flex-col gap-3 rounded-xl border p-4"
-                    style={{
-                      borderColor: "color-mix(in srgb, var(--status-warn-ink) 45%, transparent)",
-                      background: "var(--bg)",
-                    }}
-                  >
-                    <div className="grid grid-cols-[1fr_130px] gap-2.5">
-                      <input
-                        autoFocus
-                        value={editingScript.name}
-                        onChange={(e) => {
-                          const name = e.target.value;
-                          setEditingScript((prev) =>
-                            prev
-                              ? {
-                                  ...prev,
-                                  name,
-                                  kind: prev.isNew
-                                    ? inferScriptKind(name, prev.command)
-                                    : prev.kind,
-                                }
-                              : null,
-                          );
-                        }}
-                        placeholder="Action name (e.g. Dev, Setup, Test)"
-                        className="tc-btn tc-sq-ctl h-8 border border-[var(--divider)] bg-[var(--surface-card)] px-2.5 text-[12.5px] text-[var(--text-primary)] outline-none focus:border-[var(--focus-ring)]"
-                      />
-                      <Dropdown label="Folder action kind" value={editingScript.kind} onChange={(next) => {
-                          const kind = next as FolderScriptKind;
+                  <div className="st-list st-formcard">
+                    <div className="st-form">
+                      <div className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5">
+                        <TextInput
+                          size="sm"
+                          autoFocus
+                          aria-label="Action name"
+                          value={editingScript.name}
+                          onChange={(e) => {
+                            const name = e.target.value;
+                            setEditingScript((prev) =>
+                              prev ? { ...prev, name, kind: prev.isNew ? inferScriptKind(name, prev.command) : prev.kind } : null,
+                            );
+                          }}
+                          placeholder="Action name (e.g. Dev, Setup, Test)"
+                        />
+                        <Dropdown label="Folder action kind" value={editingScript.kind} onChange={(kind) => {
                           setEditingScript((prev) =>
                             prev
                               ? {
                                   ...prev,
                                   kind,
-                                  runOnWorktreeCreate:
-                                    kind === "setup" ? true : prev.runOnWorktreeCreate,
-                                  waitBeforeAgent:
-                                    kind === "setup" ? true : prev.waitBeforeAgent,
-                                  runOnWorktreeArchive:
-                                    kind === "archive" ? true : prev.runOnWorktreeArchive,
+                                  runOnWorktreeCreate: kind === "setup" ? true : prev.runOnWorktreeCreate,
+                                  waitBeforeAgent: kind === "setup" ? true : prev.waitBeforeAgent,
+                                  runOnWorktreeArchive: kind === "archive" ? true : prev.runOnWorktreeArchive,
                                 }
                               : null,
                           );
-                        }} options={[...(SCRIPT_KIND_OPTIONS.map((opt) => (
-                          ({value: opt.value, label: [(opt.label)].join(" ").trim()})
-                        )))]}  />
+                        }} options={SCRIPT_KIND_OPTIONS} />
+                      </div>
+                      <TextInput
+                        size="sm"
+                        aria-label="Command"
+                        value={editingScript.command}
+                        onChange={(e) => setEditingScript((prev) => (prev ? { ...prev, command: e.target.value } : null))}
+                        placeholder="Command (e.g. pnpm dev --port $FEYNEST_PORT)"
+                        className="tc-mono"
+                      />
+                      <TextInput
+                        size="sm"
+                        aria-label="Preview URL (optional)"
+                        value={editingScript.openBrowserUrl}
+                        onChange={(e) => setEditingScript((prev) => (prev ? { ...prev, openBrowserUrl: e.target.value } : null))}
+                        placeholder="Optional Preview URL (e.g. http://localhost:$FEYNEST_PORT)"
+                        className="tc-mono"
+                      />
+                      <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+                        <Checkbox checked={editingScript.runOnWorktreeCreate} onChange={(checked) =>
+                          setEditingScript((prev) =>
+                            prev ? { ...prev, runOnWorktreeCreate: checked, waitBeforeAgent: checked ? true : prev.waitBeforeAgent } : null,
+                          )} label="Auto on new worktree" />
+                        {editingScript.runOnWorktreeCreate && (
+                          <Checkbox checked={editingScript.waitBeforeAgent} onChange={(checked) =>
+                            setEditingScript((prev) => (prev ? { ...prev, waitBeforeAgent: checked } : null))} label="Wait before agent starts" />
+                        )}
+                        <Checkbox checked={editingScript.runOnWorktreeArchive} onChange={(checked) =>
+                          setEditingScript((prev) => (prev ? { ...prev, runOnWorktreeArchive: checked } : null))} label="Run on worktree archive" />
+                      </div>
                     </div>
-                    <input
-                      value={editingScript.command}
-                      onChange={(e) =>
-                        setEditingScript((prev) =>
-                          prev ? { ...prev, command: e.target.value } : null,
-                        )
-                      }
-                      placeholder="Command (e.g. pnpm dev --port $FEYNEST_PORT)"
-                      className="tc-mono tc-sq-ctl h-8 border border-[var(--divider)] bg-[var(--surface-card)] px-2.5 text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--focus-ring)]"
-                    />
-                    <input
-                      value={editingScript.openBrowserUrl}
-                      onChange={(e) =>
-                        setEditingScript((prev) =>
-                          prev ? { ...prev, openBrowserUrl: e.target.value } : null,
-                        )
-                      }
-                      placeholder="Optional Preview URL (e.g. http://localhost:$FEYNEST_PORT)"
-                      className="tc-mono tc-sq-ctl h-8 border border-[var(--divider)] bg-[var(--surface-card)] px-2.5 text-[12px] text-[var(--text-primary)] outline-none focus:border-[var(--focus-ring)]"
-                    />
-                    <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-[12px] text-[var(--text-secondary)]">
-                      <Checkbox checked={editingScript.runOnWorktreeCreate} onChange={(checked) =>
-                            setEditingScript((prev) =>
-                              prev
-                                ? {
-                                    ...prev,
-                                    runOnWorktreeCreate: checked,
-                                    waitBeforeAgent: checked
-                                      ? true
-                                      : prev.waitBeforeAgent,
-                                  }
-                                : null,
-                            )}  label={<>Auto on new worktree
-                      </>} />
-                      {editingScript.runOnWorktreeCreate && (
-                        <Checkbox checked={editingScript.waitBeforeAgent} onChange={(checked) =>
-                              setEditingScript((prev) =>
-                                prev ? { ...prev, waitBeforeAgent: checked } : null,
-                              )}  label={<>Wait before agent starts
-                        </>} />
-                      )}
-                      <Checkbox checked={editingScript.runOnWorktreeArchive} onChange={(checked) =>
-                            setEditingScript((prev) =>
-                              prev ? { ...prev, runOnWorktreeArchive: checked } : null,
-                            )}  label={<>Run on worktree archive
-                      </>} />
-                    </div>
-                    <div className="flex items-center justify-end gap-2">
-                      <button
-                        type="button"
-                        onClick={() => setEditingScript(null)}
-                        className="tc-btn tc-sq-ctl h-7 px-2.5 text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        onClick={commitScriptDraft}
-                        className="tc-btn tc-sq-ctl inline-flex h-7 items-center gap-1 px-3 text-[12px] font-medium"
-                        style={{ background: "var(--text-primary)", color: "var(--bg)" }}
-                      >
-                        <Check size={12} /> {editingScript.isNew ? "Add Action" : "Update"}
-                      </button>
+                    <div className="st-form-foot">
+                      <Button tone="quiet" onClick={() => setEditingScript(null)}>Cancel</Button>
+                      <Button tone="primary" leading={<Check size={13} strokeWidth={1.75} />} onClick={commitScriptDraft}>
+                        {editingScript.isNew ? "Add Action" : "Update"}
+                      </Button>
                     </div>
                   </div>
                 )}
 
                 {/* Script List */}
-                <div className="flex flex-col divide-y divide-[var(--divider)] overflow-hidden rounded-xl border border-[var(--divider)]">
-                  {scripts.length === 0 ? (
-                    <div className="px-4 py-6 text-center text-[12.5px] text-[var(--text-muted)]">
-                      No actions configured for this folder yet. Add one above or import a detected preset below.
-                    </div>
-                  ) : (
-                    scripts.map((script) => {
-                      const pill = kindPillStyle(script.kind);
-                      return (
-                        <div
-                          key={script.id}
-                          className="flex items-center justify-between gap-3 px-3.5 py-2.5 hover:bg-[color-mix(in_srgb,var(--surface-card-hover)_50%,transparent)]"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              <span className="text-[13px] font-medium text-[var(--text-primary)]">
-                                {script.name}
-                              </span>
-                              <span
-                                className="rounded px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide"
-                                style={{ background: pill.bg, color: pill.color }}
-                              >
-                                {script.kind}
-                              </span>
-                              {script.runOnWorktreeCreate && (
-                                <span className="rounded border border-[var(--divider)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]">
-                                  Auto on worktree
-                                </span>
-                              )}
-                              {script.runOnWorktreeArchive && (
-                                <span className="rounded border border-[var(--divider)] px-1.5 py-0.5 text-[10px] text-[var(--text-secondary)]">
-                                  Archive hook
-                                </span>
-                              )}
-                              {script.source === "detected" && (
-                                <span className="text-[10px] text-[var(--text-muted)]">
-                                  auto-detected
-                                </span>
-                              )}
-                            </div>
-                            <div
-                              className="tc-mono mt-0.5 truncate text-[11.5px] text-[var(--text-muted)]"
-                              title={script.command}
-                            >
-                              {script.command}
-                            </div>
-                          </div>
-                          <div className="flex shrink-0 items-center gap-1">
+                {scripts.length === 0 ? (
+                  <Blank icon={Play} title="No actions configured for this folder yet.">
+                    Add one above or import a detected preset below.
+                  </Blank>
+                ) : (
+                  <List label="Project Actions">
+                    {scripts.map((script) => (
+                      <Item
+                        key={script.id}
+                        title={script.name}
+                        chips={
+                          <>
+                            <StatusChip>{SCRIPT_KIND_OPTIONS.find((o) => o.value === script.kind)?.label ?? script.kind}</StatusChip>
+                            {script.runOnWorktreeCreate && <StatusChip>Auto on worktree</StatusChip>}
+                            {script.runOnWorktreeArchive && <StatusChip>Archive hook</StatusChip>}
+                            {script.source === "detected" && <span className="tc-meta">auto-detected</span>}
+                          </>
+                        }
+                        meta={<span className="st-code block truncate" title={script.command}>{script.command}</span>}
+                        actions={
+                          <>
                             {project && (
-                              <button
-                                type="button"
-                                title={`Run ${script.name}`}
-                                onClick={() => void runScriptPreview(script)}
-                                className="tc-btn tc-sq-sm inline-flex h-7 w-7 items-center justify-center text-[var(--status-ok-ink)] hover:bg-[var(--surface-card-hover)]"
-                              >
-                                <Play size={12} />
-                              </button>
+                              <IconButton label={`Run ${script.name}`} onClick={() => void runScriptPreview(script)}>
+                                <Play size={13} strokeWidth={1.75} />
+                              </IconButton>
                             )}
-                            <button
-                              type="button"
+                            <Button
+                              tone="quiet"
+                              aria-label={`Edit ${script.name}`}
                               onClick={() => {
                                 void ensureScriptsTrustedForEditing().then((ok) => {
                                   if (!ok) return;
@@ -1252,46 +989,36 @@ function FolderSettingsModal({
                                   });
                                 });
                               }}
-                              className="tc-btn tc-sq-sm h-7 px-2 text-[11.5px] text-[var(--text-secondary)] hover:bg-[var(--surface-card-hover)] hover:text-[var(--text-primary)]"
                             >
                               Edit
-                            </button>
-                            <button
-                              type="button"
-                              aria-label={`Delete ${script.name}`}
+                            </Button>
+                            <IconButton
+                              label={`Delete ${script.name}`}
                               onClick={() => {
                                 void ensureScriptsTrustedForEditing().then((ok) => {
                                   if (ok) deleteScript(script.id);
                                 });
                               }}
-                              className="tc-btn tc-sq-sm inline-flex h-7 w-7 items-center justify-center text-[var(--text-muted)] hover:bg-[var(--red-soft)] hover:text-[var(--status-err-ink)]"
                             >
-                              <Trash2 size={12} />
-                            </button>
-                          </div>
-                        </div>
-                      );
-                    })
-                  )}
-                </div>
+                              <Trash2 size={13} strokeWidth={1.75} />
+                            </IconButton>
+                          </>
+                        }
+                      />
+                    ))}
+                  </List>
+                )}
 
                 {/* Quick Presets from repo auto-detection */}
                 {detectedSuggestions.length > 0 && (
-                  <div className="flex flex-wrap items-center gap-1.5 pt-1">
-                    <span className="text-[11.5px] text-[var(--text-muted)]">Quick presets:</span>
+                  <div className="flex flex-wrap items-center gap-1.5 px-1">
+                    <span className="tc-meta">Quick presets:</span>
                     {detectedSuggestions.map((d) => (
-                      <button
-                        key={d.id}
-                        type="button"
-                        onClick={() => importDetectedScript(d)}
-                        className="tc-mono rounded-md border border-dashed border-[var(--border-hover)] px-2 py-0.5 text-[11px] text-[var(--text-secondary)] hover:border-[var(--status-warn-ink)] hover:text-[var(--text-primary)]"
-                      >
-                        + {d.name} ({d.command})
-                      </button>
+                      <Button key={d.id} tone="quiet" onClick={() => importDetectedScript(d)}><span className="st-code">+ {d.name} ({d.command})</span></Button>
                     ))}
                   </div>
                 )}
-              </div>
+              </Block>
             </div>
           )}
         </div>
@@ -1300,45 +1027,25 @@ function FolderSettingsModal({
         <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--divider)] px-6 py-3.5">
           <div className="flex items-center gap-2">
             {config?.hasLocalOverride && (
-              <button
-                type="button"
-                onClick={() => void handleReset()}
-                className="tc-btn tc-sq-ctl inline-flex h-8 items-center gap-1.5 px-2.5 text-[12px] text-[var(--text-muted)] hover:bg-[var(--surface-card-hover)] hover:text-[var(--text-primary)]"
-              >
-                <RotateCcw size={12} /> Reset overrides
-              </button>
+              <Button tone="quiet" size="md" leading={<RotateCcw size={13} strokeWidth={1.75} />} onClick={() => void handleReset()}>Reset overrides</Button>
             )}
-            <button
-              type="button"
+            <Button
+              size="md"
+              leading={<Share2 size={13} strokeWidth={1.75} />}
               disabled={!hydrated || exporting || hasUntrustedScripts}
               onClick={() => void handleExportRepo()}
-              className="tc-btn tc-sq-ctl inline-flex h-8 items-center gap-1.5 border border-[var(--divider)] px-2.5 text-[12px] text-[var(--text-secondary)] hover:bg-[var(--surface-card-hover)] hover:text-[var(--text-primary)] disabled:opacity-50"
               title={
                 hasUntrustedScripts
                   ? "Review & trust scripts before exporting to .feynest.json"
                   : "Write team-shareable config to .feynest.json in this folder"
               }
             >
-              <Share2 size={12} /> {exporting ? "Writing…" : "Save to .feynest.json"}
-            </button>
+              {exporting ? "Writing…" : "Save to .feynest.json"}
+            </Button>
           </div>
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onClose}
-              className="tc-btn tc-sq-ctl h-8 px-3 text-[12.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)]"
-            >
-              Cancel
-            </button>
-            <button
-              type="button"
-              disabled={!hydrated || saving}
-              onClick={() => void handleSave()}
-              className="tc-btn tc-sq-ctl h-8 px-4 text-[12.5px] font-medium disabled:opacity-50"
-              style={{ background: "var(--text-primary)", color: "var(--bg)" }}
-            >
-              {saving ? "Saving…" : "Save"}
-            </button>
+            <Button tone="quiet" size="md" onClick={onClose}>Cancel</Button>
+            <Button tone="primary" size="md" disabled={!hydrated || saving} onClick={() => void handleSave()}>{saving ? "Saving…" : "Save"}</Button>
           </div>
         </div>
     </Modal>

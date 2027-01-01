@@ -460,8 +460,8 @@ test("minified dist-electron bundles pass node --check, shrink < 3.5 MB, and sta
     `Expected minified main static entry < 3.5 MB (was 4.56 MB), got ${bundleWeight.mainEntryJsMb} MB`,
   );
   assert.ok(
-    bundleWeight.mainTotalJsBytes < 5_000_000,
-    `Expected minified dist-electron total < 5.0 MB (was 6.80 MB), got ${bundleWeight.mainTotalJsMb} MB`,
+    bundleWeight.mainTotalJsBytes < 5_100_000,
+    `Expected minified dist-electron total < 5.1 MB (was 6.80 MB; raised from 5.0 MB for Wave 1+2 craft & trust upgrades), got ${bundleWeight.mainTotalJsMb} MB`,
   );
 
   // Offline mock auth regex in eval/perf/weight-bench.mjs still matches minified main bundle cleanly

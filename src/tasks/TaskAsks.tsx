@@ -2,7 +2,8 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type Reac
 import { useT } from "../i18n/useT";
 import type { Task } from "../types";
 import type { ChatQuestion } from "../../shared/chat-events";
-import { GO_AHEAD, canResume, carriesOn, isActive, tryOf, type TaskRequest } from "../../shared/task";
+import { GO_AHEAD, canResume, carriesOn, isActive, tryOf, type Proof, type ReportVerifier, type Source, type TaskRequest } from "../../shared/task";
+import { ProofShown, outdatedText } from "./LineProof";
 import { AskButton, AskFoot, AskHead, AskReply, AskWords } from "../components/ask/AskCard";
 import { findTerminal } from "../actions/terminalLookup";
 import { answerChatQuestion, answerManagerApproval, configureChat, queueFollowUp } from "../actions/managerChatMode";
@@ -10,7 +11,7 @@ import { useManagerChatStore, useManagerTranscript } from "../stores/managerChat
 import { settleChatAsk, useAskStore } from "../stores/askStore";
 import { openAsksOf } from "../toolbar/chat/dockModel";
 import { canSwitchToAuto } from "../toolbar/chat/composerSettingsModel";
-import { answerTask, changeTask, goToTerminal, handOver, sayOnTask, stopTask } from "./taskActions";
+import { answerTask, changeTask, checkTaskProof, goToTerminal, handOver, sayOnTask, stopTask, verifyTaskAgain } from "./taskActions";
 import { HandOverButton } from "./HandOver";
 import { ago } from "./taskWords";
 import { useNow } from "./useNow";
@@ -305,6 +306,10 @@ function Check({ task, request, meta }: { task: Task; request: TaskRequest; meta
     if (!words || !terminal) return;
     void handOver(task, terminal, { part, note: words, how: "queue" }).then((r) => r === "done" && setBack(false));
   };
+  const fix = fixNote(task, t.tb.sendBackToFixNote);
+  // Files may have moved on while this waited.
+  const { workdesk, id } = task;
+  useEffect(() => void checkTaskProof({ workdesk, id }), [workdesk, id, request.id]);
   return (
     <>
       <AskHead kind="check" label={t.tb.checkFrom(request.byName)} title={request.text} meta={meta} />
@@ -332,6 +337,7 @@ function Check({ task, request, meta }: { task: Task; request: TaskRequest; meta
           <AskButton tone="primary" onClick={() => void changeTask(task, { op: "accept" })}>
             {t.tb.looksGood}
           </AskButton>
+          {fix && terminal && <AskButton onClick={() => sendBack(fix)}>{t.tb.sendBackToFix}</AskButton>}
           <span className="flex-1" />
           <AskButton tone="quiet" onClick={() => setBack(true)}>
             {t.tb.sendBackMore}
@@ -371,15 +377,81 @@ function Said({ words }: { words: string }) {
   );
 }
 
+/** What a second agent found worth a look, as words to send the work back with; null with nothing to fix. */
+export function fixNote(task: Task, opening: string): string | null {
+  const v = task.report?.verifier;
+  if (!v || v.state || v.outdated) return null;
+  let note = opening;
+  let any = false;
+  for (const f of v.findings ?? []) {
+    if (f.verdict !== "worth-checking") continue;
+    const line = task.doneWhen.find((l) => l.id === f.line)?.text;
+    const next = `\n- ${f.text}${f.file ? ` (${f.file})` : ""}${line && line !== f.text ? ` [${line}]` : ""}`;
+    // The brief takes 2,000 characters: cut at a whole finding, never inside one.
+    if (note.length + next.length > 2000) break;
+    note += next;
+    any = true;
+  }
+  return any ? note : null;
+}
+
+/** A second agent's blind check: its own block, never counted as what Feynest saw. */
+function VerifierCheck({ task, verifier }: { task: Task; verifier: ReportVerifier }) {
+  const t = useT();
+  const again = () => void verifyTaskAgain(task);
+  if (verifier.state === "checking") return <p className="tc-tk-fact" data-src="verifier-wait"><span className="tc-tk-src">{t.tb.verifierChecking}</span></p>;
+  const verdict = verifier.passed && !verifier.outdated ? "verifier-pass" : "verifier-warn";
+  const findings = verifier.findings ?? [];
+  const groups = [
+    { title: t.tb.findingsConfirmed, list: findings.filter((f) => f.verdict === "confirmed") },
+    { title: t.tb.findingsWorth, list: findings.filter((f) => f.verdict === "worth-checking") },
+  ].filter((g) => g.list.length > 0);
+  return (
+    <>
+      <p className="tc-tk-fact" data-src={verdict}>
+        <span className="tc-tk-src" data-src={verdict}>
+          {verifier.state === "couldnt" ? t.tb.verifierCouldnt : t.tb.verifierChecked(verifier.label)}
+        </span>
+        <span>
+          {verifier.summary}
+          {!verifier.crossVendor && !verifier.state && ` ${t.tb.cleanSession}`}
+        </span>
+      </p>
+      <div className="flex flex-col gap-2" data-outdated={!!verifier.outdated || undefined}>
+        {groups.map((g) => (
+          <section key={g.title}>
+            <h4 className="text-[12.5px] font-medium text-[var(--text-primary)]">{g.title}</h4>
+            <ul>
+              {g.list.map((f, i) => (
+                <li key={i} className="text-[12.5px] leading-snug text-[var(--text-metadata)] [overflow-wrap:anywhere]">
+                  {f.text}
+                  {f.file && <span className="tc-tk-proof-file"> {f.file}</span>}
+                </li>
+              ))}
+            </ul>
+          </section>
+        ))}
+      </div>
+      {(verifier.outdated || verifier.state === "couldnt") && (
+        <p className="flex flex-wrap items-center gap-2 text-[12.5px] text-[var(--status-warn-ink)]">
+          {verifier.outdated && outdatedText(t, verifier.outdated)}
+          <button type="button" className="tc-tk-btn tc-tk-quiet" onClick={again}>
+            {t.tb.checkAgain}
+          </button>
+        </p>
+      )}
+    </>
+  );
+}
+
 /** What a report rests on, each line by who saw it. Why it came to you, first. */
 export function ReportFacts({ task, reasons = true }: { task: Task; reasons?: boolean }) {
   const t = useT();
   const report = task.report;
   if (!report) return null;
   const verifier = report.verifier;
-  const verdict = verifier?.passed ? "verifier-pass" : "verifier-warn";
   // On the page its lines are with Done when, so not twice.
-  const lines = [...(reasons ? task.doneWhen : []).flatMap((l) => (l.proof ? [{ src: l.proof.src, text: `${l.text}: ${l.proof.text}` }] : [])), ...report.facts];
+  const lines: Array<{ src: Source; text: string; proof?: Proof }> = [...(reasons ? task.doneWhen : []).flatMap((l) => (l.proof ? [{ src: l.proof.src, text: `${l.text}: ${l.proof.text}`, proof: l.proof }] : [])), ...report.facts];
   return (
     <div className="flex flex-col gap-1.5">
       {reasons && report.reasons.length > 0 && <p className="text-[12.5px] leading-snug text-[var(--text-metadata)]">{`${t.tb.cameBecause} ${report.reasons.join(". ")}`}</p>}
@@ -389,21 +461,15 @@ export function ReportFacts({ task, reasons = true }: { task: Task; reasons?: bo
           <span className="tc-tk-src" data-src={l.src}>
             {t.tb.sources[l.src]}
           </span>
-          <span>{l.text}</span>
+          <span className="tc-tk-proof" data-outdated={!!l.proof?.outdated || undefined}>
+            <span className="tc-tk-proof-words">{l.text}</span>
+            {l.proof && <ProofShown task={task} proof={l.proof} />}
+          </span>
         </p>
       ))}
-      {/* Another agent's blind check: its own line, never counted as what Feynest saw. */}
-      {verifier && (
-        <p className="tc-tk-fact" data-src={verdict}>
-          <span className="tc-tk-src" data-src={verdict}>
-            {t.tb.verifierChecked(verifier.label)}
-          </span>
-          <span>
-            {verifier.summary}
-            {!verifier.crossVendor && ` ${t.tb.cleanSession}`}
-          </span>
-        </p>
-      )}
+      {/* The tests' own outcome was said above; that files moved on since is said here. */}
+      {report.observedTests?.outdated && report.observedTests.outdated !== verifier?.outdated && <p className="text-[12.5px] text-[var(--status-warn-ink)]">{outdatedText(t, report.observedTests.outdated)}</p>}
+      {verifier && <VerifierCheck task={task} verifier={verifier} />}
       {lines.length === 0 && !verifier && reasons && <p className="text-[12.5px] text-[var(--text-metadata)]">{t.tb.nothingToSee}</p>}
     </div>
   );

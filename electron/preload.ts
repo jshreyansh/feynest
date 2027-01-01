@@ -726,6 +726,9 @@ contextBridge.exposeInMainWorld("feynest", {
       ipcRenderer.invoke("project:set-up-instructions", dirPath) as Promise<
         import("../shared/project-instructions").SetUpProjectInstructionsResult
       >,
+    readThrough: (folder: string) =>
+      ipcRenderer.invoke("project:read-through", folder) as Promise<import("../shared/change-walkthrough").WalkthroughResult>,
+    readThroughCurrent: (folder: string, key: string) => ipcRenderer.invoke("project:read-through-current", folder, key) as Promise<boolean>,
     diff: (worktreePath: string) =>
       ipcRenderer.invoke("project:diff", worktreePath) as Promise<{
         diff: string;
@@ -1300,6 +1303,9 @@ contextBridge.exposeInMainWorld("feynest", {
       ipcRenderer.invoke("curator:nightly-config", patch) as Promise<{ ok: boolean; config?: import("../shared/curator").CuratorNightlyConfig; reason?: string }>,
     runNightlyTidyNow: (workdeskId?: string | null) =>
       ipcRenderer.invoke("curator:nightly-run", workdeskId ?? null) as Promise<{ ok: boolean; created: number; summary: string; diffs: import("../shared/curator").CuratorTidyDiff[]; reason?: string }>,
+    /** Has the curator map a folder; only on the person's click. */
+    mapFolder: (workdeskId: string, folder: string) =>
+      ipcRenderer.invoke("curator:map-folder", workdeskId, folder) as Promise<import("../shared/architecture-map").FolderMapResult>,
     resolveTidyDiff: (id: string, act: "keep" | "undo") =>
       ipcRenderer.invoke("curator:nightly-resolve", { id, act }) as Promise<{ ok: boolean; reason?: string }>,
     onChanged: (callback: () => void) => {
@@ -1724,6 +1730,9 @@ contextBridge.exposeInMainWorld("feynest", {
     actionPicture: (cardId: string, entryId: string, which: "before" | "after") =>
       ipcRenderer.invoke("browser:action-picture", cardId, entryId, which) as Promise<{ url: string; width: number; height: number } | null>,
     clearActions: (cardId: string) => ipcRenderer.invoke("browser:clear-actions", cardId) as Promise<void>,
+    /** What's at a spot on a page this computer serves, for a comment pinned there (electron/browser-pin.ts). */
+    pinContext: (cardId: string, point: import("../shared/browser-pin").PinPoint) =>
+      ipcRenderer.invoke("browser:pin-context", cardId, point) as Promise<import("../shared/browser-pin").PinResult>,
     /** An entry of a tile's record, as it's added or changes. */
     onAction: (callback: (entry: import("../shared/browser-action-log").BrowserActionEntry) => void) => {
       const listener = (_e: Electron.IpcRendererEvent, entry: import("../shared/browser-action-log").BrowserActionEntry) => callback(entry);
@@ -1867,6 +1876,17 @@ contextBridge.exposeInMainWorld("feynest", {
       const listener = (_event: Electron.IpcRendererEvent, fullScreen: boolean) => callback(fullScreen === true);
       ipcRenderer.on("window:full-screen", listener);
       return () => ipcRenderer.removeListener("window:full-screen", listener);
+    },
+  },
+  secretShield: {
+    list: () => ipcRenderer.invoke("secret-shield:list"),
+    answer: (id: string, decision: "once" | "keep") => ipcRenderer.invoke("secret-shield:answer", id, decision),
+    status: () => ipcRenderer.invoke("secret-shield:status"),
+    setEnabled: (enabled: boolean) => ipcRenderer.invoke("secret-shield:set-enabled", enabled),
+    onChanged: (callback: (asks: unknown[]) => void) => {
+      const listener = (_event: unknown, asks: unknown[]) => callback(asks);
+      ipcRenderer.on("secret-shield:changed", listener);
+      return () => ipcRenderer.removeListener("secret-shield:changed", listener);
     },
   },
   analytics: {
@@ -2090,6 +2110,8 @@ contextBridge.exposeInMainWorld("feynest", {
     remove: (workdesk: string, id: string) => ipcRenderer.invoke("tasks:remove", workdesk, id),
     handOver: (request: unknown) => ipcRenderer.invoke("tasks:hand-over", request),
     sendNow: (workdesk: string, id: string, tryId: string) => ipcRenderer.invoke("tasks:send-now", workdesk, id, tryId),
+    verifyAgain: (workdesk: string, id: string) => ipcRenderer.invoke("tasks:verify-again", workdesk, id),
+    checkProof: (workdesk: string, id: string) => ipcRenderer.invoke("tasks:check-proof", workdesk, id),
     stop: (workdesk: string, id: string, tryId: string) => ipcRenderer.invoke("tasks:stop", workdesk, id, tryId),
     answer: (workdesk: string, id: string, request: string, text: string) => ipcRenderer.invoke("tasks:answer", workdesk, id, request, text),
     say: (workdesk: string, id: string, text: string, tryId?: string, attachmentIds?: string[]) => ipcRenderer.invoke("tasks:say", workdesk, id, text, tryId, attachmentIds ?? []),
@@ -2153,6 +2175,10 @@ contextBridge.exposeInMainWorld("feynest", {
       ipcRenderer.invoke("folder-config:save", folderPath, settings) as Promise<EffectiveFolderConfig>,
     reset: (folderPath: string) =>
       ipcRenderer.invoke("folder-config:reset", folderPath) as Promise<EffectiveFolderConfig>,
+    check: (folderPath: string) =>
+      ipcRenderer.invoke("folder-config:check", folderPath) as Promise<import("../shared/folder-checkup").FolderCheck[]>,
+    fix: (folderPath: string, id: string, token: string) =>
+      ipcRenderer.invoke("folder-config:fix", folderPath, id, token) as Promise<import("../shared/folder-checkup").FolderFixResult>,
     trust: (folderPath: string, expectedHash: string) =>
       ipcRenderer.invoke("folder-config:trust", folderPath, expectedHash) as Promise<
         { ok: true; config: EffectiveFolderConfig } | { ok: false; error: string }
@@ -2317,6 +2343,11 @@ contextBridge.exposeInMainWorld("feynest", {
     },
   },
   schedules: {
+    /** The person typed this into a chat: an offer once they've asked it often enough. */
+    typed: (workdeskId: string, text: string) =>
+      ipcRenderer.invoke("schedules:typed", workdeskId, text) as Promise<import("../shared/repeat-requests").RepeatOffer | null>,
+    /** That request isn't offered again. */
+    settleRepeat: (workdeskId: string, key: string) => ipcRenderer.invoke("schedules:settle-repeat", workdeskId, key) as Promise<boolean>,
     list: (workdeskId: string) =>
       ipcRenderer.invoke("schedules:list", workdeskId) as Promise<SchedulesResult<ScheduleDefinition[]>>,
     get: (workdeskId: string, scheduleId: string) =>

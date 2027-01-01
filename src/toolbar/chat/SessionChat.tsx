@@ -23,6 +23,7 @@ import type { ChatAttachmentInfo } from "../../../shared/chat-events";
 
 import { useTakeChatNote } from "../../stores/managerChatStore";
 import { useChatDraftReply, useChatDraftStore, useChatDraftText } from "../../stores/chatDraftStore";
+import { useRepeatOfferStore } from "../../stores/repeatOfferStore";
 import { formatQuotedReply } from "../../../shared/chat-reply";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { chatFontStyle } from "./ChatTextSize";
@@ -96,12 +97,14 @@ export function ChatComposer({
   const dispatch = async (fn: (text: string, files: ChatAttachmentInfo[]) => Promise<boolean>) => {
     if (!ready || sending) return;
     const sentTerminalId = terminalId;
-    const text = formatQuotedReply(replyTo, draft.trim());
+    const typed = draft.trim();
+    const text = formatQuotedReply(replyTo, typed);
     const files = attachments.items;
     setSending(true);
     try {
       if (await fn(text, files)) {
         useChatDraftStore.getState().clearDraft(sentTerminalId);
+        void useRepeatOfferStore.getState().typed(sentTerminalId, typed);
       }
     } catch (error) {
       useNotificationStore.getState().notify("warn", error instanceof Error ? error.message : String(error));

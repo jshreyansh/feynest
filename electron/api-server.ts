@@ -99,6 +99,7 @@ import type { CloseInProgress } from "./delegation-lifecycle";
 import type { DelegationStore } from "./delegation-store";
 import { listUncommittedFiles, verifyWorktreeMerge } from "./merge-verifier";
 import { copyWorktreeFiles } from "./worktree-lifecycle";
+import type { SecretShield } from "./secret-shield/allow-once";
 import {
   normalizeToolPack,
   packCanWrite,
@@ -116,6 +117,8 @@ interface IsolatedWorktree {
   baseBranch: string;
   /** What the checkout it branched from had that no commit has. */
   uncommitted: string[];
+  /** What went wrong copying its .env files and the folder's own list, which git doesn't carry. */
+  envProblems: string[];
 }
 
 /** What a caller of spawnWorker does around the launch, inside the worker limit's queue. */
@@ -259,6 +262,10 @@ interface ApiServerDeps {
   pictureDataUrl: (filePath: string) => string | null;
   /** What agents have asked the person to allow on the canvas. */
   canvasRequests: CanvasRequests;
+  /** Commits and pushes that hold a secret (electron/secret-shield). */
+  secretShield?: SecretShield;
+  /** The folder's own list of files to copy into a new worktree (Folder settings). */
+  copyFilesFor?: (repo: string) => Promise<readonly string[]>;
   /** Whether a file is in one of the workdesk's folders, so it may be shown on its canvas. */
   fileOnWorkdesk: (filePath: string) => boolean;
   /** Where the last picture of the canvas each agent asked for is kept. */
@@ -342,6 +349,7 @@ const CANVAS_PICTURES_MAX = 24;
 /** A tool call's arguments (a drawing, a long note) may be larger than an API body. */
 const BRIDGE_BODY_MAX = 16 * 1024 * 1024;
 const WAIT_NODES_ROUTE = /^\/terminal\/[^/]+\/wait-nodes$/;
+const SECRET_CHECK_ROUTE = /^\/terminal\/[^/]+\/secret-check$/;
 const CANVAS_READ_ROUTE = /^\/terminal\/[A-Za-z0-9._-]{1,128}\/canvas\/read$/;
 const CANVAS_DO_ROUTE = /^\/terminal\/([A-Za-z0-9._-]{1,128})\/canvas\/(draw|change|delete)$/;
 const START_TASK_ROUTE = /^\/terminal\/[^/]+\/start-task$/;
@@ -620,6 +628,20 @@ export class ApiServer {
           limit,
         }),
     });
+  }
+
+  /** The person approved a manager's plan, which named this many workers, or none. */
+  planApproved(terminalId: string, workers: number | null): void {
+    this.workerAdmission.planApproved(terminalId, workers);
+  }
+
+  /** The person wrote to it again. With the plan's workers done, this is the next piece of work. */
+  planMayBeOver(terminalId: string): void {
+    if (!this.deps.delegations?.list({ subscriberId: terminalId, activeOnly: true }).some((rec) => rec.kind === "worker")) this.workerAdmission.planEnded(terminalId);
+  }
+
+  planFull(terminalId: string): boolean {
+    return this.workerAdmission.planFull(terminalId);
   }
 
   getAuthToken(): string {
@@ -1027,6 +1049,13 @@ export class ApiServer {
     if (method === "POST" && pathname.match(/^\/terminal\/[^/]+\/react$/)) {
       return this.reactFor(pathname.split("/")[2], body);
     }
+    if (method === "POST" && SECRET_CHECK_ROUTE.test(pathname)) {
+      try {
+        return this.deps.secretShield?.check(pathname.split("/")[2], body) ?? { allowed: false };
+      } catch (err) {
+        throw Object.assign(err as Error, { status: 400, code: "bad_secret_check" });
+      }
+    }
     if (method === "POST" && CANVAS_READ_ROUTE.test(pathname)) {
       return this.readCanvas(pathname.split("/")[2], body);
     }
@@ -1365,7 +1394,7 @@ export class ApiServer {
     if (byAgent && prompt && !findAgentAdapter(type)) throw Object.assign(new Error("Shell/lazygit takes no opening prompt."), { status: 400, code: "prompt_not_supported" });
     if (byAgent && parentTerminalId && parentTerminalId !== requester.id) delegationDenied("not_owner", "A worker's parent must be its actual caller.");
     if (byAgent && autoApprove === true && requester.autoApprove !== true) delegationDenied("policy_escalation", "A worker cannot enable Full Access when its parent does not have it.");
-    const admit = <R>(open: () => Promise<R>): Promise<R> => byAgent ? this.workerAdmission.admit("terminals", requester.id, open) : open();
+    const admit = <R>(open: () => Promise<R>): Promise<R> => byAgent ? this.workerAdmission.admit("terminals", requester.id, open, { planned: Boolean(findAgentAdapter(type)) }) : open();
 
     const projects = (await this.execRenderer(`window.__tcApi.getProjects()`)) as Array<{ id: string; worktrees: Array<{ id: string; path: string }> }>;
     // One of this workdesk's folders, or a folder inside one: never anywhere else.
@@ -2423,6 +2452,8 @@ export class ApiServer {
     this.lastTurnState.delete(terminalId);
     this.chatAsksWaiting.delete(terminalId);
     this.movingAgents.delete(terminalId);
+    this.deps.secretShield?.forget(terminalId);
+    this.workerAdmission.planEnded(terminalId);
   }
 
   async memoryBriefFor(terminalId: string, harness: string | null, cwd: string | null): Promise<Brief | null> {
@@ -3736,10 +3767,14 @@ export class ApiServer {
     const baseBranch = await this.getCurrentBranch(repo);
     const uncommitted = (await listUncommittedFiles(repo)).filter((file) => !file.startsWith(".worktrees/"));
     fs.mkdirSync(path.dirname(wtPath), { recursive: true });
-    await changeWorktrees(repo, buildGitWorktreeAddArgs(branch, wtPath, baseBranch));
-    await copyWorktreeFiles(repo, wtPath, [".env", ".env.local", ".env.development.local"]).catch(() => {});
-    const made = { repoPath: repo, worktreePath: wtPath, branch, baseBranch, uncommitted };
+    const made: IsolatedWorktree = { repoPath: repo, worktreePath: wtPath, branch, baseBranch, uncommitted, envProblems: [] };
     try {
+      await changeWorktrees(repo, buildGitWorktreeAddArgs(branch, wtPath, baseBranch));
+      const own = (await this.deps.copyFilesFor?.(repo).catch(() => [])) ?? [];
+      made.envProblems = await copyWorktreeFiles(repo, wtPath, [...new Set([".env", ".env.local", ".env.development.local", ...own])]).then(
+        (copy) => copy.warnings,
+        (err: unknown) => [err instanceof Error ? err.message : String(err)],
+      );
       await this.showWorktrees(project, workdeskId);
     } catch (err) {
       await this.discardIsolatedWorktree(made, workdeskId);
@@ -3772,11 +3807,11 @@ export class ApiServer {
 
   /** Takes back a worktree made for a worker that never opened: nothing has been done in it. */
   private async discardIsolatedWorktree({ repoPath, worktreePath, branch }: IsolatedWorktree, workdeskId?: string): Promise<void> {
-    try {
-      await changeWorktrees(repoPath, buildGitWorktreeRemoveArgs(worktreePath));
-      await changeWorktrees(repoPath, ["branch", "-D", branch]);
-    } catch (err) {
-      console.warn(`[spawn] couldn't remove the unused worktree ${worktreePath}: ${err instanceof Error ? err.message : String(err)}`);
+    // Each on its own: one that was only half made may have a branch and no folder.
+    for (const args of [buildGitWorktreeRemoveArgs(worktreePath), ["branch", "-D", branch]]) {
+      await changeWorktrees(repoPath, args).catch((err: unknown) => {
+        console.warn(`[spawn] couldn't remove the unused worktree ${worktreePath}: ${err instanceof Error ? err.message : String(err)}`);
+      });
     }
     await this.projectHolding(repoPath, workdeskId).then((project) => this.showWorktrees(project, workdeskId)).catch(() => undefined);
   }
@@ -3820,18 +3855,23 @@ export class ApiServer {
     // Phase 2: role-scoped MCP tool packs, parallel-writer auto-isolation, and guardrails.
     const role = typeof body?.role === "string" ? body.role.trim() : undefined;
     const toolPack: ToolPackId = normalizeToolPack(body?.tool_pack ?? toolPackForRole(role));
-    const isolateOpt =
-      body?.isolate === "worktree" || body?.isolate === "shared" || body?.isolate === "auto"
-        ? (body.isolate as "auto" | "worktree" | "shared")
-        : "auto";
-    const maxDurationMs =
-      typeof body?.max_duration_minutes === "number" && body.max_duration_minutes > 0
-        ? Math.min(body.max_duration_minutes, 480) * 60_000
-        : undefined;
-    const maxTurns =
-      typeof body?.max_turns === "number" && body.max_turns > 0
-        ? Math.min(Math.floor(body.max_turns), 200)
-        : undefined;
+    if (body?.isolate != null && !["auto", "worktree", "shared"].includes(body.isolate)) {
+      throw Object.assign(new Error('isolate must be "auto", "worktree" or "shared".'), { status: 400, code: "invalid_isolate" });
+    }
+    const isolateOpt = (body?.isolate ?? "auto") as "auto" | "worktree" | "shared";
+    const limitNotes: string[] = [];
+    const limit = (key: "max_duration_minutes" | "max_turns", max: number): number | undefined => {
+      const asked = body?.[key];
+      if (asked == null) return undefined;
+      if (!Number.isInteger(asked) || asked < 1) {
+        throw Object.assign(new Error(`${key} must be a whole number, 1 or more. Nothing was started.`), { status: 400, code: "invalid_limit" });
+      }
+      if (asked > max) limitNotes.push(`${key} was reduced from ${asked} to ${max}, the most there is.`);
+      return Math.min(asked, max);
+    };
+    const maxMinutes = limit("max_duration_minutes", 480);
+    const maxDurationMs = maxMinutes && maxMinutes * 60_000;
+    const maxTurns = limit("max_turns", 200);
 
     // An agent whose pack changes nothing can share a checkout with anyone.
     const isWriter = Boolean(findAgentAdapter(type)) && packCanWrite(toolPack);
@@ -3854,6 +3894,7 @@ export class ApiServer {
           const checkout = base ? await gitCheckoutOf(base) : null;
           if (!base || !checkout) {
             isolationMode = "non_git";
+            if (isolateOpt === "auto" && prompt) warnings.push(`${base ?? "The folder"} isn't in a git repository, so this worker has no worktree of its own: it shares the folder with anyone else working there.`);
             if (isolateOpt === "worktree") {
               throw Object.assign(
                 new Error(`${base ?? "The folder"} isn't in a git repository, so an isolated worktree cannot be created. Retry with isolate: "shared" or "auto" if you want to run in the shared folder.`),
@@ -3874,6 +3915,9 @@ export class ApiServer {
               const made = await this.provisionIsolatedWorktree(checkout, base, name ?? role ?? type, workdeskId);
               isolatedInfo = made;
               isolationMode = "worktree";
+              if (made.envProblems.length > 0) {
+                warnings.push(`Not every file git doesn't carry (.env and the folder's copy list) was copied from ${checkout} (${made.envProblems.join("; ")}), so what needs them may fail there.`);
+              }
               if (made.uncommitted.length > 0) {
                 warnings.push(`${checkout} has ${made.uncommitted.length} uncommitted file(s) that the new worktree doesn't have (${made.uncommitted.slice(0, 5).join(", ")}${made.uncommitted.length > 5 ? ", ..." : ""}). Commit them first if the worker needs them.`);
               }
@@ -3887,9 +3931,11 @@ export class ApiServer {
                   { status: 409 },
                 );
               }
-              warnings.push(`Could not auto-create worktree (${reason}); running on shared checkout.`);
-              isolationMode = "shared_explicit";
-              return undefined;
+              // Two writers in one checkout is what this is for: never fall back to it quietly.
+              throw Object.assign(
+                new Error(`Another agent is already writing in this checkout, and Feynest could not auto-create worktree for this one (${reason}). Nothing was started. Fix the worktree problem, wait for the other agent, or pass isolate: "shared" to run beside it in the same files.`),
+                { status: 409, code: "isolation_failed" },
+              );
             }
           }
           if (isolateOpt === "shared") {
@@ -3943,6 +3989,8 @@ export class ApiServer {
         base_branch: isolated.baseBranch,
       } : { isolated: false }),
       tool_pack: toolPack,
+      ...(maxMinutes || maxTurns ? { limits: { ...(maxMinutes ? { max_duration_minutes: maxMinutes } : {}), ...(maxTurns ? { max_turns: maxTurns } : {}) } } : {}),
+      ...(limitNotes.length > 0 ? { limit_note: limitNotes.join(" ") } : {}),
       ...(warnings.length > 0 ? { checkout_warning: warnings.join(" ") } : {}),
     };
 
@@ -4021,7 +4069,7 @@ export class ApiServer {
         await steps.opened({ id: opened.id, ...(typeof opened.name === "string" ? { name: opened.name } : {}), ...(opened.folder ? { folder: opened.folder } : {}) });
       }
       return opened;
-    }) as { ok?: boolean; id?: unknown; reason?: string; code?: string; folder?: string };
+    }, { planned: !approved && Boolean(findAgentAdapter(type ?? "shell")) }) as { ok?: boolean; id?: unknown; reason?: string; code?: string; folder?: string };
     // The opening prompt is the manager speaking, as with send_prompt_to_node.
     // Recorded here, attributed to it; the worker's prompt hook (Claude,
     // Codex) then drops its echo instead of filing it as the user's.

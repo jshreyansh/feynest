@@ -67,6 +67,8 @@ export interface EvidenceDeps {
   changedFrom: (terminal: string, dir: string, commit: string) => Promise<CheckpointFileChange[] | null>;
   changedSince: (terminal: string, dir: string, since: number) => Promise<CheckpointFileChange[] | null>;
   othersChangedSince: (terminal: string, dir: string, since: number, except: ReadonlySet<string>) => Promise<boolean>;
+  /** What a mark held, as git's hash of the folder. */
+  treeOf?: (dir: string, commit: string) => Promise<{ tree: string; head: string | null } | null>;
   now: () => number;
 }
 
@@ -140,7 +142,12 @@ export class TaskEvidence {
       const later = mark ? await this.deps.changedFrom(terminal, dir, mark).catch(() => null) : null;
       // Whether anything changed after can't be told: then neither can that they passed on what's there now.
       if (!run.passed) tests = { ...(run.environment ? { environment: run.environment } : {}), at: new Date(run.at).toISOString(), command: run.command, passed: false, after: true };
-      else if (later) tests = { ...(run.environment ? { environment: run.environment } : {}), at: new Date(run.at).toISOString(), command: run.command, passed: true, after: later.length === 0 };
+      else if (later) {
+        // The files the tests ran on, not what's there now: the two are only the same when nothing changed after.
+        const held = mark ? await this.deps.treeOf?.(dir, mark).catch(() => null) : null;
+        const binding = held ? { tree: held.tree, ...(held.head ? { head: held.head } : {}), doneWhen: "", dir } : undefined;
+        tests = { ...(run.environment ? { environment: run.environment } : {}), at: new Date(run.at).toISOString(), command: run.command, passed: true, after: later.length === 0, ...(binding ? { binding } : {}) };
+      }
     }
     return { files: (changed ?? []).map((f) => ({ path: f.path, kind: KIND[f.kind] })), known: changed !== null, shared, ...(tests ? { tests } : {}) };
   }

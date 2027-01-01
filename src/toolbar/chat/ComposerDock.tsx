@@ -6,6 +6,7 @@ import { Activity } from "./Activity";
 import { frontAsk, mergeReportAsks, needsYouView, withoutOwnStuck, type DockAsk } from "./dockModel";
 import { NeedsYou } from "./NeedsYou";
 import { QueuedStrip } from "./QueuedStrip";
+import { RepeatOffer } from "./RepeatOffer";
 import { useDockAsks, useManagedWorkdesk } from "./useDockAsks";
 import { useJobBarUi } from "./useJobBar";
 import "./composerDock.css";
@@ -158,6 +159,7 @@ export function ComposerDock({
           onSendNow={onSendNow}
         />
       )}
+      {!askOpen && <RepeatOffer terminalId={terminalId} />}
       <Activity
         terminalId={terminalId}
         agent={agent}

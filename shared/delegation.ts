@@ -31,6 +31,8 @@ export interface DelegationGuardrails {
   /** Max observed worker turns before the circuit breaker trips. */
   maxTurns?: number;
   startedAt: number;
+  /** Time earlier attempts of this delegation used (ms). Time between attempts isn't in it. */
+  activeMs?: number;
   turnsObserved: number;
   /** Non-empty once tripped for this attempt (idempotent: trips at most once). */
   tripped?: string;

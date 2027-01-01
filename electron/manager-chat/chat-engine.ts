@@ -120,6 +120,8 @@ export interface ChatEngineDeps {
   onRuntime?: (terminalId: string, live: boolean) => void;
   /** The person sent a new message (not a host-delivered wake). */
   onUserTurn?: (terminalId: string) => void;
+  /** The person said yes to a plan, in the app or from the phone. */
+  onPlanApproved?: (terminalId: string, plan: string) => void;
   /** The person pressed Stop on this chat. */
   onInterrupt?: (terminalId: string) => void;
   /** Optional notification when Stop clears pre-history messages during ACP session/load. */
@@ -318,6 +320,11 @@ export function chatLimitScope(
   return agent;
 }
 
+function planWords(input: unknown): string {
+  const plan = (input as { plan?: unknown } | null | undefined)?.plan;
+  return typeof plan === "string" ? plan : "";
+}
+
 interface AskLedgerEntry {
   state: "open" | "settled";
   outcome?: AskOutcome;
@@ -327,6 +334,8 @@ interface AskLedgerEntry {
   instanceId: string;
   actionHash: string;
   afterTurn?: boolean;
+  /** A plan waiting for a yes: its words. */
+  plan?: string;
 }
 
 interface ChatSession {
@@ -1600,6 +1609,7 @@ export class ChatEngine {
           instanceId: session.instanceId,
           actionHash: durableRes.record.actionHash,
           ...(event.kind === "question_request" && event.afterTurn ? { afterTurn: true } : {}),
+          ...(toolName === "ExitPlanMode" ? { plan: planWords(rawApprovalInput) } : {}),
         });
         event = { ...event, ask: stamp };
         pendingNotifyPayload = {
@@ -2602,6 +2612,8 @@ export class ChatEngine {
       return { ok: false, reason: "gone" };
     }
 
+    // First: its next step can already be opening workers.
+    if (entry?.plan !== undefined && opts.decision !== "deny") this.deps.onPlanApproved?.(opts.terminalId, entry.plan);
     const status = session.driver.answer(rawRequestId, opts.decision, opts.note);
     if (status === "gone") {
       if (entry) this.record(opts.terminalId, { kind: "approval_settled", requestId: rawRequestId, outcome: "expired" });
@@ -2750,6 +2762,8 @@ export class ChatEngine {
       return { ok: false, reason: "gone" };
     }
 
+    // First: its next step can already be opening workers.
+    if (entry.plan !== undefined && decision !== "deny") this.deps.onPlanApproved?.(terminalId, entry.plan);
     const status = session.driver.answer(rawRequestId, decision, note);
     if (status === "gone") {
       this.record(terminalId, { kind: "approval_settled", requestId: rawRequestId, outcome: "expired" });

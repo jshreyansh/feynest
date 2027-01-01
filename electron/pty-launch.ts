@@ -8,6 +8,7 @@ import {
   type FeynestInstance,
 } from "../shared/feynest-instance";
 import { shellIntegrationLaunch } from "./shell-integration";
+import { gitHooksDir, withGitHooks } from "./secret-shield/hooks";
 
 export interface PtyLaunchOptions {
   cwd: string;
@@ -539,9 +540,14 @@ export async function buildLaunchSpec(
 
   const launchArgs = options.args ?? [];
 
-  if (options.extraPathEntries?.length) {
+  // Git in a terminal of ours looks for secrets before a commit or a push.
+  const hooksDir = options.terminalId ? await gitHooksDir() : null;
+  if (hooksDir) Object.assign(shellEnv, withGitHooks(shellEnv, hooksDir));
+  const extraPathEntries = [...(options.extraPathEntries ?? []), ...(hooksDir ? [path.join(hooksDir, "bin")] : [])];
+
+  if (extraPathEntries.length) {
     const entries = shellEnv.PATH.split(deps.pathDelimiter);
-    for (const dir of options.extraPathEntries) {
+    for (const dir of extraPathEntries) {
       if (!pathEntryExists(entries, dir, deps.platform)) entries.unshift(dir);
     }
     shellEnv.PATH = entries.join(deps.pathDelimiter);
@@ -593,14 +599,14 @@ export async function buildLaunchSpec(
   // The PATH as built above is the order to keep: the last entry unshifted
   // is first.
   if (
-    options.extraPathEntries?.length &&
+    extraPathEntries.length &&
     options.shellIntegrationDir &&
     deps.existsSync(options.shellIntegrationDir)
   ) {
     const integration = shellIntegrationLaunch({
       shell,
       integrationDir: options.shellIntegrationDir,
-      pathFirst: [...options.extraPathEntries].reverse(),
+      pathFirst: [...extraPathEntries].reverse(),
       env: shellEnv,
     });
     if (integration) {

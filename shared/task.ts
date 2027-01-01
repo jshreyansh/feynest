@@ -21,10 +21,30 @@ export type Actor = string;
 
 /** Who saw it: only Feynest writes "saw". */
 export type Source = "saw" | "says" | "no";
+/**
+ * What a check was made on. Proof holds for these files and these Done when
+ * lines and no others; either changing leaves it standing for something else.
+ */
+export interface ProofBinding {
+  /** Git's hash of the folder's files; null where there's none to take, so the proof can't be held to anything. */
+  tree: string | null;
+  /** The commit it was on. Shown, never compared: committing the same files changes nothing. */
+  head?: string;
+  /** Which Done when lines it was checked against (doneWhenHash). */
+  doneWhen: string;
+  /** Where the files are. */
+  dir: string;
+}
 export interface Proof {
   src: Source;
   text: string;
   at: string;
+  /** Pictures or recordings of it, by the task's file ids. The agent's own, so never "saw". */
+  files?: string[];
+  /** The command the line rests on, and how Feynest saw it end. */
+  test?: { command: string; passed: boolean; at: string };
+  /** Why it no longer stands for what's there. */
+  outdated?: string;
 }
 export interface Line {
   id: string;
@@ -160,7 +180,24 @@ export interface Decision {
   pending?: boolean;
 }
 
+/** One thing the second agent found: about a Done when line (by id), or about the work. */
+export interface Finding {
+  line?: string;
+  verdict: "confirmed" | "worth-checking";
+  text: string;
+  file?: string;
+  /** It couldn't settle this by reading: open, but not a problem it found. */
+  unsure?: true;
+}
+
 export interface ReportVerifier {
+  /** What it was checked on. Absent on checks from before this was kept. */
+  binding?: ProofBinding;
+  findings?: Finding[];
+  /** Under way, or it couldn't be done. Absent: it ran and answered. */
+  state?: "checking" | "couldnt";
+  /** Why it no longer stands for what's there. */
+  outdated?: string;
   /** Canonical CLI id of the verifying vendor (e.g. "codex", "claude", "antigravity", "opencode"). */
   cli: string;
   /** Display name shown in the proof line (e.g. "Codex", "Claude"). */
@@ -177,9 +214,11 @@ export interface ReportVerifier {
 
 export interface Report {
   /** Timestamped command observation from Feynest, never an agent finish field. */
-  observedTests?: NonNullable<Observed["tests"]>;
+  observedTests?: NonNullable<Observed["tests"]> & { outdated?: string };
   /** Independent second-vendor blind check, always separate from Feynest saw. */
   verifier?: ReportVerifier;
+  /** The CLI that did the work, kept for a later check: its terminal may be gone by then. */
+  authorCli?: string;
   at: string;
   try: string;
   by: Actor;
@@ -620,7 +659,7 @@ export function withdraw(task: Task, ctx: Ctx, requestId: string): Task {
 /** What Feynest itself knows when a try reports: never from the agent. */
 export interface Observed {
   /** Tests it saw run in the try, and whether files changed after. Absent: it can't tell for this agent. */
-  tests?: { passed: boolean; after: boolean; command: string; at?: string; environment?: { branch?: string; tools?: Record<string, string> } };
+  tests?: { passed: boolean; after: boolean; command: string; at?: string; environment?: { branch?: string; tools?: Record<string, string> }; /** What they ran on. */ binding?: ProofBinding };
   files: Report["files"];
   /** Null when it can't tell (no snapshots in this folder). */
   known: boolean;
@@ -637,11 +676,15 @@ function asksFor(line: string, command: string): boolean {
   return /^(?:run(?:ning)?:?)?$/i.test(before.trim()) && /^\s+(?:pass(?:es|ed)?|is green|succeeds?)\.?$/i.test(after);
 }
 
+/** How many pictures or recordings one line shows. */
+export const MAX_PROOF_FILES = 4;
+const sameCommand = (a: string, b: string) => a.trim().replace(/\s+/g, " ").toLowerCase() === b.trim().replace(/\s+/g, " ").toLowerCase();
+
 export interface FinishInput {
   summary: string;
   left?: string;
   /** Each Done when line, by id or words: how it was checked, or that it wasn't. */
-  lines: Array<{ line: string; checked: boolean; how?: string }>;
+  lines: Array<{ line: string; checked: boolean; how?: string; /** The task's files that show it, by id. */ files?: string[]; /** The test command it rests on. */ test?: string }>;
   /** How it checked the work as a whole: the place for it when there are no Done when lines. */
   checked?: string;
   unsure?: string;
@@ -667,12 +710,18 @@ export function finish(task: Task, ctx: Ctx, tryId: string, input: FinishInput, 
 
   const reasons: string[] = [];
   const facts: Report["facts"] = [];
+  const binding = seen.tests?.binding ? { ...seen.tests.binding, doneWhen: doneWhenHash(next) } : undefined;
+  const ran = seen.tests ? { command: seen.tests.command, passed: seen.tests.passed, at: seen.tests.at ?? ctx.at } : undefined;
   const doneWhen = next.doneWhen.map((line): Line => {
     const said = input.lines.find((l) => l.line === line.id || l.line.trim().toLowerCase() === line.text.trim().toLowerCase());
     // A line that asks for the very command Feynest saw pass: it saw that.
-    if (seen.tests?.passed && seen.tests.after && asksFor(line.text, seen.tests.command)) return { ...line, proof: { src: "saw", text: `${seen.tests.command} passed, after the last change`, at: ctx.at } };
-    if (!said?.checked || !said.how?.trim()) return { ...line, proof: { src: "no", text: said?.how?.trim().slice(0, 300) || "Not checked", at: ctx.at } };
-    return { ...line, proof: { src: "says", text: said.how.trim().slice(0, 300), at: ctx.at } };
+    const files = (said?.files ?? []).filter((id) => next.files.some((f) => f.id === id)).slice(0, MAX_PROOF_FILES);
+    // Only a run on what's there now, and only on the line that names it: one run doesn't prove six lines.
+    const test = ran && seen.tests?.after && said?.test && sameCommand(said.test, ran.command) ? ran : undefined;
+    const shown = { ...(files.length ? { files } : {}), ...(test ? { test } : {}) };
+    if (ran?.passed && seen.tests?.after && asksFor(line.text, ran.command)) return { ...line, proof: { ...shown, test: ran, src: "saw", text: `${ran.command} passed, after the last change`, at: ctx.at } };
+    if (!said?.checked || !said.how?.trim()) return { ...line, proof: { ...shown, src: "no", text: said?.how?.trim().slice(0, 300) || "Not checked", at: ctx.at } };
+    return { ...line, proof: { ...shown, src: "says", text: said.how.trim().slice(0, 300), at: ctx.at } };
   });
   const unchecked = doneWhen.filter((l) => l.proof?.src === "no").length;
   const undone = t.part === null ? next.parts.filter((p) => p.state !== "done") : [];
@@ -720,7 +769,7 @@ export function finish(task: Task, ctx: Ctx, tryId: string, input: FinishInput, 
   // "Never unless I ask" is the person's: it holds over the rules, not over an agent asking or failing.
   const held = task.check === "never" && !input.wantsCheck && !(seen.tests && !seen.tests.passed) && others.length === 0;
 
-  const report: Report = { ...(seen.tests?.at && !seen.shared ? { observedTests: { ...seen.tests } } : {}), at: ctx.at, try: t.id, by: ctx.by, byName: t.name, summary: input.summary.trim().slice(0, 4000), facts, files: seen.files.slice(0, 200), reasons, ...(input.left?.trim() ? { left: input.left.trim().slice(0, 1000) } : {}) };
+  const report: Report = { ...(seen.tests?.at && !seen.shared ? { observedTests: { ...seen.tests, ...(binding ? { binding } : {}) } } : {}), at: ctx.at, try: t.id, by: ctx.by, byName: t.name, summary: input.summary.trim().slice(0, 4000), facts, files: seen.files.slice(0, 200), reasons, ...(input.left?.trim() ? { left: input.left.trim().slice(0, 1000) } : {}) };
   next = { ...next, doneWhen, report, seen: false };
   if (reasons.length === 0 || held) {
     const how = unchecked === 0 && seen.tests?.passed && seen.tests.after ? "Feynest saw the tests pass" : held && reasons.length ? "You said not to check it" : task.doneWhen.length > 0 || own.length > 0 ? `${t.name} says every line was checked` : `${t.name} said how it checked`;
@@ -843,7 +892,8 @@ function changeList<T extends { id: string; text: string }>(list: readonly T[], 
 export function changeLine(task: Task, ctx: Ctx, op: LineOp): Task {
   // Proof of a line whose words changed is proof of something else.
   const doneWhen = changeList(task.doneWhen, op, (text) => ({ id: ctx.newId(), text }), (l, text) => ({ id: l.id, text }));
-  return staleIf(say({ ...task, doneWhen }, ctx, "changed Done when"), op.op === "add" || op.op === "text");
+  const next = staleIf(say({ ...task, doneWhen }, ctx, "changed Done when"), op.op === "add" || op.op === "text");
+  return op.op === "move" ? next : outdateProof(next, "requirements");
 }
 export function changePart(task: Task, ctx: Ctx, op: LineOp): Task {
   if (op.op === "remove" && currentTries(task).some((t) => t.part === op.id && isActive(t.state))) throw new TaskError("An agent is on that part. Stop it first.", 409);
@@ -868,15 +918,100 @@ export function changeRef(task: Task, ctx: Ctx, op: { add: Omit<Ref, "id"> } | {
   return say({ ...task, startFrom: [...task.startFrom, { ...op.add, id: ctx.newId() }].slice(0, 50) }, ctx, `added ${op.add.label}`);
 }
 
+/** Which Done when lines there are, whatever their order. */
+export function doneWhenHash(task: Pick<Task, "doneWhen">): string {
+  const words = JSON.stringify(task.doneWhen.map((l) => [l.id, l.text]).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+  // Two FNV-1a passes: this tells versions of one list apart, and isn't a defence against anyone.
+  const pass = (seed: number) => {
+    let h = seed;
+    for (let i = 0; i < words.length; i += 1) h = Math.imul(h ^ words.charCodeAt(i), 0x01000193);
+    return (h >>> 0).toString(16).padStart(8, "0");
+  };
+  return pass(0x811c9dc5) + pass(0x1b873593);
+}
+
+/** What the task asks for, so a check can tell it was asked for something else meanwhile. */
+export const briefKey = (task: Task): string => JSON.stringify([task.title, task.body, task.leaveAlone, doneWhenHash(task)]);
+
+export const OUTDATED = { files: "Files changed after this check", requirements: "Done when changed after this check", gone: "The folder it was checked in can't be read" } as const;
+
+/** One of the report's proofs, and the folder state it was taken on. */
+export interface BoundProof {
+  of: "verifier" | "tests";
+  dir: string;
+  tree: string;
+}
+
+/** The report's proofs that may stand, each on its own folder state. One whose folder couldn't be read may yet. */
+export function boundTrees(task: Task): BoundProof[] {
+  const { verifier, observedTests } = task.report ?? {};
+  const bound: BoundProof[] = [];
+  for (const [of, proof] of [["verifier", verifier?.state ? undefined : verifier], ["tests", observedTests]] as const) {
+    if (proof?.binding?.tree && (!proof.outdated || proof.outdated === OUTDATED.gone)) bound.push({ of, dir: proof.binding.dir, tree: proof.binding.tree });
+  }
+  return bound;
+}
+
+/**
+ * Proof that no longer stands for what's there, marked and kept in sight. New
+ * files leave behind what was taken on the old ones; new requirements only the
+ * second agent's check, since a test run is still a test run. Null takes back
+ * that a folder couldn't be read; the other marks stay.
+ */
+export function outdateProof(task: Task, why: keyof typeof OUTDATED | null, of: readonly BoundProof["of"][] = ["verifier", "tests"]): Task {
+  const text = why ? OUTDATED[why] : undefined;
+  const mark = <P extends { outdated?: string }>(proof: P): P => {
+    if (proof.outdated === text || (proof.outdated && proof.outdated !== OUTDATED.gone)) return proof;
+    const { outdated: _, ...rest } = proof;
+    return (text ? { ...rest, outdated: text } : rest) as P;
+  };
+  const report = task.report;
+  const verifier = report?.verifier && of.includes("verifier") && report.verifier.state !== "checking" ? mark(report.verifier) : report?.verifier;
+  const files = why !== "requirements";
+  const tests = files && report?.observedTests && of.includes("tests") ? mark(report.observedTests) : report?.observedTests;
+  // The lines were proved at the finish, as the tests were: a later check says nothing of when.
+  const lines = files && of.includes(report?.observedTests?.binding ? "tests" : "verifier");
+  const doneWhen = lines ? task.doneWhen.map((l) => (l.proof && (l.proof.src === "saw" || l.proof.test || l.proof.files?.length) ? ((p) => (p === l.proof ? l : { ...l, proof: p }))(mark(l.proof)) : l)) : task.doneWhen;
+  const same = verifier === report?.verifier && tests === report?.observedTests && doneWhen.every((l, i) => l === task.doneWhen[i]);
+  if (same) return task;
+  return { ...task, doneWhen, report: report && { ...report, ...(verifier ? { verifier } : {}), ...(tests ? { observedTests: tests } : {}) } };
+}
+
+/**
+ * Whether the second agent stands against taking the author's word: it's still
+ * looking, or it found a problem with this line or the work as a whole. One it
+ * couldn't settle by reading isn't a problem found.
+ */
+function verifierDoubts(task: Task, line?: Line): boolean {
+  const v = task.report?.verifier;
+  if (v?.state === "checking") return true;
+  // From before checks were tied to anything: it keeps what it meant then.
+  if (!v?.binding || (v.outdated && v.outdated !== OUTDATED.gone) || v.state || v.passed || v.binding.doneWhen !== doneWhenHash(task)) return false;
+  return !v.findings || v.findings.some((f) => f.verdict === "worth-checking" && !f.unsure && (!f.line || f.line === line?.id));
+}
+
+/** Whether the second agent's check still proves this line. */
+function verifierProves(task: Task, line: Line): boolean {
+  const v = task.report?.verifier;
+  if (!v || v.outdated || v.state) return false;
+  // From before checks were tied to anything: it keeps what it meant then.
+  if (!v.binding) return v.passed === true;
+  if (v.binding.tree === null || v.binding.doneWhen !== doneWhenHash(task)) return false;
+  const findings = v.findings ?? [];
+  // A problem it found with the work as a whole is on every line.
+  if (findings.some((f) => f.verdict === "worth-checking" && !f.line)) return false;
+  return findings.some((f) => f.line === line.id && f.verdict === "confirmed");
+}
+
 /** Whether the task is closed Done with verified Done when proof (so `Then` follow-ups may fire). */
 export function hasVerifiedDoneWhenProof(task: Task): boolean {
   if (task.closed?.as !== "done") return false;
   if (task.report?.stale) return false;
-  if (task.report?.observedTests && !task.report.observedTests.passed) return false;
-  if (task.doneWhen.length > 0) {
-    return task.doneWhen.every((line) => task.report?.verifier?.passed === true || line.proof?.src === "saw" || (line.proof?.src === "says" && task.report?.observedTests?.passed === true));
-  }
-  return true;
+  const tests = task.report?.observedTests;
+  if (tests && !tests.passed) return false;
+  const passing = tests?.passed === true && !tests.outdated && tests.after !== false;
+  if (task.doneWhen.length === 0) return !verifierDoubts(task);
+  return task.doneWhen.every((line) => verifierProves(task, line) || (line.proof?.src === "saw" && !line.proof.outdated) || (line.proof?.src === "says" && !line.proof.outdated && passing && !verifierDoubts(task, line)));
 }
 
 export function addThenClause(
@@ -933,6 +1068,8 @@ export function removeThenClause(task: Task, ctx: Ctx, id: string): Task {
 }
 
 export function recordThenOutcome(task: Task, ctx: Ctx, clauseId: string, outcome: TaskThenOutcome, reason?: string): Task {
+  // Said already: saving it again would only set off another look.
+  if (!task.then?.some((c) => c.id === clauseId && !c.createdTaskRef && (c.outcome !== outcome || c.outcomeReason !== reason))) return task;
   return {...task, then: task.then?.map(c => c.id === clauseId && !c.createdTaskRef ? {...c,outcome,outcomeReason:reason} : c), updated:ctx.at};
 }
 export function recordThenCreated(

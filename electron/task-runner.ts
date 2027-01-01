@@ -59,6 +59,10 @@ export interface RunnerDeps {
   store: TaskStore;
   curateFinish?: (task: Task, tryId: string, terminal: string, lessons: unknown) => Promise<unknown>;
   verifyFinish?: (task: Task, authorCli: string | null, cwd: string | null) => Promise<T.ReportVerifier | null>;
+  /** What a folder holds right now, as git's hash of it; null where that can't be told. */
+  treeOf?: (dir: string) => Promise<{ tree: string; head: string | null } | null>;
+  /** Keeps a picture or recording an agent shows for a line, as one of the task's files. Throws with words for the agent when it can't. */
+  keepProof?: (task: Task, dir: string, file: string, by: T.Actor) => Promise<string>;
   terminal: (id: string) => Promise<TaskTerminal | null>;
   /** Types it in when the agent's turn is over. `tag` comes back through `mailDelivered` or `mailFailed` if it has to wait. */
   send: (to: TaskTerminal, text: string, tag: string, /** Pictures to go with it as pictures, where its CLI takes them (whole paths). */ images?: readonly string[]) => Promise<{ status: "delivered" | "queued" | "failed"; detail?: string }>;
@@ -81,6 +85,8 @@ export interface RunnerDeps {
   awaits: (terminal: string) => boolean;
   /** Why an agent can't be opened on this workdesk (not installed), or null. */
   cantOpen: (type: string) => Promise<string | null>;
+  /** It has opened every worker in the plan the person approved, so another is theirs to allow. */
+  planFull?: (terminal: string) => boolean;
   /** Whether one can already message the other over a wire. */
   reaches: (from: string, to: string) => Promise<boolean>;
   /** Opens or wires it, passes the words on, and says what it did. Throws with words to show when it can't. */
@@ -200,11 +206,19 @@ export class TaskRunner {
   private paused = false;
   private sweeper: ReturnType<typeof setInterval> | null = null;
 
+  /** Reports a second agent is looking at now, each on its own: work sent back and finished again is another one. */
+  private readonly checking = new Set<string>();
+
   constructor(private readonly deps: RunnerDeps) {
     deps.store.on("changed", (change) => this.told(change));
   }
 
   start(): void {
+    // A check under way when Feynest closed never answered: it must not look like it still might.
+    for (const task of this.deps.store.all()) {
+      const v = task.report?.verifier;
+      if (v?.state === "checking" && !this.checking.has(reportKey(task))) this.settleCheck(task, v.at, () => ({ ...v, state: "couldnt", passed: false, summary: "Feynest closed while it was being checked" }));
+    }
     this.sweeper ??= setInterval(() => void this.sweep(), 30_000);
     this.sweeper.unref?.();
   }
@@ -885,7 +899,8 @@ export class TaskRunner {
 
   async agentFinish(terminal: string, ref: string, raw: unknown): Promise<unknown> {
     const { me, task } = await this.mine(terminal, ref);
-    const input = finishInput(raw);
+    const { input, show } = finishInput(raw);
+    const notKept: string[] = [];
     const takeover = (raw as { take_over?: unknown } | null)?.take_over === true;
     const by = `terminal:${me.id}`;
     let saved: Task;
@@ -915,6 +930,7 @@ export class TaskRunner {
         throw new T.TaskError("If you completed the stopped worker's task, call finish_task with take_over: true.", 409);
       }
       const t = this.speaking(task, me);
+      await this.keepShown(task, t.worktree ?? me.worktree, by, input, show, notKept);
       const seen = await this.deps.observe(me.id, t.worktree ?? me.worktree, Date.parse(t.at));
       saved = this.change(task, by, (x, ctx) => T.finish(x, ctx, this.speaking(x, me).id, input, seen));
       this.over(saved, t.id);
@@ -927,8 +943,7 @@ export class TaskRunner {
       saved.report?.try === finishedTry &&
       ((saved.report.files?.length ?? 0) > 0 || saved.doneWhen.length > 0)
     ) {
-      const verifyCwd = saved.folder ?? saved.tries.find((x) => x.id === finishedTry)?.worktree ?? me.worktree ?? null;
-      void this.runSecondVendorVerify(saved, finishedTry, me.type, verifyCwd);
+      void this.runSecondVendorVerify(saved, me.type, this.workedIn(saved, finishedTry) ?? me.worktree ?? saved.folder ?? null);
     }
     const lessons = (raw as { lessons?: unknown } | null)?.lessons;
     let curation: unknown;
@@ -943,24 +958,107 @@ export class TaskRunner {
     return {
       task: summary(saved, me.id),
       ...(curation === undefined ? {} : { curation }),
+      ...(notKept.length ? { not_shown: notKept } : {}),
       outcome: column === "done" ? "Done." : column === "needs" ? `The user will check it: ${saved.report?.reasons.join(", ")}. Nothing more to do unless they send it back.` : "Your part is done.",
     };
   }
 
-  private async runSecondVendorVerify(saved: Task, tryId: string, authorCli: string | null, cwd: string | null): Promise<void> {
-    if (!this.deps.verifyFinish) return;
+  /** Keeps what the agent shows for each line. One that can't be kept is said back to it; the finish still goes through. */
+  private async keepShown(task: Task, dir: string | null, by: T.Actor, input: T.FinishInput, show: ReadonlyMap<number, string[]>, notKept: string[]): Promise<void> {
+    for (const [i, paths] of show) {
+      const kept: string[] = [];
+      if (paths.length > T.MAX_PROOF_FILES) notKept.push(`A line shows ${T.MAX_PROOF_FILES} files at most; the rest were left out`);
+      for (const file of paths.slice(0, T.MAX_PROOF_FILES)) {
+        try {
+          if (!this.deps.keepProof || !dir) throw new T.TaskError("Files can't be kept for this task");
+          kept.push(await this.deps.keepProof(task, dir, file, by));
+        } catch (err) {
+          notKept.push(`${file.slice(0, 200)}: ${err instanceof T.TaskError ? err.message : "it couldn't be read"}`);
+        }
+      }
+      if (kept.length) input.lines[i] = { ...input.lines[i], files: kept };
+    }
+  }
+
+  /** The checkout a try worked in: what's checked has to be what it changed, not the folder the task is filed under. */
+  private workedIn(task: Task, tryId: string): string | null {
+    return task.tries.find((x) => x.id === tryId)?.worktree ?? null;
+  }
+
+  private async snapshotOf(dir: string | null): Promise<{ tree: string; head: string | null } | null> {
+    return dir && this.deps.treeOf ? this.deps.treeOf(dir).catch(() => null) : null;
+  }
+
+  /** Writes a check's outcome, if the report and the check it answers are still the ones there. */
+  private settleCheck(task: Task, started: string, outcome: (report: T.Report, now: Task) => T.ReportVerifier | null): void {
+    if (!this.deps.store.get(task.workdesk, task.id)) return;
+    this.change(task, "feynest", (x) => {
+      const v = x.report?.verifier;
+      if (!x.report || reportKey(x) !== reportKey(task) || v?.state !== "checking" || v.at !== started) return x;
+      const { verifier: _, ...report } = x.report;
+      const next = outcome(x.report, x);
+      if (!next) return { ...x, report };
+      // Checked again against the task as it now reads, and it holds: what was said to be stale isn't.
+      const { stale, ...fresh } = report;
+      return { ...x, report: { ...(next.passed ? fresh : report), ...(stale && !next.passed ? { stale } : {}), verifier: next } };
+    });
+  }
+
+  private async runSecondVendorVerify(saved: Task, authorCli: string | null, cwd: string | null): Promise<void> {
+    const key = reportKey(saved);
+    if (!this.deps.verifyFinish || this.checking.has(key)) return;
+    this.checking.add(key);
+    const started = new Date(this.deps.now()).toISOString();
     try {
+      this.change(saved, "feynest", (x) =>
+        x.report && reportKey(x) === key ? { ...x, report: { ...x.report, ...(authorCli ? { authorCli } : {}), verifier: { cli: "verifier", label: "", crossVendor: false, passed: false, state: "checking", summary: "", at: started } } } : x,
+      );
+      const asked = T.briefKey(saved);
+      const before = this.deps.treeOf ? await this.snapshotOf(cwd) : null;
       const verifier = await this.deps.verifyFinish(saved, authorCli, cwd);
-      if (!verifier) return;
-      const current = this.deps.store.get(saved.workdesk, saved.id);
-      if (!current?.report || current.report.try !== tryId || current.report.stale) return;
-      this.change(current, "feynest", (x) => {
-        if (!x.report || x.report.try !== tryId || x.report.stale) return x;
-        return { ...x, report: { ...x.report, verifier } };
+      const after = before ? await this.snapshotOf(cwd) : null;
+      this.settleCheck(saved, started, (_report, now) => {
+        if (!verifier) return null;
+        // What it read isn't what's there: its answer is about neither.
+        const moved = T.briefKey(now) !== asked ? "The task changed while it was being checked" : before && before.tree !== after?.tree ? "Files changed while it was being checked" : null;
+        if (moved) return { ...verifier, passed: false, state: "couldnt", summary: moved, findings: undefined };
+        return { ...verifier, binding: { tree: before?.tree ?? null, ...(before?.head ? { head: before.head } : {}), doneWhen: T.doneWhenHash(now), dir: cwd ?? "" } };
       });
     } catch (error) {
       console.error("Task verifier execution failed:", error);
+      this.settleCheck(saved, started, () => ({ cli: "verifier", label: "Verifier", crossVendor: false, passed: false, state: "couldnt", summary: "The check couldn't be run", at: started }));
+    } finally {
+      this.checking.delete(key);
     }
+  }
+
+  /** The person asks for another look, at the files and lines as they are now. */
+  async verifyAgain(workdesk: string, id: string): Promise<Task> {
+    const task = this.deps.store.get(workdesk, id);
+    if (!task) throw new T.TaskError("That task isn't there", 404);
+    if (!task.report || !this.deps.verifyFinish) throw new T.TaskError("There's no finished work to check", 409);
+    if (T.activeTries(task).length > 0) throw new T.TaskError("An agent is still on it. Check again once it finishes.", 409);
+    const tryId = task.report.try;
+    const author = await this.deps.terminal(task.tries.find((x) => x.id === tryId)?.terminal ?? "");
+    void this.runSecondVendorVerify(task, author?.type ?? task.report.authorCli ?? null, this.workedIn(task, tryId) ?? author?.worktree ?? task.folder ?? null);
+    return this.deps.store.get(workdesk, id) ?? task;
+  }
+
+  /** Whether its proofs still stand for the files there now, each on its own; marked when one doesn't. */
+  async checkProofFresh(workdesk: string, id: string): Promise<Task | null> {
+    const task = this.deps.store.get(workdesk, id);
+    const bound = task ? T.boundTrees(task) : [];
+    if (!task || bound.length === 0) return task;
+    const now = new Map(await Promise.all([...new Set(bound.map((b) => b.dir))].map(async (dir) => [dir, (await this.snapshotOf(dir))?.tree] as const)));
+    const mark = (x: Task) =>
+      bound.reduce((y, b) => {
+        if (!T.boundTrees(y).some((c) => c.of === b.of && c.dir === b.dir && c.tree === b.tree)) return y;
+        const tree = now.get(b.dir);
+        // Unreadable isn't changed: it can't be shown to hold, until it can be read again.
+        return T.outdateProof(y, tree === undefined ? "gone" : tree === b.tree ? null : "files", [b.of]);
+      }, x);
+    const latest = this.deps.store.get(workdesk, id);
+    return !latest || mark(latest) === latest ? latest : this.change(latest, "feynest", mark);
   }
 
   async agentAsk(terminal: string, ref: string, raw: unknown, kind: "decide" | "approve"): Promise<unknown> {
@@ -995,7 +1093,7 @@ export class TaskRunner {
     if (!message) throw new T.TaskError("Say what to send it, in message");
     if (message.length > 2000) throw new T.TaskError("That message is too long to check on a card (2000 characters). Put the rest in a file and send its path.");
     const open = str(body.open), to = str(body.to);
-    if (me.manager && (!open || CODING_WORKERS.has(open)) && (me.delegationDepth ?? 0) === 0 && !me.openedBy) throw new T.TaskError("You're the workdesk manager: use spawn_terminal, or send_prompt_to_node.", 409);
+    if (me.manager && (!open || CODING_WORKERS.has(open)) && (me.delegationDepth ?? 0) === 0 && !me.openedBy && !(open && this.deps.planFull?.(me.id))) throw new T.TaskError("You're the workdesk manager: use spawn_terminal, or send_prompt_to_node.", 409);
     if (!!open === !!to) throw new T.TaskError("Say which agent to open, or the terminal to reach: one of them");
     const answer = body.answer !== false;
     let does: T.Reach;
@@ -1121,18 +1219,22 @@ const partOf = (task: Task, v: unknown): string | null => {
   return p.id;
 };
 
-function finishInput(raw: unknown): T.FinishInput {
+/** What an agent said of its finish, and the files it shows for its lines, by where the line is in `lines`. */
+function finishInput(raw: unknown): { input: T.FinishInput; show: Map<number, string[]> } {
   const b = (raw ?? {}) as Record<string, unknown>;
   const str = (v: unknown) => (typeof v === "string" && v.trim() ? v : undefined);
   const summaryText = str(b.summary);
   if (!summaryText) throw new T.TaskError("Say what you did, in summary");
-  const lines = Array.isArray(b.lines)
-    ? b.lines.slice(0, 100).flatMap((l) => {
-        const x = (l ?? {}) as Record<string, unknown>;
-        return typeof x.line === "string" ? [{ line: x.line, checked: x.checked === true, ...(str(x.how) ? { how: str(x.how) } : {}) }] : [];
-      })
-    : [];
-  return {
+  const show = new Map<number, string[]>();
+  const lines: T.FinishInput["lines"] = [];
+  for (const l of Array.isArray(b.lines) ? b.lines.slice(0, 100) : []) {
+    const x = (l ?? {}) as Record<string, unknown>;
+    if (typeof x.line !== "string") continue;
+    const paths = (Array.isArray(x.show) ? x.show : [x.show]).filter((p): p is string => typeof p === "string" && !!p.trim() && p.length <= 4096);
+    if (paths.length) show.set(lines.length, paths);
+    lines.push({ line: x.line, checked: x.checked === true, ...(str(x.how) ? { how: str(x.how) } : {}), ...(str(x.test) ? { test: str(x.test)!.slice(0, 300) } : {}) });
+  }
+  const input: T.FinishInput = {
     summary: summaryText,
     lines,
     ...(str(b.checked) ? { checked: str(b.checked) } : {}),
@@ -1142,7 +1244,12 @@ function finishInput(raw: unknown): T.FinishInput {
     ...(str(b.sensitive) ? { sensitive: str(b.sensitive) } : {}),
     ...(b.wants_check === true ? { wantsCheck: true } : {}),
   };
+  return { input, show };
 }
+
+const keyOf = (task: Pick<Task, "workdesk" | "id">) => `${task.workdesk}/${task.id}`;
+/** One finish of a task: the same try can finish more than once. */
+const reportKey = (task: Task) => `${keyOf(task)}/${task.report?.try}/${task.report?.at}`;
 
 /** A task's pictures, by whole path, to go as pictures where the agent's CLI takes them. */
 const imagesOf = (files: readonly T.TaskFile[]): string[] => files.filter((f) => f.kind === "image").map((f) => f.path);

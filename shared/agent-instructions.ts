@@ -197,23 +197,26 @@ function writeFile(
 ): InstructionFileResult {
   const filePath = path.join(dir, fileName);
   if (before === after) return { fileName, filePath, status: "unchanged" };
-  fs.writeFileSync(filePath, after);
+  // A file that wasn't there when this was worked out is never written over.
+  fs.writeFileSync(filePath, after, { flag: before === null ? "wx" : "w" });
   const status: InstructionWriteStatus =
     before === null || before.trim() === "" ? "created" : added ? "appended" : "updated";
   return { fileName, filePath, status };
 }
 
-/**
- * Writes `sections` into AGENTS.md (each replacing its old copy), and makes
- * CLAUDE.md import AGENTS.md, taking out any copy of the same sections it
- * held. `withdrawn` sections are taken out of both files. Everything else in
- * both files is left as it was.
- */
-export function writeInstructions(
+interface PlannedFile {
+  fileName: InstructionFileName;
+  before: string | null;
+  after: string;
+  added: boolean;
+}
+
+/** What writeInstructions would write, without writing it. */
+export function planInstructions(
   dir: string,
   sections: readonly InstructionSection[],
   withdrawn: readonly InstructionSection[] = [],
-): InstructionFileResult[] {
+): PlannedFile[] {
   const withdrawnHeadings = withdrawn.flatMap(headingsOf);
   const allHeadings = [...sections.flatMap(headingsOf), ...withdrawnHeadings];
 
@@ -230,7 +233,21 @@ export function writeInstructions(
   }
 
   return [
-    writeFile(dir, AGENTS_FILE, agentsBefore, agents, !agentsHadText),
-    writeFile(dir, CLAUDE_FILE, claudeBefore, claude, !claudeHadText),
+    { fileName: AGENTS_FILE, before: agentsBefore, after: agents, added: !agentsHadText },
+    { fileName: CLAUDE_FILE, before: claudeBefore, after: claude, added: !claudeHadText },
   ];
+}
+
+/**
+ * Writes `sections` into AGENTS.md (each replacing its old copy), and makes
+ * CLAUDE.md import AGENTS.md, taking out any copy of the same sections it
+ * held. `withdrawn` sections are taken out of both files. Everything else in
+ * both files is left as it was.
+ */
+export function writeInstructions(
+  dir: string,
+  sections: readonly InstructionSection[],
+  withdrawn: readonly InstructionSection[] = [],
+): InstructionFileResult[] {
+  return planInstructions(dir, sections, withdrawn).map((file) => writeFile(dir, file.fileName, file.before, file.after, file.added));
 }

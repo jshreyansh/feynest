@@ -78,7 +78,7 @@ export function toMobileTaskDetail(task: Task): MobileTaskDetail {
       id: d.id,
       text: clip(d.text, 400),
       checked: !!d.proof && d.proof.src !== "no",
-      ...(d.proof?.text ? { proofText: clip(d.proof.text, 300) } : {}),
+      ...(d.proof?.text ? { proofText: clip(d.proof.outdated ? `${d.proof.outdated}. ${d.proof.text}` : d.proof.text, 300) } : {}),
       ...(d.proof?.src ? { src: d.proof.src } : {}),
     })),
     parts: task.parts.slice(0, 40).map((p) => ({
@@ -126,12 +126,12 @@ export function toMobileTaskDetail(task: Task): MobileTaskDetail {
           byName: clip(task.report.byName || "Agent", 80),
           reasons: task.report.reasons.slice(0, 8).map((r) => clip(r, 240)),
           files: task.report.files.slice(0, 40).map((f) => ({ path: clip(f.path, 240), kind: f.kind })),
-          ...(task.report.verifier
+          ...(task.report.verifier && task.report.verifier.state !== "checking"
             ? {
                 verifier: {
                   label: clip(task.report.verifier.label || task.report.verifier.cli, 60),
-                  summary: clip(task.report.verifier.summary, 280),
-                  passed: task.report.verifier.passed === true,
+                  summary: clip(task.report.verifier.outdated ? `${task.report.verifier.outdated}. ${task.report.verifier.summary}` : task.report.verifier.summary, 280),
+                  passed: task.report.verifier.passed === true && !task.report.verifier.outdated,
                   at: task.report.verifier.at,
                   crossVendor: task.report.verifier.crossVendor === true,
                 },

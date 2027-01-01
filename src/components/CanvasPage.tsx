@@ -11,6 +11,7 @@ import { useNote } from "../board/notes";
 import { PaneAsideButton, PaneFrame } from "./PaneFrame";
 import { FolderToolView, folderToolTitle } from "./FolderToolView";
 import { parseFolderToolId } from "../actions/folderTools";
+import { ReadThroughButton } from "./RightPanel/ReadThrough";
 import { PebbleIcon, type PebbleName } from "../icons/pebbles/PebbleIcon";
 import { TOOL_ICON } from "../workdesk/TabIcon";
 
@@ -64,6 +65,7 @@ export function CanvasPage() {
     return () => window.removeEventListener("keydown", esc);
   }, [page, close]);
   if (!page) return null;
+  const tool = toolId ? parseFolderToolId(toolId) : null;
   const title = page === "tasks" ? t.tb.navTasks : page === "usage" ? t.usage_title : page === "note" ? (note?.title ?? t.tb.noteLabel) : page === "tool" ? folderToolTitle(toolId ? parseFolderToolId(toolId) : null, t) : t.nav_page_session;
   const pebble: PebbleName = page === "tasks" ? "tasks" : page === "usage" ? "usage" : page === "note" ? "note" : TOOL_ICON[(toolId ? parseFolderToolId(toolId)?.kind : null) ?? "files"];
   const glowKey = page === "tasks" ? "tasks" : page === "usage" ? "usage" : page === "note" ? `note:${noteId ?? ""}` : page === "tool" ? `tool:${toolId ?? ""}` : `session:${sessionId ?? ""}`;
@@ -77,6 +79,7 @@ export function CanvasPage() {
               <PebbleIcon name={pebble} size={20} />
             </span>
             <span className="min-w-0 flex-1 truncate text-[14px] font-semibold text-[var(--text-primary)]">{title}</span>
+            {page === "tool" && tool?.kind === "changes" && <ReadThroughButton folder={tool.path} />}
             <PaneAsideButton />
             <button
               type="button"
@@ -91,7 +94,7 @@ export function CanvasPage() {
             </button>
           </div>
           <div className="flex min-h-0 flex-1 flex-col">
-            {page === "tasks" ? <TasksView /> : page === "usage" ? <UsageView /> : page === "note" ? noteId && <NotePage key={noteId} id={noteId} onCanvas /> : toolId && <FolderToolView key={toolId} toolId={toolId} />}
+            {page === "tasks" ? <TasksView /> : page === "usage" ? <UsageView /> : page === "note" ? noteId && <NotePage key={noteId} id={noteId} onCanvas /> : toolId && <FolderToolView key={toolId} toolId={toolId} headed />}
           </div>
         </>
       ) : (

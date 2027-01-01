@@ -1,6 +1,7 @@
 import { useState, type KeyboardEvent, type ReactNode } from "react";
 import { Eye, FolderOpen, GitBranch, History, Inbox, Monitor, Plus, User } from "lucide-react";
 import type { LaunchBrief, MemoryKind, MemoryNote, MemoryScope } from "../../../shared/memory";
+import { MAP_NOTE } from "../../../shared/architecture-map";
 import { confirmAsync } from "../ui/confirmAsync";
 import {
   eyeSummary,
@@ -17,6 +18,7 @@ import {
 } from "./memoryModel";
 import { usePanel } from "./panelContext";
 import { Btn, Empty, KindChip, LearnedLine, Mark, NoteEditor } from "./parts";
+import { FolderMap } from "./FolderMap";
 import { CuratorSuggestion, PendingNote } from "./SuggestionCard";
 
 export interface PickedAgent {
@@ -434,6 +436,9 @@ export function LayerPage({ layer, agent, lead }: { layer: MemoryScope; agent: P
   const [adding, setAdding] = useState(false);
   const all = notesOfLayer(data, layer, place.worktree);
   const split = splitByStatus(all);
+  // The map has a shelf of its own.
+  const map = layer === "folder" ? (split.live.find((n) => n.name === MAP_NOTE) ?? null) : null;
+  const live = map ? split.live.filter((n) => n !== map) : split.live;
   const everything = LAYERS.flatMap((s) => notesOfLayer(data, s, place.worktree));
   const missing = layer === "folder" ? !place.folder : layer === "worktree" ? !place.worktree : layer === "workdesk" ? !place.workdeskId : false;
 
@@ -476,6 +481,7 @@ export function LayerPage({ layer, agent, lead }: { layer: MemoryScope; agent: P
         <Empty icon={<LayerIcon scope={layer} />} title={layer === "folder" ? w.noFolder.title : w.noBranch.title} body={layer === "folder" ? w.noFolder.body : w.noBranch.body} />
       ) : (
         <>
+          {layer === "folder" && <FolderMap note={map} />}
           <WaitingShelf scope={layer} pending={split.pending} />
           {split.live.length === 0 && !adding ? (
             <Empty icon={<LayerIcon scope={layer} />} title={w.emptyLayer[layer].title} body={w.emptyLayer[layer].body}>
@@ -485,7 +491,7 @@ export function LayerPage({ layer, agent, lead }: { layer: MemoryScope; agent: P
               </Btn>
             </Empty>
           ) : (
-            <Shelves scope={layer} live={split.live} all={all} />
+            <Shelves scope={layer} live={live} all={all} />
           )}
           {split.outdated.length > 0 && (
             <section className="mp-shelf">

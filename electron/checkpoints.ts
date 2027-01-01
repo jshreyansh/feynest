@@ -330,6 +330,24 @@ export class CheckpointStore {
     return result.ok ? result.files : { reason: result.reason };
   }
 
+  /**
+   * What the folder holds right now, or held in one of our snapshots, as git's
+   * own hash of it: the same files give the same hash, whatever is committed.
+   * Saves no ref. The folder's own subtree, so a sibling package's edits don't
+   * count. What snapshots leave out (`.env*`, ignored and big files) isn't in it.
+   */
+  async treeOf(dir: string, commit?: string): Promise<{ tree: string; head: string | null } | { reason: CheckpointSkipReason }> {
+    const result = await this.inScope(dir, async (scope) => {
+      const whole = commit ?? (await this.writeTree(scope));
+      if (typeof whole !== "string") return whole;
+      const spec = scope.spec === "." ? `${whole}^{tree}` : `${whole}:${scope.spec}`;
+      // A folder with nothing in it that's kept has no subtree.
+      const tree = (await git(scope.top, ["rev-parse", "--verify", "--quiet", spec]).catch(() => "")).trim() || "empty";
+      return { ok: true as const, tree, head: await this.head(scope) };
+    });
+    return result.ok ? { tree: result.tree, head: result.head } : { reason: result.reason };
+  }
+
   /** The commit HEAD points at, or null before the first commit or outside git. */
   async headOf(dir: string): Promise<string | null> {
     const scope = await this.scopeOf(dir);

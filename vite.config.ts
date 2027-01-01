@@ -124,6 +124,28 @@ function buildCli(): Plugin {
   };
 }
 
+/** What Feynest's git hooks run to look for secrets (electron/secret-shield). .mjs, so an older Node reads it as a module. */
+function buildGitShield(): Plugin {
+  const opts = {
+    entryPoints: ["cli/git-shield.ts"],
+    outfile: "dist-cli/git-shield.mjs",
+    format: "esm" as const,
+    platform: "node" as const,
+    bundle: true,
+  };
+  return {
+    name: "build-git-shield",
+    async buildStart() {
+      if (this.meta.watchMode) {
+        const ctx = await esbuildCtx(opts);
+        await ctx.watch();
+      } else {
+        await esbuild({ ...opts, minify: true, target: "node20" });
+      }
+    },
+  };
+}
+
 /**
  * Axiom's built-in roles (dev, reviewer, qa, designer, janitor, lead) are
  * Markdown files its loader reads at run time, from `roles/builtin` next to
@@ -441,6 +463,7 @@ export default defineConfig(({ command }) => {
     // removed and then rebuilt in the same run.
     pruneStaleCliLaunchers(),
     buildCli(),
+    buildGitShield(),
     buildAxiom(),
     buildBrowse(),
     buildFeynestBridge(),

@@ -10,6 +10,7 @@ import {
   useExternalStoreRuntime,
   type ThreadMessageLike,
 } from "@assistant-ui/react";
+import { estimatePlan } from "../../../shared/plan-estimate";
 import type { ChatTranscript, PendingApproval } from "../../../shared/chat-transcript";
 import type { ApprovalDecision } from "../../../shared/chat-events";
 import type { ChatFailureKind } from "../../../shared/chat-failure";
@@ -1226,6 +1227,7 @@ function PlanCard({
   const [keeping, setKeeping] = useState(false);
   const [note, setNote] = useState("");
   const send = () => onKeepPlanning(note.trim() || undefined);
+  const estimate = useMemo(() => estimatePlan(plan), [plan]);
   return (
     <CardFrame floating={floating} glass={glass} inline={inline} label={t.chat_plan_ready}>
       <AskHead kind="plan" label={t.chat_card_plan} title={t.chat_plan_ready} />
@@ -1236,6 +1238,15 @@ function PlanCard({
           onClick={(e) => handleChatLinkClick(e)}
           dangerouslySetInnerHTML={{ __html: renderChatMarkdown(plan) }}
         />
+      )}
+      {estimate && (
+        <p className="mx-3 mt-2 text-[length:var(--text-sm)] leading-snug text-[var(--text-secondary)]" title={t.chat_plan_workers_hint(estimate.workers)}>
+          {[
+            t.chat_plan_workers(estimate.workers),
+            ...(estimate.agents.length > 0 ? [new Intl.ListFormat(t.chat_plan_list_locale, { type: "conjunction", style: "short" }).format(estimate.agents)] : []),
+            estimate.use === "heavy" ? t.chat_plan_use_heavy : t.chat_plan_use_moderate,
+          ].join(" · ")}
+        </p>
       )}
       {keeping ? (
         <div className="px-3 pb-3 pt-2.5">

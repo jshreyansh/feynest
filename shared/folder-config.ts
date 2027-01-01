@@ -850,7 +850,8 @@ export function detectPackageJsonScripts(
     });
   }
   const testKey =
-    typeof rawScripts.test === "string"
+    // npm init's own placeholder only ever fails.
+    typeof rawScripts.test === "string" && !/no test specified/i.test(rawScripts.test)
       ? "test"
       : typeof rawScripts["test:bounded"] === "string"
         ? "test:bounded"

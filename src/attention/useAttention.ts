@@ -1,6 +1,7 @@
 import { agentNameOf } from "../tasks/agentNames";
 import { drawingInView } from "../board/agentOps";
 import { changeWords, openCanvasRequest, startCanvasRequests, useCanvasRequestStore, wantsTo } from "../board/canvasRequests";
+import { startSecretAsks } from "../stores/secretAskStore";
 import { keepToast } from "./attentionToasts";
 import { useEffect, useMemo } from "react";
 
@@ -131,6 +132,7 @@ export function useAttention(): void {
   const loaded = useTaskStore((s) => s.loaded);
   const needsYouTasks = useMemo(() => (loaded ? waitingTotal(waitingItems) : null), [waitingItems, loaded]);
   useEffect(() => startCanvasRequests(), []);
+  useEffect(() => startSecretAsks(), []);
 
   useEffect(() => {
     void window.feynest.attention.configure({ prefs, needsYouTasks });

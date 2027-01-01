@@ -27,13 +27,17 @@ import {
 } from "../../utils/diffParser";
 import { ContextMenu } from "../ContextMenu";
 import { toggleExpandedFiles } from "../diffCardExpansion";
+import { useReadThroughStore } from "../../stores/readThroughStore";
 import { Button, Dropdown, StatusChip, TextArea } from "../ui/parts";
+import { ReadThrough, ReadThroughButton } from "./ReadThrough";
 
 interface Props {
   worktreePath: string | null;
   isGitRepo: boolean;
   /** A file (relative to the folder) to open, and bring into view, first. */
   focusFile?: string;
+  /** The pane's heading above holds its actions. */
+  headed?: boolean;
 }
 
 export interface ParsedDiffLine {
@@ -202,7 +206,7 @@ interface PendingLineDraft {
   snippet: string;
 }
 
-export function DiffContent({ worktreePath, isGitRepo, focusFile }: Props) {
+export function DiffContent({ worktreePath, isGitRepo, focusFile, headed = false }: Props) {
   const t = useT();
   // A folder without git has no diff to ask for; asking only fails, and the
   // failure used to read as "No changes".
@@ -219,6 +223,17 @@ export function DiffContent({ worktreePath, isGitRepo, focusFile }: Props) {
     scrolledTo.current = focusFile;
     focusRef.current.scrollIntoView({ block: "start" });
   });
+  const readingThrough = useReadThroughStore((s) => (worktreePath ? s.byFolder[worktreePath]?.open ?? false : false));
+  // A file chosen in the read-through: the list comes back at its diff.
+  const listRef = useRef<HTMLDivElement | null>(null);
+  const [goTo, setGoTo] = useState<string | null>(null);
+  useEffect(() => {
+    if (!goTo || readingThrough) return;
+    const row = [...(listRef.current?.children ?? [])].find((el) => (el as HTMLElement).dataset.file === goTo);
+    row?.scrollIntoView({ block: "start" });
+    row?.querySelector("button")?.focus({ preventScroll: true });
+    setGoTo(null);
+  }, [goTo, readingThrough]);
   const editorItems = useEditorItems();
   const [menu, setMenu] = useState<{
     x: number;
@@ -466,6 +481,7 @@ export function DiffContent({ worktreePath, isGitRepo, focusFile }: Props) {
             −{totalDel}
           </span>
         </span>
+        {!headed && <ReadThroughButton folder={worktreePath} />}
         {refreshing && (
           <span
             className="shrink-0 h-1.5 w-1.5 rounded-full animate-pulse"
@@ -533,6 +549,17 @@ export function DiffContent({ worktreePath, isGitRepo, focusFile }: Props) {
         </div>
       )}
 
+      {readingThrough && (
+        <ReadThrough
+          folder={worktreePath}
+          version={loadedAt}
+          onOpenFile={(name) => {
+            setExpandedFiles((current) => new Set(current).add(name));
+            setGoTo(name);
+            useReadThroughStore.getState().show(worktreePath, false);
+          }}
+        />
+      )}
       {fileDiffs.length === 0 && error ? (
         <div className="flex-1 flex items-center justify-center px-4 text-center">
           <span className="text-[12px] text-[var(--text-muted)]">
@@ -540,7 +567,8 @@ export function DiffContent({ worktreePath, isGitRepo, focusFile }: Props) {
           </span>
         </div>
       ) : (
-        <div className="flex-1 overflow-auto min-h-0">
+        // Kept while the read-through is up, so what was open and being written is still there after.
+        <div ref={listRef} className="flex-1 overflow-auto min-h-0" hidden={readingThrough}>
           {fileDiffs.map((fd) => {
             const parsedLines = parsedByFile.get(fd.file.name) ?? [];
             const fileNotes = notes.filter((n) => n.filePath === fd.file.name);
@@ -551,6 +579,7 @@ export function DiffContent({ worktreePath, isGitRepo, focusFile }: Props) {
             return (
               <div
                 key={fd.file.name}
+                data-file={fd.file.name}
                 ref={fd.file.name === focusFile ? focusRef : undefined}
               >
                 <button

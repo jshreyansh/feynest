@@ -2,6 +2,7 @@ import { useMemo, type MouseEvent, type ReactNode } from "react";
 import { findAgentAdapter, isAgentTerminalType } from "../../shared/agent-adapters";
 import { currentTries, isLive, type Task } from "../../shared/task";
 import { useCanvasRequestStore, wantsTo } from "../board/canvasRequests";
+import { useSecretAskStore } from "../stores/secretAskStore";
 import { CloudMark } from "../components/CloudGlyph";
 import { isPlainTitle, type CanvasTerminalItem } from "../components/sessionPanelModel";
 import { useT } from "../i18n/useT";
@@ -31,6 +32,7 @@ type Dict = ReturnType<typeof useT>;
 function askText(ask: DockAsk, t: Dict): string {
   if (ask.kind === "task") return ask.requests[0]?.text || t.chat_sessions_needs_you_heading;
   if (ask.kind === "canvas") return [t.dock.wantsChange[wantsTo(ask.request)], ask.request.titles[0]].filter(Boolean).join(" · ");
+  if (ask.kind === "secret") return t.secret_ask.short[ask.ask.operation];
   if (ask.kind === "browser") return ask.ask.what || t.chat_sessions_needs_you_heading;
   if (ask.kind === "report") return ask.report.title || t.chat_sessions_needs_you_heading;
   if (ask.ask.kind === "question") return ask.ask.question.questions[0]?.question || t.chat_sessions_needs_you_heading;
@@ -86,6 +88,7 @@ export function useChatRowInfo(): (item: CanvasTerminalItem) => ChatRowInfo {
   const earlyAsks = useManagerChatStore((s) => s.earlyAsks);
   const readingAsks = useAskStore((s) => s.reading);
   const canvasRequests = useCanvasRequestStore((s) => s.requests);
+  const secrets = useSecretAskStore((s) => s.asks);
   const tasks = useTaskStore((s) => s.tasks);
   const customAgents = useCustomAgentsStore((s) => s.agents);
   const names = useMemo(() => agentNames(agentsIn(projects)), [projects]);
@@ -97,7 +100,7 @@ export function useChatRowInfo(): (item: CanvasTerminalItem) => ChatRowInfo {
       const tree = chatTree(terminal.id, terminals);
       const related = all.filter((task) => belongsTo(task, { chat: terminal.id, workers: tree }));
       const ask = frontAsk(
-        dockAsks({ chat: terminal.id, tree, tasks: related, asksOf: (id) => openAsksOf(id, chatAsks[id], earlyAsks[id]), canvas: canvasRequests }),
+        dockAsks({ chat: terminal.id, tree, tasks: related, asksOf: (id) => openAsksOf(id, chatAsks[id], earlyAsks[id]), canvas: canvasRequests, secrets }),
         readingAsks[terminal.id],
       );
       const owned = all
@@ -105,7 +108,7 @@ export function useChatRowInfo(): (item: CanvasTerminalItem) => ChatRowInfo {
         .sort((a, b) => Number(isLive(b.attempt.state)) - Number(isLive(a.attempt.state)) || b.attempt.at.localeCompare(a.attempt.at))[0];
       return [terminal.id, { ask, task: owned?.task, part: owned?.task.parts.find((part) => part.id === owned.attempt.part) }];
     }));
-  }, [terminals, tasks, chatAsks, earlyAsks, readingAsks, canvasRequests]);
+  }, [terminals, tasks, chatAsks, earlyAsks, readingAsks, canvasRequests, secrets]);
 
   return (item) => {
     const terminal = byId.get(item.terminalId);

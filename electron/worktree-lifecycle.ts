@@ -210,7 +210,7 @@ function isInsideRoot(rootReal: string, candidateReal: string): boolean {
  * or `apps/*\/.env.local`) against `rootReal` without leaving `rootReal` or
  * traversing `.git` / `node_modules` / `.worktrees`.
  */
-async function expandCopyPattern(rootReal: string, pattern: string): Promise<string[]> {
+export async function expandCopyPattern(rootReal: string, pattern: string): Promise<string[]> {
   const segments = pattern.split("/").filter(Boolean);
   let currentDirs = [""];
 
@@ -227,7 +227,8 @@ async function expandCopyPattern(rootReal: string, pattern: string): Promise<str
         const candidateAbs = path.join(rootReal, candidateRel);
         try {
           const st = await fsp.lstat(candidateAbs);
-          if (st.isSymbolicLink()) continue;
+          // One named outright is passed on, to be said rather than followed.
+          if (st.isSymbolicLink() && !isLast) continue;
           if (isLast || st.isDirectory()) {
             nextPaths.push(candidateRel);
           }
@@ -323,6 +324,8 @@ export async function copyWorktreeFiles(
     }
     if (srcStat.isSymbolicLink()) {
       skipped.push(relPath);
+      // Git may have brought it along already.
+      if (!fs.existsSync(dstAbs)) warnings.push(`Skipped ${relPath}: it's a symlink.`);
       return;
     }
     let srcReal: string;

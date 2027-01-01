@@ -84,6 +84,16 @@ article.tc-tk-card .tc-tk-src, .tc-tk-tile .tc-tk-src { margin-right: 6px; }
 .tc-tk-fact[data-src^="verifier-"] { grid-template-columns: minmax(76px, max-content) minmax(0, 1fr); border-top: 1px solid var(--divider); padding-top: 6px; }
 .tc-tk-src[data-src="verifier-pass"] { color: var(--status-ok-ink); }
 .tc-tk-src[data-src="verifier-warn"] { color: var(--status-warn-ink); }
+.tc-tk-fact[data-src="verifier-wait"] { display: block; }
+.tc-tk-proof-file { font-family: "Geist Mono", monospace; font-size: 11.5px; color: var(--text-muted); }
+/* What a Done when line rests on, under it. Said, shown or not checked: one size. */
+.tc-tk-proof { display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; line-height: 1.4; overflow-wrap: anywhere; }
+.tc-tk-proof-shown { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.tc-tk-proof-thumb { display: inline-flex; width: 64px; height: 40px; flex: none; align-items: center; justify-content: center; overflow: hidden; border: 1px solid var(--divider); border-radius: var(--radius-ctrl); corner-shape: squircle; background: var(--surface-card-hover); color: var(--text-metadata); }
+.tc-tk-proof-thumb img { width: 100%; height: 100%; object-fit: cover; }
+.tc-tk-proof-chip { display: inline-flex; min-height: 24px; align-items: center; border: 1px solid var(--divider); border-radius: var(--radius-ctrl); padding: 0 8px; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--status-ok-ink); }
+.tc-tk-proof-chip[data-passed="false"] { color: var(--status-err-ink); }
+.tc-tk-proof[data-outdated] .tc-tk-proof-words, .tc-tk-proof[data-outdated] .tc-tk-proof-thumb, .tc-tk-proof[data-outdated] .tc-tk-proof-chip, .tc-tk-fact + [data-outdated] { opacity: 0.55; }
 
 /* ---- controls, as the chat's cards have them (src/components/ask) */
 .tc-tk-btn { display: inline-flex; min-height: 32px; flex: none; align-items: center; justify-content: center; gap: 6px; border-radius: var(--radius-ctrl); corner-shape: squircle; background: var(--surface-card); border: 1px solid var(--divider-strong); padding: 0 12px; font-size: 12.5px; color: var(--text-primary); }
