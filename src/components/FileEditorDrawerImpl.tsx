@@ -20,7 +20,7 @@ import { PaneAsideButton, PaneFrame } from "./PaneFrame";
 import { useThemeStore } from "../stores/themeStore";
 import { useT } from "../i18n/useT";
 import { confirmAsync } from "./ui/confirmAsync";
-import { REQUEST_CLOSE_FILE_EDITOR_EVENT } from "../actions/openSession";
+import { REQUEST_CLOSE_FILE_EDITOR_EVENT, type CloseFileEditorEventDetail } from "../actions/openSession";
 import { isArtifactManifestPath } from "../../shared/artifacts";
 import { ArtifactFullView } from "../artifacts/ArtifactFullView";
 
@@ -246,20 +246,29 @@ function PlainFileEditor({ embedded }: { embedded?: { path: string; onClose: () 
     }
   }, [path, content, dirty, saving]);
 
-  const handleClose = useCallback(async () => {
-    if (dirty) {
-      const ok = await confirmAsync({
-        title: t.file_editor_discard_confirm,
-        body: t.file_editor_discard_body,
-        confirmLabel: t.file_editor_discard_action,
-        confirmTone: "danger",
-        focusCancel: true,
-      });
-      if (!ok) return;
-    }
-    const backTo = !embedded ? useCanvasPageStore.getState().returnToolId : null;
-    close();
-    if (backTo) useCanvasPageStore.getState().openTool(backTo);
+  const closingRef = useRef<Promise<boolean> | null>(null);
+  const handleClose = useCallback((): Promise<boolean> => {
+    if (closingRef.current) return closingRef.current;
+    const run = (async (): Promise<boolean> => {
+      if (dirty) {
+        const ok = await confirmAsync({
+          title: t.file_editor_discard_confirm,
+          body: t.file_editor_discard_body,
+          confirmLabel: t.file_editor_discard_action,
+          confirmTone: "danger",
+          focusCancel: true,
+        });
+        if (!ok) return false;
+      }
+      const backTo = !embedded ? useCanvasPageStore.getState().returnToolId : null;
+      close();
+      if (backTo) useCanvasPageStore.getState().openTool(backTo);
+      return true;
+    })().finally(() => {
+      if (closingRef.current === run) closingRef.current = null;
+    });
+    closingRef.current = run;
+    return run;
   }, [dirty, close, embedded, t]);
 
   // All tasks or a finished chat opened in the pane: the file gives way
@@ -268,13 +277,18 @@ function PlainFileEditor({ embedded }: { embedded?: { path: string; onClose: () 
     if (page && !embedded && path) void handleClose();
   }, [page]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Explicit navigation (e.g. Workdesk → Canvas / Tasks / Memory) requests close
-  // through the same dirty-check path so unsaved edits are never silently discarded.
+  // Explicit navigation (e.g. Workdesk → Canvas / Tasks / Memory / Grid) requests close
+  // through the same dirty-check path so unsaved edits are never silently discarded
+  // and concurrent close requests never stack duplicate prompts.
   useEffect(() => {
     if (embedded || !path) return;
     const onRequestClose = (event: Event) => {
       event.preventDefault();
-      void handleClose();
+      const custom = event as CustomEvent<CloseFileEditorEventDetail>;
+      const promise = handleClose();
+      if (custom.detail && typeof custom.detail === "object") {
+        custom.detail.handled = promise;
+      }
     };
     window.addEventListener(REQUEST_CLOSE_FILE_EDITOR_EVENT, onRequestClose);
     return () => window.removeEventListener(REQUEST_CLOSE_FILE_EDITOR_EVENT, onRequestClose);

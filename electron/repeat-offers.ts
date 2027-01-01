@@ -32,6 +32,8 @@ export class RepeatOffers {
   private writeTimer: ReturnType<typeof setTimeout> | null = null;
   private writing: Promise<void> | null = null;
   private dirty = false;
+  private writeEpoch = 0;
+  private syncEpoch = 0;
 
   constructor(private readonly deps: { file: string; now?: () => Date; asyncSave?: boolean }) {}
 
@@ -94,25 +96,29 @@ export class RepeatOffers {
     if (changed) this.scheduleSave();
   }
 
-  /** Flushes any pending async write synchronously (e.g. on app quit). */
+  /** Flushes any pending or in-flight state synchronously (e.g. on app quit). */
   flushSync(): void {
     if (this.writeTimer) {
       clearTimeout(this.writeTimer);
       this.writeTimer = null;
     }
-    if (!this.dirty || !this.state) return;
+    if (!this.state || (!this.dirty && !this.writing)) return;
     this.dirty = false;
+    this.writeEpoch += 1;
+    this.syncEpoch = this.writeEpoch;
     this.writeSync();
   }
 
-  /** Awaits any in-flight async save (for tests and graceful shutdown). */
+  /** Awaits all pending and follow-up async saves until disk matches the latest state. */
   async flush(): Promise<void> {
-    if (this.writeTimer) {
-      clearTimeout(this.writeTimer);
-      this.writeTimer = null;
+    while (this.writeTimer || this.dirty || this.writing) {
+      if (this.writeTimer) {
+        clearTimeout(this.writeTimer);
+        this.writeTimer = null;
+      }
+      if (this.dirty && !this.writing) this.kickAsyncWrite();
+      if (this.writing) await this.writing;
     }
-    if (this.dirty && !this.writing) this.kickAsyncWrite();
-    if (this.writing) await this.writing;
   }
 
   private settledSet(workdesk: string): Set<string> {
@@ -183,19 +189,32 @@ export class RepeatOffers {
   private kickAsyncWrite(): void {
     if (this.writing || !this.dirty || !this.state) return;
     this.dirty = false;
+    const epoch = ++this.writeEpoch;
     const payload = JSON.stringify(this.state);
     this.writing = (async () => {
       const tmp = `${this.deps.file}.${randomUUID()}.tmp`;
+      let renamed = false;
       try {
         await fs.promises.mkdir(path.dirname(this.deps.file), { recursive: true });
         await fs.promises.writeFile(tmp, payload, { mode: 0o600 });
+        if (this.writeEpoch !== epoch) return;
         await fs.promises.rename(tmp, this.deps.file);
+        renamed = true;
       } catch {
         /* non-fatal offer bookkeeping */
       } finally {
         await fs.promises.rm(tmp, { force: true }).catch(() => {});
         this.writing = null;
-        if (this.dirty) this.scheduleSave();
+        // If flushSync published a newer snapshot while our rename was already in flight,
+        // immediately restore the newest state so the older rename can never leave disk stale.
+        if (renamed && this.syncEpoch > epoch && this.state) {
+          this.dirty = false;
+          this.writeEpoch += 1;
+          this.syncEpoch = this.writeEpoch;
+          try { this.writeSync(); } catch { /* ignore */ }
+        } else if (this.dirty) {
+          this.scheduleSave();
+        }
       }
     })();
   }

@@ -751,7 +751,8 @@
   overflow: hidden;
 }
 .tc-dock-act-summary > .tc-act-count { height: 100%; max-width: 100%; }
-.tc-act-words { display: inline-flex; align-items: center; min-width: 0; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tc-act-words { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tc-act-count[data-count="task"] > .tc-act-words { display: inline-flex; align-items: center; max-width: 100%; }
 .tc-act-age { flex: none; font-variant-numeric: tabular-nums; }
 .tc-act-count[data-tone="needs"] { color: var(--status-warn-ink); font-weight: var(--weight-medium); }
 .tc-act-count[data-tone="failed"] { color: var(--status-err-ink); font-weight: var(--weight-medium); }

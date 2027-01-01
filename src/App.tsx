@@ -16,6 +16,7 @@ import { CanvasRoot } from "./canvas/CanvasRoot";
 import { addProjectFromDirectoryPath } from "./canvas/sceneCommands";
 import { TitleStrip } from "./toolbar/TitleStrip";
 import { useSettingsModalStore } from "./stores/settingsModalStore";
+import { RepeatOfferScheduleHost } from "./toolbar/chat/RepeatOffer";
 import { useChatHandoffStore } from "./actions/chatHandoff";
 import { useFolderConfigStore } from "./stores/folderConfigStore";
 import { NodeTray } from "./toolbar/NodeTray";
@@ -2716,6 +2717,7 @@ export function App() {
     >
       <TitleStrip />
       <SettingsModalHost />
+      <RepeatOfferScheduleHost />
       <LazyChatHandoffHost />
       <LazyFolderSettingsHost />
       <LazyRulePromptsHost />

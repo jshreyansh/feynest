@@ -24,19 +24,17 @@ function capRecord<V>(all: Record<string, V>, max: number, keep?: ReadonlySet<st
 }
 
 export const useFolderMapStore = create<FolderMapStore>((set, get) => {
-  const generations = new Map<string, number>();
-  const bump = (folder: string) => {
-    const next = (generations.get(folder) ?? 0) + 1;
-    generations.set(folder, next);
-    return next;
-  };
+  // Active-only tokens: deleted on finish or forget so removed folders retain zero metadata
+  // and a stale reply can never clear a newer run's `running` flag.
+  const activeTokens = new Map<string, symbol>();
   return {
     running: {},
     problems: {},
     made: {},
     map: async (workdeskId, folder) => {
       if (get().running[folder]) return;
-      const gen = bump(folder);
+      const token = Symbol();
+      activeTokens.set(folder, token);
       set((s) => ({ running: { ...s.running, [folder]: true }, problems: without(s.problems, folder), made: without(s.made, folder) }));
       let result: FolderMapResult;
       try {
@@ -44,19 +42,17 @@ export const useFolderMapStore = create<FolderMapStore>((set, get) => {
       } catch (error) {
         result = { ok: false, reason: "failed", error: error instanceof Error ? error.message : String(error) };
       }
-      set((s) => {
-        const running = without(s.running, folder);
-        if (generations.get(folder) !== gen) return { running };
-        return {
-          running,
-          ...(result.ok
-            ? { made: capRecord({ ...without(s.made, folder), [folder]: result.made }, MAX_CACHED_RESULTS) }
-            : { problems: capRecord({ ...without(s.problems, folder), [folder]: result }, MAX_CACHED_RESULTS) }),
-        };
-      });
+      if (activeTokens.get(folder) !== token) return;
+      activeTokens.delete(folder);
+      set((s) => ({
+        running: without(s.running, folder),
+        ...(result.ok
+          ? { made: capRecord({ ...without(s.made, folder), [folder]: result.made }, MAX_CACHED_RESULTS) }
+          : { problems: capRecord({ ...without(s.problems, folder), [folder]: result }, MAX_CACHED_RESULTS) }),
+      }));
     },
     forget: (folder) => {
-      bump(folder);
+      activeTokens.delete(folder);
       set((s) => ({
         running: without(s.running, folder),
         problems: without(s.problems, folder),

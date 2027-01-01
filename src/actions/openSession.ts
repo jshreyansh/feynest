@@ -85,19 +85,63 @@ export function openListedPastSession(entry: { filePath: string; sessionId: stri
 
 export const REQUEST_CLOSE_FILE_EDITOR_EVENT = "feynest:request-close-file-editor";
 
+export interface CloseFileEditorEventDetail {
+  handled?: Promise<boolean>;
+}
+
 /**
  * Closes the canvas file editor through the mounted drawer's normal close path
  * (preserving its unsaved-changes confirmation), falling back to closing the
- * store state directly when the drawer is not mounted.
+ * store state directly when the drawer is not mounted. Resolves `false` if the
+ * user chose to keep editing unsaved changes.
  */
-export function requestCloseFileEditor(): void {
-  if (!useCanvasStore.getState().fileEditorPath) return;
+export function requestCloseFileEditor(): Promise<boolean> {
+  if (!useCanvasStore.getState().fileEditorPath) return Promise.resolve(true);
   if (typeof window !== "undefined") {
-    const event = new CustomEvent(REQUEST_CLOSE_FILE_EDITOR_EVENT, { cancelable: true });
+    const detail: CloseFileEditorEventDetail = {};
+    const event = new CustomEvent<CloseFileEditorEventDetail>(REQUEST_CLOSE_FILE_EDITOR_EVENT, {
+      cancelable: true,
+      detail,
+    });
     window.dispatchEvent(event);
-    if (event.defaultPrevented) return;
+    if (detail.handled) return detail.handled;
+    if (event.defaultPrevented) return Promise.resolve(!useCanvasStore.getState().fileEditorPath);
   }
   useCanvasStore.getState().closeFileEditor();
+  return Promise.resolve(true);
+}
+
+/**
+ * Runs `next` synchronously when no canvas file editor is open (or no mounted
+ * drawer intercepts); otherwise awaits the drawer's single dirty-checked close
+ * and proceeds only if the file actually closed.
+ */
+export function afterClosingFileEditor(next: () => void): void {
+  if (!useCanvasStore.getState().fileEditorPath) {
+    next();
+    return;
+  }
+  useCanvasPageStore.getState().clearReturnTool();
+  if (typeof window !== "undefined") {
+    const detail: CloseFileEditorEventDetail = {};
+    const event = new CustomEvent<CloseFileEditorEventDetail>(REQUEST_CLOSE_FILE_EDITOR_EVENT, {
+      cancelable: true,
+      detail,
+    });
+    window.dispatchEvent(event);
+    if (detail.handled) {
+      void detail.handled.then((closed) => {
+        if (closed) next();
+      });
+      return;
+    }
+    if (event.defaultPrevented) {
+      if (!useCanvasStore.getState().fileEditorPath) next();
+      return;
+    }
+  }
+  useCanvasStore.getState().closeFileEditor();
+  next();
 }
 
 /** All the tasks: a tab in the grid, a page beside the panels on the canvas. */
@@ -107,11 +151,11 @@ export function openAllTasks(): void {
     view.openTasks();
     return;
   }
-  useCanvasPageStore.getState().clearReturnTool();
-  requestCloseFileEditor();
-  useCanvasStore.getState().closeSessionsOverlay();
-  usePaneStore.getState().setAside(false);
-  useCanvasPageStore.getState().open("tasks");
+  afterClosingFileEditor(() => {
+    useCanvasStore.getState().closeSessionsOverlay();
+    usePaneStore.getState().setAside(false);
+    useCanvasPageStore.getState().open("tasks");
+  });
 }
 
 /** Whether Usage is currently shown (its grid tab, or its canvas pane). */
@@ -130,11 +174,11 @@ export function openUsage(): void {
     view.openUsage();
     return;
   }
-  useCanvasPageStore.getState().clearReturnTool();
-  requestCloseFileEditor();
-  useCanvasStore.getState().closeSessionsOverlay();
-  usePaneStore.getState().setAside(false);
-  useCanvasPageStore.getState().open("usage");
+  afterClosingFileEditor(() => {
+    useCanvasStore.getState().closeSessionsOverlay();
+    usePaneStore.getState().setAside(false);
+    useCanvasPageStore.getState().open("usage");
+  });
 }
 
 /** Toggle Usage: opens it when hidden, puts it away when currently shown. */

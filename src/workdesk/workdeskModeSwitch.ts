@@ -1,5 +1,5 @@
 import { activateCardInScene, activateTerminalInScene, clearSceneFocusAndSelection } from "../actions/sceneSelectionActions";
-import { openFileInView, openPastSession } from "../actions/openSession";
+import { afterClosingFileEditor, openFileInView, openPastSession } from "../actions/openSession";
 import { toggleTerminalMinimizeInScene } from "../actions/terminalSceneActions";
 import { useBrowserCardStore } from "../stores/browserCardStore";
 import { useChatDockStore } from "../stores/chatDockStore";
@@ -121,9 +121,10 @@ export function showGridOnFocusedNode(): void {
   }
   const filePath = useCanvasStore.getState().fileEditorPath;
   if (filePath) {
-    useCanvasStore.getState().closeFileEditor();
-    view.setMode("grid");
-    view.openFile(filePath);
+    afterClosingFileEditor(() => {
+      view.setMode("grid");
+      view.openFile(filePath);
+    });
     return;
   }
   if (page.page === "note" && page.noteId) {

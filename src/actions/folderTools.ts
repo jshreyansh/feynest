@@ -1,5 +1,5 @@
 import { useMemoryFocus } from "../components/memory/memoryFocus";
-import { requestCloseFileEditor } from "./openSession";
+import { afterClosingFileEditor } from "./openSession";
 import { useCanvasPageStore } from "../stores/canvasPageStore";
 import { useCanvasStore } from "../stores/canvasStore";
 import { usePaneStore } from "../stores/paneStore";
@@ -68,11 +68,11 @@ export function openFolderTool(tool: FolderTool): void {
     view.openTool(id);
     return;
   }
-  useCanvasPageStore.getState().clearReturnTool();
-  requestCloseFileEditor();
-  useCanvasStore.getState().closeSessionsOverlay();
-  usePaneStore.getState().setAside(false);
-  useCanvasPageStore.getState().openTool(id);
+  afterClosingFileEditor(() => {
+    useCanvasStore.getState().closeSessionsOverlay();
+    usePaneStore.getState().setAside(false);
+    useCanvasPageStore.getState().openTool(id);
+  });
 }
 
 /**

@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { DEFAULT_MENU_LABELS, type NativeMenuCommand, type NativeMenuLabels, type NativeMenuState } from "../../shared/native-menu";
-import { openAllTasks, openUsage, requestCloseFileEditor } from "../actions/openSession";
+import { afterClosingFileEditor, openAllTasks, openUsage } from "../actions/openSession";
 import { openFolderTool, workdeskArtifactsTool, workdeskMemoryTool } from "../actions/folderTools";
 import { useT } from "../i18n/useT";
 import { useCanvasManagerStore } from "../stores/canvasManagerStore";
@@ -78,11 +78,12 @@ export function runNativeMenuCommand(command: NativeMenuCommand): void {
           return;
         case "canvas":
           // Explicit destination: show the canvas itself, never carry a Grid tab over or leave overlays mounted.
-          useWorkdeskViewStore.getState().setMode("canvas");
-          useCanvasPageStore.getState().close();
-          useCanvasStore.getState().closeSessionsOverlay();
-          usePaneStore.getState().setAside(false);
-          requestCloseFileEditor();
+          afterClosingFileEditor(() => {
+            useWorkdeskViewStore.getState().setMode("canvas");
+            useCanvasPageStore.getState().close();
+            useCanvasStore.getState().closeSessionsOverlay();
+            usePaneStore.getState().setAside(false);
+          });
           return;
         case "grid":
           if (useWorkdeskViewStore.getState().mode === "canvas") showGridOnFocusedNode();
@@ -111,20 +112,21 @@ export function useNativeMenu(): void {
     const menu = window.feynest?.menu;
     if (!menu?.syncWorkdesks || !menu.onCommand) return;
     let alive = true;
-    let applied = "";
-    let seq = 0;
+    let lastSent = "";
     const sync = () => {
       const registry = useCanvasRegistryStore.getState();
       const state = buildNativeMenuState(registry.canvases, registry.activeCanvasId, t.nativeMenu);
       if (!state) return;
       const fingerprint = JSON.stringify(state);
-      if (fingerprint === applied) return;
-      const mySeq = ++seq;
+      if (fingerprint === lastSent) return;
+      lastSent = fingerprint;
       void menu.syncWorkdesks(state).then(
         (ok) => {
-          if (alive && ok && mySeq === seq) applied = fingerprint;
+          if (alive && !ok && lastSent === fingerprint) lastSent = "";
         },
-        () => {},
+        () => {
+          if (alive && lastSent === fingerprint) lastSent = "";
+        },
       );
     };
     const offCommand = menu.onCommand(runNativeMenuCommand);

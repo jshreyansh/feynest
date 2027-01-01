@@ -50,8 +50,85 @@ test("C2 · toolFailureKind does not false-positive on timestamp, line too long,
   assert.equal(toolFailureKind("Error: unknown option --timeout"), "failed");
   assert.equal(toolFailureKind("command timed out after 30s"), "timeout");
   assert.equal(toolFailureKind("connect ETIMEDOUT 10.0.0.1:443"), "timeout");
+  assert.equal(toolFailureKind("Timeout 30000ms exceeded"), "timeout");
+  assert.equal(toolFailureKind("request timed-out waiting for server"), "timeout");
+  assert.equal(toolFailureKind("aborted due to timeout"), "timeout");
+  assert.equal(toolFailureKind("a".repeat(5000) + "\nError: command timed out after 120s"), "timeout");
   assert.equal(toolFailureKind({ status: "timed_out", detail: "took too long" }), "timeout");
   assert.equal(toolFailureKind("validation error: bad field"), "invalid");
+});
+
+test("Codex C3 Round 2 · ToolPayload handles scalar -> object -> scalar transitions without hook errors", async () => {
+  const React = await import("react");
+  const { ToolPayload } = await import("../src/toolbar/chat/ToolPayload");
+  const ui = await mount(React.createElement(ToolPayload, { label: "Output", value: { data: "scalar" } }));
+  assert.match(ui.host.textContent!, /scalar/);
+  await ui.render(React.createElement(ToolPayload, { label: "Output", value: { data: { nested: 1 } } }));
+  assert.match(ui.host.textContent!, /\{1\}/);
+  await ui.render(React.createElement(ToolPayload, { label: "Output", value: { data: "back-to-scalar" } }));
+  assert.match(ui.host.textContent!, /back-to-scalar/);
+  await ui.done();
+});
+
+test("Codex C5 Round 2 · stale folderMapStore reply after forget+restart does not clear newer running flag", async () => {
+  const { useFolderMapStore } = await import("../src/stores/folderMapStore");
+  const resolvers: Array<(v: unknown) => void> = [];
+  bridge.curator = {
+    mapFolder: () => new Promise((r) => { resolvers.push(r); }),
+  };
+  const first = useFolderMapStore.getState().map("desk", "/race");
+  useFolderMapStore.getState().forget("/race");
+  const second = useFolderMapStore.getState().map("desk", "/race");
+  assert.equal(useFolderMapStore.getState().running["/race"], true);
+  resolvers[0]({ ok: false, reason: "failed", error: "stale" });
+  await first;
+  assert.equal(useFolderMapStore.getState().running["/race"], true, "newer run must remain marked running");
+  assert.equal(useFolderMapStore.getState().problems["/race"], undefined);
+  resolvers[1]({ ok: true, made: "created" });
+  await second;
+  assert.equal(useFolderMapStore.getState().running["/race"], undefined);
+  assert.equal(useFolderMapStore.getState().made["/race"], "created");
+});
+
+test("Claude R1 · RepeatOfferScheduleHost survives dock unmount and settles originating workdesk offer", async () => {
+  const React = await import("react");
+  const { RepeatOffer, RepeatOfferScheduleHost } = await import("../src/toolbar/chat/RepeatOffer");
+  const { useRepeatOfferStore } = await import("../src/stores/repeatOfferStore");
+  const { useCanvasRegistryStore } = await import("../src/stores/canvasRegistryStore");
+
+  const settledCalls: unknown[][] = [];
+  bridge.schedules = {
+    typed: async (desk: string) => ({ key: desk === "desk-A" ? "kA" : "kB", times: 3 }),
+    settleRepeat: async (...args: unknown[]) => { settledCalls.push(args); return true; },
+    create: async () => ({ ok: true, value: { id: "s1", workdeskId: "desk-A", title: "Audit nightly builds" } }),
+  };
+  useRepeatOfferStore.setState({ byChat: {}, draft: null, hostMounted: false });
+  useCanvasRegistryStore.setState({ activeCanvasId: "desk-A" });
+  const ui = await mount(
+    React.createElement(
+      React.Fragment,
+      null,
+      React.createElement(RepeatOfferScheduleHost),
+      React.createElement(RepeatOffer, { terminalId: "chat-A" }),
+    ),
+  );
+  await ui.act(() => useRepeatOfferStore.getState().typed("chat-A", "Audit nightly builds"));
+  const btn = [...document.querySelectorAll("button")].find((b) => b.textContent?.trim() === "Schedule it")!;
+  await ui.act(() => btn.click());
+
+  // Switch to desk-B and unmount the dock completely: modal stays mounted at app host.
+  await ui.act(() => useCanvasRegistryStore.setState({ activeCanvasId: "desk-B" }));
+  await ui.act(() => useRepeatOfferStore.getState().typed("chat-B", "Check sentry errors"));
+  await ui.render(React.createElement(RepeatOfferScheduleHost));
+  assert.ok(document.querySelector<HTMLInputElement>(".tc-sched-title-input"), "modal survives dock unmount");
+
+  // Saving settles desk-A's kA, leaving desk-B's kB untouched.
+  const saveBtn = [...document.querySelectorAll("button")].find((b) => /save|create/i.test(b.textContent?.trim() ?? ""))!;
+  await ui.act(() => saveBtn.click());
+  assert.deepEqual(settledCalls, [["desk-A", "kA"]]);
+  assert.equal(useRepeatOfferStore.getState().byChat["chat-A"], undefined);
+  assert.equal(useRepeatOfferStore.getState().byChat["chat-B"]?.key, "kB");
+  await ui.done();
 });
 
 test("C3/C4 · ToolPayload paginates huge objects, handles empty values cleanly, and reports long text length", async () => {

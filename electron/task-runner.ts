@@ -1019,6 +1019,12 @@ export class TaskRunner {
     const controller = new AbortController();
     this.verifyControllers.set(key, controller);
     const started = new Date(this.deps.now()).toISOString();
+    let settled = false;
+    const settleOnce = (outcome: (report: T.Report, now: Task) => T.ReportVerifier | null) => {
+      if (settled) return;
+      settled = true;
+      this.settleCheck(saved, started, outcome);
+    };
     try {
       this.change(saved, "feynest", (x) =>
         x.report && reportKey(x) === key ? { ...x, report: { ...x.report, ...(authorCli ? { authorCli } : {}), verifier: { cli: "verifier", label: "", crossVendor: false, passed: false, state: "checking", summary: "", at: started } } } : x,
@@ -1032,7 +1038,7 @@ export class TaskRunner {
         if (this.stopped || signal?.aborted) return;
         const after = before ? await this.snapshotOf(cwd) : null;
         if (this.stopped || signal?.aborted) return;
-        this.settleCheck(saved, started, (_report, now) => {
+        settleOnce((_report, now) => {
           if (!verifier) return null;
           // What it read isn't what's there: its answer is about neither.
           const moved = T.briefKey(now) !== asked ? "The task changed while it was being checked" : before && before.tree !== after?.tree ? "Files changed while it was being checked" : null;
@@ -1042,12 +1048,17 @@ export class TaskRunner {
       }, controller.signal);
     } catch (error) {
       if (this.stopped || controller.signal.aborted) {
-        this.settleCheck(saved, started, () => ({ cli: "verifier", label: "Verifier", crossVendor: false, passed: false, state: "couldnt", summary: "Feynest stopped while it was being checked", at: started }));
+        settleOnce(() => ({ cli: "verifier", label: "Verifier", crossVendor: false, passed: false, state: "couldnt", summary: "Feynest stopped while it was being checked", at: started }));
         return;
       }
       console.error("Task verifier execution failed:", error);
-      this.settleCheck(saved, started, () => ({ cli: "verifier", label: "Verifier", crossVendor: false, passed: false, state: "couldnt", summary: "The check couldn't be run", at: started }));
+      settleOnce(() => ({ cli: "verifier", label: "Verifier", crossVendor: false, passed: false, state: "couldnt", summary: "The check couldn't be run", at: started }));
     } finally {
+      // Early-return cancellation (e.g. active verifier returning null on abort) must also
+      // settle the persisted report so no task stays stuck in `checking`.
+      if (!settled && (this.stopped || controller.signal.aborted)) {
+        settleOnce(() => ({ cli: "verifier", label: "Verifier", crossVendor: false, passed: false, state: "couldnt", summary: "Feynest stopped while it was being checked", at: started }));
+      }
       if (this.verifyControllers.get(key) === controller) this.verifyControllers.delete(key);
       this.checking.delete(key);
     }

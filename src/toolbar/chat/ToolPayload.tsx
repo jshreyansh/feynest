@@ -2,15 +2,21 @@ import { useMemo, useState } from "react";
 import { useT } from "../../i18n/useT";
 
 const MAX_FAILURE_SAMPLE = 2_000;
+const MAX_FAILURE_TAIL = 1_000;
 const MAX_TEXT_CHARS = 8_000;
 const PAGE_SIZE = 100;
 const COUNT_CAP = 1_000;
 
-const EXPLICIT_TIMEOUT = /\b(?:timed?\s+out|etimedout|deadline\s+exceeded|request\s+timeout|gateway\s+timeout|read\s+timeout|connect\s+timeout|operation\s+timed\s+out|timeout\s+exceeded)\b/i;
+const EXPLICIT_TIMEOUT = /\b(?:timed?[\s-]+out|etimedout|deadline\s+exceeded|request\s+timeout|gateway\s+timeout|read\s+timeout|connect\s+timeout|operation\s+timed\s+out|timeout\s+(?:of\s+)?\d+\s*m?s\s+exceeded|timeout\s+exceeded|aborted\s+due\s+to\s+timeout)\b/i;
 
-/** Pulls a small bounded text sample from a tool result without serializing huge objects. */
+function boundedHeadTail(raw: string): string {
+  if (raw.length <= MAX_FAILURE_SAMPLE + MAX_FAILURE_TAIL) return raw;
+  return `${raw.slice(0, MAX_FAILURE_SAMPLE)}\n${raw.slice(-MAX_FAILURE_TAIL)}`;
+}
+
+/** Pulls a small bounded text sample (head + tail) from a tool result without serializing huge objects. */
 function sampleErrorText(result: unknown): string {
-  if (typeof result === "string") return result.slice(0, MAX_FAILURE_SAMPLE);
+  if (typeof result === "string") return boundedHeadTail(result);
   if (result === null || result === undefined) return "";
   if (typeof result !== "object") return String(result).slice(0, MAX_FAILURE_SAMPLE);
   const rec = result as Record<string, unknown>;
@@ -19,12 +25,12 @@ function sampleErrorText(result: unknown): string {
   for (const key of ["status", "code", "error", "message", "reason", "stderr", "detail", "summary"]) {
     const val = rec[key];
     if (typeof val === "string" && val) {
-      const slice = val.slice(0, Math.max(0, MAX_FAILURE_SAMPLE - len));
+      const slice = boundedHeadTail(val).slice(0, Math.max(0, MAX_FAILURE_SAMPLE + MAX_FAILURE_TAIL - len));
       if (slice) {
         parts.push(slice);
         len += slice.length + 1;
       }
-      if (len >= MAX_FAILURE_SAMPLE) break;
+      if (len >= MAX_FAILURE_SAMPLE + MAX_FAILURE_TAIL) break;
     }
   }
   if (parts.length > 0) return parts.join(" ");
@@ -163,12 +169,9 @@ function PayloadText({ raw }: { raw: string }) {
 }
 
 /** Nested values expand independently and paginate, so inspecting a large response stays inexpensive. */
-function PayloadValue({ value }: { value: unknown }) {
+function PayloadCollectionValue({ value }: { value: object }) {
   const t = useT();
   const [open, setOpen] = useState(false);
-  if (value === null || typeof value !== "object") {
-    return <PayloadText raw={typeof value === "string" ? value : String(value)} />;
-  }
   const { count, capped } = useMemo(() => countOwnKeysCapped(value, COUNT_CAP), [value]);
   if (count === 0) {
     return <pre className="tc-tool-payload-text">{Array.isArray(value) ? "[]" : "{}"}</pre>;
@@ -189,6 +192,14 @@ function PayloadValue({ value }: { value: unknown }) {
       {open && <PayloadFields collection={value} />}
     </div>
   );
+}
+
+/** Dispatches scalar vs collection into distinct hook-safe components so type changes never alter hook order. */
+function PayloadValue({ value }: { value: unknown }) {
+  if (value === null || typeof value !== "object") {
+    return <PayloadText raw={typeof value === "string" ? value : String(value)} />;
+  }
+  return <PayloadCollectionValue value={value} />;
 }
 
 function PayloadFields({ collection }: { collection: object }) {
