@@ -1,7 +1,7 @@
 /** Subagents: work inside this conversation. Workers have their own tile and chat (see `orch`). */
 export const subagentWords = {
   section: "Subagents",
-  explain: "Subagents work inside this conversation. Workers have their own tile and chat.",
+  explain: "Subagents share this chat. Workers have their own.",
   /** What one is doing, or came to, when it reported nothing more exact. */
   activity: {
     queued: "Waiting to start",

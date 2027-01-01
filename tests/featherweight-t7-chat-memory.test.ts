@@ -441,11 +441,12 @@ test("A3: ChatThread cache caps, lazy PlainToolRow args formatting, T-157 select
   // Expand the last tool row and confirm args are formatted lazily from props.args even though argsText is "".
   const toolButton = [...host.querySelectorAll("button")].find((b) => b.textContent?.includes("file-59.ts"));
   assert.ok(toolButton, "latest tool row should be present");
-  assert.doesNotMatch(host.textContent ?? "", /"line": 59/, "collapsed tool row should not render JSON args");
+  assert.equal(host.querySelectorAll(".tc-tool-payload-field").length, 0, "collapsed tool rows do not build payload fields");
   await act(async () => {
     toolButton.click();
   });
-  assert.match(host.textContent ?? "", /"line": 59/, "expanding tool row lazily formats args JSON");
+  const lineField = [...host.querySelectorAll(".tc-tool-payload-field")].find((field) => field.querySelector("dt")?.textContent === "line");
+  assert.equal(lineField?.querySelector("dd")?.textContent, "59", "expanding lazily builds structured args from props.args");
 
   // Verify T-157 selection survival during live streaming updates in TextPart.
   const streamEvents: ChatEvent[] = [

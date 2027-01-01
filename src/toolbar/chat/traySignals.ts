@@ -94,6 +94,11 @@ export interface TraySignalsInput {
   scrolledUp?: boolean;
   chosenAskView?: NeedsYouView;
   now: number;
+  /** Product copy supplied by the renderer; absent for callers using English defaults. */
+  words?: {
+    label: (kind: TraySignalKind, count: number) => string;
+    reason: (label: string) => string;
+  };
 }
 
 export interface TraySignalsSummary {
@@ -157,14 +162,9 @@ function oldestMs(values: readonly (number | null | undefined)[]): number | null
 
 const plural = (n: number, one: string, many: string) => (n === 1 ? one : `${n} ${many}`);
 
-function buildWhySentence(winner: TraySignal, overruled: readonly TraySignal[]): string {
+function buildWhySentence(winner: TraySignal): string {
   const head = winner.age ? `${winner.label} (${winner.age})` : winner.label;
-  if (overruled.length === 0) return `${head} is the active signal.`;
-  if (overruled.length === 1) return `${head} overruled ${overruled[0].label.toLowerCase()}.`;
-  if (overruled.length === 2) {
-    return `${head} overruled ${overruled[0].label.toLowerCase()} and ${overruled[1].label.toLowerCase()}.`;
-  }
-  return `${head} overruled ${overruled[0].label.toLowerCase()}, ${overruled[1].label.toLowerCase()}, and ${overruled.length - 2} more.`;
+  return `Showing ${head.toLowerCase()} first.`;
 }
 
 function activeProviders(work: ChatWork, jobs: BarView, tray: TrayView, subagents: TraySubagents): string[] {
@@ -253,7 +253,7 @@ export function computeTraySignals(input: TraySignalsInput): TraySignalsSummary 
   ) => {
     if (count <= 0) return;
     const age = sinceMs !== null ? formatSignalAge(Math.max(0, now - sinceMs)) : null;
-    signals.push({ kind, priority, tone, label, sinceMs, age, count });
+    signals.push({ kind, priority, tone, label: input.words?.label(kind, count) ?? label, sinceMs, age, count });
   };
 
   // 1. Pending asks (highest priority — amber)
@@ -383,7 +383,7 @@ export function computeTraySignals(input: TraySignalsInput): TraySignalsSummary 
       "held_result",
       50,
       "warn",
-      plural(work.held.results, "Held worker result", "held worker results"),
+      plural(work.held.results, "Worker update waiting to be shared", "worker updates waiting to be shared"),
       now - work.held.waitedMs,
       work.held.results,
     );
@@ -403,7 +403,7 @@ export function computeTraySignals(input: TraySignalsInput): TraySignalsSummary 
     "waiting_job",
     60,
     "neutral",
-    plural(waitingJobs, "Awaited background job", "awaited background jobs"),
+    plural(waitingJobs, "Background job being waited on", "background jobs being waited on"),
     oldestMs(waitingItems.map((j) => parseMs(j.startedAt))),
     waitingJobs,
   );
@@ -457,7 +457,7 @@ export function computeTraySignals(input: TraySignalsInput): TraySignalsSummary 
     "active_task",
     85,
     "neutral",
-    plural(activeTaskRows.length, "Active board task", "active board tasks"),
+    plural(activeTaskRows.length, "Task in progress", "tasks in progress"),
     oldestMs(activeTaskRows.map((r) => parseMs(r.task.updated))),
     activeTaskRows.length,
   );
@@ -543,7 +543,7 @@ export function computeTraySignals(input: TraySignalsInput): TraySignalsSummary 
         tone: winner.tone,
         winner,
         overruled,
-        sentence: buildWhySentence(winner, overruled),
+        sentence: input.words?.reason(winner.age ? `${winner.label} (${winner.age})` : winner.label) ?? buildWhySentence(winner),
       }
     : null;
 

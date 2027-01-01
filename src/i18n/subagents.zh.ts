@@ -2,7 +2,7 @@ import type { subagentWords as en } from "./subagents.en";
 
 export const subagentWords: typeof en = {
   section: "子代理",
-  explain: "子代理在这个对话里工作。工作代理有自己的窗口和对话。",
+  explain: "子代理共用此对话，工作代理有独立对话。",
   activity: {
     queued: "等待开始",
     thinking: "思考中",

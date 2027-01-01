@@ -470,6 +470,7 @@ import {
 import { parseNulSeparatedGitPaths } from "./git-paths";
 import { HIDDEN_DIRS, describeFsError, listDirectory, listWorktreeFiles } from "./file-listing";
 import { createMenu } from "./menu";
+import { readNativeMenuState } from "../shared/native-menu";
 import { taskTerminalFromSnapshot } from "./task-terminal-snapshot";
 import { handleGuestSelectAll, isSelectAllShortcutInput, routeSelectAll } from "./select-all-shortcut";
 import { isReloadShortcutInput } from "./reload-shortcut";
@@ -6521,6 +6522,14 @@ function setupIpc() {
   // Only the app's own window may change the run, not a browser tile.
   const isMainWindowSender = (event: Electron.IpcMainInvokeEvent) =>
     !!mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents;
+
+  ipcMain.handle("menu:sync-workdesks", (event, value: unknown) => {
+    if (!isMainWindowSender(event) || event.senderFrame !== mainWindow?.webContents.mainFrame) return false;
+    const state = readNativeMenuState(value);
+    if (!state || !mainWindow) return false;
+    createMenu(mainWindow, { reloadWindow: () => reloadWindow("menu") }, state);
+    return true;
+  });
 
   const wakeSender = (event: Electron.IpcMainInvokeEvent) => isMainWindowSender(event) && event.senderFrame === mainWindow?.webContents.mainFrame;
   const wakeId = (id: unknown): id is string => typeof id === "string" && id.length > 0 && id.length <= 500;

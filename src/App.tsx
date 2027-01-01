@@ -1,3 +1,4 @@
+import { useNativeMenu } from "./hooks/useNativeMenu";
 import { startWorktreePolling } from "./lib/worktree-polling";
 import { startAgentActivity, stopAgentActivity } from "./stores/agentActivityStore";
 import { useWorkdeskViewStore } from "./stores/workdeskViewStore";
@@ -637,6 +638,7 @@ export function App() {
   useWorkspaceOpen();
   useKeyboardShortcuts();
   useAttention();
+  useNativeMenu();
   useNotchBridge();
   useWindowStillness();
   const t = useT();

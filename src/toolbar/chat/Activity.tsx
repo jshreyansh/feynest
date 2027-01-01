@@ -266,11 +266,9 @@ function TaskAgentWork({ chat, work, manager }: RowProps) {
   if (actions.length === 0 && work.under === 0) return null;
   const words = [work.failure ? t.orch.state[work.state] : null, work.under > 0 ? t.orch.under(work.under) : null, result ? resultWord(result, manager, t).word : null, result ? resultText(result, t) : (work.failure ? work.detail : null)].filter(Boolean).join(" · ");
   return (
-    <div className="tc-agent-on-task">
+    <div className="tc-agent-on-task" data-compact={!words && !work.failure && work.more.length === 0 || undefined}>
       <div className="tc-agent-extra">
-        <span className="tc-agent-extra-text" title={words || undefined}>
-          {words}
-        </span>
+        {words && <span className="tc-agent-extra-text" title={words}>{words}</span>}
         <span className="tc-row-actions">
           <RowActions actions={actions} name={name} />
         </span>
@@ -447,8 +445,9 @@ export function Activity({
         scrolledUp,
         chosenAskView,
         now,
+        words: { label: (kind, count) => t.dock.signalLabels[kind](count), reason: t.dock.statusReason },
       }),
-    [asks, work, jobs, tray, subagents, queue.length, linked.items.length, linked.asleep, typing, scrolledUp, chosenAskView, now],
+    [asks, work, jobs, tray, subagents, queue.length, linked.items.length, linked.asleep, typing, scrolledUp, chosenAskView, now, t],
   );
 
   const providerIcons = useMemo(

@@ -1,3 +1,4 @@
+import type { NativeMenuCommand, NativeMenuState } from "../../shared/native-menu";
 import type { SceneDocument } from "./scene";
 import type { MobileStatus } from "../../shared/mobile-protocol";
 import type { HostGrant, RemoteCommand, RemoteEvent, RemoteHost, RemoteResult } from "../../shared/host-protocol";
@@ -1921,6 +1922,8 @@ export interface FeynestAPI {
     ) => Promise<{ newSessionId: string; newFilePath: string }>;
   };
   menu: {
+    syncWorkdesks: (state: NativeMenuState) => Promise<boolean>;
+    onCommand: (callback: (command: NativeMenuCommand) => void) => () => void;
     onOpenFolder: (callback: (dirPath: string) => void) => () => void;
     onSelectAll: (callback: () => void) => () => void;
     onReportProblem: (callback: () => void) => () => void;

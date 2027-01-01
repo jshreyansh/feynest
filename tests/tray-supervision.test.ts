@@ -2,6 +2,7 @@ import { after, describe, it } from "node:test";
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { JSDOM } from "jsdom";
+import type { AgentWork } from "../src/toolbar/chat/chatWorkModel";
 import type { PublishedActivity } from "../shared/agent-activity";
 import type { BugReport } from "../shared/bug-report";
 import type { ChatJob } from "../shared/chat-jobs";
@@ -114,6 +115,8 @@ const {
   groupFinishedResults,
 } = await import("../src/toolbar/chat/traySignals.ts");
 const { NeedsYou, OPEN_BUG_REPORT_EVENT } = await import("../src/toolbar/chat/NeedsYou.tsx");
+const { TaskRows } = await import("../src/toolbar/chat/TaskTray.tsx");
+const { zh } = await import("../src/i18n/zh.ts");
 const { Activity } = await import("../src/toolbar/chat/Activity.tsx");
 const { QueuedStrip, useQueuedUndoStore } = await import("../src/toolbar/chat/QueuedStrip.tsx");
 const { WorkerResultsInline } = await import("../src/toolbar/chat/WorkerResultsInline.tsx");
@@ -636,7 +639,7 @@ describe('Track A2 · "Why this dot" truth explanation', () => {
       summary.why.overruled.map((s) => s.kind),
       ["running_shell"],
     );
-    assert.equal(summary.why.sentence, "Pending command approval (42s) overruled running shell.");
+    assert.equal(summary.why.sentence, "Showing pending command approval (42s) first.");
   });
 
   it("gives red dot to failed jobs when no asks are pending and overrules healthy shells", () => {
@@ -677,7 +680,7 @@ describe('Track A2 · "Why this dot" truth explanation', () => {
     assert.equal(summary.dotTone, "err");
     assert.equal(summary.why?.winner.kind, "failed_job");
     assert.equal(summary.why?.winner.age, "30s");
-    assert.match(summary.why?.sentence ?? "", /Failed background job \(30s\) overruled running shell\./);
+    assert.match(summary.why?.sentence ?? "", /Showing failed background job \(30s\) first\./);
   });
 
   it("formats signal ages cleanly across seconds, minutes, hours, and days", () => {
@@ -726,8 +729,62 @@ describe('Track A2 · "Why this dot" truth explanation', () => {
     await act(async () => whyToggle.click());
     const whyBody = host.querySelector(".tc-dock-why-body");
     assert.ok(whyBody, "Why explanation should expand on click");
-    assert.match(whyBody.textContent!, /Why this dot:/);
-    assert.match(whyBody.textContent!, /Pending command approval/);
+    assert.match(whyBody.textContent!, /Status:/);
+    assert.match(whyBody.textContent!, /command approval waiting/);
+  });
+});
+
+describe("T-174 · compact task workers and localized status", () => {
+  it("keeps each worker's actions beside its chip as sibling controls and invokes them", async () => {
+    let cancelled = 0;
+    const agent = { terminal: "worker-inline", tryId: "try-inline", name: "Builder · Codex", type: "codex", state: "working" as const, tone: "working" as const, spinning: true, since: new Date(NOW).toISOString(), here: true, after: null };
+    const view = {
+      rows: [{ task: makeTask({ id: "t-inline" }), tone: "working" as const, partsDone: 1, partsTotal: 2, working: 1, first: null, queuedFor: null,
+        parts: [{ id: "part-inline", text: "Build the polished tray", state: "doing" as const, agent, meantFor: null, asks: [] },
+          { id: "part-done", text: "Read the design system", state: "done" as const, agent: null, meantFor: null, asks: [] }],
+        agents: [], asks: [], coordinating: false, carries: 0 }],
+      shown: new Set([agent.terminal]),
+    };
+    const onTask = { terminalId: agent.terminal, section: "agents" } as AgentWork;
+    const { host } = await render(createElement(TaskRows, { terminalId: "mgr-inline", view, asks: [], work: new Map([[agent.terminal, onTask]]),
+      renderWork: () => createElement("button", { className: "test-inline-cancel", onClick: () => cancelled++ }, "Cancel"), onJumpToAsk() {} }));
+    await act(async () => host.querySelector<HTMLButtonElement>(".tc-tray-row")!.click());
+    const worker = host.querySelector(".tc-tray-worker");
+    assert.ok(worker?.querySelector(".tc-tray-agent"));
+    const cancel = worker!.querySelector<HTMLButtonElement>(".test-inline-cancel")!;
+    assert.ok(cancel, "worker action lives in the same row as the worker chip");
+    assert.equal(cancel.closest(".tc-tray-agent"), null, "buttons are never nested");
+    assert.equal(host.querySelectorAll(".test-inline-cancel").length, 1);
+    await act(async () => cancel.click());
+    assert.equal(cancelled, 1);
+    assert.match(host.querySelector('.tc-tray-part[data-state="done"]')!.textContent!, /Read the design system.*done/);
+  });
+
+  it("reads the full matching finish report instead of a preview cut mid-word", async () => {
+    const summary = "All five parts of the implementation are complete. " + "The automated tests pass and every control remains available. ".repeat(5);
+    const request = { id: "check-full", kind: "check" as const, try: "try-full", part: null, by: "terminal:worker", byName: "Builder", text: summary.slice(0, 200), at: new Date(NOW).toISOString() };
+    const task = makeTask({ id: "t-full" });
+    task.report = { at: request.at, try: request.try, by: request.by, byName: request.byName, summary, facts: [], files: [], reasons: [] };
+    const row = { task, tone: "check" as const, partsDone: 0, partsTotal: 0, working: 0, first: request, queuedFor: null, parts: [], agents: [], asks: [request], coordinating: false, carries: 0 };
+    const { host, rerender } = await render(createElement(TaskRows, { terminalId: "mgr-full", view: { rows: [row], shown: new Set<string>() }, asks: [], onJumpToAsk() {} }));
+    await act(async () => host.querySelector<HTMLButtonElement>(".tc-tray-row")!.click());
+    assert.equal(host.querySelector(".tc-tray-ask-text")!.textContent, summary);
+    assert.ok(Array.from(host.querySelectorAll("button")).some((button) => button.textContent === en.tb.looksGood));
+    assert.ok(Array.from(host.querySelectorAll("button")).some((button) => button.textContent?.includes(en.tb.tray.moreActions)));
+    await rerender(createElement(TaskRows, { terminalId: "mgr-full", view: { rows: [{ ...row, task: { ...task, report: null } }], shown: new Set<string>() }, asks: [], onJumpToAsk() {} }));
+    assert.equal(host.querySelector(".tc-tray-ask-text")!.textContent, request.text, "legacy requests without reports still render");
+  });
+
+  it("localizes the status reason and every signal label without priority jargon", () => {
+    assert.deepEqual(Object.keys(en.dock.signalLabels), Object.keys(zh.dock.signalLabels));
+    const task = makeTask();
+    const tray = { rows: [{ task, tone: "working" as const, partsDone: 0, partsTotal: 0, working: 0, first: null, queuedFor: null, parts: [], agents: [], asks: [], coordinating: false, carries: 0 }], shown: new Set<string>() };
+    const summary = computeTraySignals({ asks: [], work: emptyWork(), jobs: emptyJobs(), tray, queuedCount: 1, now: NOW,
+      words: { label: (kind, count) => zh.dock.signalLabels[kind](count), reason: zh.dock.statusReason } });
+    assert.match(summary.why!.winner.label, /任务进行中/);
+    assert.match(summary.why!.sentence, /^优先显示/);
+    assert.doesNotMatch(summary.why!.sentence, /overruled|signal|board/);
+    assert.equal(en.dock.showActivity, "Show what's running (↑)");
   });
 });
 
