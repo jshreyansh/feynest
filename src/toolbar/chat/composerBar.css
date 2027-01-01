@@ -177,7 +177,7 @@
 }
 
 /* ── Composer Popover Sections ────────────────────────────────────── */
-.tc-cbar-pop {
+.tc-menu-pop.tc-cbar-pop {
   position: absolute;
   bottom: calc(100% + 8px);
   z-index: var(--z-menu);
@@ -534,7 +534,7 @@
   outline-offset: 1px;
 }
 
-.tc-ctx-pop {
+.tc-menu-pop.tc-ctx-pop {
   position: absolute;
   bottom: calc(100% + 8px);
   right: 0;
@@ -770,7 +770,7 @@
   outline-offset: 1px;
 }
 
-.tc-send-menu {
+.tc-menu-pop.tc-send-menu {
   position: absolute;
   bottom: calc(100% + 8px);
   right: 0;

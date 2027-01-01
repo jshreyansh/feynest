@@ -372,3 +372,36 @@ test("Codex C7 · RepeatOffers asyncSave persists compact settled keys and suppo
   reloaded.removeWorkdesk("desk-a");
   assert.equal(JSON.parse(fs.readFileSync(file, "utf8")).settled["desk-a"], undefined);
 });
+
+test("Composer popovers beat unlayered .tc-menu-pop { position: fixed } regardless of CSS bundle order", () => {
+  const composerCss = fs.readFileSync(path.join(process.cwd(), "src/toolbar/chat/composerBar.css"), "utf8");
+  for (const cls of ["tc-cbar-pop", "tc-ctx-pop", "tc-send-menu"]) {
+    const compound = new RegExp(`\\.tc-menu-pop\\.${cls}\\s*\\{[^}]*position:\\s*absolute`, "s");
+    assert.match(
+      composerCss,
+      compound,
+      `.${cls} must use .tc-menu-pop.${cls} (0,2,0) so src/index.css's later .tc-menu-pop { position: fixed } cannot push composer popovers off-screen`,
+    );
+  }
+
+  // Also ensure no TSX element pairs tc-menu-pop with un-important Tailwind `absolute`,
+  // which loses to unlayered `.tc-menu-pop { position: fixed }` in CSS Cascade Layers.
+  const srcRoot = path.join(process.cwd(), "src");
+  const badFiles: string[] = [];
+  const walk = (dir: string) => {
+    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) walk(full);
+      else if (entry.name.endsWith(".tsx")) {
+        const text = fs.readFileSync(full, "utf8");
+        for (const m of text.matchAll(/className=["'`][^"'`]*\btc-menu-pop\b[^"'`]*["'`]/g)) {
+          if (/(?:^|\s)absolute(?:\s|["'`])/.test(m[0]) && !m[0].includes("!absolute")) {
+            badFiles.push(`${path.relative(process.cwd(), full)}: ${m[0]}`);
+          }
+        }
+      }
+    }
+  };
+  walk(srcRoot);
+  assert.deepEqual(badFiles, []);
+});

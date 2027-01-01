@@ -160,7 +160,7 @@ function HeadActions({ task }: { task: Task }) {
           </svg>
         </button>
         {menu && (
-          <div role="menu" className="tc-menu-pop absolute right-0 top-9 z-30 w-[200px]">
+          <div role="menu" className="tc-menu-pop !absolute right-0 top-9 z-30 w-[200px]">
             {!task.closed && on.length > 0 && <HandOverButton task={task} className="tc-menu-option text-[13px]" onDone={() => setMenu(false)} />}
             {!task.closed && item(t.tb.markDone, () => void changeTask(task, { op: "accept" }))}
             {column === "next" && item(t.tb.moveLater, () => void changeTask(task, { op: "wait", wait: "later" }))}
