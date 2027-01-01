@@ -365,6 +365,7 @@ export const en = {
     signalLabels: {
       pending_approval: (n: number) => n === 1 ? "1 command approval waiting" : `${n} command approvals waiting`,
       browser_ask: (n: number) => n === 1 ? "1 browser permission waiting" : `${n} browser permissions waiting`,
+      secret_ask: (n: number) => n === 1 ? "1 secret check waiting" : `${n} secret checks waiting`,
       pending_question: (n: number) => n === 1 ? "1 question waiting" : `${n} questions waiting`,
       task_ask: (n: number) => n === 1 ? "1 task request waiting" : `${n} task requests waiting`,
       worker_needs_you: (n: number) => n === 1 ? "1 worker needs you" : `${n} workers need you`,

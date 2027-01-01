@@ -365,6 +365,7 @@ export const zh = {
     signalLabels: {
       pending_approval: (n: number) => `${n} 项命令授权待确认`,
       browser_ask: (n: number) => `${n} 项浏览器权限待确认`,
+      secret_ask: (n: number) => `${n} 项密钥检查待确认`,
       pending_question: (n: number) => `${n} 个问题待回答`,
       task_ask: (n: number) => `${n} 项任务请求待处理`,
       worker_needs_you: (n: number) => `${n} 个工作代理需要你`,
