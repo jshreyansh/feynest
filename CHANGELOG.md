@@ -4,6 +4,19 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.70.0] - 2027-01-02
+
+### Added
+- **Native macOS Workdesk Menu Bar**: Added a live **Workdesk** menu to the macOS menu bar for switching workdesks and jumping directly to Canvas, Grid, Manager, Tasks, Memory, Artifacts, or Usage, with dirty-file discard protection and rapid-switch race guards.
+- **Trust, Verification & Read-Through Upgrades (Waves 1 & 2)**: Added commit-bound task proof verification, stricter worktree isolation enforcement, a one-click **Plan first** composer toggle, folder checkups, interactive folder architecture maps, change walkthroughs, repeat-prompt schedule offers with cross-workdesk draft preservation, secret-scanning shields with live tray asks, and pinned browser inspection guards.
+
+### Changed
+- **Chat Steps, Accordions & Composer Dock Tray Craft**: Redesigned expandable chat step rows and accordions, added bounded progressive pagination for large tool payloads (`ToolPayload`), and refined the floating Composer Dock tray cards (task, agent, subagent, server, and ask rows) for clear hierarchy and responsive truncation across 280–680px widths under Quiet Surface Design System v1.0.
+
+### Fixed
+- **Composer & Task Popover Positioning**: Scoped `.tc-menu-pop.tc-cbar-pop`, `.tc-menu-pop.tc-ctx-pop`, `.tc-menu-pop.tc-send-menu`, and Task `More` menu positioning so Permission mode, Model + Effort, Context & Usage, and mid-turn Send popovers always stay anchored above their triggers regardless of CSS bundle order.
+- **Deep Systems, Concurrency & Memory Hardening**: Bounded concurrent task-verifier execution and clean cancellation settlement (`TaskRunner`), sped up secret scanning ~230× with linear scaling, eliminated unbounded renderer cache metadata and stale restart races (`readThroughStore`, `folderMapStore`, `repeatOfferStore`), made `RepeatOffers` async/sync persistence flushes deterministic, deduplicated native menu rebuilds, and cleared lingering `BrowserService` shutdown timers.
+
 ## [0.69.0] - 2026-12-31
 
 ### Added
