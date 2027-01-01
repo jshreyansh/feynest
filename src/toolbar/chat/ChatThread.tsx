@@ -61,6 +61,8 @@ import { ChatIdContext, useChatId, ViewedImageCard } from "./ViewedImageCard";
 import { viewedImagePath } from "../../../shared/viewed-image";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { chatFontStyle, ChatTextSizeToast } from "./ChatTextSize";
+import { ToolPayload, toolFailureKind } from "./ToolPayload";
+import "./chatSteps.css";
 
 /**
  * The docked chat's conversation with a manager in chat mode (T6), drawn by
@@ -207,17 +209,18 @@ const ReasoningPart: FC<{ text: string; status?: { type: string } }> = ({ text, 
   const [open, setOpen] = useState(false);
   const running = status?.type === "running";
   return (
-    <div className="py-0.5">
+    <div className="tc-thought">
       <button
         type="button"
-        className="flex items-center gap-1.5 text-[length:var(--text-sm)] italic text-[var(--text-muted)] hover:text-[var(--text-secondary)]"
+        className="tc-thought-toggle"
+        aria-expanded={open}
         onClick={() => setOpen((v) => !v)}
         disabled={!text}
       >
         {text && <Chevron open={open} />}
         <span className={running ? "tc-live-pip" : undefined}>{running ? t.chat_thinking_now : t.chat_thought}</span>
       </button>
-      {open && text && <div className="mt-1 whitespace-pre-wrap pl-4 text-[length:var(--text-sm)] italic text-[var(--text-muted)]">{text}</div>}
+      {open && text && <div className="tc-thought-body">{text}</div>}
     </div>
   );
 };
@@ -260,8 +263,8 @@ function WorkerCard({ props, spawn, t }: { props: ToolCardProps; spawn: { agent:
   const id = spawnedTerminalId(typeof props.result === "string" ? props.result : undefined);
   const agentName = spawn.agent ? (findAgentAdapter(spawn.agent)?.displayName ?? spawn.agent) : t.chat_worker;
   return (
-    <div className="my-1 flex flex-wrap items-center gap-x-2.5 gap-y-2 tc-sq-card border border-[var(--border)] bg-[color-mix(in_srgb,var(--bg)_55%,transparent)] px-3 py-2.5">
-      <div className="flex min-w-[150px] flex-1 items-center gap-2.5">
+    <div className="tc-thread-worker">
+      <div className="tc-thread-worker-who">
         <span className="tc-icon-shell shrink-0" style={{ width: 26, height: 26 }}>
           {icon && <img src={icon} alt="" className="h-[18px] w-[18px] object-contain" draggable={false} />}
         </span>
@@ -271,11 +274,11 @@ function WorkerCard({ props, spawn, t }: { props: ToolCardProps; spawn: { agent:
           </span>
           {spawn.title && <span className="mt-0.5 block truncate text-[12px] text-[var(--text-muted)]">“{spawn.title}”</span>}
           {status === "error" && typeof props.result === "string" && (
-            <span className="mt-0.5 block truncate text-[12px]" style={{ color: "var(--red)" }}>{props.result}</span>
+            <span className="mt-0.5 block truncate text-[12px]" style={{ color: "var(--status-err-ink)" }} title={props.result}>{props.result}</span>
           )}
         </span>
       </div>
-      <div className="ml-auto flex shrink-0 items-center gap-1.5">
+      <div className="tc-thread-worker-actions">
         <StatusMark status={status} />
         {id && (
           <>
@@ -421,12 +424,11 @@ function TaskToolCard({ props, view, t }: { props: ToolCardProps; view: TaskTool
     }
     return (
       <div
-        className="my-1 flex flex-col gap-1.5 tc-sq-card border px-3 py-2.5"
-        style={{ borderColor: "var(--border)", background: "color-mix(in srgb, var(--bg) 55%, transparent)" }}
+        className="tc-thread-task"
       >
-        <span className="flex items-center gap-2 text-[13px]">
+        <span className="tc-thread-task-head">
           <span className="text-[var(--text-muted)]">{taskIcon}</span>
-          <span className="min-w-0 flex-1 text-[var(--text-primary)]">
+          <span className="tc-thread-task-title">
             {ask ? t.chat_task_asked : t.chat_task_made}
             {view.kind === "create" && view.title && <span className="text-[var(--text-secondary)]"> · {view.title}</span>}
           </span>
@@ -526,9 +528,9 @@ function MemoryToolCard({ props, view, t }: { props: ToolCardProps; view: Memory
       view.kind === "forget" ? t.mem_chat_forgot : view.kind === "handover" ? t.mem_chat_handover : view.kind === "recall" ? t.mem_chat_recall : t.mem_chat_saved(view.scope);
     const detail = view.kind === "forget" ? view.name : view.kind === "recall" ? view.query : view.kind === "remember" ? view.description : "";
     return (
-      <div className="my-0.5 flex items-center gap-1.5 py-0.5 text-[12px]">
-        <span className="text-[var(--text-muted)]">{memoryIcon()}</span>
-        <span className="text-[var(--text-secondary)]">{label}</span>
+      <div className="tc-memory-step">
+        <span className="tc-memory-step-icon">{memoryIcon()}</span>
+        <span className="tc-memory-step-label">{label}</span>
         {detail && <span className="min-w-0 truncate text-[var(--text-muted)]">· {detail}</span>}
         {view.kind === "handover" && status === "done" && (
           <button type="button" className="text-[12px] text-[var(--text-muted)] hover:text-[var(--text-primary)]" onClick={() => openMemoryFor("workdesk")}>
@@ -541,8 +543,8 @@ function MemoryToolCard({ props, view, t }: { props: ToolCardProps; view: Memory
   }
   if (view.action === "skip") {
     return (
-      <div className="my-0.5 flex items-center gap-1.5 py-0.5 text-[12px]">
-        <span className="text-[var(--text-muted)]">{memoryIcon()}</span>
+      <div className="tc-memory-step">
+        <span className="tc-memory-step-icon">{memoryIcon()}</span>
         <span className="text-[var(--text-secondary)]">{t.mem_chat_repeat}</span>
         <span className="min-w-0 truncate text-[var(--text-muted)]">· {view.description}</span>
       </div>
@@ -627,52 +629,26 @@ function ToolCall(props: ToolCardProps) {
   return isSubagentPart({ ...props, type: "tool-call" }, index) ? <SubagentPlaceCard callId={props.toolCallId} /> : <ToolCard {...props} />;
 }
 
-/** Any other tool call: what it did and what it's about, opening to its input and output. */
+/** Every call starts as one line; payloads open only when the reader asks. */
 function PlainToolRow({ props, t }: { props: ToolCardProps; t: Dict }) {
-  const [open, setOpen] = useState(false);
+  const [expanded, setExpanded] = useState(false);
   const status = statusOf(props);
   const subject = subjectOf(props.args);
   const steps = props.artifact?.subagentSteps ?? 0;
-  // A failed call opens by itself: folding away the one worth reading is
-  // what this treatment exists to avoid.
-  const expanded = open !== (status === "error");
-  // Format input JSON and output lazily only when this row is expanded.
-  const argsDisplay = useMemo(() => {
-    if (!expanded) return "";
-    if (props.argsText) return prettyJson(props.argsText);
-    if (props.args && Object.keys(props.args).length > 0) return JSON.stringify(props.args, null, 2);
-    return "";
-  }, [expanded, props.argsText, props.args]);
-  const output = useMemo(() => {
-    if (!expanded) return "";
-    return typeof props.result === "string" ? props.result : props.result !== undefined ? JSON.stringify(props.result, null, 2) : "";
-  }, [expanded, props.result]);
+  const failure = status === "error" ? t.chat_inspection[toolFailureKind(props.result)] : null;
   return (
-    <div className="my-0.5">
-      <button type="button" className="flex w-full items-center gap-1.5 py-0.5 text-left" onClick={() => setOpen((v) => !v)} aria-expanded={expanded}>
-        <span className="text-[var(--text-muted)]"><Chevron open={expanded} /></span>
-        <span className="tc-mono shrink-0 text-[12px]" style={{ color: status === "error" ? "var(--red)" : "var(--text-secondary)" }}>
-          {toolVerb(props.toolName)}
-        </span>
-        {subject && <span className="tc-mono min-w-0 truncate text-[12px] text-[var(--text-muted)]">{subject}</span>}
-        {steps > 0 && <span className="tc-mono shrink-0 text-[11px] text-[var(--text-muted)]">· {t.chat_subagent_steps(steps)}</span>}
-        <span className="ml-auto shrink-0 pl-2"><StatusMark status={status} /></span>
+    <div className="tc-tool-step" data-status={status}>
+      <button type="button" className="tc-tool-step-toggle" onClick={() => setExpanded((v) => !v)} aria-expanded={expanded}>
+        <Chevron open={expanded} />
+        <span className="tc-tool-step-name">{toolVerb(props.toolName)}</span>
+        {failure ? <span className="tc-tool-step-summary">· {failure}</span> : subject ? <span className="tc-tool-step-subject" title={subject}>{subject}</span> : null}
+        {steps > 0 && <span className="tc-tool-step-count">{t.chat_subagent_steps(steps)}</span>}
+        <span className="tc-tool-step-status"><StatusMark status={status} /></span>
       </button>
       {expanded && (
-        <div className="mb-1 ml-4 mt-1 overflow-hidden tc-sq-card bg-[var(--surface-inset)]">
-          {argsDisplay && (
-            <pre className="tc-mono max-h-40 overflow-auto whitespace-pre-wrap break-all px-2.5 py-2 text-[11px] text-[var(--text-muted)]">
-              {argsDisplay}
-            </pre>
-          )}
-          {output && (
-            <pre
-              className="tc-mono max-h-56 overflow-auto whitespace-pre-wrap break-all border-t border-[var(--divider)] px-2.5 py-2 text-[11px]"
-              style={{ color: status === "error" ? "var(--red)" : "var(--text-secondary)" }}
-            >
-              {output.length > 8000 ? `${output.slice(0, 8000)}\n…` : output}
-            </pre>
-          )}
+        <div className="tc-tool-inspection">
+          <ToolPayload label={t.chat_inspection.input} value={props.argsText || props.args} />
+          {props.result !== undefined && <ToolPayload label={t.chat_inspection.output} value={props.result} error={status === "error"} />}
         </div>
       )}
     </div>
@@ -758,11 +734,11 @@ function WorkRow({ indices, children }: PropsWithChildren<{ indices: readonly nu
   });
   return (
     // The steps' element is the same folded or not, so an opened one stays open when the run folds around it.
-    <div className="flex flex-col gap-1">
+    <div className="tc-work-run" data-open={open || undefined}>
       {work.folds && (
         <button
           type="button"
-          className="tc-sq-ctl -mx-2 flex min-h-7 min-w-0 items-center gap-2 px-2 py-1 text-left hover:bg-[var(--fill-hover)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--focus-ring)]"
+          className="tc-work-run-toggle"
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
         >
@@ -777,7 +753,7 @@ function WorkRow({ indices, children }: PropsWithChildren<{ indices: readonly nu
         </button>
       )}
       <WorkFoldContext.Provider value={!work.folds ? "none" : open ? "open" : "folded"}>
-        <div className={work.folds && open ? "ml-1 border-l border-[var(--divider)] pl-3" : undefined}>{shown ?? children}</div>
+        <div className={work.folds && open ? "tc-work-run-body" : undefined}>{shown ?? children}</div>
       </WorkFoldContext.Provider>
     </div>
   );
@@ -795,14 +771,6 @@ function WorkStep({ part, children }: PropsWithChildren<{ part: WorkPart }>) {
       <div>{children}</div>
     </div>
   );
-}
-
-function prettyJson(text: string): string {
-  try {
-    return JSON.stringify(JSON.parse(text), null, 2);
-  } catch {
-    return text;
-  }
 }
 
 /** Each message carries its id and role, so a reader can jump to it or select text cleanly. */

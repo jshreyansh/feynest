@@ -1,3 +1,4 @@
+import type { NativeMenuCommand, NativeMenuState } from "../shared/native-menu";
 import type { FeynestAPI } from "../src/types";
 import { contextBridge, ipcRenderer, webUtils } from "electron";
 import type {
@@ -2052,6 +2053,12 @@ contextBridge.exposeInMainWorld("feynest", {
       ),
   },
   menu: {
+    syncWorkdesks: (state: NativeMenuState) => ipcRenderer.invoke("menu:sync-workdesks", state),
+    onCommand: (callback: (command: NativeMenuCommand) => void) => {
+      const listener = (_e: Electron.IpcRendererEvent, command: NativeMenuCommand) => callback(command);
+      ipcRenderer.on("menu:command", listener);
+      return () => ipcRenderer.removeListener("menu:command", listener);
+    },
     onOpenFolder: (callback: (dirPath: string) => void) => {
       const listener = (_e: Electron.IpcRendererEvent, dirPath: string) =>
         callback(dirPath);

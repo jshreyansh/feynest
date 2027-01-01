@@ -306,7 +306,14 @@ test("a folded run keeps failed calls and questions in view", async () => {
     events.push({ kind: "block_start", key: `k${n}`, block: "tool", toolCallId: `c${n}`, toolName: "Read" }, { kind: "tool_input_delta", key: `k${n}`, json: `{"file_path":"/x/file-${n}.ts"}` }, { kind: "block_done", key: `k${n}` }, { kind: "tool_result", toolCallId: `c${n}`, isError: n === 20, output: `output ${n}` });
   }
   const { host } = await draw(replayChat(events));
+  const failed = host.querySelector<HTMLButtonElement>('.tc-tool-step[data-status="error"] button')!;
+  assert.ok(failed, "the failed call stays visible as a summary");
+  assert.equal(failed.getAttribute("aria-expanded"), "false");
+  assert.match(failed.textContent ?? "", /failed/);
+  assert.doesNotMatch(host.textContent ?? "", /output 20/);
+  await act(async () => failed.click());
   assert.match(host.textContent ?? "", /file-20\.ts/);
+  assert.match(host.textContent ?? "", /output 20/);
   assert.doesNotMatch(host.textContent ?? "", /file-19\.ts/);
 });
 

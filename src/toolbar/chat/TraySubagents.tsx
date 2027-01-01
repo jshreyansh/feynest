@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { X } from "lucide-react";
 import type { SubagentRun } from "../../../shared/chat-subagents";
-import { Button, IconButton, ListRow, StatusChip } from "../../components/ui/parts";
+import { Button, IconButton, StatusChip } from "../../components/ui/parts";
 import { useT } from "../../i18n/useT";
 import { canStop, PHASE_TONE, useStopSubagent } from "./SubagentInspector";
 import { Elapsed, InspectButton, nameOf } from "./SubagentRow";
@@ -44,21 +44,23 @@ function Row({ terminalId, run }: { terminalId: string; run: SubagentRun }) {
   const activity = activityOf(run, w.activity);
   return (
     <li data-subagent={run.id} data-phase={phase}>
-      <ListRow
-        className="tc-agent-row"
-        selected={selected}
-        icon={<AgentGlyph type={run.provider} customAgentId={run.customAgentId} />}
-        title={name}
-        meta={activity}
-        aria-label={`${name}: ${w.phase[phase]}, ${activity}`}
-        trailing={
-          <>
-            <Elapsed runs={[run]} />
+      <div className="tc-sub-tray-card" data-selected={selected || undefined}>
+        <button
+          type="button"
+          className="tc-sub-tray-main"
+          aria-label={`${name}: ${w.phase[phase]}, ${activity}`}
+          onClick={(e) => useSubagentInspector.getState().open(terminalId, run, e.currentTarget)}
+        >
+          <AgentGlyph type={run.provider} customAgentId={run.customAgentId} />
+          <span className="tc-sub-tray-title" title={name}>{name}</span>
+          <Elapsed runs={[run]} />
+        </button>
+        <div className="tc-sub-tray-footer">
+          <span className="tc-sub-tray-meta">
             <StatusChip tone={PHASE_TONE[phase]}>{w.phase[phase]}</StatusChip>
-          </>
-        }
-        trailingActions={
-          <>
+            <span title={activity}>{activity}</span>
+          </span>
+          <div className="tc-sub-tray-actions">
             {phase === "needs_you" && (
               <Button size="sm" onClick={() => reviewSubagentAsk(terminalId, run)}>
                 {run.attention?.kind === "question" ? w.answer : w.review}
@@ -75,10 +77,9 @@ function Row({ terminalId, run }: { terminalId: string; run: SubagentRun }) {
                 <X size={14} strokeWidth={1.75} aria-hidden="true" />
               </IconButton>
             )}
-          </>
-        }
-        onClick={(e) => useSubagentInspector.getState().open(terminalId, run, e.currentTarget)}
-      />
+          </div>
+        </div>
+      </div>
       {refused && isLivePhase(phase) && (
         <p role="alert" className="tc-agent-error">
           {refused}

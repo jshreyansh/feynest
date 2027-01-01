@@ -390,11 +390,42 @@ test("in the thread: a turn's calls fold to one line across its thinking, open t
   assert.match(host.textContent!, /Worked for 42s · 3 steps/);
   assert.match(host.textContent!, /All done\./);
   assert.doesNotMatch(host.textContent!, /alpha\.ts/);
+  assert.doesNotMatch(host.textContent!, /boom/);
+  const failed = host.querySelector<HTMLButtonElement>('.tc-tool-step[data-status="error"] button')!;
+  assert.equal(failed.getAttribute("aria-expanded"), "false");
+  assert.match(failed.textContent!, /failed/);
+  await act(async () => failed.click());
   assert.match(host.textContent!, /boom/);
+  assert.equal(host.querySelector('.tc-tool-payload[aria-label="Output"]')?.textContent, "Outputboom");
   const row = [...host.querySelectorAll<HTMLButtonElement>("button[aria-expanded]")].find((b) => b.textContent!.includes("3 steps"))!;
   await act(async () => row.click());
   assert.match(host.textContent!, /alpha\.ts/);
   assert.match(host.textContent!, /beta\.ts/);
+});
+
+test("repeated failures remain calm summaries and each payload opens independently", async () => {
+  const names = ["browser_wait", "browser_screenshot", "browser_act", "get_node_state"];
+  const parts = names.map((name, n) => ({ type: "tool", key: String(n), callId: String(n), name,
+    inputJson: "", input: { browser: "browser-1", steps: [{ do: "wait", ms: 100 }] }, status: "error",
+    output: n < 2 ? "execution_failed: timed out [timeout]" : "Invalid input: missing id", subagentSteps: 0 }));
+  const transcript = { ...EMPTY_TRANSCRIPT, messages: [{ id: "errors", role: "assistant", at: 0, done: true, parts }] } as unknown as ChatTranscript;
+  const { host } = await draw(createElement(ChatThread, { transcript, agent: "claude", onSend: async () => {}, onCancel: async () => {} }));
+  assert.equal(host.querySelectorAll('.tc-tool-step[data-status="error"]').length, 4);
+  assert.equal(host.querySelectorAll(".tc-tool-inspection").length, 0);
+  const rows = host.querySelectorAll<HTMLButtonElement>(".tc-tool-step-toggle");
+  assert.match(rows[0].textContent!, /timed out/);
+  assert.match(rows[2].textContent!, /invalid input/);
+  await act(async () => rows[2].click());
+  assert.equal(host.querySelectorAll(".tc-tool-inspection").length, 1);
+  assert.equal(host.querySelectorAll(".tc-tool-payload-field dt")[0]?.textContent, "browser");
+  assert.doesNotMatch(host.textContent!, /100/);
+  const nested = host.querySelector<HTMLButtonElement>(".tc-tool-payload-disclosure")!;
+  await act(async () => nested.click());
+  const object = host.querySelector<HTMLButtonElement>(".tc-tool-payload-nested .tc-tool-payload-nested button")!;
+  await act(async () => object.click());
+  assert.match(host.textContent!, /100/);
+  await act(async () => rows[2].click());
+  assert.equal(host.querySelectorAll(".tc-tool-inspection").length, 0);
 });
 
 // ── d) one card per failure (T-132) ─────────────────────────────────

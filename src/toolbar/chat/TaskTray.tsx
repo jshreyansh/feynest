@@ -244,16 +244,16 @@ function Body({ row, holder, work, t }: { row: TrayRow; holder?: string; work: T
         <div className="tc-tray-part">
           <span className="tc-tray-dot" data-state="doing" aria-hidden="true" />
           <span className="tc-tray-ptext">{w.wholeTask}</span>
-          <span className="tc-tray-agents">
+          <div className="tc-tray-agents">
             {row.agents.map((a) => (
-              <AgentChip key={a.tryId} agent={a} work={work.of.get(a.terminal)} t={t} />
+              <div className="tc-tray-worker" key={a.tryId}>
+                <AgentChip agent={a} work={work.of.get(a.terminal)} t={t} />
+                <WorkUnder agent={a} work={work} />
+              </div>
             ))}
-          </span>
+          </div>
         </div>
       )}
-      {row.agents.map((a) => (
-        <WorkUnder key={a.tryId} agent={a} work={work} />
-      ))}
       {checks.map((r) => (
         <CheckRow key={r.id} task={task} request={r} t={t} />
       ))}
@@ -274,18 +274,20 @@ function PartLine({ part, task, work, t }: { part: TrayPart; task: Task; work: T
   const checks = part.asks.filter((r) => r.kind === "check");
   return (
     <>
-      <div className="tc-tray-part" data-state={part.state}>
+      <div className="tc-tray-part" data-state={part.state} data-worker={!!part.agent || undefined}>
         <span className="tc-tray-dot" data-state={part.state} data-tone={asking ? "needs" : undefined} aria-hidden="true" />
         <span className="tc-tray-ptext" title={part.text}>
           {part.text}
         </span>
         {part.agent ? (
-          <AgentChip agent={part.agent} work={work.of.get(part.agent.terminal)} t={t} />
+          <div className="tc-tray-worker">
+            <AgentChip agent={part.agent} work={work.of.get(part.agent.terminal)} t={t} />
+            <WorkUnder agent={part.agent} work={work} />
+          </div>
         ) : (
           <span className="tc-tray-unassigned">{part.meantFor ? w.meantFor(part.meantFor) : part.state === "done" ? w.done : w.unassigned}</span>
         )}
       </div>
-      {part.agent && <WorkUnder agent={part.agent} work={work} />}
       {checks.map((r) => (
         <CheckRow key={r.id} task={task} request={r} t={t} />
       ))}
@@ -310,12 +312,16 @@ function CheckRow({ task, request, t }: { task: Task; request: TaskRequest; t: D
     );
   }
   const by = nameAs(tryOf(task, request.try)?.terminal, request.byName);
+  // Check requests store a 200-character preview. Read the matching report so
+  // a sentence never ends halfway through a word (older requests still stand).
+  const report = task.report;
+  const summary = report && report.try === request.try && report.summary.startsWith(request.text) ? report.summary : request.text;
   return (
     <div className="tc-tray-ask" data-kind="check">
       <div className="tc-tray-ask-what">
         <b>{t.tb.checkFrom(by)}</b>
-        <span className="tc-tray-ask-text" title={request.text}>
-          {request.text}
+        <span className="tc-tray-ask-text" title={summary} tabIndex={summary.length > 300 ? 0 : undefined}>
+          {summary}
         </span>
         <span className="tc-tray-ask-when">{t.tb.waited(ago(request.at, now))}</span>
       </div>
@@ -333,7 +339,7 @@ function CheckRow({ task, request, t }: { task: Task; request: TaskRequest; t: D
 }
 
 /** A part's words, short enough for a chip. */
-const clip = (text: string) => (text.length > 28 ? `${text.slice(0, 27).trimEnd()}…` : text);
+const clip = (text: string) => (text.length > 28 ? `${text.slice(0, 28).replace(/\s+\S*$/, "").trimEnd() || text.slice(0, 27)}…` : text);
 
 /**
  * Who's on it: its own logo, with Feynest's tiles revolving around it while it

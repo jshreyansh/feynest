@@ -2,6 +2,7 @@
    Opaque throughout: the thread and the inspector are reading surfaces. */
 
 .tc-sub-card {
+  container-type: inline-size;
   margin-block: 6px;
   overflow: hidden;
   background: var(--surface-card);
@@ -306,4 +307,21 @@ button.tc-sub-step-row:focus-visible { outline: 2px solid var(--focus-ring); out
   .tc-sub-chev {
     transition: none;
   }
+}
+
+/* Keep the name readable beside stable timer and Inspect controls in narrow
+   manager panes. Activity gets its own baseline within the same card. */
+@container (max-width: 560px) {
+  .tc-sub-main:has(> .tc-sub-title) {
+    display: grid;
+    grid-template-columns: 12px 6px 15px minmax(0, 1fr) auto;
+    gap: 3px 6px;
+    padding-block: 8px;
+  }
+  .tc-sub-main > .tc-sub-chev { grid-column: 1; grid-row: 1 / 3; }
+  .tc-sub-main > .tc-sub-dot { grid-column: 2; grid-row: 1 / 3; }
+  .tc-sub-main > .tc-sub-icon { grid-column: 3; grid-row: 1 / 3; }
+  .tc-sub-main > .tc-sub-title { grid-column: 4; grid-row: 1; min-width: 0; max-width: none; }
+  .tc-sub-main > .tc-sub-activity { grid-column: 4; grid-row: 2; font-size: var(--text-xs); }
+  .tc-sub-main > .tc-sub-time { grid-column: 5; grid-row: 1 / 3; }
 }

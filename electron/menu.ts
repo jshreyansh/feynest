@@ -1,5 +1,7 @@
 import { app, Menu, BrowserWindow, dialog, ipcMain, shell, webContents } from "electron";
 import os from "node:os";
+import { workdeskMenu } from "./workdesk-menu";
+import { DEFAULT_MENU_LABELS, type NativeMenuCommand, type NativeMenuState } from "../shared/native-menu";
 import { openBugReportWithFallback } from "./bug-reports/ipc";
 import { routeSelectAll } from "./select-all-shortcut";
 
@@ -12,9 +14,26 @@ export interface MenuActions {
   reportProblem?: () => void;
 }
 
-export function createMenu(mainWindow: BrowserWindow, actions: MenuActions) {
+export function createMenu(mainWindow: BrowserWindow, actions: MenuActions, state?: NativeMenuState) {
   const isMac = process.platform === "darwin";
   const isDev = !!process.env.VITE_DEV_SERVER_URL;
+
+  const send = (command: NativeMenuCommand) => {
+    if (!mainWindow.isDestroyed() && !mainWindow.webContents.isDestroyed()) mainWindow.webContents.send("menu:command", command);
+  };
+  const openFolder = async () => {
+    const result = await dialog.showOpenDialog(mainWindow, { properties: ["openDirectory"] });
+    if (!result.canceled && result.filePaths.length > 0 && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("menu:open-folder", result.filePaths[0]);
+    }
+  };
+  const settings: Electron.MenuItemConstructorOptions = {
+    label: (state?.labels ?? DEFAULT_MENU_LABELS).settings,
+    accelerator: "CmdOrCtrl+,",
+    // The existing renderer binding owns the key (and toggles Settings).
+    registerAccelerator: false,
+    click: () => send({ kind: "settings" }),
+  };
 
   const template: Electron.MenuItemConstructorOptions[] = [
     ...(isMac
@@ -23,6 +42,8 @@ export function createMenu(mainWindow: BrowserWindow, actions: MenuActions) {
             label: app.name,
             submenu: [
               { role: "about" as const },
+              { type: "separator" as const },
+              settings,
               { type: "separator" as const },
               { role: "hide" as const },
               { role: "hideOthers" as const },
@@ -37,21 +58,15 @@ export function createMenu(mainWindow: BrowserWindow, actions: MenuActions) {
       label: "File",
       submenu: [
         {
-          label: "Open Folder...",
+          label: (state?.labels ?? DEFAULT_MENU_LABELS).openFolder,
           accelerator: "CmdOrCtrl+O",
-          click: async () => {
-            const result = await dialog.showOpenDialog(mainWindow, {
-              properties: ["openDirectory"],
-            });
-            if (!result.canceled && result.filePaths.length > 0) {
-              mainWindow.webContents.send("menu:open-folder", result.filePaths[0]);
-            }
-          },
+          click: openFolder,
         },
         { type: "separator" as const },
         isMac ? { role: "close" as const } : { role: "quit" as const },
       ],
     },
+    workdeskMenu(state, send, () => { void openFolder(); }),
     {
       label: "Edit",
       submenu: [
