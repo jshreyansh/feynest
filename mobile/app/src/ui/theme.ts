@@ -163,13 +163,14 @@ export function cleanManagerName(name: string): string {
   return cleaned || name.trim() || "Manager";
 }
 
-/** Human-friendly label for the CLI/model powering a manager. */
-export function agentLabel(agent: MobileAgent): string {
+/** Human-friendly label for the CLI/model powering a manager or settled session. */
+export function agentLabel(agent: MobileAgent | string): string {
   switch (agent) {
     case "claude": return "Claude";
     case "codex": return "Codex";
     case "antigravity": return "Antigravity";
     case "opencode": return "OpenCode";
+    case "kimi": return "Kimi";
     case "terminal": return "Terminal";
     default: return "Agent";
   }

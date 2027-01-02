@@ -1,5 +1,5 @@
 import * as Haptics from "expo-haptics";
-import { Redirect, router } from "expo-router";
+import { Redirect, router, type Href } from "expo-router";
 import { Download, Laptop, PanelLeft, RefreshCw } from "lucide-react-native";
 import { useMemo, useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
@@ -71,6 +71,19 @@ export default function EntryScreen() {
       currentTerminalId={null}
       onOpenChange={setDrawerOpen}
       onSelectThread={(nextId) => router.replace({ pathname: "/chat/[id]", params: { id: nextId } })}
+      onSelectPastSession={(session, wdId) => {
+        router.push({
+          pathname: "/past",
+          params: {
+            workdeskId: wdId,
+            sessionKey: session.sessionKey,
+            title: session.title,
+            agent: session.agent,
+            folderName: session.folderName,
+            canContinue: session.canContinue ? "1" : "0",
+          },
+        } as unknown as Href);
+      }}
       onOpenSpawn={(wdId) => setSpawnWorkdeskId(wdId)}
       onManageManager={(wdId) => setManageManagerWorkdeskId(wdId)}
       onOpenArtifacts={(wdId) => setHubState({ workdeskId: wdId, tab: "artifacts" })}

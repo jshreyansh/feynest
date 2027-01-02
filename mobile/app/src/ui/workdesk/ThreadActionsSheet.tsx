@@ -137,12 +137,12 @@ function Actions({
                 <CircleCheck size={18} color={c.text} strokeWidth={1.9} />
               )
             }
-            label={settled ? "Move to active" : "Archive thread"}
+            label={settled ? "Restore" : "Settle thread"}
             detail={
               settled
-                ? "Puts it back in your threads"
+                ? "Moves it back to active threads"
                 : settleable
-                  ? "Tucks it away until something new happens"
+                  ? "Moves it to Settled until something new happens"
                   : thread.openAsks > 0
                     ? "It's waiting for your reply"
                     : "It's still working"

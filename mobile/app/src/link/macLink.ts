@@ -28,6 +28,7 @@ import {
   type MobileLinkWhoCanStart,
   type MobileManager,
   type MobileNoteSummary,
+  type MobilePastSession,
   type MobilePullIntent,
   type MobileQuestionAsk,
   type MobileScheduleDetail,
@@ -115,6 +116,31 @@ export interface ChatView {
   queue?: ChatQueue;
   /** A thread has come from the Mac at least once. */
   loaded: boolean;
+  /** Zero-based exclusive index for the next `load_older_messages` batch. */
+  nextBefore?: number;
+  /** True while earlier messages exist on the Mac beyond what's loaded here. */
+  hasOlder?: boolean;
+  /** True while a `load_older_messages` request is in flight. */
+  loadingOlder?: boolean;
+}
+
+export interface PastSessionsBucket {
+  entries: readonly MobilePastSession[];
+  total: number;
+  hasMore: boolean;
+  loading: boolean;
+  loaded: boolean;
+}
+
+export interface PastSessionView {
+  workdeskId: string;
+  sessionKey: string;
+  messages: readonly ChatMessage[];
+  nextBefore?: number;
+  hasMore: boolean;
+  loading: boolean;
+  loadingOlder: boolean;
+  loaded: boolean;
 }
 
 export type ImageState = { state: "loading" } | { state: "ready"; uri: string; width?: number; height?: number } | { state: "missing" };
@@ -151,6 +177,10 @@ export interface LinkState {
   /** Every open question and permission, across all threads. */
   asks: readonly MobileAsk[];
   chats: Readonly<Record<string, ChatView>>;
+  /** Paginated past (settled) sessions per workdeskId. */
+  pastSessionsByWorkdesk: Readonly<Record<string, PastSessionsBucket>>;
+  /** Read-only past session transcripts keyed by `${workdeskId}|${sessionKey}`. */
+  pastSessions: Readonly<Record<string, PastSessionView>>;
   /** Tasks per workdeskId. */
   tasksByWorkdesk: Readonly<Record<string, { loaded: boolean; items: readonly MobileTaskSummary[] }>>;
   /** Full task detail by `${workdeskId}|${taskId}`. */
@@ -247,10 +277,18 @@ export class MacLink {
       taskRef?: { workdeskId: string; taskId: string };
       silentUnsupported?: boolean;
       usageRangeKey?: string;
+      /** Pagination trackers cleared on refusal so spinners never hang. */
+      olderTerminalId?: string;
+      pastListWorkdeskId?: string;
+      pastSessionKey?: string;
       /** Shown here before the Mac agreed: read the chat again if it didn't. */
       resync?: boolean;
     }
   >();
+  /** In-flight cursor guards for history pagination so scroll bounces never double-fetch. */
+  private readonly olderInFlight = new Map<string, number>();
+  private readonly pastListInFlight = new Map<string, number>();
+  private readonly pastOpenInFlight = new Map<string, number>();
   /** Ranges whose numbers are asked for once the accounts have come, by range key. */
   private readonly usageAsked = new Map<string, NormalizedUsageRelayRangeV1>();
   /** Waiters for spawn_agent, resolved when `agent_spawned` or an error `result` arrives. */
@@ -333,6 +371,8 @@ export class MacLink {
       macSupportsV2: false,
       asks: [],
       chats: {},
+      pastSessionsByWorkdesk: {},
+      pastSessions: {},
       tasksByWorkdesk: {},
       taskDetails: {},
       artifactsByWorkdesk: {},
@@ -553,6 +593,9 @@ export class MacLink {
     if (this.persistToKeychain) keys.setPairedMac(JSON.stringify(paired));
     keys.resetSeq(paired.macId);
     this.threaded.clear();
+    this.olderInFlight.clear();
+    this.pastListInFlight.clear();
+    this.pastOpenInFlight.clear();
     const channel = mac.channel === "dev" ? ("dev" as const) : undefined;
     const alertsEnabled = channel !== "dev";
     this.set({
@@ -570,6 +613,8 @@ export class MacLink {
       macSupportsV2: false,
       asks: [],
       chats: {},
+      pastSessionsByWorkdesk: {},
+      pastSessions: {},
       tasksByWorkdesk: {},
       taskDetails: {},
       artifactsByWorkdesk: {},
@@ -619,6 +664,9 @@ export class MacLink {
     this.outgoing = [];
     this.sendsBySeq.clear();
     this.threaded.clear();
+    this.olderInFlight.clear();
+    this.pastListInFlight.clear();
+    this.pastOpenInFlight.clear();
     this.set({
       paired: null,
       connection: { kind: "idle" },
@@ -633,6 +681,8 @@ export class MacLink {
       macSupportsV2: false,
       asks: [],
       chats: {},
+      pastSessionsByWorkdesk: {},
+      pastSessions: {},
       tasksByWorkdesk: {},
       taskDetails: {},
       artifactsByWorkdesk: {},
@@ -1151,6 +1201,140 @@ export class MacLink {
     this.send({ type: "open_chat", terminalId });
   }
 
+  /** Loads the next (or first, when `reset: true`) batch of settled past sessions for a workdesk. */
+  loadPastSessions(workdeskId: string, opts?: { reset?: boolean; limit?: number }): boolean {
+    if (this.state.macFeatures !== null && !this.can("history_pagination")) return false;
+    const prev = this.state.pastSessionsByWorkdesk[workdeskId];
+    const reset = opts?.reset === true;
+    if (!reset && prev?.loaded && !prev.hasMore) return false;
+    const offset = reset ? 0 : (prev?.entries.length ?? 0);
+    if (this.pastListInFlight.get(workdeskId) === offset) return false;
+    const limit = opts?.limit ?? 40;
+    const seq = this.send({ type: "list_past_sessions", workdeskId, offset, limit });
+    if (seq === null) return false;
+    this.pastListInFlight.set(workdeskId, offset);
+    this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true, pastListWorkdeskId: workdeskId });
+    this.set({
+      pastSessionsByWorkdesk: {
+        ...this.state.pastSessionsByWorkdesk,
+        [workdeskId]: {
+          entries: prev?.entries ?? [],
+          total: prev?.total ?? 0,
+          hasMore: prev?.hasMore ?? false,
+          loaded: prev?.loaded ?? false,
+          loading: true,
+        },
+      },
+    });
+    return true;
+  }
+
+  /** Loads the next older page of messages for a live chat (`before` is an exclusive 0-based index). */
+  loadOlderMessages(terminalId: string, limit = 40): boolean {
+    if (this.state.macFeatures !== null && !this.can("history_pagination")) return false;
+    const chat = this.chat(terminalId);
+    if (!chat.hasOlder || chat.loadingOlder) return false;
+    const before = chat.nextBefore;
+    if (typeof before !== "number" || !Number.isInteger(before) || before <= 0) return false;
+    if (this.olderInFlight.get(terminalId) === before) return false;
+    const seq = this.send({ type: "load_older_messages", terminalId, before, limit });
+    if (seq === null) return false;
+    this.olderInFlight.set(terminalId, before);
+    this.sendsBySeq.set(seq, { terminalId, silentUnsupported: true, olderTerminalId: terminalId });
+    this.patchChat(terminalId, (c) => ({ ...c, loadingOlder: true }));
+    return true;
+  }
+
+  /** Opens a read-only past session, or loads its next older batch when `loadOlder: true`. */
+  openPastSession(workdeskId: string, sessionKey: string, opts?: { loadOlder?: boolean; limit?: number }): boolean {
+    if (this.state.macFeatures !== null && !this.can("history_pagination")) return false;
+    const key = `${workdeskId}|${sessionKey}`;
+    const prev = this.state.pastSessions[key];
+    const limit = opts?.limit ?? 40;
+    if (opts?.loadOlder) {
+      if (!prev?.loaded || !prev.hasMore || prev.loadingOlder) return false;
+      const before = prev.nextBefore;
+      if (typeof before !== "number" || !Number.isInteger(before) || before <= 0) return false;
+      if (this.pastOpenInFlight.get(key) === before) return false;
+      const seq = this.send({ type: "open_past_session", workdeskId, sessionKey, before, limit });
+      if (seq === null) return false;
+      this.pastOpenInFlight.set(key, before);
+      this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true, pastSessionKey: key });
+      this.set({
+        pastSessions: {
+          ...this.state.pastSessions,
+          [key]: { ...prev, loadingOlder: true },
+        },
+      });
+      return true;
+    }
+    if (this.pastOpenInFlight.get(key) === -1) return false;
+    const seq = this.send({ type: "open_past_session", workdeskId, sessionKey, limit });
+    if (seq === null) return false;
+    this.pastOpenInFlight.set(key, -1);
+    this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true, pastSessionKey: key });
+    this.set({
+      pastSessions: {
+        ...this.state.pastSessions,
+        [key]: {
+          workdeskId,
+          sessionKey,
+          messages: prev?.messages ?? [],
+          nextBefore: prev?.nextBefore,
+          hasMore: prev?.hasMore ?? false,
+          loaded: prev?.loaded ?? false,
+          loading: true,
+          loadingOlder: false,
+        },
+      },
+    });
+    return true;
+  }
+
+  /** Resumes a settled past session as a live chat on the Mac and resolves with its new thread. */
+  continuePastSession(workdeskId: string, sessionKey: string): Promise<MobileThread> {
+    if (!this.state.paired) return Promise.reject(new Error("Your Mac isn't connected."));
+    if (this.state.macFeatures !== null && !this.can("history_pagination")) {
+      return Promise.reject(new Error(refusalWords("unsupported")));
+    }
+    if (!this.state.macOnline) return Promise.reject(new Error("Your Mac must be awake to continue this chat."));
+    return new Promise((resolve, reject) => {
+      const seq = this.send({ type: "continue_past_session", workdeskId, sessionKey });
+      if (seq === null) {
+        reject(new Error("Your Mac isn't connected."));
+        return;
+      }
+      const timer = this.setTimer(() => {
+        if (this.spawnWaiters.has(seq)) {
+          this.spawnWaiters.delete(seq);
+          if (this.lastSpawnSeq === seq) this.lastSpawnSeq = null;
+          reject(new Error("Your Mac didn't respond in time."));
+        }
+      }, 25_000);
+      this.lastSpawnSeq = seq;
+      this.spawnWaiters.set(seq, {
+        resolve: (t) => {
+          this.clearTimer(timer);
+          const bucket = this.state.pastSessionsByWorkdesk[workdeskId];
+          if (bucket && bucket.entries.some((e) => e.sessionKey === sessionKey)) {
+            const entries = bucket.entries.filter((e) => e.sessionKey !== sessionKey);
+            this.set({
+              pastSessionsByWorkdesk: {
+                ...this.state.pastSessionsByWorkdesk,
+                [workdeskId]: { ...bucket, entries, total: Math.max(entries.length, bucket.total - 1) },
+              },
+            });
+          }
+          resolve(t);
+        },
+        reject: (e) => {
+          this.clearTimer(timer);
+          reject(e);
+        },
+      });
+    });
+  }
+
   /**
    * Sends a message, with any pictures. It shows in the chat at once and
    * stays there, marked, until the Mac puts it in the thread or says no.
@@ -1254,6 +1438,46 @@ export class MacLink {
   /** The connection went: answers to what was sent on it aren't coming. */
   private answersLost(): void {
     for (const o of this.outgoing) if (o.tried) o.unanswered = true;
+    this.clearPaginationInFlight();
+  }
+
+  private clearPaginationInFlight(): void {
+    const hadLocks = this.olderInFlight.size > 0 || this.pastListInFlight.size > 0 || this.pastOpenInFlight.size > 0;
+    this.olderInFlight.clear();
+    this.pastListInFlight.clear();
+    this.pastOpenInFlight.clear();
+    if (!hadLocks) return;
+    let chatsChanged = false;
+    const nextChats: Record<string, ChatView> = { ...this.state.chats };
+    for (const [id, c] of Object.entries(nextChats)) {
+      if (c.loadingOlder) {
+        nextChats[id] = { ...c, loadingOlder: false };
+        chatsChanged = true;
+      }
+    }
+    let listsChanged = false;
+    const nextLists: Record<string, PastSessionsBucket> = { ...this.state.pastSessionsByWorkdesk };
+    for (const [id, b] of Object.entries(nextLists)) {
+      if (b.loading) {
+        nextLists[id] = { ...b, loading: false };
+        listsChanged = true;
+      }
+    }
+    let pastChanged = false;
+    const nextPast: Record<string, PastSessionView> = { ...this.state.pastSessions };
+    for (const [k, v] of Object.entries(nextPast)) {
+      if (v.loading || v.loadingOlder) {
+        nextPast[k] = { ...v, loading: false, loadingOlder: false };
+        pastChanged = true;
+      }
+    }
+    if (chatsChanged || listsChanged || pastChanged) {
+      this.set({
+        ...(chatsChanged ? { chats: nextChats } : {}),
+        ...(listsChanged ? { pastSessionsByWorkdesk: nextLists } : {}),
+        ...(pastChanged ? { pastSessions: nextPast } : {}),
+      });
+    }
   }
 
   private forgetSend(localId: string): void {
@@ -1878,6 +2102,9 @@ export class MacLink {
         cmd.type !== "list_peers" &&
         cmd.type !== "get_usage" &&
         cmd.type !== "open_chat" &&
+        cmd.type !== "list_past_sessions" &&
+        cmd.type !== "open_past_session" &&
+        cmd.type !== "load_older_messages" &&
         cmd.type !== "get_image"
       ) {
         this.notify("Your Mac isn't connected.");
@@ -2092,10 +2319,80 @@ export class MacLink {
       }
       case "thread":
         this.threaded.add(event.terminalId);
-        this.patchChat(event.terminalId, (c) => settle({ ...c, messages: event.messages, running: event.running, asks: this.known(event.asks), activity: event.activity, loaded: true }, this.can("chat_queue")));
+        this.patchChat(event.terminalId, (c) => {
+          const merged = mergeThreadSnapshot(c, event);
+          return settle(
+            {
+              ...merged,
+              running: event.running,
+              asks: this.known(event.asks),
+              activity: event.activity,
+              loaded: true,
+            },
+            this.can("chat_queue"),
+          );
+        });
         this.dropSettled(event.terminalId);
         this.failUnanswered(event.terminalId);
         break;
+      case "older_messages":
+        this.olderInFlight.delete(event.terminalId);
+        this.patchChat(event.terminalId, (c) => ({
+          ...c,
+          messages: prependOlderMessages(c.messages, event.messages),
+          nextBefore: event.nextBefore,
+          hasOlder: event.hasMore,
+          loadingOlder: false,
+        }));
+        break;
+      case "past_sessions": {
+        this.pastListInFlight.delete(event.workdeskId);
+        const prev = this.state.pastSessionsByWorkdesk[event.workdeskId];
+        let entries: MobilePastSession[];
+        if (event.offset === 0 || !prev) {
+          entries = [...event.entries];
+        } else {
+          const seen = new Set(prev.entries.map((e) => e.sessionKey));
+          entries = [...prev.entries, ...event.entries.filter((e) => !seen.has(e.sessionKey))];
+        }
+        this.set({
+          pastSessionsByWorkdesk: {
+            ...this.state.pastSessionsByWorkdesk,
+            [event.workdeskId]: {
+              entries,
+              total: event.total,
+              hasMore: event.hasMore,
+              loading: false,
+              loaded: true,
+            },
+          },
+        });
+        break;
+      }
+      case "past_session": {
+        const key = `${event.workdeskId}|${event.sessionKey}`;
+        const inFlightBefore = this.pastOpenInFlight.get(key);
+        this.pastOpenInFlight.delete(key);
+        const prev = this.state.pastSessions[key];
+        const wasLoadOlder = typeof inFlightBefore === "number" && inFlightBefore >= 0;
+        const messages = wasLoadOlder && prev?.loaded ? prependOlderMessages(prev.messages, event.messages) : event.messages;
+        this.set({
+          pastSessions: {
+            ...this.state.pastSessions,
+            [key]: {
+              workdeskId: event.workdeskId,
+              sessionKey: event.sessionKey,
+              messages,
+              nextBefore: event.nextBefore,
+              hasMore: event.hasMore,
+              loading: false,
+              loadingOlder: false,
+              loaded: true,
+            },
+          },
+        });
+        break;
+      }
       case "chat_queue":
         this.patchChat(event.terminalId, (c) => settle({ ...c, queue: event.queue }, true));
         this.dropSettled(event.terminalId);
@@ -2234,6 +2531,36 @@ export class MacLink {
         if (sent?.usageRangeKey) {
           this.set({ usageByRange: usageSettled(this.state.usageByRange, sent.usageRangeKey) });
         }
+        if (sent?.olderTerminalId) {
+          this.olderInFlight.delete(sent.olderTerminalId);
+          this.patchChat(sent.olderTerminalId, (c) => ({ ...c, loadingOlder: false }));
+        }
+        if (sent?.pastListWorkdeskId) {
+          const wdId = sent.pastListWorkdeskId;
+          this.pastListInFlight.delete(wdId);
+          const prev = this.state.pastSessionsByWorkdesk[wdId];
+          if (prev?.loading) {
+            this.set({
+              pastSessionsByWorkdesk: {
+                ...this.state.pastSessionsByWorkdesk,
+                [wdId]: { ...prev, loading: false },
+              },
+            });
+          }
+        }
+        if (sent?.pastSessionKey) {
+          const pKey = sent.pastSessionKey;
+          this.pastOpenInFlight.delete(pKey);
+          const prev = this.state.pastSessions[pKey];
+          if (prev && (prev.loading || prev.loadingOlder)) {
+            this.set({
+              pastSessions: {
+                ...this.state.pastSessions,
+                [pKey]: { ...prev, loading: false, loadingOlder: false },
+              },
+            });
+          }
+        }
         if (sent?.silentUnsupported && (event.refusal === "malformed" || event.refusal === "unsupported")) {
           // Older Mac build doesn't recognize v2 commands yet; degrade gracefully without spamming notices.
           break;
@@ -2282,6 +2609,65 @@ export class MacLink {
 
 function sameAsk(a: MobileAsk, b: MobileAsk): boolean {
   return a.terminalId === b.terminalId && a.requestId === b.requestId;
+}
+
+/**
+ * Prepends an older message page before the currently loaded slice,
+ * deduplicating by message ID so scroll retries or live refreshes never duplicate rows.
+ */
+export function prependOlderMessages(
+  existing: readonly ChatMessage[],
+  older: readonly ChatMessage[],
+): ChatMessage[] {
+  if (older.length === 0) return [...existing];
+  const seen = new Set(existing.map((m) => m.id));
+  const uniqueOlder: ChatMessage[] = [];
+  for (const m of older) {
+    if (!seen.has(m.id)) {
+      seen.add(m.id);
+      uniqueOlder.push(m);
+    }
+  }
+  return uniqueOlder.length > 0 ? [...uniqueOlder, ...existing] : [...existing];
+}
+
+/**
+ * Merges a fresh `thread` tail snapshot with any older history already scrolled up
+ * in this session so live reconnects/refreshes never drop earlier loaded batches.
+ */
+export function mergeThreadSnapshot(
+  prev: ChatView,
+  event: { messages: readonly ChatMessage[]; nextBefore?: number; hasMore?: boolean },
+): ChatView {
+  const hasPagination = typeof event.nextBefore === "number";
+  if (
+    hasPagination &&
+    prev.loaded &&
+    prev.messages.length > 0 &&
+    typeof prev.nextBefore === "number" &&
+    prev.nextBefore < event.nextBefore! &&
+    event.messages.length > 0
+  ) {
+    const firstIncomingId = event.messages[0].id;
+    const overlapIdx = prev.messages.findIndex((m) => m.id === firstIncomingId);
+    if (overlapIdx > 0) {
+      const keptPrefix = prev.messages.slice(0, overlapIdx);
+      return {
+        ...prev,
+        messages: prependOlderMessages(event.messages, keptPrefix),
+        nextBefore: prev.nextBefore,
+        hasOlder: prev.hasOlder,
+        loadingOlder: false,
+      };
+    }
+  }
+  return {
+    ...prev,
+    messages: event.messages,
+    nextBefore: hasPagination ? event.nextBefore : undefined,
+    hasOlder: hasPagination ? Boolean(event.hasMore) : false,
+    loadingOlder: false,
+  };
 }
 
 /**

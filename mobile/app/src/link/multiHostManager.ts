@@ -111,6 +111,8 @@ const EMPTY_LINK_STATE: LinkState = {
   macFeatures: null,
   asks: [],
   chats: {},
+  pastSessionsByWorkdesk: {},
+  pastSessions: {},
   tasksByWorkdesk: {},
   taskDetails: {},
   artifactsByWorkdesk: {},
@@ -1277,6 +1279,28 @@ export class MultiHostManager {
 
   openChat(terminalId: string): void {
     this.activeLink()?.openChat(terminalId);
+  }
+
+  loadPastSessions(workdeskId: string, opts?: { reset?: boolean; limit?: number }): boolean {
+    if (this.demoState) return false;
+    return this.activeLink()?.loadPastSessions(workdeskId, opts) ?? false;
+  }
+
+  loadOlderMessages(terminalId: string, limit = 40): boolean {
+    if (this.demoState) return false;
+    return this.activeLink()?.loadOlderMessages(terminalId, limit) ?? false;
+  }
+
+  openPastSession(workdeskId: string, sessionKey: string, opts?: { loadOlder?: boolean; limit?: number }): boolean {
+    if (this.demoState) return false;
+    return this.activeLink()?.openPastSession(workdeskId, sessionKey, opts) ?? false;
+  }
+
+  continuePastSession(workdeskId: string, sessionKey: string): Promise<MobileThread> {
+    if (this.demoState) return Promise.reject(new Error("Pair your Mac to continue settled chats."));
+    const link = this.activeLink();
+    if (!link) return Promise.reject(new Error("No paired Mac is active."));
+    return link.continuePastSession(workdeskId, sessionKey);
   }
 
   say(terminalId: string, text: string, via: Via, pictures: readonly OutPicture[] = [], when?: "after"): boolean {

@@ -10,7 +10,7 @@ import Animated, {
   withTiming,
 } from "react-native-reanimated";
 import Svg, { Circle } from "react-native-svg";
-import type { MobileThread } from "../../../../../shared/mobile-protocol";
+import type { MobilePastSession, MobileThread } from "../../../../../shared/mobile-protocol";
 import { describeMobileCloudExecution } from "../../chat/cloudExecutionModel";
 import { isFinished, isTerminalThread, isWaiting, isWorking, threadAge, type ThreadStatus } from "../../chat/threadInboxModel";
 import { AgentLogo } from "../AgentLogo";
@@ -68,6 +68,7 @@ export function ThreadRow({
   macOnline = true,
   dim = false,
   compact = false,
+  folderLabel,
   onPress,
   onLongPress,
 }: {
@@ -81,6 +82,8 @@ export function ThreadRow({
   dim?: boolean;
   /** Native sidebar density; other lists keep the full metadata row. */
   compact?: boolean;
+  /** Resolved folder label (never raw path) shown on line 2 for quiet/settled threads. */
+  folderLabel?: string;
   onPress: () => void;
   onLongPress: () => void;
 }) {
@@ -99,14 +102,18 @@ export function ThreadRow({
   const preview = threadPreview(thread, { macOnline, now });
   const age = threadAge(thread.lastAt, now);
   const agentText = cloud ? cloud.providerLabel : agentLabel(thread.agent);
+  const resolvedFolder = folderLabel?.trim() || thread.folderName?.trim() || "";
   if (compact) {
-    const twoLines = effectiveStatus === "need" || effectiveStatus === "run" || effectiveStatus === "unread";
+    const showLivePreview = effectiveStatus === "need" || effectiveStatus === "run" || effectiveStatus === "unread";
+    const secondaryLine = showLivePreview
+      ? preview || resolvedFolder || STATUS_WORDS[effectiveStatus]
+      : resolvedFolder || agentText;
     return <Pressable
       onPress={onPress}
       onLongPress={onLongPress}
       delayLongPress={300}
       accessibilityRole="button"
-      accessibilityLabel={[name, STATUS_WORDS[effectiveStatus], agentText, age, preview].filter(Boolean).join(", ")}
+      accessibilityLabel={[name, STATUS_WORDS[effectiveStatus], resolvedFolder || agentText, age, showLivePreview ? preview : ""].filter(Boolean).join(", ")}
       accessibilityActions={[{
         name: "longpress",
         label: "Thread actions"
@@ -118,9 +125,10 @@ export function ThreadRow({
         flexDirection: "row",
         alignItems: "center",
         gap: 12,
-        minHeight: twoLines ? 64 : 46,
+        minHeight: 58,
         paddingHorizontal: 14,
-        paddingVertical: 8,
+        paddingVertical: 9,
+        opacity: dim && !selected ? 0.76 : 1,
         backgroundColor: selected || pressed ? c.accentSoft : "transparent"
       }]}>
 
@@ -128,7 +136,7 @@ export function ThreadRow({
 
       <View style={{
         flex: 1,
-        gap: 3
+        gap: 2.5
       }}>
         <View style={{
           flexDirection: "row",
@@ -138,20 +146,22 @@ export function ThreadRow({
           <Text numberOfLines={1} style={{
             flex: 1,
             color: c.text,
-            fontSize: 16,
-            fontWeight: twoLines ? "600" : "400"
+            fontSize: 15.5,
+            fontWeight: showLivePreview ? "600" : "500",
+            letterSpacing: -0.2
           }}>{name}</Text>
           {!!age && <Text style={{
             fontSize: 12,
-            color: c.textSecondary
+            color: c.textSecondary,
+            fontVariant: ["tabular-nums"]
           }}>{age}</Text>}
           <StatusGlyph status={effectiveStatus} animate={animate} />
         </View>
-        {twoLines && <Text numberOfLines={1} style={{
-          color: effectiveStatus === "need" ? c.amberInk : c.textSecondary,
-          fontSize: 14,
-          lineHeight: 19
-        }}>{preview || STATUS_WORDS[effectiveStatus]}</Text>}
+        {!!secondaryLine && <Text numberOfLines={1} style={{
+          color: effectiveStatus === "need" ? c.amberInk : showLivePreview ? c.textSecondary : c.textMuted,
+          fontSize: showLivePreview ? 13.5 : 13,
+          lineHeight: showLivePreview ? 18 : 17
+        }}>{secondaryLine}</Text>}
       </View>
     </Pressable>;
   }
@@ -197,6 +207,69 @@ export function ThreadRow({
         <Text style={[styles.preview, { color: c.textMuted }]} numberOfLines={1}>
           {preview}
         </Text>
+      </View>
+    </Pressable>
+  );
+}
+
+/** Minimal 2-line row for a settled past session fetched over the relay. */
+export function PastSessionRow({
+  session,
+  now,
+  onPress,
+}: {
+  session: MobilePastSession;
+  now: number;
+  onPress: () => void;
+}) {
+  const { c } = useTheme();
+  const age = threadAge(session.lastActivityAt, now);
+  const subtitle = session.folderName || agentLabel(session.agent);
+  return (
+    <Pressable
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={[session.title, "settled", subtitle, age].filter(Boolean).join(", ")}
+      style={({ pressed }) => [
+        {
+          flexDirection: "row",
+          alignItems: "center",
+          gap: 12,
+          minHeight: 58,
+          paddingHorizontal: 14,
+          paddingVertical: 9,
+          opacity: pressed ? 1 : 0.76,
+          backgroundColor: pressed ? c.accentSoft : "transparent",
+        },
+      ]}
+    >
+      <AgentLogo agent={session.agent} size={24} />
+      <View style={{ flex: 1, gap: 2.5 }}>
+        <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+          <Text
+            numberOfLines={1}
+            style={{
+              flex: 1,
+              color: c.text,
+              fontSize: 15.5,
+              fontWeight: "400",
+              letterSpacing: -0.2,
+            }}
+          >
+            {session.title}
+          </Text>
+          {!!age && (
+            <Text style={{ fontSize: 12, color: c.textSecondary, fontVariant: ["tabular-nums"] }}>
+              {age}
+            </Text>
+          )}
+          <Check size={13} color={c.textMuted} strokeWidth={2.2} />
+        </View>
+        {!!subtitle && (
+          <Text numberOfLines={1} style={{ color: c.textMuted, fontSize: 13, lineHeight: 17 }}>
+            {subtitle}
+          </Text>
+        )}
       </View>
     </Pressable>
   );

@@ -22,6 +22,7 @@ import { AgentLogo } from "../AgentLogo";
 import { squircle } from "../Glass";
 import { LiquidBottomSheet } from "../LiquidBottomSheet";
 import { alpha, type, useTheme } from "../theme";
+import { dedupeFolders, folderDisplayName } from "./sidebarModel";
 
 const AGENTS: Array<{ id: MobileSpawnableAgent; label: string; tagline: string }> = [
   { id: "claude", label: "Claude", tagline: "Deep planning & edits" },
@@ -82,16 +83,18 @@ export function SpawnAgentSheet({
     }
   }, [visible, macCanCloud, target]);
 
+  const folders = useMemo(() => (workdesk ? dedupeFolders(workdesk.folders) : []), [workdesk]);
+
   useEffect(() => {
-    if (visible && workdesk?.folders.length) {
+    if (visible && folders.length) {
       setFolderId((prev) =>
-        workdesk.folders.some((f) => f.folderId === prev)
+        folders.some((f) => f.folderId === prev)
           ? prev
-          : (workdesk.folders.find((f) => f.isPrimary)?.folderId ?? workdesk.folders[0].folderId),
+          : (folders.find((f) => f.isPrimary)?.folderId ?? folders[0].folderId),
       );
       setError(null);
     }
-  }, [visible, workdesk]);
+  }, [visible, folders]);
 
   if (!visible || !workdesk) return null;
 
@@ -275,11 +278,11 @@ export function SpawnAgentSheet({
             </View>
 
             {/* Scoped Folder picker */}
-            {workdesk.folders.length > 0 && (
+            {folders.length > 0 && (
               <View style={{ gap: 7 }}>
                 <Text style={[styles.label, { color: c.textMuted }]}>Folder</Text>
                 <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 7 }}>
-                  {workdesk.folders.map((f) => {
+                  {folders.map((f) => {
                     const selected = f.folderId === folderId;
                     return (
                       <Pressable
@@ -305,8 +308,7 @@ export function SpawnAgentSheet({
                           <Folder size={15} color={selected ? c.text : c.textMuted} />
                         )}
                         <Text style={[styles.folderText, { color: c.text }]} numberOfLines={1}>
-                          {f.projectName}
-                          {f.worktreeName ? ` · ${f.worktreeName}` : ""}
+                          {folderDisplayName(f)}
                         </Text>
                         {selected && <Check size={15} color={c.text} strokeWidth={2.5} />}
                       </Pressable>

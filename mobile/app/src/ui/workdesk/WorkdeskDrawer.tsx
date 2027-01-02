@@ -3,25 +3,25 @@ import * as Haptics from "expo-haptics";
 import { router, type Href } from "expo-router";
 import { BarChart3, ChevronDown, ChevronRight, Layers, MoreHorizontal, Settings, SquarePen, Check, Search, X } from "lucide-react-native";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Keyboard, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
+import { ActivityIndicator, Keyboard, KeyboardAvoidingView, Linking, Modal, Platform, Pressable, ScrollView, StyleSheet, Text, TextInput, useWindowDimensions, View } from "react-native";
 import { Gesture, GestureDetector } from "react-native-gesture-handler";
 import Animated, { Easing, Extrapolation, interpolate, runOnJS, useAnimatedStyle, useSharedValue, withSpring, withTiming } from "react-native-reanimated";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { awaySummaryTotal, buildAwaySummary, formatAwaySummaryHeadline } from "../../../../../shared/away-summary";
 import { isAllowedVendorCloudUrl } from "../../../../../shared/execution-target";
-import type { MobileAwaySummaryItem, MobileThread, MobileWorkdesk } from "../../../../../shared/mobile-protocol";
+import type { MobileAwaySummaryItem, MobilePastSession, MobileThread, MobileWorkdesk } from "../../../../../shared/mobile-protocol";
 import { describeMobileCloudExecution } from "../../chat/cloudExecutionModel";
 import { reconcileThreads, useThreadInbox } from "../../chat/threadInbox";
 import { isWorking, threadAge, threadStatus, type ThreadStatus } from "../../chat/threadInboxModel";
 import { macLink, useLink } from "../../link/app";
 import { ManagerMark } from "../AgentLogo";
 import { GlassSurface, squircle } from "../Glass";
-import { matchesSidebarFilter, searchSidebar, sidebarFolders, sidebarUsage, type SidebarFilter } from "./sidebarModel";
+import { matchesSidebarFilter, searchSidebar, sidebarThreads, sidebarUsage, threadFolderLabel, type SidebarFilter } from "./sidebarModel";
 import { DrawerSkeleton } from "../Skeleton";
 import { alpha, cleanManagerName, stripMarkdown, useTheme } from "../theme";
 import { artifactsInScope } from "./ScopeBottomSheet";
 import { ThreadActionsSheet, type ThreadActionsTarget } from "./ThreadActionsSheet";
-import { ThreadRow } from "./ThreadRow";
+import { PastSessionRow, ThreadRow } from "./ThreadRow";
 const DRAWER_EDGE_PX = 48;
 const SPRING = { damping: 28, stiffness: 320, mass: 0.9, overshootClamping: true };
 
@@ -41,6 +41,7 @@ export function WorkdeskPushDrawer({
   currentTerminalId,
   onOpenChange,
   onSelectThread,
+  onSelectPastSession,
   onOpenSpawn,
   onManageManager,
   onOpenArtifacts,
@@ -52,6 +53,7 @@ export function WorkdeskPushDrawer({
   currentTerminalId: string | null;
   onOpenChange: (next: boolean) => void;
   onSelectThread: (terminalId: string) => void;
+  onSelectPastSession?: (session: MobilePastSession, workdeskId: string) => void;
   onOpenSpawn: (workdeskId: string) => void;
   onManageManager?: (workdeskId: string) => void;
   onOpenArtifacts: (workdeskId: string) => void;
@@ -201,6 +203,14 @@ export function WorkdeskPushDrawer({
               onSelectThread(id);
               onOpenChange(false);
             }}
+            onSelectPastSession={
+              onSelectPastSession
+                ? (session, workdeskId) => {
+                    onOpenChange(false);
+                    onSelectPastSession(session, workdeskId);
+                  }
+                : undefined
+            }
             onOpenSpawn={(wdId) => {
               onOpenChange(false);
               onOpenSpawn(wdId);
@@ -258,6 +268,7 @@ function WorkdeskSidebar({
   currentTerminalId,
   onClose,
   onSelectThread,
+  onSelectPastSession,
   onOpenSpawn,
   onManageManager,
   onOpenArtifacts
@@ -266,6 +277,7 @@ function WorkdeskSidebar({
   currentTerminalId: string | null;
   onClose: () => void;
   onSelectThread: (terminalId: string) => void;
+  onSelectPastSession?: (session: MobilePastSession, workdeskId: string) => void;
   onOpenSpawn: (workdeskId: string) => void;
   onManageManager?: (workdeskId: string) => void;
   onOpenArtifacts: (workdeskId: string) => void;
@@ -283,22 +295,30 @@ function WorkdeskSidebar({
   const artifactCount = useLink(s => artifactsInScope(s.devices, s.hubScope));
   const serverAwaySummary = useLink(s => s.awaySummary);
   const pullIntents = useLink(s => s.pullIntents);
+  const canPaginateHistory = useLink(s => s.macFeatures?.includes("history_pagination") ?? false);
+  const pastSessionsByWorkdesk = useLink(s => s.pastSessionsByWorkdesk);
   const inbox = useThreadInbox();
   const now = useNow(visible);
   const [switcherOpen, setSwitcherOpen] = useState(false);
   const [searching, setSearching] = useState(false);
   const [query, setQuery] = useState("");
   const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
-  const revealFolder = useRef<string | null>(null);
   const [filter, setFilter] = useState<SidebarFilter>("all");
   const [folds, setFolds] = useState<Record<string, boolean>>({});
   const [actions, setActions] = useState<ThreadActionsTarget | null>(null);
   const [dismissedAway, setDismissedAway] = useState<string | null>(null);
   const [awayExpanded, setAwayExpanded] = useState(false);
   const activeWorkdesk = workdesks.find(w => w.workdeskId === activeWorkdeskId) ?? workdesks.find(w => w.active) ?? workdesks[0];
+  const pastBucket = activeWorkdesk ? pastSessionsByWorkdesk[activeWorkdesk.workdeskId] : undefined;
   const manager = activeWorkdesk?.threads.find(t => t.terminalId === activeWorkdesk.managerId || t.isManager);
-  const folders = useMemo(() => activeWorkdesk ? sidebarFolders(activeWorkdesk, inbox, now, currentTerminalId) : [], [activeWorkdesk, inbox, now, currentTerminalId]);
-  const results = useMemo(() => activeWorkdesk ? searchSidebar(activeWorkdesk, folders, query) : null, [activeWorkdesk, folders, query]);
+  const sections = useMemo(
+    () => (activeWorkdesk ? sidebarThreads(activeWorkdesk, inbox, now, currentTerminalId, pastBucket?.entries ?? []) : null),
+    [activeWorkdesk, inbox, now, currentTerminalId, pastBucket?.entries],
+  );
+  const results = useMemo(
+    () => (activeWorkdesk && sections ? searchSidebar(activeWorkdesk, sections, query) : null),
+    [activeWorkdesk, sections, query],
+  );
   const usage = useMemo(() => sidebarUsage(macLink().mergedUsage({
     period: "today",
     includeQuotas: true
@@ -314,6 +334,12 @@ function WorkdeskSidebar({
   useEffect(() => {
     if (visible) macLink().loadAllUsage();
   }, [visible, onlineIds]);
+  useEffect(() => {
+    if (!visible || !activeWorkdesk || !canPaginateHistory || !macOnline) return;
+    if (!pastBucket?.loaded && !pastBucket?.loading) {
+      macLink().loadPastSessions(activeWorkdesk.workdeskId, { reset: true });
+    }
+  }, [visible, activeWorkdesk?.workdeskId, canPaginateHistory, macOnline, pastBucket?.loaded, pastBucket?.loading]);
   useEffect(() => reconcileThreads(workdesks.flatMap(w => w.threads)), [workdesks]);
   useEffect(() => {
     if (!visible) {
@@ -330,6 +356,12 @@ function WorkdeskSidebar({
     Keyboard.dismiss();
     onSelectThread(id);
   };
+  const openPast = (session: MobilePastSession) => {
+    if (!activeWorkdesk || !onSelectPastSession) return;
+    void Haptics.selectionAsync();
+    Keyboard.dismiss();
+    onSelectPastSession(session, activeWorkdesk.workdeskId);
+  };
   const toggle = (key: string, defaultOpen = false) => {
     void Haptics.selectionAsync();
     setFolds(v => ({
@@ -337,7 +369,7 @@ function WorkdeskSidebar({
       [key]: !(v[key] ?? defaultOpen)
     }));
   };
-  const row = (t: MobileThread, archived = false) => <ThreadRow
+  const row = (t: MobileThread, settledRow = false) => <ThreadRow
     compact
     key={t.terminalId}
     thread={t}
@@ -346,13 +378,14 @@ function WorkdeskSidebar({
     animate={visible}
     macOnline={macOnline}
     selected={t.terminalId === currentTerminalId}
-    dim={archived}
+    dim={settledRow}
+    folderLabel={threadFolderLabel(t, activeWorkdesk)}
     onPress={() => openThread(t.terminalId)}
     onLongPress={() => {
       void Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
       setActions({
         thread: t,
-        settled: archived,
+        settled: settledRow,
         managerName: manager ? cleanManagerName(manager.name) : null
       });
     }} />;
@@ -451,40 +484,31 @@ function WorkdeskSidebar({
         color: c.textSecondary,
         padding: 16
       }}>{macOnline ? "Open a workdesk on your Mac to begin." : "Your Mac is away. Your workdesks will appear when it reconnects."}</Text> : searching ? <>
-        {([["Active chats", results?.active ?? [], false], ["Archived", results?.archived ?? [], true]] as const).map(([name, threads, archived]) => threads.length > 0 && <View key={name}>
+        {!!results?.active.length && <View>
           <Text style={[nativeStyles.resultTitle, {
             color: c.textSecondary
-          }]}>{name} · {threads.length}</Text>
+          }]}>Active chats · {results.active.length}</Text>
           <View style={[nativeStyles.group, {
             backgroundColor: c.surface
           }]}>
-            {threads.map(t => row(t, archived))}
-          </View>
-        </View>)}
-        {!!results?.folders.length && <View>
-          <Text style={[nativeStyles.resultTitle, {
-            color: c.textSecondary
-          }]}>Folders · {results.folders.length}</Text>
-          <View style={[nativeStyles.group, {
-            backgroundColor: c.surface
-          }]}>
-            {results.folders.map(f => section(f.name, f.active.length + f.terminals.length + f.archived.length, f.id, false, () => {
-              revealFolder.current = f.id;
-              setFilter("all");
-              setSearching(false);
-              setQuery("");
-              Keyboard.dismiss();
-              setFolds(v => ({
-                ...v,
-                [`${activeWorkdesk.workdeskId}:${f.id}:all`]: true
-              }));
-            }))}
+            {results.active.map(t => row(t, false))}
           </View>
         </View>}
-        {results && !results.active.length && !results.archived.length && !results.folders.length && <Text accessibilityLiveRegion="polite" style={{
+        {(!!results?.settled.length || !!results?.past.length) && <View>
+          <Text style={[nativeStyles.resultTitle, {
+            color: c.textSecondary
+          }]}>Settled · {(results?.settled.length ?? 0) + (results?.past.length ?? 0)}</Text>
+          <View style={[nativeStyles.group, {
+            backgroundColor: c.surface
+          }]}>
+            {results?.settled.map(t => row(t, true))}
+            {results?.past.map(s => <PastSessionRow key={s.sessionKey} session={s} now={now} onPress={() => openPast(s)} />)}
+          </View>
+        </View>}
+        {results && !results.active.length && !results.settled.length && !results.past.length && <Text accessibilityLiveRegion="polite" style={{
           color: c.textSecondary,
           padding: 16
-        }}>No chats or folders found.</Text>}
+        }}>No chats found.</Text>}
       </> : <>
         <View style={nativeStyles.tiles}>
 
@@ -626,46 +650,111 @@ function WorkdeskSidebar({
             </Pressable>}
           </View>)}
         </View>}
-        {folders.map((folder, index) => {
-          const key = `${activeWorkdesk.workdeskId}:${folder.id}:${filter}`;
-          const active = folder.active.filter(t => matchesSidebarFilter(t, filter, inbox));
-          const terminals = folder.terminals.filter(t => matchesSidebarFilter(t, filter, inbox));
-          const archived = folder.archived.filter(t => matchesSidebarFilter(t, filter, inbox));
-          const count = active.length + terminals.length + archived.length;
-          if (filter !== "all" && count === 0) return null;
-          const open = folds[key] ?? (filter !== "all" || index === 0);
-          return <View key={folder.id} onLayout={(event) => {
-            if (revealFolder.current !== folder.id) return;
-            revealFolder.current = null;
-            const y = event.nativeEvent.layout.y;
-            requestAnimationFrame(() => scrollRef.current?.scrollTo({ y, animated: false }));
-          }}>
-            {section(folder.name, count, key, open, () => toggle(key, filter !== "all" || index === 0))}
-            {open && <View style={[nativeStyles.group, {
-              backgroundColor: c.surface
-            }]}>
-              {active.map(t => row(t))}
-              {([["Terminals", terminals, false], ["Archived", archived, true]] as const).map(([name, threads, archivedRow]) => {
-                if (!threads.length) return null;
-                const foldKey = `${key}:${name}`;
-                const expanded = folds[foldKey] ?? filter !== "all";
-                return <View key={name}>
-                  {section(name, threads.length, foldKey, expanded, () => toggle(foldKey, filter !== "all"))}
-                  {expanded && threads.map(t => row(t, archivedRow))}
-                </View>;
-              })}
-              {count === 0 && <Text style={{
-                padding: 16,
-                color: c.textSecondary,
-                fontSize: 13
-              }}>No threads yet</Text>}
-            </View>}
-          </View>;
-        })}
-        {filter !== "all" && !folders.some(f => [...f.active, ...f.terminals, ...f.archived].some(t => matchesSidebarFilter(t, filter, inbox))) && <Text style={{
-          padding: 12,
-          color: c.textSecondary
-        }}>{filter === "need" ? "Nothing waiting for you." : "No threads working right now."}</Text>}
+        {(() => {
+          if (!sections) return null;
+          const active = sections.active.filter(t => matchesSidebarFilter(t, filter, inbox));
+          const terminals = sections.terminals.filter(t => matchesSidebarFilter(t, filter, inbox));
+          const settledLive = sections.settled.filter(t => matchesSidebarFilter(t, filter, inbox));
+          const pastVisible = filter === "all" ? sections.past : [];
+          const pastTotal = filter === "all" ? Math.max(pastVisible.length, pastBucket?.total ?? 0) : 0;
+          const settledCount = settledLive.length + pastTotal;
+          const remainingPast = Math.max(0, (pastBucket?.total ?? 0) - (pastBucket?.entries.length ?? 0));
+          const totalVisible = active.length + terminals.length + settledLive.length + pastVisible.length;
+
+          if (filter !== "all" && totalVisible === 0) {
+            return <Text style={{
+              padding: 12,
+              color: c.textSecondary
+            }}>{filter === "need" ? "Nothing waiting for you." : "No threads working right now."}</Text>;
+          }
+
+          const terminalsKey = `${activeWorkdesk.workdeskId}:terminals:${filter}`;
+          const terminalsOpen = folds[terminalsKey] ?? filter !== "all";
+          const settledKey = `${activeWorkdesk.workdeskId}:settled:${filter}`;
+          const settledOpen = folds[settledKey] ?? filter !== "all";
+
+          return <>
+            {active.length > 0 ? (
+              <View style={[nativeStyles.group, { backgroundColor: c.surface }]}>
+                {active.map(t => row(t, false))}
+              </View>
+            ) : filter === "all" && terminals.length === 0 && settledCount === 0 && !pastBucket?.loading ? (
+              <View style={[nativeStyles.group, { backgroundColor: c.surface }]}>
+                <Text style={{ padding: 16, color: c.textSecondary, fontSize: 13 }}>No threads yet</Text>
+              </View>
+            ) : null}
+
+            {terminals.length > 0 && (
+              <View>
+                {section("Terminals", terminals.length, terminalsKey, terminalsOpen, () => toggle(terminalsKey, filter !== "all"))}
+                {terminalsOpen && (
+                  <View style={[nativeStyles.group, { backgroundColor: c.surface }]}>
+                    {terminals.map(t => row(t, false))}
+                  </View>
+                )}
+              </View>
+            )}
+
+            {(settledCount > 0 || (filter === "all" && pastBucket?.loading)) && (
+              <View>
+                {section("Settled", settledCount, settledKey, settledOpen, () => {
+                  const nextOpen = !(folds[settledKey] ?? filter !== "all");
+                  toggle(settledKey, filter !== "all");
+                  if (nextOpen && canPaginateHistory && macOnline && !pastBucket?.loaded && !pastBucket?.loading) {
+                    macLink().loadPastSessions(activeWorkdesk.workdeskId, { reset: true });
+                  }
+                })}
+                {settledOpen && (
+                  <View style={[nativeStyles.group, { backgroundColor: c.surface }]}>
+                    {settledLive.map(t => row(t, true))}
+                    {pastVisible.map(s => (
+                      <PastSessionRow
+                        key={s.sessionKey}
+                        session={s}
+                        now={now}
+                        onPress={() => openPast(s)}
+                      />
+                    ))}
+                    {filter === "all" && pastBucket?.loading && pastVisible.length === 0 && (
+                      <View style={nativeStyles.loadMoreRow}>
+                        <ActivityIndicator size="small" color={c.textSecondary} />
+                        <Text style={{ color: c.textSecondary, fontSize: 13 }}>Loading earlier threads…</Text>
+                      </View>
+                    )}
+                    {filter === "all" && pastBucket?.hasMore && (
+                      <Pressable
+                        disabled={pastBucket.loading || !macOnline}
+                        onPress={() => {
+                          void Haptics.selectionAsync();
+                          macLink().loadPastSessions(activeWorkdesk.workdeskId);
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel={remainingPast > 0 ? `Show more, ${remainingPast} earlier` : "Show more earlier threads"}
+                        style={({ pressed }) => [
+                          nativeStyles.loadMoreRow,
+                          {
+                            borderTopWidth: StyleSheet.hairlineWidth,
+                            borderTopColor: c.borderSubtle,
+                            backgroundColor: pressed ? c.accentSoft : "transparent",
+                            opacity: !macOnline ? 0.45 : 1,
+                          },
+                        ]}
+                      >
+                        {pastBucket.loading ? (
+                          <ActivityIndicator size="small" color={c.textSecondary} />
+                        ) : (
+                          <Text style={{ color: c.textSecondary, fontSize: 13.5, fontWeight: "500" }}>
+                            {remainingPast > 0 ? `Show more (${remainingPast} earlier)` : "Show more"}
+                          </Text>
+                        )}
+                      </Pressable>
+                    )}
+                  </View>
+                )}
+              </View>
+            )}
+          </>;
+        })()}
       </>}
     </ScrollView>
 
@@ -848,6 +937,15 @@ const nativeStyles = StyleSheet.create({
     fontSize: 13,
     fontWeight: "600",
     padding: 12
+  },
+  loadMoreRow: {
+    minHeight: 44,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8
   }
 });
 

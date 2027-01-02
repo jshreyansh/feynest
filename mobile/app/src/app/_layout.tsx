@@ -136,6 +136,7 @@ export default function Root() {
             <Stack.Screen name="usage" options={{ presentation: "modal" }} />
             <Stack.Screen name="concierge" options={{ presentation: "modal" }} />
             <Stack.Screen name="chat/[id]" options={{ gestureEnabled: false }} />
+            <Stack.Screen name="past" />
           </Stack>
           <UpdateToast />
           <DevicesSheet />

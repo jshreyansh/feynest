@@ -1,6 +1,6 @@
 import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
-import { router, useLocalSearchParams } from "expo-router";
+import { router, useLocalSearchParams, type Href } from "expo-router";
 import { ArrowDown, ArrowUp, ArrowUpRight, Check, ChevronDown, ChevronUp, Copy, MessageSquare, PanelLeft, RotateCw, Trash2, X } from "lucide-react-native";
 import { memo, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, AppState, BackHandler, FlatList, Keyboard, Pressable, StyleSheet, Text, useWindowDimensions, View, type LayoutChangeEvent } from "react-native";
@@ -552,6 +552,11 @@ export default function ChatScreen() {
 
   const onStop = useCallback(() => link.stop(terminalId), [link, terminalId]);
   const onNotice = useCallback((w: string) => link.showNotice(w), [link]);
+
+  const loadOlderLiveMessages = useCallback(() => {
+    if (!chat.hasOlder || chat.loadingOlder || !macOnline) return;
+    link.loadOlderMessages(terminalId);
+  }, [chat.hasOlder, chat.loadingOlder, macOnline, link, terminalId]);
 
   const onOpenAgent = useCallback(
     (nextId: string) => {
@@ -1141,6 +1146,19 @@ export default function ChatScreen() {
           openTab("chat");
         }
       }}
+      onSelectPastSession={(session, wdId) => {
+        router.push({
+          pathname: "/past",
+          params: {
+            workdeskId: wdId,
+            sessionKey: session.sessionKey,
+            title: session.title,
+            agent: session.agent,
+            folderName: session.folderName,
+            canContinue: session.canContinue ? "1" : "0",
+          },
+        } as unknown as Href);
+      }}
       onOpenSpawn={(wdId) => setSpawnWorkdeskId(wdId)}
       onManageManager={(wdId) => setManageManagerWorkdeskId(wdId)}
       onOpenArtifacts={() => openTab("artifacts")}
@@ -1193,7 +1211,27 @@ export default function ChatScreen() {
                 maxToRenderPerBatch={6}
                 windowSize={7}
                 maintainVisibleContentPosition={mvcp}
+                onEndReachedThreshold={0.35}
+                onEndReached={loadOlderLiveMessages}
                 onLayout={(e) => setListHeight(Math.round(e.nativeEvent.layout.height))}
+                ListFooterComponent={
+                  chat.loadingOlder ? (
+                    <View style={styles.olderWrap}>
+                      <ActivityIndicator size="small" color={c.textSecondary} />
+                      <Text style={[styles.olderText, { color: c.textSecondary }]}>Loading earlier messages…</Text>
+                    </View>
+                  ) : chat.hasOlder ? (
+                    <Pressable
+                      disabled={!macOnline}
+                      onPress={loadOlderLiveMessages}
+                      accessibilityRole="button"
+                      accessibilityLabel="Load earlier messages"
+                      style={({ pressed }) => [styles.olderWrap, { opacity: !macOnline ? 0.45 : pressed ? 0.7 : 1 }]}
+                    >
+                      <Text style={[styles.olderText, { color: c.textSecondary }]}>Load earlier messages</Text>
+                    </Pressable>
+                  ) : undefined
+                }
                 ListHeaderComponent={
                   // Single persistent mount for the leading-edge live status at the bottom of
                   // the chat (above the composer). Stays mounted across Send -> tools ->
@@ -2575,6 +2613,14 @@ const styles = StyleSheet.create({
   },
   showAgentText: { fontSize: 12, fontWeight: "600" },
   readOnly: { fontSize: type.small, textAlign: "center", paddingHorizontal: 24, paddingVertical: 12 },
+  olderWrap: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 8,
+    paddingVertical: 12,
+  },
+  olderText: { fontSize: type.caption, fontWeight: "500" },
   downWrap: { alignSelf: "flex-end", marginRight: BAR_EDGE, marginBottom: BAR_GAP },
   down: { width: 42, height: 42, alignItems: "center", justifyContent: "center" },
 });
