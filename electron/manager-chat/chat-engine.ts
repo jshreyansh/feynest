@@ -3209,30 +3209,7 @@ export class ChatEngine {
         const disk = history.map(asSaid).reduce(reduceChat, EMPTY_TRANSCRIPT);
         const live = this.transcriptOf(terminalId);
         if (!live?.messages.length) return { ...disk, messages: disk.messages.map(m => ({ ...m, id: `disk:${m.id}` })) };
-        // Keep the current streamed turn (which the provider may not have
-        // flushed yet), joining at the newest shared user prompt. Historical
-        // IDs have their own namespace so an evicted live tail cannot reuse one.
-        let diskEnd = disk.messages.length;
-        let liveStart = 0;
-        let joined = false;
-        for (let i = live.messages.length - 1; i >= 0 && !joined; i--) {
-          const message = live.messages[i];
-          if (message.role !== "user") continue;
-          for (let j = disk.messages.length - 1; j >= 0; j--) {
-            const prior = disk.messages[j];
-            if (prior.role === "user" && prior.text === message.text && (prior.id === message.id || prior.at === message.at)) {
-              diskEnd = j;
-              liveStart = i;
-              joined = true;
-              break;
-            }
-          }
-        }
-        if (!joined && !live.messages.some(m => m.role === "user")) return { ...disk, messages: disk.messages.map(m => ({ ...m, id: `disk:${m.id}` })) };
-        return { ...live, messages: [
-          ...disk.messages.slice(0, diskEnd).map(m => ({ ...m, id: `disk:${m.id}` })),
-          ...live.messages.slice(liveStart),
-        ] };
+        return mergeDiskAndLiveTranscript(disk, live);
       }
     }
     return this.transcriptOf(terminalId);
@@ -3298,4 +3275,135 @@ export class ChatEngine {
     }
     return { seenPrompt: true, text: replies.length > 0 ? replies.join("\n\n") : null };
   }
+}
+
+const DISK_LIVE_JOIN_WINDOW_MS = 5 * 60_000;
+
+function normalizePromptText(text: string): string {
+  return text.trim().replace(/\r\n/g, "\n");
+}
+
+function parseIsoMs(iso: string | undefined): number | null {
+  if (!iso) return null;
+  const ms = Date.parse(iso);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function prevUserPromptText(messages: ChatTranscript["messages"], beforeIdx: number): string | null {
+  for (let i = beforeIdx - 1; i >= 0; i--) {
+    const m = messages[i];
+    if (m.role === "user") return normalizePromptText(m.text);
+  }
+  return null;
+}
+
+/**
+ * Joins full disk history with the bounded live in-memory transcript without
+ * duplicating turns already flushed to disk (even when live IDs and JSONL/SQLite
+ * write timestamps differ from `ChatEngine.send()`'s local ID and `nowIso()`).
+ */
+export function mergeDiskAndLiveTranscript(disk: ChatTranscript, live: ChatTranscript): ChatTranscript {
+  if (!disk.messages.length) return live;
+  if (!live.messages.length || !live.messages.some((m) => m.role === "user")) {
+    return { ...disk, messages: disk.messages.map((m) => ({ ...m, id: `disk:${m.id}` })) };
+  }
+
+  let diskEnd = -1;
+  let liveStart = -1;
+
+  for (let i = live.messages.length - 1; i >= 0 && diskEnd < 0; i--) {
+    const message = live.messages[i];
+    if (message.role !== "user") continue;
+    const normText = normalizePromptText(message.text);
+    const liveMs = parseIsoMs(message.at);
+
+    // Tier 1: exact ID or exact ISO timestamp match with identical text.
+    for (let j = disk.messages.length - 1; j >= 0; j--) {
+      const prior = disk.messages[j];
+      if (prior.role !== "user" || normalizePromptText(prior.text) !== normText) continue;
+      if (prior.id === message.id || (Boolean(prior.at) && prior.at === message.at)) {
+        diskEnd = j;
+        liveStart = i;
+        break;
+      }
+    }
+    if (diskEnd >= 0) break;
+
+    // Tier 2: identical normalized prompt text with provider flush timestamp within ±5 min.
+    if (liveMs !== null) {
+      let bestIdx = -1;
+      let bestDelta = Infinity;
+      for (let j = disk.messages.length - 1; j >= 0; j--) {
+        const prior = disk.messages[j];
+        if (prior.role !== "user" || normalizePromptText(prior.text) !== normText) continue;
+        const priorMs = parseIsoMs(prior.at);
+        if (priorMs === null) continue;
+        const delta = Math.abs(priorMs - liveMs);
+        if (delta <= DISK_LIVE_JOIN_WINDOW_MS && delta < bestDelta) {
+          bestDelta = delta;
+          bestIdx = j;
+        }
+      }
+      if (bestIdx >= 0) {
+        diskEnd = bestIdx;
+        liveStart = i;
+        break;
+      }
+    }
+
+    // Tier 3: timestamp-less fallback (e.g. providers omitting timestamps), preferring matching prior turn context.
+    const livePrevText = prevUserPromptText(live.messages, i);
+    let fallbackIdx = -1;
+    for (let j = disk.messages.length - 1; j >= 0; j--) {
+      const prior = disk.messages[j];
+      if (prior.role !== "user" || normalizePromptText(prior.text) !== normText) continue;
+      const priorMs = parseIsoMs(prior.at);
+      if (liveMs !== null && priorMs !== null) continue;
+      if (livePrevText !== null && prevUserPromptText(disk.messages, j) === livePrevText) {
+        fallbackIdx = j;
+        break;
+      }
+      if (fallbackIdx < 0) fallbackIdx = j;
+    }
+    if (fallbackIdx >= 0) {
+      diskEnd = fallbackIdx;
+      liveStart = i;
+      break;
+    }
+  }
+
+  if (diskEnd >= 0 && liveStart >= 0) {
+    return {
+      ...live,
+      messages: [
+        ...disk.messages.slice(0, diskEnd).map((m) => ({ ...m, id: `disk:${m.id}` })),
+        ...live.messages.slice(liveStart),
+      ],
+    };
+  }
+
+  // No shared user turn found: only prepend disk when it is strictly older than
+  // live's earliest user prompt (e.g., evicted old turns + unflushed newest turn).
+  const firstLiveUser = live.messages.find((m) => m.role === "user");
+  const firstLiveMs = parseIsoMs(firstLiveUser?.at);
+  let lastDiskMs: number | null = null;
+  for (let j = disk.messages.length - 1; j >= 0; j--) {
+    const m = disk.messages[j];
+    const ms = m.role === "user" ? parseIsoMs(m.at) : null;
+    if (ms !== null) {
+      lastDiskMs = ms;
+      break;
+    }
+  }
+  if (firstLiveMs !== null && lastDiskMs !== null && lastDiskMs < firstLiveMs) {
+    return {
+      ...live,
+      messages: [
+        ...disk.messages.map((m) => ({ ...m, id: `disk:${m.id}` })),
+        ...live.messages,
+      ],
+    };
+  }
+
+  return live;
 }

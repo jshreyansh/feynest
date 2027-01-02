@@ -11,11 +11,11 @@ import { useTheme } from "../theme";
 /** A picture in the chat: one the Mac names by ref (fetched once), or one on this phone. Tap to see it whole. */
 export const Picture = memo(function Picture({ terminalId, refName, uri, width, height, small }: { terminalId: string; refName?: string; uri?: string; width?: number; height?: number; small?: boolean }) {
   const { c } = useTheme();
-  const key = refName ? `${terminalId}|${refName}` : "";
+  const key = terminalId && refName ? `${terminalId}|${refName}` : "";
   const fetched = useLink((s) => (key ? s.images[key] : undefined));
   const [open, setOpen] = useState(false);
   useEffect(() => {
-    if (refName) macLink().requestImage(terminalId, refName);
+    if (terminalId && refName) macLink().requestImage(terminalId, refName);
   }, [terminalId, refName]);
   const source = uri ?? (fetched?.state === "ready" ? fetched.uri : null);
   const w = width ?? (fetched?.state === "ready" ? fetched.width : undefined);
@@ -25,7 +25,7 @@ export const Picture = memo(function Picture({ terminalId, refName, uri, width, 
   if (!source) {
     return (
       <View style={[box, styles.center]}>
-        {fetched?.state === "missing" ? (
+        {fetched?.state === "missing" || (!terminalId && !uri) ? (
           <ImageOff size={20} color={c.textMuted} />
         ) : (
           <ShimmerBox width="100%" height={small ? 112 : 196} radius={16} />

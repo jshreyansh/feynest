@@ -130,6 +130,7 @@ export interface PastSessionsBucket {
   hasMore: boolean;
   loading: boolean;
   loaded: boolean;
+  error?: string | null;
 }
 
 export interface PastSessionView {
@@ -141,6 +142,7 @@ export interface PastSessionView {
   loading: boolean;
   loadingOlder: boolean;
   loaded: boolean;
+  error?: string | null;
 }
 
 export type ImageState = { state: "loading" } | { state: "ready"; uri: string; width?: number; height?: number } | { state: "missing" };
@@ -285,10 +287,10 @@ export class MacLink {
       resync?: boolean;
     }
   >();
-  /** In-flight cursor guards for history pagination so scroll bounces never double-fetch. */
+  /** In-flight cursor guards for history pagination so scroll bounces and stale replies never corrupt state. */
   private readonly olderInFlight = new Map<string, number>();
   private readonly pastListInFlight = new Map<string, number>();
-  private readonly pastOpenInFlight = new Map<string, number>();
+  private readonly pastOpenInFlight = new Map<string, { mode: "initial" | "older"; before?: number }>();
   /** Ranges whose numbers are asked for once the accounts have come, by range key. */
   private readonly usageAsked = new Map<string, NormalizedUsageRelayRangeV1>();
   /** Waiters for spawn_agent, resolved when `agent_spawned` or an error `result` arrives. */
@@ -1223,6 +1225,7 @@ export class MacLink {
           hasMore: prev?.hasMore ?? false,
           loaded: prev?.loaded ?? false,
           loading: true,
+          error: null,
         },
       },
     });
@@ -1255,23 +1258,23 @@ export class MacLink {
       if (!prev?.loaded || !prev.hasMore || prev.loadingOlder) return false;
       const before = prev.nextBefore;
       if (typeof before !== "number" || !Number.isInteger(before) || before <= 0) return false;
-      if (this.pastOpenInFlight.get(key) === before) return false;
+      if (this.pastOpenInFlight.has(key)) return false;
       const seq = this.send({ type: "open_past_session", workdeskId, sessionKey, before, limit });
       if (seq === null) return false;
-      this.pastOpenInFlight.set(key, before);
+      this.pastOpenInFlight.set(key, { mode: "older", before });
       this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true, pastSessionKey: key });
       this.set({
         pastSessions: {
           ...this.state.pastSessions,
-          [key]: { ...prev, loadingOlder: true },
+          [key]: { ...prev, loadingOlder: true, error: null },
         },
       });
       return true;
     }
-    if (this.pastOpenInFlight.get(key) === -1) return false;
+    if (this.pastOpenInFlight.has(key)) return false;
     const seq = this.send({ type: "open_past_session", workdeskId, sessionKey, limit });
     if (seq === null) return false;
-    this.pastOpenInFlight.set(key, -1);
+    this.pastOpenInFlight.set(key, { mode: "initial" });
     this.sendsBySeq.set(seq, { terminalId: "", silentUnsupported: true, pastSessionKey: key });
     this.set({
       pastSessions: {
@@ -1285,6 +1288,7 @@ export class MacLink {
           loaded: prev?.loaded ?? false,
           loading: true,
           loadingOlder: false,
+          error: null,
         },
       },
     });
@@ -2321,6 +2325,10 @@ export class MacLink {
         this.threaded.add(event.terminalId);
         this.patchChat(event.terminalId, (c) => {
           const merged = mergeThreadSnapshot(c, event);
+          // If the tail snapshot reset the pagination window, invalidate any stale in-flight older_messages request.
+          if (merged.nextBefore !== c.nextBefore) {
+            this.olderInFlight.delete(event.terminalId);
+          }
           return settle(
             {
               ...merged,
@@ -2335,16 +2343,25 @@ export class MacLink {
         this.dropSettled(event.terminalId);
         this.failUnanswered(event.terminalId);
         break;
-      case "older_messages":
+      case "older_messages": {
+        const expectedBefore = this.olderInFlight.get(event.terminalId);
+        if (expectedBefore === undefined) break;
         this.olderInFlight.delete(event.terminalId);
-        this.patchChat(event.terminalId, (c) => ({
-          ...c,
-          messages: prependOlderMessages(c.messages, event.messages),
-          nextBefore: event.nextBefore,
-          hasOlder: event.hasMore,
-          loadingOlder: false,
-        }));
+        this.patchChat(event.terminalId, (c) => {
+          // Drop stale replies if the chat's cursor moved while this request was in flight.
+          if (c.nextBefore !== expectedBefore) {
+            return { ...c, loadingOlder: false };
+          }
+          return {
+            ...c,
+            messages: prependOlderMessages(c.messages, event.messages),
+            nextBefore: event.nextBefore,
+            hasOlder: event.hasMore,
+            loadingOlder: false,
+          };
+        });
         break;
+      }
       case "past_sessions": {
         this.pastListInFlight.delete(event.workdeskId);
         const prev = this.state.pastSessionsByWorkdesk[event.workdeskId];
@@ -2364,6 +2381,7 @@ export class MacLink {
               hasMore: event.hasMore,
               loading: false,
               loaded: true,
+              error: null,
             },
           },
         });
@@ -2371,11 +2389,19 @@ export class MacLink {
       }
       case "past_session": {
         const key = `${event.workdeskId}|${event.sessionKey}`;
-        const inFlightBefore = this.pastOpenInFlight.get(key);
+        const inFlight = this.pastOpenInFlight.get(key);
+        if (!inFlight) break;
         this.pastOpenInFlight.delete(key);
         const prev = this.state.pastSessions[key];
-        const wasLoadOlder = typeof inFlightBefore === "number" && inFlightBefore >= 0;
-        const messages = wasLoadOlder && prev?.loaded ? prependOlderMessages(prev.messages, event.messages) : event.messages;
+        if (inFlight.mode === "older") {
+          if (!prev?.loaded || prev.nextBefore !== inFlight.before) {
+            if (prev?.loadingOlder) {
+              this.set({ pastSessions: { ...this.state.pastSessions, [key]: { ...prev, loadingOlder: false } } });
+            }
+            break;
+          }
+        }
+        const messages = inFlight.mode === "older" && prev?.loaded ? prependOlderMessages(prev.messages, event.messages) : event.messages;
         this.set({
           pastSessions: {
             ...this.state.pastSessions,
@@ -2388,6 +2414,7 @@ export class MacLink {
               loading: false,
               loadingOlder: false,
               loaded: true,
+              error: null,
             },
           },
         });
@@ -2539,11 +2566,11 @@ export class MacLink {
           const wdId = sent.pastListWorkdeskId;
           this.pastListInFlight.delete(wdId);
           const prev = this.state.pastSessionsByWorkdesk[wdId];
-          if (prev?.loading) {
+          if (prev) {
             this.set({
               pastSessionsByWorkdesk: {
                 ...this.state.pastSessionsByWorkdesk,
-                [wdId]: { ...prev, loading: false },
+                [wdId]: { ...prev, loading: false, error: words },
               },
             });
           }
@@ -2552,11 +2579,11 @@ export class MacLink {
           const pKey = sent.pastSessionKey;
           this.pastOpenInFlight.delete(pKey);
           const prev = this.state.pastSessions[pKey];
-          if (prev && (prev.loading || prev.loadingOlder)) {
+          if (prev) {
             this.set({
               pastSessions: {
                 ...this.state.pastSessions,
-                [pKey]: { ...prev, loading: false, loadingOlder: false },
+                [pKey]: { ...prev, loading: false, loadingOlder: false, error: words },
               },
             });
           }

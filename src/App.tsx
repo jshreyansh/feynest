@@ -1686,7 +1686,7 @@ export function App() {
         if (!terminalId) {
           const target = resumeTargetFor(opts.provider, opts.sessionId, opts.projectDir, opts.title);
           if (!target) return { ok: false, refusal: "unknown_folder", detail: "The session's folder is no longer available. Read its history instead." };
-          const terminal = createTerminal(opts.provider, opts.title.slice(0, 60), undefined, false, "user", undefined, undefined, undefined, opts.accountId);
+          const terminal = createTerminal(opts.provider, opts.title.slice(0, 60) || undefined, undefined, false, "user", undefined, undefined, undefined, opts.accountId);
           terminal.sessionId = opts.sessionId;
           terminal.chatMode = true;
           terminalId = createTerminalInScene({ projectId: target.projectId, worktreeId: target.worktreeId, terminal, origin: "user" }).id;

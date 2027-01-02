@@ -507,9 +507,11 @@ async function listSessionFileCandidates(
   for (const project of [...kimiProjects, ...projectDirs.map(dir => ({ path: dir, sessions_dir: undefined }))]) {
     if (typeof project.path !== "string" || !project.path) continue;
     if (project.sessions_dir) kimiDirs.set(path.resolve(project.sessions_dir), project.path);
-    const hash = createHash("md5").update(project.path).digest("hex");
-    kimiDirs.set(path.join(kimiRoot, "sessions", hash), project.path);
-    kimiDirs.set(path.join(kimiRoot, "sessions", `local_${hash}`), project.path);
+    for (const variant of new Set([project.path, canonicalPathKey(project.path)])) {
+      const hash = createHash("md5").update(variant).digest("hex");
+      kimiDirs.set(path.join(kimiRoot, "sessions", hash), project.path);
+      kimiDirs.set(path.join(kimiRoot, "sessions", `local_${hash}`), project.path);
+    }
   }
   const kimiFiles = findKimiSessionFiles();
   for (const { filePath } of kimiFiles) {

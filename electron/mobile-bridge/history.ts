@@ -1,3 +1,4 @@
+import path from "node:path";
 import { sanitizeCompoundFolderLabel } from "./state-snapshot";
 import { listSessionsForProjectsPaged, type SessionSearchEntry } from "../session-search-index";
 import { canonicalPathKey } from "../opencode-session";
@@ -28,10 +29,12 @@ export class MobileHistory {
       entries: entries.slice(offset, offset + limit).map(e => {
         const cwd = canonicalPathKey(e.projectDir);
         const exact = folders.find(f => canonicalPathKey(f.path) === cwd);
-        const folder = exact ?? folders.find(f => cwd.startsWith(`${canonicalPathKey(f.path)}/.worktrees/`))!;
+        const folder = exact ?? folders.find(f => cwd.startsWith(`${canonicalPathKey(f.path)}${path.sep}.worktrees${path.sep}`));
         return {
           sessionKey: `${e.provider}:${e.sessionId}`, sessionId: e.sessionId, agent: e.provider,
-          title: e.firstPrompt || "Earlier thread", folderId: folder.folderId, folderName: sanitizeCompoundFolderLabel(folder.folderName, "Folder"),
+          title: e.firstPrompt || "Earlier thread",
+          folderId: folder?.folderId ?? "unfiled",
+          folderName: sanitizeCompoundFolderLabel(folder?.folderName, "Folder"),
           startedAt: e.startedAt, lastActivityAt: e.lastActivityAt, canContinue: !!exact && e.provider !== "kimi",
         };
       }),

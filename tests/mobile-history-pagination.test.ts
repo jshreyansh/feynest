@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import crypto from "node:crypto";
 import test from "node:test";
-import { MobileBridge, type BridgeChat, type BridgeHistory, type ManagerRef } from "../electron/mobile-bridge/bridge.ts";
+import { MobileBridge, type BridgeChat, type ManagerRef, type MobileBridgeDeps } from "../electron/mobile-bridge/bridge.ts";
 import { hmac as macHmac, keyFromX963, newMacKeyPair, open, seal, x963FromKey } from "../electron/mobile-bridge/device-crypto.ts";
 import { DeviceStore, memoryPersistence } from "../electron/mobile-bridge/device-store.ts";
 import { newRelayKey } from "../electron/mobile-bridge/relay-identity.ts";
@@ -136,7 +136,7 @@ function makeWorld(opts: { liveMessages: ChatMessage[]; pastList: MobilePastSess
   };
 
   let continuedCount = 0;
-  const history: BridgeHistory = {
+  const history: NonNullable<MobileBridgeDeps["history"]> = {
     list: async (workdeskId, offset, limit) => {
       if (workdeskId !== "w1") return { entries: [], total: 0, hasMore: false };
       const slice = opts.pastList.slice(offset, offset + limit);
@@ -449,4 +449,40 @@ test("MacLink refuses history pagination cleanly on older Macs without history_p
   assert.equal(link.loadOlderMessages("m1"), false);
   assert.equal(link.openPastSession("w1", "ps-1"), false);
   await assert.rejects(() => link.continuePastSession("w1", "ps-1"), /Update Feynest/i);
+});
+
+test("MacLink records terminal error state on refused open_past_session and drops stale older_messages after tail jump", async () => {
+  const liveMessages = makeMessages(95, "live");
+  const { link, pair, transcript } = makeWorld({
+    liveMessages,
+    pastList: [],
+    pastTranscripts: {},
+  });
+  await pair();
+
+  // Refused past session sets terminal error and clears loading (prevents retry loop / stuck skeleton).
+  assert.equal(link.openPastSession("w1", "missing-session"), true);
+  await settle();
+  const failed = link.getState().pastSessions["w1|missing-session"];
+  assert.equal(failed.loading, false);
+  assert.equal(failed.loaded, false);
+  assert.ok(failed.error && failed.error.length > 0);
+
+  // Stale older_messages after a thread tail jump is dropped instead of creating a silent gap.
+  link.openChat("m1");
+  await settle();
+  assert.equal(link.chat("m1").nextBefore, 55);
+
+  // Start loading older messages from cursor 55, then immediately simulate a >60 message jump and refresh.
+  assert.equal(link.loadOlderMessages("m1", 40), true);
+  transcript.messages = [...liveMessages, ...makeMessages(65, "burst")];
+  link.openChat("m1");
+  await settle();
+
+  const afterJump = link.chat("m1");
+  // Tail window is the latest 40 of 160 (nextBefore = 120), NOT corrupted to nextBefore = 15 with a 65-message gap.
+  assert.equal(afterJump.nextBefore, 120);
+  assert.equal(afterJump.hasOlder, true);
+  assert.equal(afterJump.messages.length, 40);
+  assert.equal(afterJump.messages[0].id, "burst-25");
 });

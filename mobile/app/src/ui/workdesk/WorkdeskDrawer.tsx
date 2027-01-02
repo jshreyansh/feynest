@@ -334,12 +334,19 @@ function WorkdeskSidebar({
   useEffect(() => {
     if (visible) macLink().loadAllUsage();
   }, [visible, onlineIds]);
+  const lastLoadedPastKeyRef = useRef<string | null>(null);
   useEffect(() => {
-    if (!visible || !activeWorkdesk || !canPaginateHistory || !macOnline) return;
-    if (!pastBucket?.loaded && !pastBucket?.loading) {
-      macLink().loadPastSessions(activeWorkdesk.workdeskId, { reset: true });
+    if (!visible) {
+      lastLoadedPastKeyRef.current = null;
+      return;
     }
-  }, [visible, activeWorkdesk?.workdeskId, canPaginateHistory, macOnline, pastBucket?.loaded, pastBucket?.loading]);
+    if (!activeWorkdesk || !canPaginateHistory || !macOnline) return;
+    // Fetch/refresh once per drawer open or workdesk switch (never retry in a tight loop on error).
+    const fetchKey = `${activeWorkdesk.workdeskId}`;
+    if (lastLoadedPastKeyRef.current === fetchKey) return;
+    lastLoadedPastKeyRef.current = fetchKey;
+    macLink().loadPastSessions(activeWorkdesk.workdeskId, { reset: true });
+  }, [visible, activeWorkdesk?.workdeskId, canPaginateHistory, macOnline]);
   useEffect(() => reconcileThreads(workdesks.flatMap(w => w.threads)), [workdesks]);
   useEffect(() => {
     if (!visible) {
@@ -695,12 +702,12 @@ function WorkdeskSidebar({
               </View>
             )}
 
-            {(settledCount > 0 || (filter === "all" && pastBucket?.loading)) && (
+            {(settledCount > 0 || (filter === "all" && (pastBucket?.loading || !!pastBucket?.error))) && (
               <View>
                 {section("Settled", settledCount, settledKey, settledOpen, () => {
                   const nextOpen = !(folds[settledKey] ?? filter !== "all");
                   toggle(settledKey, filter !== "all");
-                  if (nextOpen && canPaginateHistory && macOnline && !pastBucket?.loaded && !pastBucket?.loading) {
+                  if (nextOpen && canPaginateHistory && macOnline && !pastBucket?.loaded && !pastBucket?.loading && !pastBucket?.error) {
                     macLink().loadPastSessions(activeWorkdesk.workdeskId, { reset: true });
                   }
                 })}
@@ -720,6 +727,30 @@ function WorkdeskSidebar({
                         <ActivityIndicator size="small" color={c.textSecondary} />
                         <Text style={{ color: c.textSecondary, fontSize: 13 }}>Loading earlier threads…</Text>
                       </View>
+                    )}
+                    {filter === "all" && pastBucket?.error && !pastBucket.loading && (
+                      <Pressable
+                        disabled={!macOnline}
+                        onPress={() => {
+                          void Haptics.selectionAsync();
+                          macLink().loadPastSessions(activeWorkdesk.workdeskId, { reset: pastVisible.length === 0 });
+                        }}
+                        accessibilityRole="button"
+                        accessibilityLabel="Retry loading earlier threads"
+                        style={({ pressed }) => [
+                          nativeStyles.loadMoreRow,
+                          {
+                            borderTopWidth: settledLive.length > 0 || pastVisible.length > 0 ? StyleSheet.hairlineWidth : 0,
+                            borderTopColor: c.borderSubtle,
+                            backgroundColor: pressed ? c.accentSoft : "transparent",
+                            opacity: !macOnline ? 0.45 : 1,
+                          },
+                        ]}
+                      >
+                        <Text style={{ color: c.textSecondary, fontSize: 13 }} numberOfLines={1}>
+                          Couldn't load earlier threads · Try again
+                        </Text>
+                      </Pressable>
                     )}
                     {filter === "all" && pastBucket?.hasMore && (
                       <Pressable

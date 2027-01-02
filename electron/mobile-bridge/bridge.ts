@@ -1424,6 +1424,7 @@ export class MobileBridge {
         if (!isMessageId(cmd.terminalId) || !validPageNumber(cmd.before) || cmd.before === undefined || !validPageNumber(cmd.limit, true)) return this.refuse(device, seq, "malformed");
         const m = await this.manager(cmd.terminalId);
         if (!m) return this.refuse(device, seq, "unknown_manager");
+        if (!m.chat) return this.refuse(device, seq, "not_a_chat");
         const transcript = this.deps.chat.historyTranscript
           ? await this.deps.chat.historyTranscript(m.terminalId) : this.deps.chat.transcript(m.terminalId);
         if (!transcript) return this.refuse(device, seq, "not_a_chat");

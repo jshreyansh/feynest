@@ -2,7 +2,7 @@ import * as Clipboard from "expo-clipboard";
 import * as Haptics from "expo-haptics";
 import { router, useLocalSearchParams } from "expo-router";
 import { ChevronLeft, MessageSquare } from "lucide-react-native";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ActivityIndicator, FlatList, Pressable, StyleSheet, Text, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { phoneMessages, type PhoneMessage } from "../chat/phoneThread";
@@ -66,13 +66,22 @@ export default function PastSessionScreen() {
 
   const [continuing, setContinuing] = useState(false);
   const [continueError, setContinueError] = useState<string | null>(null);
+  const attemptedKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (!workdeskId || !sessionKey || !macOnline) return;
-    if (!session?.loaded && !session?.loading) {
-      link.openPastSession(workdeskId, sessionKey);
-    }
-  }, [workdeskId, sessionKey, macOnline, session?.loaded, session?.loading, link]);
+    if (session?.loaded || session?.loading || session?.error) return;
+    if (attemptedKeyRef.current === cacheKey) return;
+    attemptedKeyRef.current = cacheKey;
+    link.openPastSession(workdeskId, sessionKey);
+  }, [workdeskId, sessionKey, cacheKey, macOnline, session?.loaded, session?.loading, session?.error, link]);
+
+  const retryOpen = useCallback(() => {
+    if (!workdeskId || !sessionKey || !macOnline) return;
+    void Haptics.selectionAsync();
+    attemptedKeyRef.current = cacheKey;
+    link.openPastSession(workdeskId, sessionKey);
+  }, [workdeskId, sessionKey, cacheKey, macOnline, link]);
 
   const entries = useMemo<PastEntry[]>(() => {
     if (!session?.messages.length) return [];
@@ -172,7 +181,25 @@ export default function PastSessionScreen() {
               ) : undefined
             }
           />
-        ) : session?.loading || macOnline ? (
+        ) : session?.error ? (
+          <View style={[styles.emptyWrap, { paddingTop: headerClearance, gap: 12 }]}>
+            <Text style={[styles.emptyText, { color: c.textSecondary }]}>{session.error}</Text>
+            {macOnline && (
+              <Pressable
+                onPress={retryOpen}
+                accessibilityRole="button"
+                accessibilityLabel="Try again"
+                style={({ pressed }) => [
+                  styles.retryBtn,
+                  squircle(14),
+                  { backgroundColor: c.accentSoft, opacity: pressed ? 0.72 : 1 },
+                ]}
+              >
+                <Text style={[styles.retryText, { color: c.text }]}>Try again</Text>
+              </Pressable>
+            )}
+          </View>
+        ) : session?.loading || (macOnline && !session?.loaded) ? (
           <ChatSkeleton topPadding={headerClearance} />
         ) : (
           <View style={[styles.emptyWrap, { paddingTop: headerClearance }]}>
@@ -235,9 +262,7 @@ export default function PastSessionScreen() {
           ]}
         >
           <View style={{ flex: 1, gap: 2 }}>
-            <Text style={[styles.footerTitle, { color: c.text }]}>
-              {canContinue ? "Read-only history" : "Read-only history"}
-            </Text>
+            <Text style={[styles.footerTitle, { color: c.text }]}>Read-only history</Text>
             <Text style={[styles.footerSub, { color: continueError ? c.red : c.textSecondary }]} numberOfLines={2}>
               {continueError
                 ? continueError
@@ -417,6 +442,8 @@ const styles = StyleSheet.create({
   continueText: { fontSize: 13.5, fontWeight: "600" },
   emptyWrap: { flex: 1, alignItems: "center", justifyContent: "center", paddingHorizontal: 28, paddingVertical: 40 },
   emptyText: { fontSize: type.small, textAlign: "center" },
+  retryBtn: { paddingHorizontal: 16, paddingVertical: 9 },
+  retryText: { fontSize: 13.5, fontWeight: "600" },
   olderWrap: {
     flexDirection: "row",
     alignItems: "center",

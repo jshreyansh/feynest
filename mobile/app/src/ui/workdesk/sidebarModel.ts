@@ -16,17 +16,13 @@ export function folderDisplayName(folder: Pick<MobileFolder, "projectName" | "wo
   return folder.worktreeName ? `${folder.projectName} · ${folder.worktreeName}` : folder.projectName;
 }
 
-/** Deduplicates workdesk folders by folderId and visible label so pickers never show repeated entries. */
+/** Deduplicates workdesk folders by folderId while preserving distinct repos that share a basename. */
 export function dedupeFolders(folders: readonly MobileFolder[]): MobileFolder[] {
   const seenIds = new Set<string>();
-  const seenLabels = new Set<string>();
   const out: MobileFolder[] = [];
   for (const f of folders) {
     if (seenIds.has(f.folderId)) continue;
-    const labelKey = folderDisplayName(f).toLocaleLowerCase();
-    if (seenLabels.has(labelKey)) continue;
     seenIds.add(f.folderId);
-    seenLabels.add(labelKey);
     out.push(f);
   }
   return out;

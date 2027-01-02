@@ -114,13 +114,12 @@ test("unified flat sidebar partitions live threads once and deduplicates past se
   assert.equal(new Set(allLive.map((t) => t.terminalId)).size, 7);
 });
 
-test("folder labels and picker deduplication prevent duplicate project names", () => {
+test("folder labels and picker deduplication remove duplicate folderIds while keeping distinct repos", () => {
   const deduped = dedupeFolders([
     { folderId: "a", projectName: "tacit", isPrimary: true },
     { folderId: "a", projectName: "tacit", isPrimary: true },
-    { folderId: "b", projectName: "tacit", isPrimary: false },
-    { folderId: "c", projectName: "tacit", worktreeName: "feat/history", isPrimary: false },
-    { folderId: "d", projectName: "tacit-business", isPrimary: true },
+    { folderId: "b", projectName: "tacit", worktreeName: "feat/history", isPrimary: false },
+    { folderId: "c", projectName: "tacit-business", isPrimary: true },
   ]);
   assert.deepEqual(
     deduped.map((f) => folderDisplayName(f)),
@@ -128,7 +127,7 @@ test("folder labels and picker deduplication prevent duplicate project names", (
   );
 
   const wd = workdesk([], deduped);
-  assert.equal(threadFolderLabel(thread("t1", { folderId: "c", folderName: undefined }), wd), "tacit · feat/history");
+  assert.equal(threadFolderLabel(thread("t1", { folderId: "b", folderName: undefined }), wd), "tacit · feat/history");
   assert.equal(threadFolderLabel(thread("t2", { folderId: "a", folderName: "tacit" }), wd), "tacit");
 });
 

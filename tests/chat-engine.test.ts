@@ -5,7 +5,7 @@ import path from "node:path";
 import { EventEmitter } from "node:events";
 import { PassThrough, Writable } from "node:stream";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
-import { ChatEngine, appendEvent, chatAgentCommand, chatSettingsChange, keptMode, type ChatEngineDeps } from "../electron/manager-chat/chat-engine";
+import { ChatEngine, appendEvent, chatAgentCommand, chatSettingsChange, keptMode, mergeDiskAndLiveTranscript, type ChatEngineDeps } from "../electron/manager-chat/chat-engine";
 import { FALLBACK_DISABLED } from "../shared/chat-failure";
 import type { ChatEvent } from "../shared/chat-events";
 import type { ChatJob } from "../shared/chat-jobs";
@@ -1822,4 +1822,43 @@ test("mobile history restores the disk prefix after live eviction and keeps an u
   assert.ok(latest?.messages.some(m => m.role === "user" && m.text === "unflushed prompt"));
   assert.ok(latest?.messages.some(m => m.role === "user" && m.text === "old prompt 0"));
   engine.stop("t1");
+});
+
+test("mergeDiskAndLiveTranscript does not duplicate live turns flushed with provider IDs and shifted timestamps", () => {
+  const disk = replayChat([
+    { kind: "user_message", id: "hu0", text: "first prompt", at: "2027-01-02T01:00:02.000Z" },
+    { kind: "block_start", key: "t0", block: "text" },
+    { kind: "text_delta", key: "t0", text: "first reply" },
+    { kind: "turn_ended", outcome: "success" },
+    { kind: "user_message", id: "hu1", text: "continue", at: "2027-01-02T01:05:03.000Z" },
+    { kind: "block_start", key: "t1", block: "text" },
+    { kind: "text_delta", key: "t1", text: "second reply" },
+    { kind: "turn_ended", outcome: "success" },
+    { kind: "user_message", id: "hu2", text: "continue", at: "2027-01-02T01:20:04.000Z" },
+    { kind: "block_start", key: "t2", block: "text" },
+    { kind: "text_delta", key: "t2", text: "third reply" },
+    { kind: "turn_ended", outcome: "success" },
+  ]);
+
+  // Live session started via engine.send() has local IDs and send-time timestamps (~2s earlier than JSONL flush).
+  const live = replayChat([
+    { kind: "user_message", id: "local-1", text: "first prompt", at: "2027-01-02T01:00:00.000Z" },
+    { kind: "block_start", key: "lt0", block: "text" },
+    { kind: "text_delta", key: "lt0", text: "first reply" },
+    { kind: "turn_ended", outcome: "success" },
+    { kind: "user_message", id: "local-2", text: "continue", at: "2027-01-02T01:05:01.000Z" },
+    { kind: "block_start", key: "lt1", block: "text" },
+    { kind: "text_delta", key: "lt1", text: "second reply" },
+    { kind: "turn_ended", outcome: "success" },
+    { kind: "user_message", id: "local-3", text: "continue", at: "2027-01-02T01:20:01.000Z" },
+    { kind: "block_start", key: "lt2", block: "text" },
+    { kind: "text_delta", key: "lt2", text: "third reply" },
+    { kind: "turn_ended", outcome: "success" },
+  ]);
+
+  const merged = mergeDiskAndLiveTranscript(disk, live);
+  const users = merged.messages.filter((m) => m.role === "user");
+  assert.equal(users.length, 3, "must not duplicate flushed live turns");
+  assert.deepEqual(users.map((u) => u.text), ["first prompt", "continue", "continue"]);
+  assert.equal(users[2].id, "local-3", "anchors at newest shared repeated prompt, not earlier one");
 });
