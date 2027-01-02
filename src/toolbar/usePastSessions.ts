@@ -7,7 +7,7 @@ const PAGE_SIZE = 250;
 const LOAD_MORE_SIZE = 100;
 
 /** Finished sessions in this workdesk's folders, from the main process's session index. */
-export function usePastSessions(dirs: string[]): {
+export function usePastSessions(dirs: string[], excludedSessionIds: string[] = []): {
   entries: ChatHistoryEntry[];
   remaining: number;
   loadingMore: boolean;
@@ -15,14 +15,19 @@ export function usePastSessions(dirs: string[]): {
 } {
   const [entries, setEntries] = useState<ChatHistoryEntry[]>([]);
   const [total, setTotal] = useState(0);
+  const [offset, setOffset] = useState(0);
   const [loadingMore, setLoadingMore] = useState(false);
   const [version, setVersion] = useState(0);
   const [hidden, setHidden] = useState<Set<string>>(() => loadHiddenSessions());
-  const key = JSON.stringify(dirs);
+  const excludeSessionIds = [...new Set([...excludedSessionIds, ...hidden])].sort();
+  const key = JSON.stringify([dirs, excludeSessionIds]);
+  const excludedRef = useRef(excludeSessionIds);
+  excludedRef.current = excludeSessionIds;
   const generation = useRef(0);
   const pending = useRef(false);
   const offsetRef = useRef(0);
   const ready = useRef(false);
+  const loadedKey = useRef(key);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const dirsRef = useRef(dirs);
   dirsRef.current = dirs;
@@ -31,7 +36,10 @@ export function usePastSessions(dirs: string[]): {
     const request = ++generation.current;
     pending.current = false;
     ready.current = false;
+    const limit = loadedKey.current === key ? Math.max(PAGE_SIZE, offsetRef.current) : PAGE_SIZE;
+    loadedKey.current = key;
     offsetRef.current = 0;
+    setOffset(0);
     setLoadingMore(false);
     setEntries([]);
     setTotal(0);
@@ -42,10 +50,11 @@ export function usePastSessions(dirs: string[]): {
       return;
     }
     let cancelled = false;
-    void api(dirs, { limit: PAGE_SIZE, offset: 0 })
+    void api(dirs, { limit, offset: 0, excludeSessionIds })
       .then((page) => {
         if (!cancelled && request === generation.current) {
           offsetRef.current = page.entries.length;
+          setOffset(page.entries.length);
           ready.current = true;
           setEntries(page.entries as ChatHistoryEntry[]);
           setTotal(typeof page.total === "number" ? page.total : page.entries.length);
@@ -72,21 +81,15 @@ export function usePastSessions(dirs: string[]): {
     pending.current = true;
     setLoadingMore(true);
     const offset = offsetRef.current;
-    void api(dirsRef.current, { limit: LOAD_MORE_SIZE, offset })
+    // Re-read the loaded prefix with the next batch. A newly inserted or
+    // deleted session cannot shift a raw offset past an unseen row.
+    void api(dirsRef.current, { limit: offset + LOAD_MORE_SIZE, offset: 0, excludeSessionIds: excludedRef.current })
       .then((page) => {
         if (request !== generation.current) return;
-        // Advance by rows consumed, even when an index update overlaps a page.
-        offsetRef.current = offset + page.entries.length;
-        setEntries((prev) => {
-          const seen = new Set(prev.map((e) => e.sessionId));
-          const added = (page.entries as ChatHistoryEntry[]).filter((e) => {
-            if (seen.has(e.sessionId)) return false;
-            seen.add(e.sessionId);
-            return true;
-          });
-          return [...prev, ...added];
-        });
-        setTotal(page.entries.length === 0 ? offset : page.total);
+        offsetRef.current = page.entries.length;
+        setOffset(page.entries.length);
+        setEntries(page.entries as ChatHistoryEntry[]);
+        setTotal(page.total);
       })
       .catch((error: unknown) => {
         if (request === generation.current) console.warn("Could not load more sessions", error);
@@ -120,7 +123,7 @@ export function usePastSessions(dirs: string[]): {
   }, []);
 
   const visible = useMemo(() => entries.filter((e) => !hidden.has(e.sessionId)), [entries, hidden]);
-  const remaining = Math.max(0, total - offsetRef.current);
+  const remaining = Math.max(0, total - offset);
   return { entries: visible, remaining, loadingMore, loadMore };
 }
 

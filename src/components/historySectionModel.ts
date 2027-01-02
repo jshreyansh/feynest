@@ -11,7 +11,13 @@ export function shouldRefreshHistorySection(
     return false;
   }
 
-  return changedProjectDirs.some((dir) => scope.has(dir.trim()));
+  return changedProjectDirs.some((dir) => {
+    const changed = dir.trim().replace(/\/+$/, "");
+    return [...scope].some(root => {
+      const project = root.replace(/\/+$/, "");
+      return changed === project || changed.startsWith(`${project}/.worktrees/`);
+    });
+  });
 }
 
 export interface GroupableHistoryEntry {

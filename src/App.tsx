@@ -1,3 +1,4 @@
+import { resumeTargetFor, terminalHoldingSession } from "./actions/sessionResume";
 import { useNativeMenu } from "./hooks/useNativeMenu";
 import { startWorktreePolling } from "./lib/worktree-polling";
 import { startAgentActivity, stopAgentActivity } from "./stores/agentActivityStore";
@@ -62,7 +63,7 @@ import {
   createTerminalInScene,
   updateTerminalCustomTitleInScene,
 } from "./actions/terminalSceneActions";
-import { useProjectStore, generateId, createTerminal } from "./stores/projectStore";
+import { useProjectStore, generateId, createTerminal, unstashTerminal } from "./stores/projectStore";
 import { useBrowserTabStateStore } from "./stores/browserTabStateStore";
 import { useFileTileStore } from "./stores/fileTileStore";
 import { useBrowserCardStore } from "./stores/browserCardStore";
@@ -1664,6 +1665,41 @@ export function App() {
       // Feynest on the phone v2: every workdesk's folders, manager, and all
       // agent threads (both chat-mode AND manager-spawned PTY coding workers;
       // no raw filesystem paths leave the Mac).
+      // Internal desktop bridge data. Paths are resolved here and never sent to the phone.
+      mobileHistoryFolders: (workdeskId: string) => {
+        const registry = useCanvasRegistryStore.getState();
+        const canvas = registry.canvases.find(c => c.id === workdeskId);
+        if (!canvas) return [];
+        const projects = canvas.id === registry.activeCanvasId ? useProjectStore.getState().projects : canvas.scene?.projects ?? [];
+        return projects.flatMap(p => [
+          { folderId: `${p.id}:${p.worktrees.find(w => w.isPrimary)?.id ?? p.worktrees[0]?.id ?? ""}`, folderName: p.name, path: p.path,
+            sessionIds: p.worktrees.flatMap(w => w.terminals.filter(t => !t.stashed).map(t => t.sessionId).filter(Boolean)) },
+          ...p.worktrees.filter(w => w.path !== p.path).map(w => ({ folderId: `${p.id}:${w.id}`, folderName: `${p.name} · ${w.name}`, path: w.path,
+            sessionIds: w.terminals.filter(t => !t.stashed).map(t => t.sessionId).filter(Boolean) })),
+        ]);
+      },
+      mobileContinueSession: async (opts: { workdeskId: string; provider: "claude" | "codex" | "opencode"; sessionId: string; projectDir: string; title: string; accountId?: string }) => {
+        const registry = useCanvasRegistryStore.getState();
+        if (!registry.canvases.some(c => c.id === opts.workdeskId)) return { ok: false, refusal: "unknown_workdesk" };
+        if (registry.activeCanvasId !== opts.workdeskId) registry.switchCanvas(opts.workdeskId);
+        let terminalId = terminalHoldingSession(opts.sessionId);
+        if (!terminalId) {
+          const target = resumeTargetFor(opts.provider, opts.sessionId, opts.projectDir, opts.title);
+          if (!target) return { ok: false, refusal: "unknown_folder", detail: "The session's folder is no longer available. Read its history instead." };
+          const terminal = createTerminal(opts.provider, opts.title.slice(0, 60), undefined, false, "user", undefined, undefined, undefined, opts.accountId);
+          terminal.sessionId = opts.sessionId;
+          terminal.chatMode = true;
+          terminalId = createTerminalInScene({ projectId: target.projectId, worktreeId: target.worktreeId, terminal, origin: "user" }).id;
+        }
+        if (terminalId) {
+          unstashTerminal(terminalId);
+          if (!findTerminal(terminalId)?.terminal.chatMode) await moveManagerToChat(terminalId);
+          else await ensureManagerChat(terminalId);
+        }
+        window.feynest?.mobile?.notifyWorkdesksChanged?.();
+        return { ok: true, terminalId };
+      },
+
       mobileWorkdesks: () => {
         const { canvases, activeCanvasId } = useCanvasRegistryStore.getState();
         return canvases.map((canvas) => {
@@ -1684,12 +1720,16 @@ export function App() {
             folderId: string;
             folderName: string;
           }> = [];
+          const folderByPath = new Map<string, { folderId: string; folderName: string }>();
           for (const project of projects) {
             for (const worktree of project.worktrees) {
-              const folderId = `${project.id}:${worktree.id}`;
+              const pathKey = worktree.path.replace(/\/+$/, "");
+              const existingFolder = folderByPath.get(pathKey);
+              const folderId = existingFolder?.folderId ?? `${project.id}:${worktree.id}`;
               const isPrimary = worktree.isPrimary === true || worktree.name === "main" || project.worktrees.length === 1;
-              const folderName = worktree.name && !isPrimary ? `${project.name} · ${worktree.name}` : project.name;
-              folders.push({
+              const folderName = existingFolder?.folderName ?? (worktree.name && !isPrimary ? `${project.name} · ${worktree.name}` : project.name);
+              folderByPath.set(pathKey, { folderId, folderName });
+              if (!existingFolder) folders.push({
                 folderId,
                 projectName: project.name,
                 ...(worktree.name && !isPrimary ? { worktreeName: worktree.name } : {}),

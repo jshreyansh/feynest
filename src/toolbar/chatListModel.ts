@@ -73,7 +73,9 @@ export function buildChatList(
     if (!byName.has(folder.name)) byName.set(folder.name, out[i]);
   });
   for (const entry of finished) {
-    let folder = byDir.get(entry.projectDir) ?? (/[\\/]/.test(entry.projectDir) ? undefined : byName.get(entry.projectDir));
+    let folder = byDir.get(entry.projectDir)
+      ?? folders.map((f, i) => ({ f, folder: out[i] })).find(({ f }) => entry.projectDir.startsWith(`${f.path.replace(/\/+$/, "")}/.worktrees/`))?.folder
+      ?? (/[\\/]/.test(entry.projectDir) ? undefined : byName.get(entry.projectDir));
     if (!folder) {
       // History from a directory that's no longer a folder here.
       folder = { key: entry.projectDir, name: baseName(entry.projectDir), path: entry.projectDir, live: [], past: [] };

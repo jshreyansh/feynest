@@ -10,6 +10,7 @@ import {
   finalReplyFromOpenCodeEntries,
   finalReplyFromOpenCodeMessages,
   findBestOpenCodeSession,
+  listOpenCodeSessionsForProjects,
   readOpenCodeFinalReply,
   readOpenCodeSessionTelemetry,
   resolveOpenCodeSessionFile,
@@ -281,4 +282,21 @@ test("OpenCode's own session title, once it has named the session (T-87)", async
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+test("project history reaches sessions older than 500 unrelated rows and includes removed worktrees", () => {
+  withV2Db((_dbPath, homeDir, db) => {
+    const session = db.prepare("INSERT INTO session_v2 VALUES (?, ?, ?, ?)");
+    const message = db.prepare("INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)");
+    for (let i = 0; i < 510; i++) {
+      const id = `ses_other${i}`;
+      session.run(id, "/tmp/another-project", 100_000 + i, 100_000 + i);
+      message.run(`msg_other${i}`, id, "user", 1, 100_000 + i, 100_000 + i, JSON.stringify({ text: "unrelated" }));
+    }
+    session.run("ses_removed", "/tmp/project/.worktrees/gone", 1, 2);
+    message.run("msg_removed", "ses_removed", "user", 1, 1, 1, JSON.stringify({ text: "earliest" }));
+    const sessions = listOpenCodeSessionsForProjects(["/tmp/project"], homeDir);
+    assert.deepEqual(sessions.map(s => s.sessionId), ["ses_new", "ses_removed"]);
+    assert.equal(sessions[1].projectDir, "/tmp/project/.worktrees/gone");
+  });
 });

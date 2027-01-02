@@ -1298,7 +1298,7 @@ export interface FeynestAPI {
     >;
     listSessionsPage: (
       projectDirs: string[],
-      options: { limit: number; offset?: number },
+      options: { limit: number; offset?: number; excludeSessionIds?: string[] },
     ) => Promise<{
       entries: Array<{
         sessionId: string;
@@ -1312,6 +1312,7 @@ export interface FeynestAPI {
         fileSize: number;
       }>;
       total: number;
+      hasMore?: boolean;
     }>;
   };
   /** What agents ask to change on the canvas, that isn't theirs. */

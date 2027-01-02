@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { activityOf, attachmentRef, chatTasks, cleanAttachments, fitSingleMessage, imageSource, threadMessages, trimMessage, trimQueue, viewedRef, type Shot } from "../electron/mobile-bridge/thread.ts";
+import { activityOf, attachmentRef, chatTasks, cleanAttachments, fitSingleMessage, imageSource, threadMessagePage, threadMessages, trimMessage, trimQueue, viewedRef, type Shot } from "../electron/mobile-bridge/thread.ts";
 import { MOBILE_LIMITS } from "../shared/mobile-protocol.ts";
 import { RELAY_LIMITS } from "../shared/relay-protocol.ts";
 import type { ChatAssistantMessage, ChatTranscript, ChatUserMessage } from "../shared/chat-transcript.ts";
@@ -208,4 +208,25 @@ test("a chat's tasks are the open ones it holds or handed out", () => {
       [1, "working", 1, 2],
     ],
   );
+});
+
+
+test("backward pages reach every message beyond five scrolls, including byte-budgeted pages", () => {
+  const messages: ChatUserMessage[] = Array.from({ length: 301 }, (_, i) => ({ role: "user", id: `u${i}`, text: "x".repeat(i % 2 ? 25_000 : 100), at: "2027-01-01T00:00:00Z" }));
+  const transcript = transcriptOf(messages);
+  let before: number | undefined;
+  const ids: string[] = [];
+  let pages = 0;
+  do {
+    const page = threadMessagePage(transcript, before, 40);
+    assert.ok(Buffer.byteLength(JSON.stringify(page)) < MOBILE_LIMITS.threadMaxBytes + 1_000);
+    assert.ok(page.messages.length > 0);
+    ids.unshift(...page.messages.map(m => m.id));
+    pages++;
+    if (!page.hasMore) break;
+    assert.ok(page.nextBefore < (before ?? messages.length));
+    before = page.nextBefore;
+  } while (pages < 100);
+  assert.ok(pages > 5);
+  assert.deepEqual(ids, messages.map(m => m.id));
 });

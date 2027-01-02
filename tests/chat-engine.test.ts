@@ -1802,3 +1802,24 @@ test("a message sent while Claude asks for approval waits, saved, and joins the 
   assert.deepEqual(queue(), []);
   assert.ok(!sentToClaude(child).some((m) => m.request?.subtype === "interrupt"));
 });
+
+test("mobile history restores the disk prefix after live eviction and keeps an unflushed prompt", async () => {
+  const disk: ChatEvent[] = [];
+  for (let i = 0; i < 301; i++) {
+    disk.push({ kind: "user_message", id: `disk-u${i}`, text: `old prompt ${i}`, at: "2027-01-01T00:00:00Z" });
+    disk.push({ kind: "block_start", key: `text${i}`, block: "text" }, { kind: "text_delta", key: `text${i}`, text: `old answer ${i}` }, { kind: "turn_ended", outcome: "success" });
+  }
+  const { engine, started } = setup("claude", "s-history", async () => disk, { maxTotalMemoryBytes: 1_024 });
+  await started;
+  const live = engine.transcriptOf("t1")!;
+  assert.ok(live.messages.length < 602, "live event memory remains bounded");
+  const full = await engine.historyTranscriptOf("t1");
+  assert.equal(full?.messages.filter(m => m.role === "user").length, 301);
+  assert.equal(full?.messages[0].role, "user");
+  // A fresh prompt and reply may exist in memory before the provider flushes its file.
+  engine.send("t1", "unflushed prompt");
+  const latest = await engine.historyTranscriptOf("t1");
+  assert.ok(latest?.messages.some(m => m.role === "user" && m.text === "unflushed prompt"));
+  assert.ok(latest?.messages.some(m => m.role === "user" && m.text === "old prompt 0"));
+  engine.stop("t1");
+});

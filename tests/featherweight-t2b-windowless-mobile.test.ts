@@ -1330,3 +1330,16 @@ test("Blocker 3 Regression: compound folderName sanitization strips embedded raw
   assert.equal(serialized.includes("/Users/"), false);
   assert.equal(serialized.includes("secret"), false);
 });
+
+test("duplicate saved worktree paths expose one mobile folder while preserving both threads", () => {
+  const raw = { version: 3, workspace: { activeCanvasId: "w", canvases: [{ id: "w", name: "Workdesk", scene: {
+    projects: [{ id: "p", name: "Project", path: "/repo", worktrees: [
+      { id: "main", name: "main", path: "/repo", isPrimary: true, terminals: [{ id: "t1", type: "claude", chatMode: true }] },
+      { id: "duplicate", name: "main", path: "/repo/", isPrimary: true, terminals: [{ id: "t2", type: "codex", chatMode: true }] },
+    ] }],
+  } }] } };
+  const snapshot = extractMobileSnapshotFromState(raw);
+  assert.equal(snapshot.workdesks[0].folders.length, 1);
+  assert.equal(snapshot.workdesks[0].threads.length, 2);
+  assert.ok(snapshot.workdesks[0].threads.every(t => t.folderId === "p:main"));
+});

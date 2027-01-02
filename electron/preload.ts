@@ -1019,7 +1019,7 @@ contextBridge.exposeInMainWorld("feynest", {
      */
     listSessionsPage: (
       projectDirs: string[],
-      options: { limit: number; offset?: number },
+      options: { limit: number; offset?: number; excludeSessionIds?: string[] },
     ) =>
       ipcRenderer.invoke(
         "search:sessions:list-page",
@@ -1038,6 +1038,7 @@ contextBridge.exposeInMainWorld("feynest", {
           fileSize: number;
         }>;
         total: number;
+        hasMore?: boolean;
       }>,
   },
   state: {

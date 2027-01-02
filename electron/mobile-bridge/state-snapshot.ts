@@ -190,7 +190,7 @@ function sanitizeFolderLabel(raw: unknown, fallback: string): string {
  * embedded absolute paths (e.g. `"payments · /Users/secret/wt"` or
  * `"/Users/secret/payments · feat/mobile"`) never leak while branch slashes stay intact.
  */
-function sanitizeCompoundFolderLabel(raw: unknown, fallback: string): string {
+export function sanitizeCompoundFolderLabel(raw: unknown, fallback: string): string {
   const text = nonEmptyString(raw);
   if (!text) return fallback;
   if (!text.includes(" · ")) {
@@ -314,6 +314,7 @@ export function extractMobileSnapshotFromState(
     const rawProjects = Array.isArray(canvas.scene?.projects) ? canvas.scene!.projects : [];
     const folders: MobileFolder[] = [];
     const threads: MobileThreadSnapshot[] = [];
+    const folderByPath = new Map<string, { folderId: string; folderName: string }>();
     let managerEntry: MobileManagerSnapshot | null = null;
 
     for (const rawProject of rawProjects) {
@@ -329,7 +330,9 @@ export function extractMobileSnapshotFromState(
         if (!worktree) continue;
         const worktreeId = nonEmptyString(worktree.id);
         if (!worktreeId) continue;
-        const folderId = `${projectId}:${worktreeId}`;
+        const pathKey = typeof worktree.path === "string" ? worktree.path.replace(/\/+$/, "") : "";
+        const existingFolder = pathKey ? folderByPath.get(pathKey) : undefined;
+        const folderId = existingFolder?.folderId ?? `${projectId}:${worktreeId}`;
         const rawWorktreeName = nonEmptyString(worktree.name);
         const safeWorktreeName = rawWorktreeName ? sanitizeFolderLabel(rawWorktreeName, "") : "";
         const isPrimary =
@@ -337,9 +340,10 @@ export function extractMobileSnapshotFromState(
           safeWorktreeName === "main" ||
           rawWorktrees.length === 1;
         const folderName =
-          safeWorktreeName && !isPrimary ? `${projectName} · ${safeWorktreeName}` : projectName;
+          existingFolder?.folderName ?? (safeWorktreeName && !isPrimary ? `${projectName} · ${safeWorktreeName}` : projectName);
 
-        folders.push({
+        if (pathKey) folderByPath.set(pathKey, { folderId, folderName });
+        if (!existingFolder && !folders.some(f => f.folderId === folderId)) folders.push({
           folderId,
           projectName,
           ...(safeWorktreeName && !isPrimary ? { worktreeName: safeWorktreeName } : {}),
@@ -492,7 +496,7 @@ function sanitizeRendererWorkdesks(raw: unknown): MobileWorkdeskSnapshot[] | nul
         const fo = asObject(f);
         if (!fo) continue;
         const folderId = nonEmptyString(fo.folderId);
-        if (!folderId) continue;
+        if (!folderId || folders.some(f => f.folderId === folderId)) continue;
         const projectName = sanitizeFolderLabel(fo.projectName, "Folder");
         const worktreeName = fo.worktreeName !== undefined ? sanitizeFolderLabel(fo.worktreeName, "") : "";
         const isPrimary = fo.isPrimary === true;

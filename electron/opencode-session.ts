@@ -1463,11 +1463,12 @@ function listOpenCodeSessionSummaries(
         let matchedProjectDir = row.directory;
         if (options.projectDirs) {
           const canonical = canonicalPathKey(row.directory);
-          const requested = projectKeyToRequested.get(canonical);
+          const requested = projectKeyToRequested.get(canonical)
+            ?? [...projectKeyToRequested].find(([key]) => canonical.startsWith(`${key}${path.sep}.worktrees${path.sep}`))?.[1];
           if (!requested) continue;
           // Return the caller's worktree path spelling so exact string matches
           // in the UI (resumeTargetFor, project filters) always succeed.
-          matchedProjectDir = requested;
+          matchedProjectDir = canonical === canonicalPathKey(requested) ? requested : row.directory;
         }
 
         const parsedUser = safeParseObject(row.first_user_data);
@@ -1504,7 +1505,7 @@ export function listOpenCodeSessionsForProjects(
 ): OpenCodeHistoryEntry[] {
   if (projectDirs.length === 0) return [];
   const dbPath = getOpenCodeDbPath(homeDir, xdgDataHomeOverride);
-  return listOpenCodeSessionSummaries(dbPath, { projectDirs }).map((entry) => ({
+  return listOpenCodeSessionSummaries(dbPath, { projectDirs, limit: Number.MAX_SAFE_INTEGER }).map((entry) => ({
     sessionId: entry.sessionId,
     projectDir: entry.projectDir,
     filePath: entry.filePath,

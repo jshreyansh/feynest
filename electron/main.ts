@@ -1,3 +1,6 @@
+import { accountIdOfSessionFile } from "../src/toolbar/sessionReaderModel";
+import { MobileHistory, type HistoryFolder } from "./mobile-bridge/history";
+import { EMPTY_TRANSCRIPT, reduceChat } from "../shared/chat-transcript";
 import { registerSubagentIpc } from "./manager-chat/subagent-ipc";
 import { DesktopAnalyticsService } from "./desktop-analytics";
 import { antigravitySummariesDbPath } from "./antigravity-session";
@@ -6282,13 +6285,13 @@ function setupIpc() {
     async (
       _event,
       projectDirs: string[],
-      options: { limit: number; offset?: number },
+      options: { limit: number; offset?: number; excludeSessionIds?: string[] },
     ): Promise<{ entries: SessionSearchEntry[]; total: number }> => {
       try {
         return await listSessionsForProjectsPaged(projectDirs ?? [], options);
       } catch (err) {
         console.error("[search:sessions:list-page] failed", err);
-        return { entries: [], total: 0 };
+        throw new Error("Could not load session history. Please retry.");
       }
     },
   );
@@ -10502,6 +10505,35 @@ app.whenReady().then(async () => {
         decrypt: (data) => safeStorage.decryptString(data),
       },
       ...mobileAdapters,
+      history: new MobileHistory({
+        folders: async (workdeskId) => {
+          if (isMainWindowOpen()) {
+            const folders = await mainWindow!.webContents.executeJavaScript(`window.__tcApi?.mobileHistoryFolders?.(${JSON.stringify(workdeskId)}) ?? null`).catch(() => null);
+            if (folders) return folders as HistoryFolder[];
+          }
+          // Windowless reads use the same saved project/worktree paths as desktop.
+          const state = statePersistence.load() as { workspace?: { activeCanvasId: string; canvases: Array<{ id: string; scene?: { projects: import("../src/types").ProjectData[] } }> }; scene?: { projects: import("../src/types").ProjectData[] }; projects?: import("../src/types").ProjectData[] } | null;
+          const canvas = state?.workspace?.canvases?.find(c => c.id === workdeskId);
+          const projects = canvas?.scene?.projects ?? (state?.workspace?.activeCanvasId === workdeskId ? state?.scene?.projects : !state?.workspace && workdeskId === "default" ? state?.scene?.projects ?? state?.projects : []) ?? [];
+          return projects.flatMap(p => [
+            { folderId: `${p.id}:${p.worktrees.find(w => w.isPrimary)?.id ?? p.worktrees[0]?.id ?? ""}`, folderName: p.name, path: p.path,
+              sessionIds: p.worktrees.flatMap(w => w.terminals.filter(t => !t.stashed).flatMap(t => t.sessionId ? [t.sessionId] : [])) },
+            ...p.worktrees.filter(w => w.path !== p.path).map(w => ({ folderId: `${p.id}:${w.id}`, folderName: `${p.name} · ${w.name}`, path: w.path,
+              sessionIds: w.terminals.filter(t => !t.stashed).flatMap(t => t.sessionId ? [t.sessionId] : []) })),
+          ]);
+        },
+        read: async (entry) => timelineToChatEvents((await sessionScanner.loadReplay(entry.filePath)).events).reduce(reduceChat, EMPTY_TRANSCRIPT),
+        continue: async (workdeskId, entry) => {
+          if (!isMainWindowOpen()) return { ok: false, refusal: "failed", detail: "Reopen Feynest on your Mac to continue this session." };
+          const result = await mainWindow!.webContents.executeJavaScript(`window.__tcApi?.mobileContinueSession?.(${JSON.stringify({ workdeskId, provider: entry.provider, sessionId: entry.sessionId, projectDir: entry.projectDir, title: entry.firstPrompt, accountId: accountIdOfSessionFile(entry.filePath) })}) ?? { ok: false, refusal: "unsupported" }`);
+          if (!result.ok) return result;
+          const workdesks = await mobileAdapters.workdesks() as Array<{ workdeskId: string; name: string; threads: Array<{ terminalId: string; name: string; type: string; chat: boolean; folderId: string; folderName: string }> }>;
+          const wd = workdesks.find(w => w.workdeskId === workdeskId);
+          const thread = wd?.threads.find(t => t.terminalId === result.terminalId);
+          if (!wd || !thread) return { ok: false, refusal: "failed" };
+          return { ok: true, thread: { ...thread, agent: thread.type as "claude" | "codex" | "opencode", workdeskId, workdeskName: wd.name } };
+        },
+      }),
       workdeskTasks: (workdeskId) => sortMobileTasks(taskStore.list(workdeskId).map(toMobileTaskSummary)),
       taskDetail: (workdeskId, taskId) => {
         const found = taskStore.find(workdeskId, taskId);
@@ -10744,6 +10776,7 @@ app.whenReady().then(async () => {
         running: (id) => chatEngine.isRunning(id),
         busy: (id) => chatEngine.isBusy(id),
         transcript: (id) => chatEngine.transcriptOf(id),
+        historyTranscript: (id) => chatEngine.historyTranscriptOf(id),
         send: (id, text, attachments, opts) => chatEngine.send(id, text, attachments ?? [], { ...opts, fromHost: true, fromPhone: true }),
         accepted: (id, messageId) => chatEngine.accepted(id, messageId),
         sendQueued: (id, messageId) => chatEngine.sendQueued(id, messageId),

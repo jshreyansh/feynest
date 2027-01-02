@@ -122,6 +122,19 @@ export interface MobileThreadExecution {
   surface?: CloudSurfaceMode;
 }
 
+/** Past-session metadata. Contains no filesystem paths; keys are resolved in workdesk scope on the Mac. */
+export interface MobilePastSession {
+  sessionKey: string;
+  sessionId: string;
+  agent: "claude" | "codex" | "kimi" | "opencode";
+  title: string;
+  folderId: string;
+  folderName: string;
+  lastActivityAt: string;
+  startedAt: string;
+  canContinue: boolean;
+}
+
 export interface MobileThread {
   agentState?: "needs_you" | "working" | "starting" | "background" | "finished" | "idle" | "failed" | "closed" | "unknown";
   stateSince?: string;
@@ -719,6 +732,10 @@ export type MobileCommand =
   | { type: "list_artifacts"; workdeskId: string }
   | { type: "get_artifact_preview"; workdeskId: string; key: string; theme?: "dark" | "light" }
   | { type: "list_notes"; workdeskId: string }
+  | { type: "list_past_sessions"; workdeskId: string; offset?: number; limit?: number }
+  | { type: "open_past_session"; workdeskId: string; sessionKey: string; before?: number; limit?: number }
+  | { type: "continue_past_session"; workdeskId: string; sessionKey: string }
+  | { type: "load_older_messages"; terminalId: string; before: number; limit?: number }
   | { type: "open_chat"; terminalId: string }
   | { type: "list_asks" }
   /**
@@ -838,8 +855,8 @@ export type MobileRefusal =
  * chat_reactions: `react` works, and `reaction` says when one changes.
  * usage_relay: compact read-only usage & quota snapshots served over the E2EE channel.
  */
-export type MobileFeature = "task_checks" | "task_ask_kinds" | "chat_settings" | "cloud_sessions" | "pull_on_wake" | "away_summary" | "introduce_peers" | "usage_relay" | "chat_queue" | "chat_reactions";
-export const MOBILE_FEATURES: readonly MobileFeature[] = ["task_checks", "task_ask_kinds", "chat_settings", "cloud_sessions", "pull_on_wake", "away_summary", "introduce_peers", "usage_relay", "chat_queue", "chat_reactions"];
+export type MobileFeature = "task_checks" | "task_ask_kinds" | "chat_settings" | "cloud_sessions" | "pull_on_wake" | "away_summary" | "introduce_peers" | "usage_relay" | "chat_queue" | "chat_reactions" | "history_pagination";
+export const MOBILE_FEATURES: readonly MobileFeature[] = ["task_checks", "task_ask_kinds", "chat_settings", "cloud_sessions", "pull_on_wake", "away_summary", "introduce_peers", "usage_relay", "chat_queue", "chat_reactions", "history_pagination"];
 
 /** The one choice a finished task takes; anything typed instead sends it back. */
 export const LOOKS_GOOD = "Looks good";
@@ -884,7 +901,10 @@ export type MobileEvent =
   | { type: "asks"; asks: MobileAsk[] }
   | { type: "voice_approval"; terminalId: string; requestId: string; readBack: string; voiceToken: string; expiresAt: string }
   /** The whole chat, as desktop draws it. Sent with `chat`, which older phones read. */
-  | { type: "thread"; terminalId: string; messages: MobileThreadMessage[]; running: boolean; asks: MobileAsk[]; activity: MobileActivity }
+  | { type: "past_sessions"; workdeskId: string; entries: MobilePastSession[]; offset: number; total: number; hasMore: boolean }
+  | { type: "past_session"; workdeskId: string; sessionKey: string; messages: MobileThreadMessage[]; nextBefore: number; hasMore: boolean }
+  | { type: "older_messages"; terminalId: string; messages: MobileThreadMessage[]; nextBefore: number; hasMore: boolean }
+  | { type: "thread"; terminalId: string; nextBefore?: number; hasMore?: boolean; messages: MobileThreadMessage[]; running: boolean; asks: MobileAsk[]; activity: MobileActivity }
   /** The message that's changing now (the reply being written, or the message just sent), as it stands. */
   | { type: "thread_live"; terminalId: string; message: MobileThreadMessage; running: boolean }
   /** What waits on the Mac to be sent in this chat: with every `thread`, and as it changes. */

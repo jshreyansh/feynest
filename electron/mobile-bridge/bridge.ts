@@ -73,7 +73,7 @@ import type { PushAlert, PushMeta } from "../../shared/relay-protocol";
 import { approvalAsk, judgeApproval } from "./approval-policy";
 import { hmac, keyFromX963, newPairingCode, newToken, normalisePairingCode, open as openBox, sameMac, seal, sharedKey, verifyFaceId } from "./device-crypto";
 import { grantsOf, type DeviceStore, type PairedDevice } from "./device-store";
-import { activityOf, chatSettingsOf, cleanAttachments, fitSingleMessage, imageSource, offeredChange, threadMessages, trimMessage, type Shot, trimQueue } from "./thread";
+import { activityOf, chatSettingsOf, cleanAttachments, fitSingleMessage, imageSource, offeredChange, threadMessagePage, threadMessages, trimMessage, type Shot, trimQueue } from "./thread";
 
 export interface ManagerRef {
   terminalId: string;
@@ -129,6 +129,7 @@ export interface BridgeChat {
   running(terminalId: string): boolean;
   busy(terminalId: string): boolean;
   transcript(terminalId: string): ChatTranscript | null;
+  historyTranscript?(terminalId: string): Promise<ChatTranscript | null>;
   /** True once the message is saved, whether it went to the agent or waits. */
   send(terminalId: string, text: string, attachments?: ChatAttachment[], opts?: { id?: string; when?: "after" }): boolean;
   /** Whether a message with this id was already taken. */
@@ -162,6 +163,7 @@ export interface MobileBridgeDeps {
   managers: () => Promise<ManagerRef[]>;
   /** Full workdesk inventory (folders, manager, all chat threads). Falls back to synthesizing from managers(). */
   workdesks?: () => Promise<WorkdeskRef[]>;
+  history?: Pick<import("./history").MobileHistory, "list" | "open" | "continue">;
   /** Scoped spawn of a new chat agent on a registered workdesk folder. Never accepts raw paths. */
   spawnAgent?: (req: {
     workdeskId: string;
@@ -648,7 +650,7 @@ export class MobileBridge {
     for (const m of managers) next.set(m.terminalId, { ...m, isManager: m.isManager ?? true });
     this.workdeskCache.clear();
     for (const wd of workdesks) {
-      this.workdeskCache.set(wd.workdeskId, wd);
+      this.workdeskCache.set(wd.workdeskId, { ...wd, folders: wd.folders.filter((f, i, all) => all.findIndex(other => other.folderId === f.folderId) === i) });
       for (const t of wd.threads) next.set(t.terminalId, t);
     }
     this.managerCache = next;
@@ -1388,6 +1390,47 @@ export class MobileBridge {
         this.tell(device, { type: "asks", asks: this.asksFor(new Set(this.managerCache.keys())) });
         return this.ok(device, seq);
       }
+      case "list_past_sessions":
+      case "open_past_session":
+      case "continue_past_session": {
+        if (!isMessageId(cmd.workdeskId)) return this.refuse(device, seq, "malformed");
+        await this.refreshManagers();
+        if (!this.workdeskCache.has(cmd.workdeskId)) return this.refuse(device, seq, "unknown_workdesk");
+        if (!this.deps.history) return this.refuse(device, seq, "unsupported");
+        if (cmd.type === "list_past_sessions") {
+          if (!validPageNumber(cmd.offset) || !validPageNumber(cmd.limit, true)) return this.refuse(device, seq, "malformed");
+          const offset = cmd.offset ?? 0;
+          const page = await this.deps.history.list(cmd.workdeskId, offset, Math.min(cmd.limit ?? 40, 100));
+          this.tell(device, { type: "past_sessions", workdeskId: cmd.workdeskId, offset, ...page });
+        } else {
+          if (!isMessageId(cmd.sessionKey)) return this.refuse(device, seq, "malformed");
+          if (cmd.type === "continue_past_session") {
+            const result = await this.deps.history.continue(cmd.workdeskId, cmd.sessionKey);
+            if (!result.ok) return this.refuse(device, seq, result.refusal, result.detail);
+            await this.refreshManagers();
+            this.tell(device, { type: "agent_spawned", workdeskId: cmd.workdeskId, thread: this.toMobileThread(result.thread, this.deps.chat.openAsks()) });
+            void this.broadcastWorkdesks().catch(() => {});
+          } else {
+            if (!validPageNumber(cmd.before) || !validPageNumber(cmd.limit, true)) return this.refuse(device, seq, "malformed");
+            const transcript = await this.deps.history.open(cmd.workdeskId, cmd.sessionKey);
+            if (!transcript) return this.refuse(device, seq, "failed", "Session unavailable.");
+            this.tell(device, { type: "past_session", workdeskId: cmd.workdeskId, sessionKey: cmd.sessionKey,
+              ...threadMessagePage(transcript, cmd.before, Math.min(cmd.limit ?? 40, 100)) });
+          }
+        }
+        return this.ok(device, seq);
+      }
+      case "load_older_messages": {
+        if (!isMessageId(cmd.terminalId) || !validPageNumber(cmd.before) || cmd.before === undefined || !validPageNumber(cmd.limit, true)) return this.refuse(device, seq, "malformed");
+        const m = await this.manager(cmd.terminalId);
+        if (!m) return this.refuse(device, seq, "unknown_manager");
+        const transcript = this.deps.chat.historyTranscript
+          ? await this.deps.chat.historyTranscript(m.terminalId) : this.deps.chat.transcript(m.terminalId);
+        if (!transcript) return this.refuse(device, seq, "not_a_chat");
+        this.tell(device, { type: "older_messages", terminalId: m.terminalId,
+          ...threadMessagePage(transcript, cmd.before, Math.min(cmd.limit ?? 40, 100), this.shots.get(m.terminalId)) });
+        return this.ok(device, seq);
+      }
       case "open_chat": {
         const m = await this.manager(cmd.terminalId);
         if (!m) return this.refuse(device, seq, "unknown_manager");
@@ -1412,14 +1455,15 @@ export class MobileBridge {
           const woke = await this.deps.startChat(m.terminalId).catch(() => ({ ok: false as const }));
           if (woke.ok) void this.broadcastWorkdesks().catch(() => {});
         }
-        const transcript = this.deps.chat.transcript(m.terminalId);
+        const transcript = this.deps.chat.historyTranscript
+          ? await this.deps.chat.historyTranscript(m.terminalId) : this.deps.chat.transcript(m.terminalId);
         const running = this.deps.chat.running(m.terminalId) && this.deps.chat.busy(m.terminalId);
         const asks = this.asksFor(new Set([m.terminalId]));
         // Send `thread` first so Expo phones mark the chat threaded and skip the legacy `chat` duplicate.
         this.tell(device, {
           type: "thread",
           terminalId: m.terminalId,
-          messages: transcript ? threadMessages(transcript, this.shots.get(m.terminalId)) : [],
+          ...(transcript ? threadMessagePage(transcript, undefined, MOBILE_LIMITS.threadMessages, this.shots.get(m.terminalId)) : { messages: [], nextBefore: 0, hasMore: false }),
           running,
           asks,
           activity: this.activity(m.terminalId),
@@ -1498,7 +1542,12 @@ export class MobileBridge {
         const m = await this.manager(cmd.terminalId);
         if (!m) return this.refuse(device, seq, "unknown_manager");
         if (!m.chat) return this.refuse(device, seq, "not_a_chat");
-        const source = imageSource(cmd.ref, this.deps.chat.transcript(m.terminalId), this.shots.get(m.terminalId) ?? [], (id) => this.deps.chat.viewedImage?.(m.terminalId, id) ?? null);
+        const shots = this.shots.get(m.terminalId) ?? [];
+        const viewed = (id: string) => this.deps.chat.viewedImage?.(m.terminalId, id) ?? null;
+        let source = imageSource(cmd.ref, this.deps.chat.transcript(m.terminalId), shots, viewed);
+        if (!source && this.deps.chat.historyTranscript) {
+          source = imageSource(cmd.ref, await this.deps.chat.historyTranscript(m.terminalId), shots, viewed);
+        }
         const ref = String(cmd.ref);
         let out: ImageOut = null;
         if (source?.kind === "file") out = (await this.deps.readImage?.(source.path)) ?? null;
@@ -2149,4 +2198,8 @@ function cleanAnswers(raw: unknown): ChatAnswers | null | undefined {
     out[id] = picks as string[];
   }
   return out;
+}
+
+function validPageNumber(value: unknown, positive = false): boolean {
+  return value === undefined || (typeof value === "number" && Number.isSafeInteger(value) && value >= (positive ? 1 : 0));
 }

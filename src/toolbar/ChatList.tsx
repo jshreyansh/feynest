@@ -178,7 +178,6 @@ export function ChatList() {
     [projects],
   );
   const dirs = useMemo(() => [...new Set(sources.flatMap((s) => [s.path, ...s.worktreePaths]))], [sources]);
-  const { entries: past, remaining: remainingPast, loadingMore: loadingMorePast, loadMore: loadMorePast } = usePastSessions(dirs);
   const gitFolders = useGitFolders(projects.map((p) => p.path));
 
   const { types, folderOf } = useMemo(() => {
@@ -201,6 +200,7 @@ export function ChatList() {
     return set;
   }, [types, managerId]);
   const live = useMemo(() => treeTerminals(tree), [tree]);
+  const { entries: past, remaining: remainingPast, loadingMore: loadingMorePast, loadMore: loadMorePast } = usePastSessions(dirs, live.flatMap(item => item.sessionId ? [item.sessionId] : []));
   const shells = useMemo(() => live.filter((item) => types.has(item.terminalId) && !isAgentTerminalType(types.get(item.terminalId) ?? "")), [live, types]);
   const shellNames = useTerminalNames(shells);
   useEffect(() => {
@@ -535,16 +535,6 @@ export function ChatList() {
                       }}
                     />
                   ))}
-                  {remainingPast > 0 && (
-                    <button
-                      type="button"
-                      disabled={loadingMorePast}
-                      onClick={loadMorePast}
-                      className="tc-nl-foot px-2 text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-50"
-                    >
-                      {loadingMorePast ? "…" : t.nav_settled_load_more(remainingPast)}
-                    </button>
-                  )}
                 </>
               )}
               terminals={shells.filter((item) => item.projectId === folder.key)}
@@ -558,6 +548,16 @@ export function ChatList() {
             />
           );
         })}
+        {remainingPast > 0 && (
+          <button
+            type="button"
+            disabled={loadingMorePast}
+            onClick={loadMorePast}
+            className="tc-nl-foot px-2 text-[11.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)] disabled:opacity-50"
+          >
+            {loadingMorePast ? "…" : t.nav_settled_load_more(remainingPast)}
+          </button>
+        )}
         <NavNotes />
         <NavRemoteHosts />
           </>

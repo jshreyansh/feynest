@@ -3199,6 +3199,45 @@ export class ChatEngine {
     return out;
   }
 
+  /** Full disk history for a transient mobile page; never installs it in the bounded live cache. */
+  async historyTranscriptOf(terminalId: string): Promise<ChatTranscript | null> {
+    const session = this.sessions.get(terminalId);
+    if (!session) return null;
+    if (session.sessionId && this.deps.loadHistory) {
+      const history = await this.deps.loadHistory(session.agent, session.sessionId, session.profileId, session.accountId);
+      if (history?.length) {
+        const disk = history.map(asSaid).reduce(reduceChat, EMPTY_TRANSCRIPT);
+        const live = this.transcriptOf(terminalId);
+        if (!live?.messages.length) return { ...disk, messages: disk.messages.map(m => ({ ...m, id: `disk:${m.id}` })) };
+        // Keep the current streamed turn (which the provider may not have
+        // flushed yet), joining at the newest shared user prompt. Historical
+        // IDs have their own namespace so an evicted live tail cannot reuse one.
+        let diskEnd = disk.messages.length;
+        let liveStart = 0;
+        let joined = false;
+        for (let i = live.messages.length - 1; i >= 0 && !joined; i--) {
+          const message = live.messages[i];
+          if (message.role !== "user") continue;
+          for (let j = disk.messages.length - 1; j >= 0; j--) {
+            const prior = disk.messages[j];
+            if (prior.role === "user" && prior.text === message.text && (prior.id === message.id || prior.at === message.at)) {
+              diskEnd = j;
+              liveStart = i;
+              joined = true;
+              break;
+            }
+          }
+        }
+        if (!joined && !live.messages.some(m => m.role === "user")) return { ...disk, messages: disk.messages.map(m => ({ ...m, id: `disk:${m.id}` })) };
+        return { ...live, messages: [
+          ...disk.messages.slice(0, diskEnd).map(m => ({ ...m, id: `disk:${m.id}` })),
+          ...live.messages.slice(liveStart),
+        ] };
+      }
+    }
+    return this.transcriptOf(terminalId);
+  }
+
   /** Reduced transcript view for one chat (cached until `session.events` mutates — Audit B2). */
   transcriptOf(terminalId: string): ChatTranscript | null {
     const session = this.sessions.get(terminalId);

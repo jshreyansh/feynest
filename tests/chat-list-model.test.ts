@@ -286,3 +286,9 @@ test("threadLastSnippet and threadLastActivityAt pull the latest reply text and 
   assert.equal(threadLastActivityAt(undefined, transcript), "2026-12-20T10:00:00Z");
   assert.equal(threadLastActivityAt("2026-12-20T11:00:00Z", transcript), "2026-12-20T11:00:00Z");
 });
+
+test("removed internal worktrees keep their history under the parent folder", () => {
+  const list = buildChatList(folders, [], [past({ sessionId: "removed", projectDir: "/code/lantern/.worktrees/gone" })]);
+  assert.deepEqual(list.map(f => f.key), ["p1"]);
+  assert.equal(list[0].past[0].sessionId, "removed");
+});

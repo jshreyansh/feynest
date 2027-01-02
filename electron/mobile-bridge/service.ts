@@ -210,7 +210,7 @@ export function workdesksFrom(raw: unknown): WorkdeskRef[] {
       for (const f of w.folders) {
         if (!f || typeof f !== "object") continue;
         const fr = f as Record<string, unknown>;
-        if (typeof fr.folderId !== "string" || !fr.folderId) continue;
+        if (typeof fr.folderId !== "string" || !fr.folderId || folders.some(f => f.folderId === fr.folderId)) continue;
         folders.push({
           folderId: fr.folderId,
           projectName: typeof fr.projectName === "string" && fr.projectName ? fr.projectName : "Folder",
@@ -283,6 +283,7 @@ export interface MobileServiceDeps {
   getUsage?: MobileBridgeDeps["getUsage"];
   managers: () => Promise<unknown>;
   workdesks?: () => Promise<unknown>;
+  history?: MobileBridgeDeps["history"];
   spawnAgent?: MobileBridgeDeps["spawnAgent"];
   spawnCloudAgent?: MobileBridgeDeps["spawnCloudAgent"];
   startChat?: MobileBridgeDeps["startChat"];
@@ -372,6 +373,7 @@ export class MobileService {
       ...(deps.connect ? { connect: deps.connect } : {}),
     });
     this.bridge = new MobileBridge({
+      history: deps.history,
       devices: this.devices,
       macName: resolvedMacName,
       channel: () => deps.channel,

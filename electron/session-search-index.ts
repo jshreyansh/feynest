@@ -35,9 +35,10 @@ import fsp from "node:fs/promises";
 import path from "node:path";
 import os from "node:os";
 import readline from "node:readline";
+import { createHash } from "node:crypto";
 
 import { findCodexJsonlFiles, findKimiSessionFiles } from "./usage-collector.ts";
-import { listOpenCodeSessionsForProjects } from "./opencode-session.ts";
+import { canonicalPathKey, listOpenCodeSessionsForProjects } from "./opencode-session.ts";
 import { stripSyntheticUserBlocks } from "./session-scanner.ts";
 
 export interface SessionSearchEntry {
@@ -61,7 +62,7 @@ export interface SessionSearchEntry {
 }
 
 interface CacheEntry {
-  entry: SessionSearchEntry;
+  entry: SessionSearchEntry | null;
   mtimeMs: number;
   schemaVersion: number;
 }
@@ -74,7 +75,7 @@ interface CacheEntry {
  * moved, so users see the fix without having to touch their
  * session files.
  */
-const FIRST_PROMPT_SCHEMA_VERSION = 4;
+const FIRST_PROMPT_SCHEMA_VERSION = 5;
 
 export const SESSION_INDEX_FILE_CACHE_MAX = 2_000;
 const fileCache = new Map<string, CacheEntry>();
@@ -104,7 +105,7 @@ function decodeClaudeEncodedPath(encoded: string): string {
 }
 
 function encodeProjectPathForClaude(projectDir: string): string {
-  return projectDir.replace(/\//g, "-");
+  return projectDir.replaceAll(/[/\\.:]/g, "-");
 }
 
 /**
@@ -120,6 +121,7 @@ async function readFirstPromptAndMeta(
   codexSessionId: string | null;
   claudeCwd: string | null;
   kimiCwd: string | null;
+  hasMessages: boolean;
 }> {
   let firstPrompt = "";
   let codexCwd: string | null = null;
@@ -127,6 +129,7 @@ async function readFirstPromptAndMeta(
   let claudeCwd: string | null = null;
   let kimiCwd: string | null = null;
   let linesRead = 0;
+  let hasMessages = false;
 
   const stream = fs.createReadStream(filePath, { encoding: "utf-8" });
   const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
@@ -143,6 +146,11 @@ async function readFirstPromptAndMeta(
       } catch {
         continue;
       }
+
+      const payload = raw.payload as Record<string, unknown> | undefined;
+      if (raw.type === "user" || raw.type === "assistant" || raw.role === "user" || raw.role === "assistant"
+        || payload?.type === "user_message" || payload?.type === "agent_message"
+        || (payload?.type === "message" && (payload.role === "user" || payload.role === "assistant"))) hasMessages = true;
 
       // Codex: session_meta carries both the cwd (project dir) and
       // the real session id. The filename stem is `rollout-<ts>-<uuid>`
@@ -245,7 +253,7 @@ async function readFirstPromptAndMeta(
     stream.destroy();
   }
 
-  return { firstPrompt, codexCwd, codexSessionId, claudeCwd, kimiCwd };
+  return { firstPrompt, codexCwd, codexSessionId, claudeCwd, kimiCwd, hasMessages };
 }
 
 function extractKimiUserText(content: unknown): string {
@@ -337,22 +345,16 @@ async function buildEntry(
       return cached.entry;
     }
 
-    const { firstPrompt, codexCwd, codexSessionId, claudeCwd, kimiCwd } =
+    const { firstPrompt, codexCwd, codexSessionId, claudeCwd, kimiCwd, hasMessages } =
       await readFirstPromptAndMeta(filePath, provider);
 
-    // Prefer the cwd recorded inside the JSONL for both providers —
-    // that's a real absolute path. Fall back to the dash-decoded
-    // directory name for Claude sessions that somehow lack a cwd
-    // record (corrupt old files etc.); decoding is lossy but better
-    // than an empty string that would drop the entry.
+    // Prefer the recorded cwd. Claude's directory hint is the caller's real
+    // path (dash decoding is lossy); Kimi's comes from its work_dirs mapping.
     const projectDir =
       provider === "claude"
-        ? claudeCwd ??
-          (claudeProjectDir
-            ? decodeClaudeEncodedPath(path.basename(claudeProjectDir))
-            : "")
+        ? claudeCwd ?? claudeProjectDir ?? ""
         : provider === "kimi"
-          ? kimiCwd ?? ""
+          ? kimiCwd ?? claudeProjectDir ?? ""
           : codexCwd ?? "";
 
     // Codex session ID lives inside `session_meta.payload.id`, NOT
@@ -366,7 +368,10 @@ async function buildEntry(
           ? path.basename(path.dirname(filePath))
           : path.basename(filePath, ".jsonl");
 
-    if (!projectDir) return null;
+    if (!projectDir || !hasMessages) {
+      setSessionIndexCacheEntry(filePath, { entry: null, mtimeMs: stat.mtimeMs, schemaVersion: FIRST_PROMPT_SCHEMA_VERSION });
+      return null;
+    }
 
     const entry: SessionSearchEntry = {
       sessionId: resolvedSessionId,
@@ -405,9 +410,7 @@ async function buildEntry(
  * know their project, so they're emitted as candidates with
  * claudeProjectDir=null, and filtered after hydration.
  *
- * Keeping this separate from hydration lets a caller page through
- * results without parsing the long tail of files the user will
- * never scroll to.
+ * Hydration resolves project membership before pagination counts entries.
  */
 interface SessionFileCandidate {
   filePath: string;
@@ -425,9 +428,22 @@ async function listSessionFileCandidates(
   const candidates: SessionFileCandidate[] = [];
 
   const claudeRoot = path.join(os.homedir(), ".claude", "projects");
-  for (const projectDir of projectDirs) {
-    const encoded = encodeProjectPathForClaude(projectDir);
-    const claudeProjectDir = path.join(claudeRoot, encoded);
+  const claudeDirs = new Map<string, string>();
+  let storedDirs: string[] = [];
+  try { storedDirs = await fsp.readdir(claudeRoot); } catch { /* No Claude history. */ }
+  for (const dir of new Set(projectDirs.flatMap((dir) => [dir, canonicalPathKey(dir)]))) {
+    const encoded = encodeProjectPathForClaude(dir);
+    const legacyEncoded = dir.replace(/\//g, "-");
+    claudeDirs.set(path.join(claudeRoot, encoded), dir);
+    claudeDirs.set(path.join(claudeRoot, legacyEncoded), dir);
+    // Worktrees may have been removed from the canvas or disk. Their logs remain.
+    for (const stored of storedDirs) {
+      if (stored.startsWith(`${encoded}--worktrees-`) || stored.startsWith(`${legacyEncoded}-.worktrees-`)) {
+        claudeDirs.set(path.join(claudeRoot, stored), dir);
+      }
+    }
+  }
+  for (const [claudeProjectDir, projectDir] of claudeDirs) {
     try {
       const stat = await fsp.stat(claudeProjectDir);
       if (!stat.isDirectory()) continue;
@@ -481,6 +497,20 @@ async function listSessionFileCandidates(
   }
 
   // Kimi: emit all candidates; project dir is resolved from metadata.
+  const kimiDirs = new Map<string, string>();
+  const kimiRoot = path.join(os.homedir(), ".kimi");
+  let kimiProjects: Array<{ path: string; sessions_dir?: string }> = [];
+  try {
+    const workDirs = JSON.parse(await fsp.readFile(path.join(kimiRoot, "kimi.json"), "utf8")).work_dirs;
+    if (Array.isArray(workDirs)) kimiProjects = workDirs.filter(p => p && typeof p.path === "string");
+  } catch { /* Old Kimi installs may only have hashed folders. */ }
+  for (const project of [...kimiProjects, ...projectDirs.map(dir => ({ path: dir, sessions_dir: undefined }))]) {
+    if (typeof project.path !== "string" || !project.path) continue;
+    if (project.sessions_dir) kimiDirs.set(path.resolve(project.sessions_dir), project.path);
+    const hash = createHash("md5").update(project.path).digest("hex");
+    kimiDirs.set(path.join(kimiRoot, "sessions", hash), project.path);
+    kimiDirs.set(path.join(kimiRoot, "sessions", `local_${hash}`), project.path);
+  }
   const kimiFiles = findKimiSessionFiles();
   for (const { filePath } of kimiFiles) {
     try {
@@ -490,7 +520,7 @@ async function listSessionFileCandidates(
       candidates.push({
         filePath,
         provider: "kimi",
-        claudeProjectDir: null,
+        claudeProjectDir: kimiDirs.get(path.dirname(path.dirname(filePath))) ?? null,
         mtimeMs: fileStat.mtimeMs,
         size: fileStat.size,
       });
@@ -526,14 +556,18 @@ async function listSessionFileCandidates(
  *
  * Returns the full list (parsed). Used by Cmd+K which needs every
  * entry for fuzzy title matching. For UI surfaces that only show a
- * handful of rows, prefer `listSessionsForProjectsPaged` — it
- * parses only the slice you're about to render.
+ * handful of rows, use `listSessionsForProjectsPaged` for bounded output.
  */
 export async function listSessionsForProjects(
   projectDirs: string[],
 ): Promise<SessionSearchEntry[]> {
   if (projectDirs.length === 0) return [];
-  const projectSet = new Set(projectDirs);
+  const canonical = new Map<string, string>();
+  const keyOf = (dir: string) => {
+    if (!canonical.has(dir)) canonical.set(dir, canonicalPathKey(dir));
+    return canonical.get(dir)!;
+  };
+  const requested = projectDirs.map((dir) => ({ dir, key: keyOf(dir) }));
   const candidates = await listSessionFileCandidates(projectDirs);
 
   const results: SessionSearchEntry[] = [];
@@ -549,84 +583,37 @@ export async function listSessionsForProjects(
       candidate.claudeProjectDir,
     );
     if (!built) continue;
-    if (
-      (candidate.provider === "codex" || candidate.provider === "kimi") &&
-      !projectSet.has(built.projectDir)
-    ) {
-      // Codex/Kimi file not in one of our projects — skip.
-      continue;
-    }
-    results.push(built);
+    const key = keyOf(built.projectDir);
+    const match = requested.find((p) => p.key === key)
+      ?? requested.find((p) => key.startsWith(`${p.key}${path.sep}.worktrees${path.sep}`));
+    if (!match) continue;
+    results.push({ ...built, projectDir: key === match.key ? match.dir : built.projectDir });
   }
 
-  results.sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt));
+  results.sort((a, b) => b.lastActivityAt.localeCompare(a.lastActivityAt) || a.filePath.localeCompare(b.filePath));
   return results;
 }
 
-/**
- * Paginated variant of {@link listSessionsForProjects}. Parses only
- * the slice `[offset, offset+limit)` of the mtime-sorted candidate
- * list — the rest stay as cheap stat records, so a user with
- * hundreds of sessions pays for 20 JSONL head-reads on initial load
- * instead of 500.
- *
- * Caveat: for Codex the `offset` is approximate, because we don't
- * know which candidates will survive the post-hydration project
- * filter until we've parsed their cwd. In practice "most codex
- * sessions at the top of the list belong to an active project" so
- * the drift is small and the next page still lands sensibly. If
- * this becomes a problem we can switch to stream-hydrate-until-
- * enough + continuation-token style paging.
- */
+/** Page only valid, project-scoped entries. Totals and offsets share one index. */
 export async function listSessionsForProjectsPaged(
   projectDirs: string[],
-  options: { limit: number; offset?: number },
-): Promise<{ entries: SessionSearchEntry[]; total: number }> {
-  if (projectDirs.length === 0) return { entries: [], total: 0 };
-  const offset = options.offset ?? 0;
-  const limit = options.limit;
-  const projectSet = new Set(projectDirs);
-
-  const candidates = await listSessionFileCandidates(projectDirs);
-
-  // Hydrate lazily until we've produced `limit` results past `offset`.
-  // This keeps codex-cwd filtering honest while still skipping
-  // unnecessary parses.
-  const entries: SessionSearchEntry[] = [];
-  let skipped = 0;
-  for (const candidate of candidates) {
-    let built: SessionSearchEntry | null;
-    if (candidate.preBuilt) {
-      built = candidate.preBuilt;
-    } else {
-      if (candidate.provider === "opencode") continue;
-      built = await buildEntry(
-        candidate.filePath,
-        candidate.provider,
-        candidate.claudeProjectDir,
-      );
-    }
-    if (!built) continue;
-    if (
-      (candidate.provider === "codex" || candidate.provider === "kimi") &&
-      !projectSet.has(built.projectDir)
-    ) {
-      continue;
-    }
-    if (skipped < offset) {
-      skipped += 1;
-      continue;
-    }
-    entries.push(built);
-    if (entries.length >= limit) break;
-  }
-
-  // For `total` we report the candidate count — a slight over-count
-  // for codex files that belong to other projects, but it's a cheap
-  // estimate ("about this many exist") rather than a precise
-  // post-filter count which would require hydrating everything.
-  const total = candidates.length;
-  return { entries, total };
+  options: { limit: number; offset?: number; excludeSessionIds?: string[] },
+): Promise<{ entries: SessionSearchEntry[]; total: number; hasMore: boolean }> {
+  const offset = Math.max(0, Math.trunc(options.offset ?? 0));
+  const limit = Math.max(1, Math.trunc(options.limit));
+  // Hydration is necessary to know every candidate's cwd. Unchanged files use
+  // the metadata cache, including candidates belonging to other projects.
+  const all = await listSessionsForProjects(projectDirs);
+  const seen = new Set<string>();
+  const excluded = new Set(options.excludeSessionIds ?? []);
+  const entries = all.filter((entry) => {
+    if (excluded.has(entry.sessionId)) return false;
+    const key = `${entry.provider}:${entry.sessionId}`;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+  return { entries: entries.slice(offset, offset + limit), total: entries.length, hasMore: offset + limit < entries.length };
 }
 
 /**

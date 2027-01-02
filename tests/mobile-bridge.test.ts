@@ -112,7 +112,7 @@ class Phone {
   }
 }
 
-function world(extra: Partial<MobileBridgeDeps> & { transcript?: ChatTranscript | null } = {}) {
+function world(extra: Partial<MobileBridgeDeps> & { transcript?: ChatTranscript | null; historyTranscript?: BridgeChat["historyTranscript"] } = {}) {
   const out: MobileWire[] = [];
   const sent: Array<{ id: string; text: string; attachments?: readonly ChatAttachment[] }> = [];
   const answered: Array<{ requestId: string; decision: ApprovalDecision }> = [];
@@ -132,6 +132,7 @@ function world(extra: Partial<MobileBridgeDeps> & { transcript?: ChatTranscript 
     running: (id) => id === "m1",
     busy: () => false,
     transcript: () => extra.transcript ?? null,
+    ...(extra.historyTranscript ? { historyTranscript: extra.historyTranscript } : {}),
     send: (id, text, attachments) => (sent.push({ id, text, ...(attachments?.length ? { attachments } : {}) }), true),
     interrupt: () => {},
     answer: (_id, requestId, decision) => (answered.push({ requestId, decision }), settle(requestId)),
@@ -1007,4 +1008,63 @@ test("the line, a message handed back and reactions reach the phone", async () =
     { type: "message_returned", terminalId: "m1", messageId: "msg-1" },
     { type: "reaction", terminalId: "m1", messageId: "a1", by: "agent", emoji: "👀" },
   ]);
+});
+
+test("sealed history commands page every earlier message, validate scope and enforce grants", async () => {
+  const messages = Array.from({ length: 301 }, (_, i) => ({ role: "user" as const, id: `u${i}`, text: `message ${i}`, at: "2027-01-01T00:00:00Z" }));
+  const transcript = { messages, jobs: [], plan: null, queue: { items: [] } } as unknown as ChatTranscript;
+  transcript.messages[0] = { ...messages[0], attachments: [{ id: "image-0", name: "old.jpg", path: "/private/history/old.jpg", kind: "image" }] };
+  let imageRead = "";
+  let continues = 0;
+  let listed = 0;
+  const w = await paired({
+    transcript: { ...transcript, messages: transcript.messages.slice(-40) },
+    historyTranscript: async () => transcript,
+    readImage: async file => { imageRead = file; return { mime: "image/jpeg", data: Buffer.from([0xff, 0xd8, 0xff]) }; },
+    workdesks: async () => [{ workdeskId: "w1", name: "Project", active: true, managerId: "m1", noteCount: 0,
+      folders: [{ folderId: "p:main", projectName: "Project", isPrimary: true }, { folderId: "p:main", projectName: "Project", isPrimary: true }], threads: [], }],
+    history: {
+      list: async (_id, offset, limit) => { listed++; return { entries: [], total: 0, hasMore: false }; },
+      open: async (_id, key) => key === "codex:s1" ? transcript : null,
+      continue: async () => { continues++; return { ok: true, thread: { terminalId: "continued", workdeskId: "w1", workdeskName: "Project", name: "Continued", agent: "codex", chat: true } }; },
+    },
+  });
+  events(w.phone, w.out);
+  assert.equal((await w.bridge.workdeskList())[0].folders.length, 1);
+  await w.bridge.handleWire(w.phone.command({ type: "open_chat", terminalId: "m1" }));
+  const opened = events(w.phone, w.out).find(e => e.type === "thread");
+  assert.ok(opened?.type === "thread");
+  assert.equal(opened.hasMore, true);
+  const ids = opened.messages.map(m => m.id);
+  let before = opened.nextBefore!;
+  while (before > 0) {
+    await w.bridge.handleWire(w.phone.command({ type: "load_older_messages", terminalId: "m1", before, limit: 40 }));
+    const page = events(w.phone, w.out).find(e => e.type === "older_messages");
+    assert.ok(page?.type === "older_messages");
+    assert.ok(page.nextBefore < before);
+    ids.unshift(...page.messages.map(m => m.id));
+    before = page.nextBefore;
+  }
+  assert.deepEqual(ids, messages.map(m => m.id));
+  await w.bridge.handleWire(w.phone.command({ type: "get_image", terminalId: "m1", ref: "att:u0:0" }));
+  assert.equal(imageRead, "/private/history/old.jpg", "older images resolve through disk history after live eviction");
+  assert.ok(events(w.phone, w.live).some(e => e.type === "image"));
+  await w.bridge.handleWire(w.phone.command({ type: "load_older_messages", terminalId: "m1", before: -1 }));
+  assert.ok(events(w.phone, w.out).some(e => e.type === "result" && !e.ok && e.refusal === "malformed"));
+  await w.bridge.handleWire(w.phone.command({ type: "list_past_sessions", workdeskId: "unknown" }));
+  assert.equal(listed, 0);
+  assert.ok(events(w.phone, w.out).some(e => e.type === "result" && !e.ok && e.refusal === "unknown_workdesk"));
+  await w.bridge.handleWire(w.phone.command({ type: "list_past_sessions", workdeskId: "w1", offset: 0, limit: 20 }));
+  assert.ok(events(w.phone, w.out).some(e => e.type === "past_sessions"));
+  assert.equal(listed, 1);
+  await w.bridge.handleWire(w.phone.command({ type: "open_past_session", workdeskId: "w1", sessionKey: "codex:s1" }));
+  assert.ok(events(w.phone, w.out).some(e => e.type === "past_session" && e.hasMore && e.nextBefore === 261));
+  w.bridge.setGrants(w.phone.deviceId, ["view"]);
+  await w.bridge.handleWire(w.phone.command({ type: "continue_past_session", workdeskId: "w1", sessionKey: "codex:s1" }));
+  assert.equal(continues, 0);
+  assert.ok(events(w.phone, w.out).some(e => e.type === "result" && !e.ok && e.refusal === "not_granted"));
+  w.bridge.setGrants(w.phone.deviceId, ["view", "drive"]);
+  await w.bridge.handleWire(w.phone.command({ type: "continue_past_session", workdeskId: "w1", sessionKey: "codex:s1" }));
+  assert.equal(continues, 1);
+  assert.ok(events(w.phone, w.out).some(e => e.type === "agent_spawned" && e.thread.terminalId === "continued"));
 });

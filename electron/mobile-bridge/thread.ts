@@ -378,3 +378,11 @@ export function chatTasks(tasks: readonly Task[], terminalId: string, limit = 8,
       partsTotal: task.parts.length,
     }));
 }
+
+/** A backwards page. Advance only over messages actually sent after byte budgeting. */
+export function threadMessagePage(transcript: ChatTranscript, before = transcript.messages.length, limit: number = MOBILE_LIMITS.threadMessages, shots: readonly Shot[] = []) {
+  const end = Math.min(before, transcript.messages.length);
+  const messages = threadMessages({ ...transcript, messages: transcript.messages.slice(Math.max(0, end - limit), end) }, shots, limit);
+  const nextBefore = end - messages.length;
+  return { messages, nextBefore, hasMore: nextBefore > 0 };
+}

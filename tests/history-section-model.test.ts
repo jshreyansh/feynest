@@ -84,3 +84,8 @@ test("filterHiddenEntries returns input unchanged when hidden is empty", () => {
   const result = filterHiddenEntries(entries, new Set());
   assert.equal(result, entries);
 });
+
+test("removed internal worktree activity refreshes the parent history", () => {
+  assert.equal(shouldRefreshHistorySection(["/repo/"], ["/repo/.worktrees/removed"]), true);
+  assert.equal(shouldRefreshHistorySection(["/repo"], ["/repo-other/.worktrees/removed"]), false);
+});
