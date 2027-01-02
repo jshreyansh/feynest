@@ -4,6 +4,16 @@ All notable changes to Feynest (called Tacit until 0.46.0) will be documented in
 
 ## [Unreleased]
 
+## [0.70.1] - 2027-01-02
+
+### Added
+- **Scoped Mobile Relay History Pagination (`history_pagination`)**: Added path-free, grant-checked relay commands (`list_past_sessions`, `open_past_session`, `continue_past_session`, and byte-budgeted `load_older_messages` with zero-based exclusive cursors) so iPhone (`1.0.0-ota16`) can browse full earlier settled threads read-only, scroll to the top to load older chat message batches, and resume any eligible past session on the Mac with one tap.
+- **Redesigned Flat Phone Sidebar (`1.0.0-ota16`)**: Replaced broken mobile folder accordions with a unified flat thread list using compact 2-line thread cards (CLI icon, title, age, status, and folder context or live preview), standardized `"Settled"` / `"Settle thread"` / `"Restore"` copy across mobile, and deduplicated workdesk folders across bridge snapshots and pickers.
+
+### Fixed
+- **Desktop Earlier Threads Pagination & Multi-Provider History Sync**: Fixed `listSessionsForProjectsPaged` over-counting unrelated/unparseable sessions (`Show more (N earlier)` removing itself without loading items), switched `usePastSessions` to growing-prefix reloads with a single workdesk-wide **Show more** button, grouped canonical paths and removed `.worktrees/` history under parent folders, and fixed Claude path encoding, Kimi `kimi.json`/MD5 cwd mapping, and OpenCode >500-row cutoffs.
+- **Live/Disk Transcript Merge & Pagination Resilience**: Added 3-tier `mergeDiskAndLiveTranscript()` reconciliation in `ChatEngine` so flushed live prompts never duplicate when provider JSONL/SQLite IDs or timestamps differ, added terminal error/retry states on refused past-session fetches, and added cursor/in-flight guards against stale out-of-order `older_messages` replies.
+
 ## [0.70.0] - 2027-01-02
 
 ### Added
