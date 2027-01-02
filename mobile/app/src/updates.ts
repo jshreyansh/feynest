@@ -8,10 +8,10 @@ import { AppState } from "react-native";
  * Bump `number`, `tag`, `date`, and `summary` on every EAS OTA publish.
  */
 export const OTA_RELEASE = {
-  number: 74,
-  tag: "1.0.0-ota15",
-  date: "31 Dec 2026",
-  summary: "Native phone sidebar & Settings redesign, collapsible folder threads, wallpaper picker, and blurred workdesk switcher & thread sheets",
+  number: 75,
+  tag: "1.0.0-ota16",
+  date: "2 Jan 2027",
+  summary: "Flat sidebar without folder accordions, Settled wording, 2-line thread cards, paginated earlier sessions, and scroll-to-top chat history",
 } as const;
 
 export type UpdatePhase = "idle" | "checking" | "downloading" | "ready" | "up-to-date" | "error" | "dev";
